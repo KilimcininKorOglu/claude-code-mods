@@ -998,6 +998,27 @@ describe('memory tools', () => {
     expect(bodiesOf(w, '/memory/update')).toHaveLength(2)
   })
 
+  // A merge names the notes it replaces: folding it into a stored rule must still retire them, or they stay active beside it.
+  withSidebar('a remember that a stored rule states, or that joins one, still supersedes the ids it named', async ($, on) => {
+    const w = relatedWorld(on)
+    const JOINED = `${PNPM.text} Run pnpm install --frozen-lockfile in CI.`
+    w.contains = prompt => (prompt.endsWith(`B: "${JOINED}"`) ? 'YES' : 'NO')
+    w.routes.set('/memory/replace', { replaced: 'm1', parts: [memory('m2', JOINED)] })
+    w.routes.set('/memory/get', (body: Record<string, unknown>) => ({ ...memory(String(body.id), PNPM.text, { supersedes: ['old0'] }), revision: 3 }))
+    w.routes.set('/memory/update', (body: Record<string, unknown>) => ({ memory: memory(String(body.id), PNPM.text), superseded: [] }))
+    await $.session.start(START)
+    w.rule = () => 'SAME m1'
+    await $.tool.call({ tool: TOOL('remember'), text: 'Install packages with pnpm, never npm.', supersedes: ['old1', 'm1'] } as never)
+    w.rule = () => `ADD m1: ${JOINED}`
+    await $.tool.call({ tool: TOOL('remember'), text: 'CI installs with pnpm install --frozen-lockfile.', supersedes: ['old2'] } as never)
+    expect(bodiesOf(w, '/memory/update').map(body => [body.id, body.patch])).toEqual([
+      ['m1', { supersedes: ['old0', 'old1'] }],
+      ['m2', { supersedes: ['old0', 'old2'] }],
+    ])
+    await $.tool.call({ tool: TOOL('remember'), text: 'Install packages with pnpm.', supersedes: ['old0'] } as never)
+    expect(bodiesOf(w, '/memory/update')).toHaveLength(2)
+  })
+
   // The user's rule: new information joins the rule it belongs to when both fit in one memory.
   withSidebar('a remember that adds to a stored rule rewrites that rule with both, and the old text stays recoverable', async ($, on) => {
     const w = relatedWorld(on)

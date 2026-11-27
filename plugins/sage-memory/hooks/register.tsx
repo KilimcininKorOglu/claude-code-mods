@@ -1377,13 +1377,26 @@ async function settleRule($: EngineInterface, state: State, input: RememberInput
  * or undefined when it lacked none: the trigger or file the writer named is kept with the rule.
  */
 async function anchorsKept($: EngineInterface, state: State, id: string, input: RememberInput): Promise<Memory | undefined> {
-  if ((input.anchors ?? []).length === 0) return undefined
+  const retired = (input.supersedes ?? []).filter(other => other !== id)
+  if ((input.anchors ?? []).length === 0 && retired.length === 0) return undefined
   const memory = await ask<Memory | undefined>($, state, '/memory/get', { id })
   if (memory === undefined || memory === null) return undefined
-  const missing = missingAnchors(input.anchors, memory.anchors)
-  if (missing.length === 0) return undefined
-  const result = await ask<{ memory: Memory }>($, state, '/memory/update', { id, patch: { anchors: [...memory.anchors, ...missing] } })
+  const patch = keptPatch(memory, input, retired)
+  if (patch === undefined) return undefined
+  const result = await ask<{ memory: Memory }>($, state, '/memory/update', { id, patch })
   return result.memory
+}
+
+/** The anchors and `supersedes` ids a folded write named that the stored memory lacks, so the writer's retirements happen too; undefined when none are missing. */
+function keptPatch(memory: Memory, input: RememberInput, retired: readonly string[]): { anchors?: Memory['anchors']; supersedes?: string[] } | undefined {
+  const missing = missingAnchors(input.anchors ?? [], memory.anchors)
+  const known = memory.supersedes ?? []
+  const added = retired.filter(other => !known.includes(other))
+  if (missing.length === 0 && added.length === 0) return undefined
+  return {
+    ...(missing.length > 0 ? { anchors: [...memory.anchors, ...missing] } : {}),
+    ...(added.length > 0 ? { supersedes: [...known, ...added] } : {}),
+  }
 }
 
 /** The ADD verdict carried out on the memory it names, or undefined when that memory was not asked about or the joined text does not hold both. */
