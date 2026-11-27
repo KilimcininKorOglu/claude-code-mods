@@ -1,4 +1,4 @@
-import type { Memory, Ranked, Ranking, Rejection, SearchHit, Status, SubagentRanking } from '../hooks/shared/model.ts'
+import type { Anchor, Memory, Ranked, Ranking, Rejection, SearchHit, Status, SubagentRanking, TriggerEvent } from '../hooks/shared/model.ts'
 import { textKey } from '../hooks/shared/text.ts'
 import { remindedAt, remindedIn } from './contexts.ts'
 import { searchHybrid, searchWithCosines } from './hybrid.ts'
@@ -265,6 +265,78 @@ function globChannel(readers: Readers, request: ToolsRequest, statuses: readonly
       return { memory, relationStrength: GLOB_STRENGTH, score: reminderScore(memory, GLOB_STRENGTH), reasons }
     })
   })
+}
+
+/** An event a trigger anchor can fire on, as the hooks module saw it. */
+export type TriggerRequest = {
+  event: TriggerEvent
+  /** The tool's name, for a tool event. */
+  tool?: string
+  /** The paths the tool named, absolute or relative to the project root. */
+  paths: readonly string[]
+  /** What the tool wrote or replaced: a symbol trigger fires when it names the symbol. */
+  text: string
+}
+
+/** The relation a firing trigger carries: a rule written for this event itself. */
+const TRIGGER_STRENGTH = 0.97
+
+/** The memories with a trigger anchor on one event. */
+const TRIGGER_EDGES = `
+  SELECT DISTINCT substr(from_node, 5) AS id FROM edges
+  WHERE relation = 'about_trigger' AND to_node = ? AND from_node GLOB 'mem:*'`
+
+/** The events whose triggers a request fires: a failed tool fires every tool trigger too. */
+function firedEvents(event: TriggerEvent): TriggerEvent[] {
+  return event === 'tool_error' ? ['tool', 'tool_error'] : [event]
+}
+
+function toolMatches(tools: string | undefined, tool: string | undefined): boolean {
+  if (tools === undefined) return true
+  if (tool === undefined) return false
+  try {
+    return new RegExp(`^(?:${tools})$`).test(tool)
+  } catch {
+    // The daemon refuses an invalid regex on write, so only a row written by hand reaches here.
+    return false
+  }
+}
+
+/** A symbol fires on a read of a matching file, or on an edit whose text names it as a whole word. */
+function symbolMatches(symbol: string | undefined, request: TriggerRequest): boolean {
+  if (symbol === undefined || request.tool === 'Read') return true
+  return new RegExp(`(?<![\\p{L}\\p{N}_$])${symbol.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}_$])`, 'u').test(request.text)
+}
+
+/** Whether one trigger anchor fires for the request: every condition it names holds. */
+export function triggerFires(anchor: Anchor, request: TriggerRequest, paths: readonly string[]): boolean {
+  if (anchor.type !== 'trigger' || anchor.on === undefined || !firedEvents(request.event).includes(anchor.on)) return false
+  if (!toolMatches(anchor.tools, request.tool)) return false
+  if (anchor.pattern !== undefined && !paths.some(path => globMatches(anchor.pattern ?? '', path))) return false
+  return symbolMatches(anchor.symbol, request)
+}
+
+/** The trigger anchors that fire, as reasons, or none. */
+function firingReasons(memory: Memory, request: TriggerRequest, paths: readonly string[]): string[] {
+  return memory.anchors.filter(anchor => triggerFires(anchor, request, paths)).map(anchor => `anchor:trigger:${anchor.on}`)
+}
+
+/**
+ * The memories a trigger anchor names for this event, in every store: each match brings them again,
+ * so no gate holds them back and no budget counts them. Paths are read against the session's root.
+ */
+export function rankForTrigger(readers: Readers, request: TriggerRequest): Ranked[] {
+  const root = readers.project.root
+  const paths = root === undefined ? [] : relativePaths(root, request.paths.map(path => (isAbsolute(path) ? path : join(root, path))))
+  const visibility = visibilityFor(readers, ['active'])
+  const found = allOps(readers).flatMap(op => {
+    const ids = new Set(firedEvents(request.event).flatMap(event => (sql(op.store.db, TRIGGER_EDGES).all(`trigger:${event}`) as Array<{ id: string }>).map(row => row.id)))
+    return memoriesAmong(op, ids, visibility, MAX_CANDIDATES).flatMap(memory => {
+      const reasons = firingReasons(memory, request, paths)
+      return reasons.length === 0 ? [] : [{ memory, relationStrength: TRIGGER_STRENGTH, score: reminderScore(memory, TRIGGER_STRENGTH), reasons }]
+    })
+  })
+  return seen(readers, { candidates: found, rejected: [] }).candidates
 }
 
 /**

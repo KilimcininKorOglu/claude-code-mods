@@ -1,7 +1,9 @@
 import { nextEpoch } from './contexts.ts'
 import type { Embeddings } from './embeddings.ts'
 import { opFor, placesOf } from './places.ts'
-import { globalRules, rankForPrompt, rankForSubagent, rankForTools, type Readers } from './remind.ts'
+import { TRIGGER_EVENTS, type TriggerEvent } from '../hooks/shared/model.ts'
+import { refused } from './errors.ts'
+import { globalRules, rankForPrompt, rankForSubagent, rankForTools, rankForTrigger, type Readers } from './remind.ts'
 import { flag, optionalCount, optionalString, optionalText, requiredString, stringList, type Body } from './request.ts'
 import type { Route, Routes } from './routes.ts'
 import { transaction, type Stores } from './stores.ts'
@@ -13,6 +15,10 @@ import { transaction, type Stores } from './stores.ts'
 
 /** How many memories a reminder may carry at most, whatever its budget. */
 const MAX_REMINDER = 50
+
+/** A trigger request reads at most this many paths and this much edited text, so no big write slows it. */
+const MAX_TRIGGER_PATHS = 64
+const MAX_TRIGGER_TEXT = 200_000
 
 /**
  * The stores as a reminder reads them (the project's, the user's, and the project stores above or
@@ -46,6 +52,12 @@ export function remindRoutes(stores: Stores, embeddings: Embeddings): Routes {
         globOnly: flag(body, 'globOnly'),
       }
       return rankForTools(await readers(body, request.query, false), request)
+    }),
+    '/remind/trigger': post(async body => {
+      const event = requiredString(body, 'event')
+      if (!(TRIGGER_EVENTS as readonly string[]).includes(event)) throw refused(`event is one of ${TRIGGER_EVENTS.join(', ')}`)
+      const request = { event: event as TriggerEvent, tool: optionalString(body, 'tool'), paths: stringList(body, 'paths').slice(0, MAX_TRIGGER_PATHS), text: optionalText(body, 'text').slice(0, MAX_TRIGGER_TEXT) }
+      return rankForTrigger(await readers(body, '', false), request)
     }),
     '/remind/prompt': post(async body => {
       const limit = optionalCount(body, 'limit', MAX_REMINDER) ?? 8

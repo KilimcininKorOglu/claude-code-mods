@@ -10,6 +10,7 @@ import type {
   Candidate,
   FileMemories,
   HygieneRun,
+  Ranked,
   Memory,
   MemoryPage,
   Ranking,
@@ -388,6 +389,37 @@ describe('read and reminder routes', () => {
       }
       const kept = await d.remember(d.alpha, { text: 'A rule for every write under docs', anchors: [{ type: 'trigger', on: 'tool', tools: ' Write|Edit ', pattern: './docs\\**', role: 'ignored' } as never] })
       assert.deepEqual(kept.anchors, [{ type: 'trigger', on: 'tool', tools: 'Write|Edit', pattern: 'docs/**' }], 'the fields are trimmed, the pattern normalized and a foreign field dropped')
+    }))
+
+  test('a trigger fires on its event alone, every condition of one anchor must hold, and any one anchor of a memory fires it', () =>
+    withDaemon(async d => {
+      const ids = async (body: Record<string, unknown>): Promise<string[]> => (await d.value<Ranked[]>('/remind/trigger', { project: d.alpha, paths: [], ...body })).map(item => item.memory.id).sort()
+      const prompt = await d.remember(d.alpha, { text: 'Every reply to the user is written in Turkish', scope: 'user', anchors: [{ type: 'trigger', on: 'prompt' }, { type: 'trigger', on: 'tool' }] })
+      const docs = await d.remember(d.alpha, { text: 'A file under docs is written in plain English sentences', anchors: [{ type: 'trigger', on: 'tool', tools: 'Write|Edit', pattern: 'docs/**' }] })
+      const failure = await d.remember(d.alpha, { text: 'After a failed tool call find the root cause before trying again', anchors: [{ type: 'trigger', on: 'tool_error' }] })
+      const symbol = await d.remember(d.alpha, { text: 'The function rankForTools keeps relation before importance in its order', anchors: [{ type: 'trigger', on: 'tool', tools: 'Edit', symbol: 'rankForTools' }] })
+      await d.remember(d.alpha, { text: 'The daemon closes five minutes after its last request', anchors: [{ type: 'file', path: 'daemon/server.ts' }] })
+      assert.deepEqual(await ids({ event: 'prompt' }), [prompt.id], 'a prompt fires only the prompt trigger')
+      assert.deepEqual(await ids({ event: 'subagent' }), [], 'no memory names a subagent trigger')
+      assert.deepEqual(await ids({ event: 'tool', tool: 'Read', paths: [join(d.alpha.root, 'docs/a.md')] }), [prompt.id], 'a read under docs is not a Write or an Edit')
+      assert.deepEqual(await ids({ event: 'tool', tool: 'Write', paths: [join(d.alpha.root, 'docs/a.md')] }), [docs.id, prompt.id].sort())
+      assert.deepEqual(await ids({ event: 'tool', tool: 'Write', paths: [join(d.alpha.root, 'src/a.md')] }), [prompt.id], 'a write outside docs')
+      assert.deepEqual(await ids({ event: 'tool', tool: 'WriteAll', paths: [join(d.alpha.root, 'docs/a.md')] }), [prompt.id], 'the tools regex matches the whole name')
+      assert.deepEqual(await ids({ event: 'tool_error', tool: 'Bash' }), [failure.id, prompt.id].sort(), 'a failed tool fires the tool and the tool_error triggers')
+      assert.deepEqual(await ids({ event: 'tool', tool: 'Bash' }), [prompt.id], 'a tool that did not fail fires no tool_error trigger')
+      assert.deepEqual(await ids({ event: 'tool', tool: 'Edit', text: 'export function rankForTools(readers) {' }), [prompt.id, symbol.id].sort())
+      assert.deepEqual(await ids({ event: 'tool', tool: 'Edit', text: 'export function rankForToolsSoon() {}' }), [prompt.id], 'the symbol is matched as a whole word')
+      const again = await ids({ event: 'prompt', sessionId: 's1', loop: 'main' })
+      await d.ask('/memory/reminded', { project: d.alpha, sessionId: 's1', loop: 'main', trigger: 'trigger', ids: [prompt.id] })
+      assert.deepEqual(await ids({ event: 'prompt', sessionId: 's1', loop: 'main' }), again, 'a trigger fires again after it was reminded in the context')
+      assert.deepEqual(await d.value<Ranked[]>('/remind/trigger', { project: d.beta, event: 'prompt', paths: [] }).then(items => items.map(item => item.memory.id)), [prompt.id], 'a user trigger fires in every project')
+    }))
+
+  test('a trigger request with an unknown event is refused', () =>
+    withDaemon(async d => {
+      const answer = await d.ask('/remind/trigger', { project: d.alpha, event: 'turn_end', paths: [] })
+      assert.equal(answer.status, 400)
+      assert.match(String(answer.error), /^event is one of prompt, tool, tool_error, subagent, session$/)
     }))
 
   test('a held list that is not a list of {id, gate, reason}, or is too long, is refused', () =>
