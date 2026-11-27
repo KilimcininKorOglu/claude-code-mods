@@ -247,7 +247,7 @@ type State = {
  * ids a tool reminder picked, marked at the pick so a parallel call does not pick them again, and
  * whether the user's global rules went to it.
  */
-type Loop = { visible: string; reminded: Memory[]; claimed: Set<string>; global: boolean; held: Set<string>; globSent: Set<string> }
+type Loop = { visible: string; reminded: Memory[]; claimed: Set<string>; global: boolean; held: Set<string>; globSent: Set<string>; globPending: Set<string> }
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
@@ -840,7 +840,7 @@ async function isReady(state: State): Promise<boolean> {
 function loopOf(state: State, key: string): Loop {
   const found = state.loops.get(key)
   if (found !== undefined) return found
-  const loop: Loop = { visible: '', reminded: [], claimed: new Set(), global: false, held: new Set(), globSent: new Set() }
+  const loop: Loop = { visible: '', reminded: [], claimed: new Set(), global: false, held: new Set(), globSent: new Set(), globPending: new Set() }
   state.loops.set(key, loop)
   return loop
 }
@@ -953,7 +953,10 @@ async function globBlock($: EngineInterface, state: State, loopKey: string, glob
   const loop = loopOf(state, loopKey)
   const block = globReminder(glob, loopKey !== MAIN_LOOP)
   const first = block.sent.filter(memory => !loop.globSent.has(memory.id))
-  for (const memory of first) loop.globSent.add(memory.id)
+  for (const memory of first) {
+    loop.globSent.add(memory.id)
+    loop.globPending.add(memory.id)
+  }
   if (first.length > 0) await record($, state, loopKey, 'tools', { text: block.text, sent: first })
   return block.text
 }
@@ -985,11 +988,15 @@ async function guardText($: EngineInterface, state: State, call: ToolCall, loopK
   const body = { sessionId: await $.session.id(), loop: loopKey, paths: pathsOf(call), query: '', mutation: true, limit: 1, glob: true, globOnly: true }
   const ranking = await ask<Ranking>($, state, '/remind/tools', body, REMIND_MS)
   const loop = loopOf(state, loopKey)
-  const unseen = (ranking.glob ?? []).filter(item => !loop.globSent.has(item.memory.id))
-  if (unseen.length === 0) return undefined
-  for (const item of unseen) loop.globSent.add(item.memory.id)
-  const block = globReminder(unseen, false)
-  await record($, state, loopKey, 'tools', block)
+  const blind = (ranking.glob ?? []).filter(item => !loop.globSent.has(item.memory.id) || loop.globPending.has(item.memory.id))
+  if (blind.length === 0) return undefined
+  const first = blind.filter(item => !loop.globSent.has(item.memory.id)).map(item => item.memory)
+  for (const item of blind) {
+    loop.globSent.add(item.memory.id)
+    loop.globPending.add(item.memory.id)
+  }
+  const block = globReminder(blind, false)
+  if (first.length > 0) await record($, state, loopKey, 'tools', { text: block.text, sent: first })
   return `${block.text}\n\n${GUARD_RETRY}`
 }
 
@@ -2218,6 +2225,8 @@ export const register: Register = on => {
   on('classic.PostToolBatch', async ($, e, next) => {
     const r = await next(e)
     const loop = loopOf(state, e.agent_id ?? MAIN_LOOP)
+    // The model reads the batch's results now, so the glob rules they or a deny carried are in front of it.
+    loop.globPending.clear()
     for (const call of e.tool_calls.filter(call => !isReminding(call))) loop.visible = seen(loop.visible, responseText(call.tool_response))
     if (e.agent_id === undefined) noteBatch($, state, e.tool_calls)
     return r

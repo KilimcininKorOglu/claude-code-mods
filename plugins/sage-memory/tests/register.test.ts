@@ -569,6 +569,7 @@ describe('memory reminders', () => {
   const RULE = memory('g1', 'Every Go test file applies the six test rules at once.', { anchors: [{ type: 'glob', pattern: '**/*_test.go' }] })
   const RETRY = 'This is not the user declining: apply these rules and run the same call again.'
   const denyOf = (r: object): string | undefined => ('deny' in r ? (r.deny as string | undefined) : undefined)
+  const batchEnd = ($: { classic: { PostToolBatch: (input: never) => Promise<unknown> } }) => $.classic.PostToolBatch({ tool_calls: [] } as never)
 
   withSidebar('the first edit of a file whose glob rules the context lacks is denied once with them; the same call then runs', async ($, on) => {
     const w = readyWorld(on)
@@ -579,6 +580,7 @@ describe('memory reminders', () => {
     expect(denyOf(first)).toContain('<memory id="g1"')
     expect(denyOf(first)?.endsWith(RETRY)).toBe(true)
     expect(bodiesOf(w, '/remind/tools')[0]).toMatchObject({ globOnly: true, glob: true, paths: ['/src/my app/internal/new_test.go'] })
+    await batchEnd($)
     const again = await $.tool.call(write as never)
     expect(denyOf(again)).toBe(undefined)
     expect(bodiesOf(w, '/memory/reminded').filter(b => (b.ids as string[]).includes('g1'))).toHaveLength(1)
@@ -589,16 +591,23 @@ describe('memory reminders', () => {
     w.routes.set('/remind/tools', { candidates: [], rejected: [], held: [], glob: [ranked(RULE, ['anchor:glob:**/*_test.go'])] })
     await $.session.start(START)
     await $.tool.call({ tool: 'Read', file_path: '/src/my app/internal/a_test.go' } as never)
+    const sibling = await $.tool.call({ tool: 'Edit', file_path: '/src/my app/internal/a_test.go', old_string: 'a', new_string: 'b' } as never)
+    expect(denyOf(sibling)).toContain('<memory id="g1"')
+    await batchEnd($)
     const edit = await $.tool.call({ tool: 'Edit', file_path: '/src/my app/internal/a_test.go', old_string: 'a', new_string: 'b' } as never)
     expect(denyOf(edit)).toBe(undefined)
   })
 
-  withSidebar('of two parallel edits that lack the glob rules, only one is denied', async ($, on) => {
+  // The model reads a deny only once the batch ends, so every edit of the batch runs blind.
+  withSidebar('every parallel edit of a batch that lacks the glob rules is denied; after the batch they run', async ($, on) => {
     const w = readyWorld(on)
     w.routes.set('/remind/tools', { candidates: [], rejected: [], held: [], glob: [ranked(RULE, ['anchor:glob:**/*_test.go'])] })
     await $.session.start(START)
-    const results = await Promise.all(['a', 'b'].map(name => $.tool.call({ tool: 'Write', file_path: `/src/my app/internal/${name}_test.go`, content: 'x' } as never)))
-    expect(results.filter(r => denyOf(r) !== undefined)).toHaveLength(1)
+    const writeBoth = () => Promise.all(['a', 'b'].map(name => $.tool.call({ tool: 'Write', file_path: `/src/my app/internal/${name}_test.go`, content: 'x' } as never)))
+    expect((await writeBoth()).filter(r => denyOf(r) !== undefined)).toHaveLength(2)
+    expect(bodiesOf(w, '/memory/reminded').filter(b => (b.ids as string[]).includes('g1'))).toHaveLength(1)
+    await batchEnd($)
+    expect((await writeBoth()).filter(r => denyOf(r) !== undefined)).toHaveLength(0)
   })
 
   withSidebar('no glob match, a failed daemon call or the guard turned off lets an edit run', async ($, on) => {
