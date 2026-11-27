@@ -151,7 +151,7 @@ import { REDATE_MS, REDATE_SYSTEM, REDATE_TOKENS, redatedOf, redatePrompt } from
 import { writeDays } from './shared/days'
 import { attributionsOf } from './shared/attribution'
 import { namesOf } from './shared/names'
-import { RULE_SYSTEM, RULE_TOKENS, rulePrompt, ruleVerdictOf, settledLine, settledText, type RuleVerdict, type Settled } from './rule'
+import { missingAnchors, RULE_SYSTEM, RULE_TOKENS, rulePrompt, ruleVerdictOf, settledLine, settledText, type RuleVerdict, type Settled } from './rule'
 import { MAX_NOTE_CHARS, type AuditEntry, type Candidate, type ClosePair, type FileMemories, type GraphEdge, type HygieneRun, type Memory, type MemoryPage, type StoreStats, type Ranked, type Ranking, type Rejection, type RememberInput, type RememberResult, type RemapReport, type SimilarMemory, type SubagentRanking, type TriggerEvent, type VerifyReport } from './shared/model'
 import { layoutOf, MAX_SOCKET_BYTES, utf8Bytes, type Layout } from './shared/layout'
 import type { EmbedStatus, ProjectRef, SetupJob, Status } from './shared/protocol'
@@ -1359,12 +1359,29 @@ async function extended($: EngineInterface, state: State, input: RememberInput, 
 async function settleRule($: EngineInterface, state: State, input: RememberInput, related: readonly SimilarMemory[]): Promise<Settled> {
   const verdict = await ruleVerdict($, input.text, related)
   if (verdict === undefined) return { outcome: 'unjudged' }
-  if (verdict.kind === 'same') return { outcome: 'same', id: verdict.id }
+  if (verdict.kind === 'same') {
+    await anchorsKept($, state, verdict.id, input)
+    return { outcome: 'same', id: verdict.id }
+  }
   if (verdict.kind === 'add') {
     const joined = await joinedTo($, state, input, related, verdict)
-    if (joined !== undefined) return joined
+    if (joined?.outcome === 'extended') return { ...joined, memory: (await anchorsKept($, state, joined.memory.id, input)) ?? joined.memory }
   }
   return writtenAlone($, state, input, verdict.kind === 'newpart' ? verdict.text : input.text)
+}
+
+/**
+ * The stored memory a new one was folded into, given every anchor the new one named that it lacked,
+ * or undefined when it lacked none: the trigger or file the writer named is kept with the rule.
+ */
+async function anchorsKept($: EngineInterface, state: State, id: string, input: RememberInput): Promise<Memory | undefined> {
+  if ((input.anchors ?? []).length === 0) return undefined
+  const memory = await ask<Memory | undefined>($, state, '/memory/get', { id })
+  if (memory === undefined || memory === null) return undefined
+  const missing = missingAnchors(input.anchors, memory.anchors)
+  if (missing.length === 0) return undefined
+  const result = await ask<{ memory: Memory }>($, state, '/memory/update', { id, patch: { anchors: [...memory.anchors, ...missing] } })
+  return result.memory
 }
 
 /** The ADD verdict carried out on the memory it names, or undefined when that memory was not asked about or the joined text does not hold both. */

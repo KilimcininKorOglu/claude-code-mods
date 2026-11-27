@@ -965,6 +965,28 @@ describe('memory tools', () => {
     expect(w.lines.filter(line => line.startsWith('daemon ready')).at(-1)).toMatch(/added 0 · /)
   })
 
+  // A trigger the writer names is the reason for the write: folding the text into a stored rule must not drop it.
+  withSidebar('a remember a stored rule already states, or that joins one, gives that rule every anchor it lacked', async ($, on) => {
+    const w = relatedWorld(on)
+    const TRIGGER = { type: 'trigger', on: 'prompt' }
+    const JOINED = `${PNPM.text} Run pnpm install --frozen-lockfile in CI.`
+    w.contains = prompt => (prompt.endsWith(`B: "${JOINED}"`) ? 'YES' : 'NO')
+    w.routes.set('/memory/replace', { replaced: 'm1', parts: [memory('m2', JOINED)] })
+    w.routes.set('/memory/get', (body: Record<string, unknown>) => ({ ...memory(String(body.id), PNPM.text, { anchors: [{ type: 'file', path: 'package.json' }] }), revision: 3 }))
+    w.routes.set('/memory/update', (body: Record<string, unknown>) => ({ memory: memory(String(body.id), PNPM.text, { anchors: (body.patch as { anchors: never }).anchors }), superseded: [] }))
+    await $.session.start(START)
+    w.rule = () => 'SAME m1'
+    await $.tool.call({ tool: TOOL('remember'), text: 'Install packages with pnpm, never npm.', anchors: [TRIGGER] } as never)
+    w.rule = () => `ADD m1: ${JOINED}`
+    await $.tool.call({ tool: TOOL('remember'), text: 'CI installs with pnpm install --frozen-lockfile.', anchors: [TRIGGER] } as never)
+    expect(bodiesOf(w, '/memory/update')).toMatchObject([
+      { id: 'm1', patch: { anchors: [{ type: 'file', path: 'package.json' }, TRIGGER] } },
+      { id: 'm2', patch: { anchors: [{ type: 'file', path: 'package.json' }, TRIGGER] } },
+    ])
+    await $.tool.call({ tool: TOOL('remember'), text: 'Install packages with pnpm.', anchors: [{ type: 'file', path: 'package.json' }] } as never)
+    expect(bodiesOf(w, '/memory/update')).toHaveLength(2)
+  })
+
   // The user's rule: new information joins the rule it belongs to when both fit in one memory.
   withSidebar('a remember that adds to a stored rule rewrites that rule with both, and the old text stays recoverable', async ($, on) => {
     const w = relatedWorld(on)

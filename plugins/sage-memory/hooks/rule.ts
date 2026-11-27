@@ -1,4 +1,4 @@
-import { MAX_NOTE_CHARS, type Memory, type SimilarMemory } from './shared/model'
+import { MAX_NOTE_CHARS, type Anchor, type Memory, type SimilarMemory } from './shared/model'
 
 /** The most tokens the rule question's answer may take; a thinking job model spends its reasoning from the same budget. */
 export const RULE_TOKENS = 2048
@@ -33,6 +33,21 @@ export type RuleVerdict = { kind: 'same'; id: string } | { kind: 'add'; id: stri
 /** A text the verdict carries, without the quotes a model may put around it. */
 function carried(text: string): string {
   return text.trim().replace(/^"(.*)"$/s, '$1').trim()
+}
+
+/** An anchor's identity: every field it names, so a trigger differing only by its tools or pattern is its own. */
+function anchorKey(anchor: Anchor): string {
+  return JSON.stringify([anchor.type, anchor.path, anchor.symbol, anchor.command, anchor.role, anchor.pattern, anchor.on, anchor.tools])
+}
+
+/**
+ * The anchors a new memory names that the stored one it joins lacks. A stored text that already states
+ * the rule keeps its own anchors when the new one is folded in, so without these the new trigger or
+ * file a person named would be lost with the new text.
+ */
+export function missingAnchors(wanted: readonly Anchor[] | undefined, stored: readonly Anchor[]): Anchor[] {
+  const held = new Set(stored.map(anchorKey))
+  return (wanted ?? []).filter(anchor => !held.has(anchorKey(anchor)))
 }
 
 /** What a write the daemon answered with related memories became. */
