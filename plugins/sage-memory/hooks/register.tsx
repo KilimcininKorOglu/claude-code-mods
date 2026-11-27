@@ -247,7 +247,7 @@ type State = {
  * ids a tool reminder picked, marked at the pick so a parallel call does not pick them again, and
  * whether the user's global rules went to it.
  */
-type Loop = { visible: string; reminded: Memory[]; claimed: Set<string>; global: boolean; held: Set<string>; globSent: Set<string>; globPending: Set<string> }
+type Loop = { visible: string; reminded: Memory[]; claimed: Set<string>; global: boolean; held: Set<string>; globSent: Set<string>; globPending: Set<string>; guardDenied: Set<string> }
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
@@ -840,7 +840,7 @@ async function isReady(state: State): Promise<boolean> {
 function loopOf(state: State, key: string): Loop {
   const found = state.loops.get(key)
   if (found !== undefined) return found
-  const loop: Loop = { visible: '', reminded: [], claimed: new Set(), global: false, held: new Set(), globSent: new Set(), globPending: new Set() }
+  const loop: Loop = { visible: '', reminded: [], claimed: new Set(), global: false, held: new Set(), globSent: new Set(), globPending: new Set(), guardDenied: new Set() }
   state.loops.set(key, loop)
   return loop
 }
@@ -977,24 +977,36 @@ async function logHeld($: EngineInterface, state: State, loop: Loop, held: reado
 const GUARD_RETRY = 'This is not the user declining: apply these rules and run the same call again.'
 
 /**
- * The deny text for an edit of a file whose glob rules this context does not hold yet, or nothing:
- * the edit then runs. Each rule is marked held at the deny, in one synchronous step after the daemon
- * answers, so of parallel edits of one batch only the first is denied, and the retry runs. A failed
- * daemon call throws to `guarded`, which lets the edit run: the check only adds to the edit.
+ * The glob rules an edit of `target` runs blind to: ones the context never held, and ones a deny or a
+ * result of the batch still in flight carried, which the model reads only once the batch ends. A path
+ * is denied once while its rules wait, so the same call always runs on its retry. Marks what it picks,
+ * in one synchronous step, so a parallel edit of the batch sees it.
+ */
+function blindRules(loop: Loop, glob: readonly Ranked[], target: string): { blind: Ranked[]; first: Memory[] } | undefined {
+  const blind = glob.filter(item => !loop.globSent.has(item.memory.id) || loop.globPending.has(item.memory.id))
+  const first = blind.filter(item => !loop.globSent.has(item.memory.id)).map(item => item.memory)
+  if (blind.length === 0 || (first.length === 0 && loop.guardDenied.has(target))) return undefined
+  loop.guardDenied.add(target)
+  for (const item of blind) {
+    loop.globSent.add(item.memory.id)
+    loop.globPending.add(item.memory.id)
+  }
+  return { blind, first }
+}
+
+/**
+ * The deny text for an edit of a file whose glob rules the model has not read yet, or nothing: the
+ * edit then runs. A failed daemon call throws to `guarded`, which lets the edit run: the check only
+ * adds to the edit.
  */
 async function guardText($: EngineInterface, state: State, call: ToolCall, loopKey: string): Promise<string | undefined> {
   if (!(await isReady(state)) || (await $.store.get('remindGuard')) === false || (await $.store.get('remindTools')) === false) return undefined
   if ((await budgetOf($, loopKey)).count === 0) return undefined
   const body = { sessionId: await $.session.id(), loop: loopKey, paths: pathsOf(call), query: '', mutation: true, limit: 1, glob: true, globOnly: true }
   const ranking = await ask<Ranking>($, state, '/remind/tools', body, REMIND_MS)
-  const loop = loopOf(state, loopKey)
-  const blind = (ranking.glob ?? []).filter(item => !loop.globSent.has(item.memory.id) || loop.globPending.has(item.memory.id))
-  if (blind.length === 0) return undefined
-  const first = blind.filter(item => !loop.globSent.has(item.memory.id)).map(item => item.memory)
-  for (const item of blind) {
-    loop.globSent.add(item.memory.id)
-    loop.globPending.add(item.memory.id)
-  }
+  const picked = blindRules(loopOf(state, loopKey), ranking.glob ?? [], body.paths.join('\n'))
+  if (picked === undefined) return undefined
+  const { blind, first } = picked
   const block = globReminder(blind, false)
   if (first.length > 0) await record($, state, loopKey, 'tools', { text: block.text, sent: first })
   return `${block.text}\n\n${GUARD_RETRY}`
@@ -2227,6 +2239,7 @@ export const register: Register = on => {
     const loop = loopOf(state, e.agent_id ?? MAIN_LOOP)
     // The model reads the batch's results now, so the glob rules they or a deny carried are in front of it.
     loop.globPending.clear()
+    loop.guardDenied.clear()
     for (const call of e.tool_calls.filter(call => !isReminding(call))) loop.visible = seen(loop.visible, responseText(call.tool_response))
     if (e.agent_id === undefined) noteBatch($, state, e.tool_calls)
     return r

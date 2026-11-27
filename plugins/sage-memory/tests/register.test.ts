@@ -598,6 +598,16 @@ describe('memory reminders', () => {
     expect(denyOf(edit)).toBe(undefined)
   })
 
+  withSidebar('a path is denied once while its rules wait, so its retry runs even with no batch end between', async ($, on) => {
+    const w = readyWorld(on)
+    w.routes.set('/remind/tools', { candidates: [], rejected: [], held: [], glob: [ranked(RULE, ['anchor:glob:**/*_test.go'])] })
+    await $.session.start(START)
+    const write = { tool: 'Write', file_path: '/src/my app/internal/new_test.go', content: 'package internal' }
+    expect(denyOf(await $.tool.call(write as never))).toContain('<memory id="g1"')
+    expect(denyOf(await $.tool.call(write as never))).toBe(undefined)
+    expect(denyOf(await $.tool.call({ ...write, file_path: '/src/my app/internal/other_test.go' } as never))).toContain('<memory id="g1"')
+  })
+
   // The model reads a deny only once the batch ends, so every edit of the batch runs blind.
   withSidebar('every parallel edit of a batch that lacks the glob rules is denied; after the batch they run', async ($, on) => {
     const w = readyWorld(on)
