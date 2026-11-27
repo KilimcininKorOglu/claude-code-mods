@@ -33,6 +33,9 @@ import {
   GLOB_TOOLS,
   globalBlocks,
   globReminder,
+  triggerReminder,
+  editedText,
+  isFileTrigger,
   heldBack,
   pathsOf,
   PROMPT_BUDGET,
@@ -149,7 +152,7 @@ import { writeDays } from './shared/days'
 import { attributionsOf } from './shared/attribution'
 import { namesOf } from './shared/names'
 import { RULE_SYSTEM, RULE_TOKENS, rulePrompt, ruleVerdictOf, settledLine, settledText, type RuleVerdict, type Settled } from './rule'
-import { MAX_NOTE_CHARS, type AuditEntry, type Candidate, type ClosePair, type FileMemories, type GraphEdge, type HygieneRun, type Memory, type MemoryPage, type StoreStats, type Ranked, type Ranking, type Rejection, type RememberInput, type RememberResult, type RemapReport, type SimilarMemory, type SubagentRanking, type VerifyReport } from './shared/model'
+import { MAX_NOTE_CHARS, type AuditEntry, type Candidate, type ClosePair, type FileMemories, type GraphEdge, type HygieneRun, type Memory, type MemoryPage, type StoreStats, type Ranked, type Ranking, type Rejection, type RememberInput, type RememberResult, type RemapReport, type SimilarMemory, type SubagentRanking, type TriggerEvent, type VerifyReport } from './shared/model'
 import { layoutOf, MAX_SOCKET_BYTES, utf8Bytes, type Layout } from './shared/layout'
 import type { EmbedStatus, ProjectRef, SetupJob, Status } from './shared/protocol'
 
@@ -187,6 +190,8 @@ const REDRAW_MS = 60_000
  */
 type State = {
   enabled: boolean
+  /** How many of this mod's own TaskList reads are in flight: its own call passes its own tool hooks. */
+  ownTaskReads: number
   project?: ProjectRef
   layout?: Layout
   token?: string
@@ -882,12 +887,17 @@ async function deliver($: EngineInterface, state: State, loopKey: string, trigge
  * tools answers with a refusal, which leaves the query without tasks.
  */
 function tasksOf($: EngineInterface, state: State): Promise<string[]> {
-  state.tasks ??= readTasks($)
+  state.tasks ??= readTasks($, state)
   return state.tasks
 }
 
-async function readTasks($: EngineInterface): Promise<string[]> {
-  return tasksInProgress(await taskList($))
+async function readTasks($: EngineInterface, state: State): Promise<string[]> {
+  state.ownTaskReads++
+  try {
+    return tasksInProgress(await taskList($))
+  } finally {
+    state.ownTaskReads--
+  }
 }
 
 /** The TaskList result, or nothing while the session has no task tools (the call is refused). */
@@ -961,6 +971,59 @@ async function globBlock($: EngineInterface, state: State, loopKey: string, glob
   return block.text
 }
 
+/** What a trigger request names besides its event: the tool, the paths it named and what it wrote. */
+type TriggerAsk = { event: TriggerEvent; tool?: string; paths?: readonly string[]; text?: string }
+
+/** The memories whose trigger fires for this event, or none while the daemon is not ready or the context is full. */
+async function triggered($: EngineInterface, state: State, loopKey: string, request: TriggerAsk): Promise<Ranked[]> {
+  if (!(await isReady(state)) || (await budgetOf($, loopKey)).count === 0) return []
+  return ask<Ranked[]>($, state, '/remind/trigger', { sessionId: await $.session.id(), loop: loopKey, paths: [], ...request }, REMIND_MS)
+}
+
+/**
+ * The rules a trigger brings for this event, at every match. As with a glob rule, only a rule's first
+ * send in a context is recorded, and the loop learns the context holds it.
+ */
+async function triggerBlock($: EngineInterface, state: State, loopKey: string, request: TriggerAsk, recordAs: string): Promise<string | undefined> {
+  const ranked = await triggered($, state, loopKey, request)
+  if (ranked.length === 0) return undefined
+  const loop = loopOf(state, loopKey)
+  const block = triggerReminder(ranked, loopKey !== MAIN_LOOP)
+  const first = block.sent.filter(memory => !loop.globSent.has(memory.id))
+  for (const memory of first) {
+    loop.globSent.add(memory.id)
+    loop.globPending.add(memory.id)
+  }
+  if (first.length > 0) await record($, state, loopKey, recordAs, { text: block.text, sent: first })
+  return block.text
+}
+
+/**
+ * The subagent rules for a spawn prompt. The agent's loop has no id before the spawn answers, so
+ * these sends are not recorded; they go with every spawn anyway.
+ */
+async function spawnTriggers($: EngineInterface, state: State): Promise<string | undefined> {
+  const ranked = await triggered($, state, MAIN_LOOP, { event: 'subagent' })
+  return ranked.length === 0 ? undefined : triggerReminder(ranked, true).text
+}
+
+/**
+ * What opens a main-loop context: the global rules it does not hold yet, then the session rules
+ * when this call is the one that started the context.
+ */
+async function contextOpening($: EngineInterface, state: State, loopKey: string, atPrompt: boolean): Promise<string[]> {
+  const starting = loopKey === MAIN_LOOP && !loopOf(state, MAIN_LOOP).global
+  const rules = await guarded($, 'the global rules', () => globalRules($, state, loopKey, atPrompt))
+  if (!starting || !loopOf(state, MAIN_LOOP).global) return entries(rules)
+  return entries(rules, await guarded($, 'the session rules', () => triggerBlock($, state, MAIN_LOOP, { event: 'session' }, 'global')))
+}
+
+/** The rules a tool's result fires: every tool trigger, and the tool_error ones when the call failed. */
+async function toolTriggers($: EngineInterface, state: State, call: ToolCall, isError: boolean, loopKey: string): Promise<string | undefined> {
+  const request: TriggerAsk = { event: isError ? 'tool_error' : 'tool', tool: call.tool_name, paths: pathsOf(call), text: editedText(call) }
+  return triggerBlock($, state, loopKey, request, 'tools')
+}
+
 /**
  * Logs why anchored memories did not come, each memory and gate once per context, so a note held
  * back at every touch of a deep directory writes one row, not one per tool call.
@@ -1002,14 +1065,26 @@ function blindRules(loop: Loop, glob: readonly Ranked[], target: string): { blin
 async function guardText($: EngineInterface, state: State, call: ToolCall, loopKey: string): Promise<string | undefined> {
   if (!(await isReady(state)) || (await $.store.get('remindGuard')) === false || (await $.store.get('remindTools')) === false) return undefined
   if ((await budgetOf($, loopKey)).count === 0) return undefined
-  const body = { sessionId: await $.session.id(), loop: loopKey, paths: pathsOf(call), query: '', mutation: true, limit: 1, glob: true, globOnly: true }
-  const ranking = await ask<Ranking>($, state, '/remind/tools', body, REMIND_MS)
-  const picked = blindRules(loopOf(state, loopKey), ranking.glob ?? [], body.paths.join('\n'))
+  const { glob, triggers } = await editRules($, state, call, loopKey)
+  const picked = blindRules(loopOf(state, loopKey), [...glob, ...triggers], pathsOf(call).join('\n'))
   if (picked === undefined) return undefined
   const { blind, first } = picked
-  const block = globReminder(blind, false)
-  if (first.length > 0) await record($, state, loopKey, 'tools', { text: block.text, sent: first })
-  return `${block.text}\n\n${GUARD_RETRY}`
+  const fired = new Set(triggers.map(item => item.memory.id))
+  const blocks = [globReminder(blind.filter(item => !fired.has(item.memory.id)), false), triggerReminder(blind.filter(item => fired.has(item.memory.id)), false)].filter(block => block.sent.length > 0)
+  const text = blocks.map(block => block.text).join('\n\n')
+  if (first.length > 0) await record($, state, loopKey, 'tools', { text, sent: first })
+  return `${text}\n\n${GUARD_RETRY}`
+}
+
+/** The rules an edit is held to: the glob rules of its files, and the tool triggers narrowed to a file or symbol it names. */
+async function editRules($: EngineInterface, state: State, call: ToolCall, loopKey: string): Promise<{ glob: Ranked[]; triggers: Ranked[] }> {
+  const paths = pathsOf(call)
+  const body = { sessionId: await $.session.id(), loop: loopKey, paths, query: '', mutation: true, limit: 1, glob: true, globOnly: true }
+  const ranking = await ask<Ranking>($, state, '/remind/tools', body, REMIND_MS)
+  const fired = await triggered($, state, loopKey, { event: 'tool', tool: call.tool_name, paths, text: editedText(call) })
+  const glob = ranking.glob ?? []
+  const triggers = fired.filter(item => isFileTrigger(item.memory) && !glob.some(rule => rule.memory.id === item.memory.id))
+  return { glob, triggers }
 }
 
 /** Two reminder texts as one context text, or nothing when neither went. */
@@ -1049,6 +1124,9 @@ function callOfTool(e: { tool: string }, r: { text?: string; result?: unknown })
 /** The file tools a reminder rides on, and every MCP tool but this mod's own; `isReminding` narrows an MCP tool to one that names a file. */
 const REMINDING_TOOLS = /^(Read|Grep|Glob|LSP|Edit|Write|NotebookEdit|MultiEdit|mcp__(?!sage-memory__).+)$/
 
+/** Every tool but this mod's own, whose result a tool trigger can ride on. */
+const TRIGGER_TOOLS = /^(?!mcp__sage-memory__).+$/
+
 /** The tools that change a file, which the glob rules check runs before. */
 const GUARDED_TOOLS = /^(Edit|Write|NotebookEdit|MultiEdit)$/
 
@@ -1059,9 +1137,10 @@ const GUARDED_TOOLS = /^(Edit|Write|NotebookEdit|MultiEdit)$/
  */
 async function beforePrompt($: EngineInterface, state: State, text: string): Promise<string[]> {
   await follow($, state)
-  const rules = await guarded($, 'the global rules', () => globalRules($, state, MAIN_LOOP, true))
+  const opening = await contextOpening($, state, MAIN_LOOP, true)
+  const prompt = await guarded($, 'the prompt rules', () => triggerBlock($, state, MAIN_LOOP, { event: 'prompt' }, 'prompt'))
   const related = await guarded($, 'the reminder with the prompt', () => promptRelated($, state, text))
-  return entries(rules, related)
+  return entries(opening, prompt, related)
 }
 
 /** Context entries, each block on its own, the empty ones left out. */
@@ -2173,7 +2252,7 @@ function isTyped(e: { text: string; origin: { kind: string } }): boolean {
 }
 
 export const register: Register = on => {
-  const state: State = { enabled: true, link: { state: 'off' }, polling: false, guidance: false, loops: new Map(), declared: false, turn: emptyEvidence(), worth: false, turnMid: false, asked: [], relevant: [], captured: new Map(), triaging: false, shortening: false, redating: false, pane: emptyPane(), counts: { reminded: 0, rules: 0, used: 0, added: 0 }, redrawing: false }
+  const state: State = { enabled: true, ownTaskReads: 0, link: { state: 'off' }, polling: false, guidance: false, loops: new Map(), declared: false, turn: emptyEvidence(), worth: false, turnMid: false, asked: [], relevant: [], captured: new Map(), triaging: false, shortening: false, redating: false, pane: emptyPane(), counts: { reminded: 0, rules: 0, used: 0, added: 0 }, redrawing: false }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
@@ -2272,8 +2351,19 @@ export const register: Register = on => {
     // Counted before this call's own reminder joins the loop, so a memory is not used by the call that brought it.
     await guarded($, 'counting the used memories', () => countUse($, state, e.agentId ?? MAIN_LOOP, 'tool_anchor', reminded => actedOn(call, reminded)))
     // A compaction in the middle of a turn started the main loop over: its first file tool brings the global rules back.
-    const rules = await guarded($, 'the global rules', () => globalRules($, state, e.agentId ?? MAIN_LOOP, false))
-    return withToolContext(r, entries(rules, await guarded($, 'the reminder after the tool', () => afterCall($, state, call, e.agentId ?? MAIN_LOOP))))
+    const opening = await contextOpening($, state, e.agentId ?? MAIN_LOOP, false)
+    return withToolContext(r, entries(opening, await guarded($, 'the reminder after the tool', () => afterCall($, state, call, e.agentId ?? MAIN_LOOP))))
+  })
+
+  // Beneath the file reminder, so the rules a tool's result fires come with every tool, its failures too.
+  on('tool.call', { tool: TRIGGER_TOOLS }, async ($, e, next) => {
+    // This mod's own task read is not a tool the model ran, so it fires no rule.
+    if (e.tool === 'TaskList' && state.ownTaskReads > 0) return next(e)
+    const r = await next(e)
+    if ('deny' in r && r.deny !== undefined) return r
+    const isError = 'isError' in r && r.isError === true
+    const text = await guarded($, 'the rules the tool fires', () => toolTriggers($, state, callOfTool(e, r), isError, e.agentId ?? MAIN_LOOP))
+    return withToolContext(r, entries(undefined, text))
   })
 
   on('prompt.submit', async ($, e, next) => {
@@ -2288,10 +2378,12 @@ export const register: Register = on => {
 
   on('agent.spawn', async ($, e, next) => {
     const block = await guarded($, 'the reminder for the subagent', () => forSubagent($, state, e))
-    if (block === undefined) return next(e)
-    const r = await next({ ...e, prompt: spawnPrompt(block.text, e.prompt) })
+    const rules = await guarded($, 'the subagent rules', () => spawnTriggers($, state))
+    const text = joined(block?.text, rules)
+    if (text === undefined) return next(e)
+    const r = await next({ ...e, prompt: spawnPrompt(text, e.prompt) })
     const agentId = r.agentId
-    if (agentId !== undefined) await guarded($, 'recording the subagent reminder', () => recordSpawn($, state, agentId, block))
+    if (agentId !== undefined && block !== undefined) await guarded($, 'recording the subagent reminder', () => recordSpawn($, state, agentId, block))
     return r
   })
 

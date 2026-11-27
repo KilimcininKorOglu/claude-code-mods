@@ -418,6 +418,7 @@ function readyWorld(on: On): World {
   w.routes.set('/memory/list', { memories: [], nextCursor: null, total: 0, statusCounts: {} })
   for (const path of ['/remind/prompt', '/remind/tools']) w.routes.set(path, { candidates: [], rejected: [] })
   w.routes.set('/remind/global', [])
+  w.routes.set('/remind/trigger', [])
   // The consolidator looks up the entries about the turn's files and words.
   w.routes.set('/memory/for-path', [])
   w.routes.set('/memory/search', [])
@@ -564,6 +565,80 @@ describe('memory reminders', () => {
     expect(contexts[1]).toContain('rules for this kind of file')
     expect(bodiesOf(w, '/memory/reminded').filter(b => (b.ids as string[]).includes('g1'))).toHaveLength(1)
     expect(bodiesOf(w, '/remind/tools').map(b => b.glob)).toEqual([true, true])
+  })
+
+  /** Answers `/remind/trigger` with the memories each event fires, as the daemon matches them. */
+  const triggerRoute = (fired: Record<string, Memory[]>) => (body: Record<string, unknown>) => (fired[String(body.event)] ?? []).map(item => ranked(item, [`anchor:trigger:${String(body.event)}`]))
+  const contextOf = (r: object): string[] => ('context' in r ? [...((r.context as string[] | undefined) ?? [])] : [])
+  const TURKISH = memory('t1', 'Every reply to the user is written in Turkish.', { scope: 'user', anchors: [{ type: 'trigger', on: 'prompt' }, { type: 'trigger', on: 'tool' }] })
+  const ROOT_CAUSE = memory('t2', 'After a failed tool call find the root cause before trying again.', { scope: 'user', anchors: [{ type: 'trigger', on: 'tool_error' }] })
+
+  withSidebar('a prompt trigger comes with every typed prompt as an entry of its own, and its first send alone is recorded', async ($, on) => {
+    const w = readyWorld(on)
+    w.routes.set('/remind/trigger', triggerRoute({ prompt: [TURKISH] }))
+    await $.session.start(START)
+    for (const text of ['first question', 'second question', 'third question']) {
+      const context = (await $.prompt.submit(typed(text))).context ?? []
+      expect(context.filter(entry => entry.startsWith('[sage-memory] rules for this moment') && entry.includes('<memory id="t1"'))).toHaveLength(1)
+    }
+    expect(bodiesOf(w, '/remind/trigger').filter(b => b.event === 'prompt')).toHaveLength(3)
+    expect(bodiesOf(w, '/memory/reminded').filter(b => (b.ids as string[]).includes('t1'))).toHaveLength(1)
+  })
+
+  withSidebar('a tool trigger rides on every tool result, Bash and MCP tools too, and a failed call also fires the tool_error rules', async ($, on) => {
+    const w = readyWorld(on)
+    w.routes.set('/remind/trigger', triggerRoute({ tool: [TURKISH], tool_error: [TURKISH, ROOT_CAUSE] }))
+    await $.session.start(START)
+    const bash = contextOf(await $.tool.call({ tool: 'Bash', command: 'ls' } as never)).join('\n')
+    const mcp = contextOf(await $.tool.call({ tool: 'mcp__docs__read', id: 'x' } as never)).join('\n')
+    expect(bash).toContain('<memory id="t1"')
+    expect(mcp).toContain('<memory id="t1"')
+    expect(bash).not.toContain('<memory id="t2"')
+    w.toolFails = true
+    const failed = contextOf(await $.tool.call({ tool: 'Bash', command: 'false' } as never)).join('\n')
+    expect(failed).toContain('<memory id="t2"')
+    expect(bodiesOf(w, '/remind/trigger').map(b => [b.event, b.tool])).toEqual([['tool', 'Bash'], ['tool', 'mcp__docs__read'], ['tool_error', 'Bash']])
+  })
+
+  withSidebar("a tool trigger reads the tool's paths and the text an edit writes; this mod's own tools fire nothing", async ($, on) => {
+    const w = readyWorld(on)
+    w.routes.set('/remind/trigger', triggerRoute({}))
+    await $.session.start(START)
+    await $.tool.call({ tool: 'MultiEdit', file_path: '/src/my app/a.ts', edits: [{ old_string: 'rankForTools(', new_string: 'rankForTools(readers, ' }] } as never)
+    await $.tool.call({ tool: 'mcp__sage-memory__search', query: 'x' } as never)
+    const bodies = bodiesOf(w, '/remind/trigger').filter(b => b.event === 'tool')
+    expect(bodies.map(b => b.tool)).toEqual(['MultiEdit', 'MultiEdit'])
+    for (const body of bodies) {
+      expect(body).toMatchObject({ paths: ['/src/my app/a.ts'] })
+      expect(String(body.text)).toContain('rankForTools(readers, ')
+    }
+  })
+
+  withSidebar('a session trigger opens each main-loop context once, and a subagent trigger goes in every spawn prompt', async ($, on) => {
+    const w = readyWorld(on)
+    const SESSION = memory('t3', 'Read AGENTS.md before the first change of a session.', { scope: 'user', anchors: [{ type: 'trigger', on: 'session' }] })
+    const AGENT = memory('t4', 'A subagent reports measured facts only.', { scope: 'user', anchors: [{ type: 'trigger', on: 'subagent' }] })
+    w.routes.set('/remind/trigger', triggerRoute({ session: [SESSION], subagent: [AGENT] }))
+    await $.session.start(START)
+    expect((await $.prompt.submit(typed('first'))).context?.join('\n')).toContain('<memory id="t3"')
+    expect((await $.prompt.submit(typed('second'))).context?.join('\n') ?? '').not.toContain('<memory id="t3"')
+    await $.classic.SessionStart({ source: 'compact', session_id: 'sess-1' } as never)
+    expect((await $.prompt.submit(typed('after the compaction'))).context?.join('\n')).toContain('<memory id="t3"')
+    for (const n of [1, 2]) await $.agent.spawn({ tool_use_id: `t${n}`, prompt: 'Find the idle timeout.', description: 'find', subagentType: 'Explore', permissionMode: 'default' } as never)
+    expect(w.spawned.filter(prompt => prompt.includes('<memory id="t4"') && prompt.endsWith('Find the idle timeout.'))).toHaveLength(2)
+  })
+
+  withSidebar('an edit a file or symbol trigger names is denied once with its rules when the context lacks them', async ($, on) => {
+    const w = readyWorld(on)
+    const DOCS = memory('t5', 'A file under docs is written in plain English sentences.', { anchors: [{ type: 'trigger', on: 'tool', tools: 'Write|Edit', pattern: 'docs/**' }] })
+    w.routes.set('/remind/trigger', triggerRoute({ tool: [DOCS, TURKISH] }))
+    await $.session.start(START)
+    const write = { tool: 'Write', file_path: '/src/my app/docs/a.md', content: 'text' }
+    const denied = denyOf(await $.tool.call(write as never))
+    expect(denied).toContain('<memory id="t5"')
+    expect(denied).toContain('rules for this moment')
+    expect(denied).not.toContain('<memory id="t1"')
+    expect(denyOf(await $.tool.call(write as never))).toBe(undefined)
   })
 
   const RULE = memory('g1', 'Every Go test file applies the six test rules at once.', { anchors: [{ type: 'glob', pattern: '**/*_test.go' }] })

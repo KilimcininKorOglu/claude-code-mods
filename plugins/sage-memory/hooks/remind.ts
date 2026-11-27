@@ -298,6 +298,28 @@ export function globReminder(ranked: readonly Ranked[], framed: boolean): { text
   return reminderBlock('rules for this kind of file, which hold at every touch of one', ranked.map(item => item.memory), framed)
 }
 
+/** The rules a trigger anchor brings, which hold at every match of their trigger. */
+export function triggerReminder(ranked: readonly Ranked[], framed: boolean): { text: string; sent: Memory[] } {
+  return reminderBlock('rules for this moment, which hold at every match of their trigger', ranked.map(item => item.memory), framed)
+}
+
+/** The input fields an edit writes or replaces, which a symbol trigger reads for the symbol's name. */
+const EDITED_FIELDS = ['old_string', 'new_string', 'content', 'new_source'] as const
+
+/** What a tool call writes or replaces, as one text: its own fields and every edit of a MultiEdit. */
+export function editedText(call: ToolCall): string {
+  const own = EDITED_FIELDS.map(key => stringField(call.tool_input, key) ?? '')
+  const listed = field(call.tool_input, 'edits')
+  const edits: unknown[] = Array.isArray(listed) ? listed : []
+  const nested = edits.flatMap(edit => [stringField(edit, 'old_string') ?? '', stringField(edit, 'new_string') ?? ''])
+  return [...own, ...nested].filter(text => text !== '').join('\n')
+}
+
+/** Whether a memory holds a trigger narrowed to files, which the check before an edit also brings. */
+export function isFileTrigger(memory: Memory): boolean {
+  return memory.anchors.some(anchor => anchor.type === 'trigger' && (anchor.pattern !== undefined || anchor.symbol !== undefined))
+}
+
 /**
  * Why each memory an anchor found did not go with a file tool's result: the daemon's own gates
  * (`daemon`), then the ones the hooks applied, a pick a parallel call already made (`claimed`), a
