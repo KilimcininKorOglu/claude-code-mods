@@ -351,10 +351,14 @@ export type AuditEntry = { at: string; action: string; memoryId?: string; sessio
 export type Ranked = { memory: Memory; relationStrength: number; score: number; reasons: string[] }
 
 /** A candidate a gate held back from a reminder, and why. */
-export type Rejection = { id: string; gate: 'duplicate' | 'belowScore' | 'reminded'; reason: string }
+export type Rejection = { id: string; gate: 'duplicate' | 'belowScore' | 'reminded' | 'visible' | 'claimed' | 'budget'; reason: string }
 
-/** What the daemon ranks for one reminder, best first, and what its gates held back. */
-export type Ranking = { candidates: Ranked[]; rejected: Rejection[] }
+/**
+ * What the daemon ranks for one reminder, best first, and what its gates held back. `held` lists,
+ * uncut, the memories an anchor found that a gate other than `reminded` held back: the evidence of
+ * why a note anchored where the tool worked did not come.
+ */
+export type Ranking = { candidates: Ranked[]; rejected: Rejection[]; held?: Rejection[] }
 
 /** The memories a subagent starts with: the ones written for its role or mode, then the ones about its task. */
 export type SubagentRanking = { audience: Memory[]; task: Ranked[] }
@@ -370,7 +374,10 @@ export type FileMatchVia = 'scope_file' | 'anchor_file' | 'scope_symbol' | 'anch
 /** A pending review of a memory, shown beside it. */
 export type PendingReview = { candidateId: string; reason: string; suggestedAction: 'delete' | 'archive' | 'update' | 'investigate'; ageDays: number }
 
-export type FileMatch = { memory: Memory; matchedVia: FileMatchVia; matchStrength: number; supersededByActiveId?: string; pendingReview?: PendingReview }
+/** The last time a reminder held a memory back, and why. */
+export type HeldBack = { at: string; gate: string; reason: string }
+
+export type FileMatch = { memory: Memory; matchedVia: FileMatchVia; matchStrength: number; supersededByActiveId?: string; pendingReview?: PendingReview; lastHeld?: HeldBack }
 
 /** The memories about one file: anchored to it or its directories, to a symbol in it, or naming it. */
 export type FileMemories = {

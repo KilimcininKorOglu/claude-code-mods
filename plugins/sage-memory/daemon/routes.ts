@@ -2,7 +2,7 @@ import type { ServerResponse } from 'node:http'
 import type { AuditEntry, BackfillFilter, Candidate, Decision, Memory, ProposeInput, RememberInput, RememberResult, UpdatePatch, UpdateResult } from '../hooks/shared/model.ts'
 import { accept, listCandidates, propose, reject, resolve } from './candidates.ts'
 import { markReminded } from './contexts.ts'
-import { recordJudged, recordReminder, recordUse } from './counters.ts'
+import { recordHeld, recordJudged, recordReminder, recordUse, type HeldEntry } from './counters.ts'
 import type { Embeddings } from './embeddings.ts'
 import { dropMemory, insertMoved, movedMemory, removeMoved } from './move.ts'
 import { storeLabel, type Op } from './op.ts'
@@ -201,6 +201,23 @@ export function memoryRoutes(stores: Stores, embeddings: Embeddings): Routes {
 
 type Post = (handle: (body: Body) => unknown) => Route
 
+/** The most held entries one request logs. */
+const MAX_HELD = 64
+
+function isHeldEntry(value: unknown): value is HeldEntry {
+  if (value === null || typeof value !== 'object') return false
+  const entry = value as Record<string, unknown>
+  return typeof entry.id === 'string' && typeof entry.gate === 'string' && typeof entry.reason === 'string'
+}
+
+/** The `held` list of a request: each entry an id, a gate and a reason, at most `MAX_HELD`. */
+function heldEntries(body: Body): HeldEntry[] {
+  const value = body.held
+  if (!Array.isArray(value) || !value.every(isHeldEntry)) throw refused('held must be an array of {id, gate, reason}')
+  if (value.length > MAX_HELD) throw refused(`held holds at most ${MAX_HELD} entries`)
+  return value.map(entry => ({ id: entry.id.slice(0, 64), gate: entry.gate.slice(0, 32), reason: entry.reason }))
+}
+
 /**
  * Counts reminders and uses in the store that holds each id: the project's, the user's, or a project
  * store above or below it, whose memories a session is reminded of too; an id held by none is skipped.
@@ -231,6 +248,8 @@ function counterRoutes(stores: Stores, post: Post): Routes {
   }
   return {
     '/memory/reminded': post(reminded),
+    // Why a reminder held back anchored memories, in the project's log whichever store holds each.
+    '/memory/held': post(body => run(stores, body, places => places.project, op => recordHeld(op, heldEntries(body), requiredString(body, 'trigger'), stringList(body, 'paths'), sessionOf(body)))),
     '/memory/used': post(async body => ({ counted: (await count(body, (op, ids) => recordUse(op, ids, requiredString(body, 'source'), sessionOf(body)))).counted })),
     // The verdict of one turn lands in the project's log, whichever store holds each memory.
     '/memory/judged': post(body => run(stores, body, places => places.project, op => recordJudged(op, stringList(body, 'judged'), stringList(body, 'followed'), sessionOf(body), optionalObject<Record<string, unknown>>(body, 'evidence')))),

@@ -525,6 +525,31 @@ describe('memory reminders', () => {
     expect(bodiesOf(w, '/memory/reminded').flatMap(b => b.ids as string[])).toEqual(['s1'])
   })
 
+  withSidebar('an anchored memory held back is logged with its reason once per context; a query match is not', async ($, on) => {
+    const w = readyWorld(on)
+    const deep = memory('d1', 'Every test file under internal applies the six test rules.', { anchors: [{ type: 'directory', path: 'internal' }] })
+    w.routes.set('/remind/tools', { candidates: [ranked(PNPM)], rejected: [{ id: 'd1', gate: 'belowScore', reason: 'relation 0.75 is below 0.85' }], held: [{ id: deep.id, gate: 'belowScore', reason: 'relation 0.75 is below 0.85' }] })
+    w.routes.set('/memory/held', null)
+    await $.session.start(START)
+    await $.tool.call({ tool: 'Read', file_path: '/src/my app/internal/rop/store/a_test.go' } as never)
+    await $.tool.call({ tool: 'Read', file_path: '/src/my app/internal/rop/store/b_test.go' } as never)
+    const logged = bodiesOf(w, '/memory/held')
+    expect(logged).toHaveLength(1)
+    expect(logged[0]).toMatchObject({ trigger: 'tools', paths: ['/src/my app/internal/rop/store/a_test.go'], held: [{ id: 'd1', gate: 'belowScore' }] })
+  })
+
+  withSidebar('an anchored memory the block had no place for is logged as budget', async ($, on) => {
+    const w = readyWorld(on)
+    w.percent = 90
+    const placed = memory('p1', 'The store keeps its cache in memory only, never on disk.', { anchors: [{ type: 'directory', path: 'internal' }] })
+    const second = memory('p2', 'Every store constructor takes its clock as an argument.', { anchors: [{ type: 'directory', path: 'internal' }] })
+    w.routes.set('/remind/tools', { candidates: [ranked(placed, ['anchor:ancestor:internal+1']), ranked(second, ['anchor:ancestor:internal+1'])], rejected: [], held: [] })
+    w.routes.set('/memory/held', null)
+    await $.session.start(START)
+    await $.tool.call({ tool: 'Read', file_path: '/src/my app/internal/a.go' } as never)
+    expect(bodiesOf(w, '/memory/held')[0]).toMatchObject({ held: [{ id: 'p2', gate: 'budget' }] })
+  })
+
   withSidebar('Bash and a nearly full context carry no reminder', async ($, on) => {
     const w = readyWorld(on)
     w.routes.set('/remind/tools', { candidates: [ranked(DAEMON, ['anchor:file'])], rejected: [] })

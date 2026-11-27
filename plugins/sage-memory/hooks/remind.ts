@@ -4,7 +4,7 @@
  * and whether an answer used what it was reminded of. Pure code; `register.tsx` makes every call.
  */
 import { wordLine, type Line } from './link'
-import type { Anchor, Memory, Ranked } from './shared/model'
+import type { Anchor, Memory, Ranked, Rejection } from './shared/model'
 import { collapseSpace, textKey } from './shared/text'
 
 /** Tools that read a file; each one's result carries the active memories about it. */
@@ -285,6 +285,23 @@ export function toolReminder(ranked: readonly Ranked[], visible: string, budget:
   // Every block reads both stores, so a header names memory, never project memory alone.
   const header = taskAware ? 'task-aware memory for the files just used' : 'memory for the files just used'
   return reminderBlock(header, picked, framed)
+}
+
+/**
+ * Why each memory an anchor found did not go with a file tool's result: the daemon's own gates
+ * (`daemon`), then the ones the hooks applied, a pick a parallel call already made (`claimed`), a
+ * text the context already shows (`visible`), or no place left in the block (`budget`).
+ */
+export function heldBack(daemon: readonly Rejection[], ranked: readonly Ranked[], claimed: ReadonlySet<string>, visible: string, sent: readonly Memory[]): Rejection[] {
+  const went = new Set(sent.map(memory => memory.id))
+  const own = ranked
+    .filter(item => !went.has(item.memory.id) && item.reasons.some(reason => reason.startsWith('anchor:')))
+    .map((item): Rejection => {
+      if (claimed.has(item.memory.id)) return { id: item.memory.id, gate: 'claimed', reason: 'a parallel call already picked it' }
+      if (isVisible(item.memory, visible)) return { id: item.memory.id, gate: 'visible', reason: 'the context already shows its text' }
+      return { id: item.memory.id, gate: 'budget', reason: 'the block had no place left' }
+    })
+  return [...daemon, ...own]
 }
 
 /** The reminder with the person's prompt. */

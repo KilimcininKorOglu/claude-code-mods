@@ -2,7 +2,7 @@ import { STATUSES, type ClosePair, type FileMemories, type GatheredPage, type Gr
 import { closePairs } from './close-pairs.ts'
 import type { Embeddings } from './embeddings.ts'
 import { refused } from './errors.ts'
-import { fileMatches, groupFileMatches } from './for-file.ts'
+import { fileMatches, groupFileMatches, withLastHeld } from './for-file.ts'
 import { searchHybrid } from './hybrid.ts'
 import { listPage, storeStats, type ListOptions } from './listing.ts'
 import { opFor, placesOf, type Places } from './places.ts'
@@ -80,7 +80,7 @@ function forFile(stores: Stores, body: Body): FileMemories {
     allSessions: flag(body, 'allSessions'),
   }
   const matches = [places.project, places.global].flatMap(store => fileMatches(opFor(places, store), target, options))
-  return groupFileMatches(target, matches, options.limit)
+  return groupFileMatches(target, withLastHeld(opFor(places, places.project), matches), options.limit)
 }
 
 function graph(stores: Stores, body: Body): GraphEdge[] {

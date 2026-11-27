@@ -242,8 +242,15 @@ export function detailText(m: Memory): string {
   return lines.filter((line): line is string => line !== undefined).join('\n')
 }
 
+/** A match's line, and under it why a reminder last held it back, when one did. */
+function matchLines(match: FileMemories['primaryMatches'][number]): string[] {
+  const line = `  ${memoryLine(match.memory)} (${match.matchedVia})`
+  const held = match.lastHeld
+  return held === undefined ? [line] : [line, `    last held back ${held.at} by ${held.gate}: ${held.reason}`]
+}
+
 export function fileText(f: FileMemories): string {
-  const group = (title: string, matches: FileMemories['primaryMatches']): string[] => (matches.length === 0 ? [] : [`${title}:`, ...matches.map(match => `  ${memoryLine(match.memory)} (${match.matchedVia})`)])
+  const group = (title: string, matches: FileMemories['primaryMatches']): string[] => (matches.length === 0 ? [] : [`${title}:`, ...matches.flatMap(matchLines)])
   const lines = [...group('attached', f.primaryMatches), ...group('symbols', f.symbolMatches), ...group('mentioned in', f.relatedMatches)]
   return lines.length === 0 ? `no memory about ${f.filePath}` : [`${f.filePath}: ${f.activeCount} active of ${f.totalCount}`, ...lines].join('\n')
 }

@@ -1,7 +1,7 @@
-import type { Anchor, Candidate, FileMatch, FileMatchVia, FileMemories, Memory, PendingReview, Status } from '../hooks/shared/model.ts'
+import type { Anchor, Candidate, FileMatch, FileMatchVia, FileMemories, HeldBack, Memory, PendingReview, Status } from '../hooks/shared/model.ts'
 import type { Op } from './op.ts'
 import { descending } from './order.ts'
-import { readMemory, selectCandidates, selectMemories } from './rows.ts'
+import { readMemory, selectCandidates, selectMemories, sql } from './rows.ts'
 
 /**
  * The memories about one file, grouped by how they match it, as an editor shows them beside the
@@ -108,6 +108,26 @@ export function fileMatches(op: Op, target: string, options: ForFileOptions): Fi
     matches.push({ memory, matchedVia: found.via, matchStrength: found.strength, ...(successor ? { supersededByActiveId: successor } : {}), ...(review ? { pendingReview: review } : {}) })
   }
   return matches
+}
+
+const LAST_HELD = `
+  SELECT memory_id AS id, at, detail FROM audit_log
+  WHERE action = 'memory.held' AND memory_id IN (SELECT value FROM json_each(?))
+  ORDER BY id DESC`
+
+/** Each match with the last time a reminder held it back, which the project's log records. */
+export function withLastHeld(log: Op, matches: readonly FileMatch[]): FileMatch[] {
+  const rows = sql(log.store.db, LAST_HELD).all(JSON.stringify(matches.map(match => match.memory.id))) as Array<{ id: string; at: string; detail: string }>
+  const last = new Map<string, HeldBack>()
+  for (const row of rows) {
+    if (last.has(row.id)) continue
+    const detail = JSON.parse(row.detail) as { gate: string; reason: string }
+    last.set(row.id, { at: row.at, gate: detail.gate, reason: detail.reason })
+  }
+  return matches.map(match => {
+    const held = last.get(match.memory.id)
+    return held === undefined ? match : { ...match, lastHeld: held }
+  })
 }
 
 function byStrength(left: FileMatch, right: FileMatch): number {

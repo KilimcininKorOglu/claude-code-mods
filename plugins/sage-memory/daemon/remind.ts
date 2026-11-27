@@ -135,20 +135,35 @@ function turnScoreGate(item: Ranked): Rejection | undefined {
   return item.memory.importance < MIN_IMPORTANCE ? rejection(item, 'belowScore', `importance ${fixed(item.memory.importance)} is below ${fixed(MIN_IMPORTANCE)}`) : undefined
 }
 
+/** The first gate that holds a candidate back, or nothing. */
+function heldBy(item: Ranked, gates: readonly Gate[]): Rejection | undefined {
+  for (const gate of gates) {
+    const held = gate(item)
+    if (held) return held
+  }
+  return undefined
+}
+
+/**
+ * Whether a held candidate is evidence worth keeping: an anchor found it, and the gate is not the
+ * context's own earlier reminder, which repeats at every touch and says nothing new.
+ */
+function isTelling(item: Ranked, held: Rejection): boolean {
+  return held.gate !== 'reminded' && item.reasons.some(reason => reason.startsWith('anchor:'))
+}
+
 /** Runs each candidate, best first, through the gates in order; the first gate that holds it back says why. */
 function applyGates(ranked: readonly Ranked[], gates: readonly Gate[]): Ranking {
   const candidates: Ranked[] = []
   const rejected: Rejection[] = []
+  const anchored: Rejection[] = []
   for (const item of ranked) {
-    let held: Rejection | undefined
-    for (const gate of gates) {
-      held = gate(item)
-      if (held) break
-    }
+    const held = heldBy(item, gates)
     if (!held) candidates.push(item)
     else if (rejected.length < MAX_REJECTED) rejected.push(held)
+    if (held && isTelling(item, held)) anchored.push(held)
   }
-  return { candidates: candidates.slice(0, MAX_CANDIDATES), rejected }
+  return { candidates: candidates.slice(0, MAX_CANDIDATES), rejected, held: anchored }
 }
 
 function byScore(left: Ranked, right: Ranked): number {

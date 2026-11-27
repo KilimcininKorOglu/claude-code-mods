@@ -43,6 +43,17 @@ export function recordJudged(op: Op, judged: readonly string[], followed: readon
   audit(op.store, op.now, 'memory.judged', { sessionId, detail: { memoryIds: [...new Set(judged)], followed: kept, evidence: cited } })
 }
 
+/** One memory a reminder held back, as the hooks report it. */
+export type HeldEntry = { id: string; gate: string; reason: string }
+
+/**
+ * Logs why a reminder held back memories an anchor found where the tool worked, one row per memory,
+ * so `for_file` can say why a note did not come. No counter changes.
+ */
+export function recordHeld(op: Op, held: readonly HeldEntry[], trigger: string, paths: readonly string[], sessionId: string | undefined): void {
+  for (const entry of held) audit(op.store, op.now, 'memory.held', { memoryId: entry.id, sessionId, detail: { gate: entry.gate, reason: entry.reason.slice(0, MAX_EVIDENCE), trigger, paths: paths.slice(0, 8) } })
+}
+
 /** The most of one memory's evidence the log keeps. */
 const MAX_EVIDENCE = 300
 

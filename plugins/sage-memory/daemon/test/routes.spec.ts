@@ -8,6 +8,7 @@ import type {
   AuditEntry,
   BackfillReport,
   Candidate,
+  FileMemories,
   HygieneRun,
   Memory,
   MemoryPage,
@@ -290,6 +291,51 @@ describe('read and reminder routes', () => {
       assert.deepEqual(await d.value('/context/new', { project: d.alpha, sessionId: 's1', loop: 'main' }), { epoch: 1 })
       assert.equal((await d.value<Ranking>('/remind/tools', ask)).candidates.length, 1)
       assert.equal((await d.value<Memory>('/memory/get', { project: d.alpha, id: memory.id })).reminderCount, 1)
+    }))
+
+  test('an anchored memory a gate held back is reported with its reason, logged, and shown by for-file', () =>
+    withDaemon(async d => {
+      mkdirSync(join(d.alpha.root, 'internal/rop/store'), { recursive: true })
+      const deep = await d.remember(d.alpha, { text: 'Every test file under internal applies the six test rules', anchors: [{ type: 'directory', path: 'internal' }] })
+      const loose = await d.remember(d.alpha, { text: 'The rop store keeps its cache in memory only' })
+      const path = 'internal/rop/store/cache_test.go'
+      const ask = { project: d.alpha, sessionId: 's1', loop: 'main', paths: [join(d.alpha.root, path)], query: 'internal rop store cache test go', limit: 8 }
+      const ranking = await d.value<Ranking>('/remind/tools', ask)
+      assert.deepEqual(ranking.held?.map(h => [h.id, h.gate]), [[deep.id, 'belowScore']], 'the anchored memory is held, the query-found one is not reported')
+      assert.ok(!ranking.held?.some(h => h.id === loose.id))
+      const held = ranking.held ?? []
+      assert.deepEqual(await d.value('/memory/held', { project: d.alpha, sessionId: 's1', trigger: 'tools', paths: [path], held }), undefined)
+      const file = await d.value<FileMemories>('/memory/for-file', { project: d.alpha, path: join(d.alpha.root, path) })
+      const match = file.primaryMatches.find(m => m.memory.id === deep.id)
+      assert.equal(match?.lastHeld?.gate, 'belowScore')
+      assert.match(match?.lastHeld?.reason ?? '', /relation 0\.75 is below 0\.85/, 'two levels past the anchor depth: 0.85 - 2 x 0.05')
+    }))
+
+  test('an earlier reminder in the same context is not reported as held', () =>
+    withDaemon(async d => {
+      mkdirSync(join(d.alpha.root, 'src'), { recursive: true })
+      const memory = await d.remember(d.alpha, { text: 'The app entry must register the router first', anchors: [{ type: 'file', path: 'src/app.ts' }] })
+      const ask = { project: d.alpha, sessionId: 's1', loop: 'main', paths: [join(d.alpha.root, 'src/app.ts')], query: 'src app ts', limit: 8 }
+      await d.value('/memory/reminded', { project: d.alpha, ids: [memory.id], trigger: 'tools', sessionId: 's1', loop: 'main' })
+      const ranking = await d.value<Ranking>('/remind/tools', ask)
+      assert.deepEqual(ranking.rejected.map(r => r.gate), ['reminded'])
+      assert.deepEqual(ranking.held, [])
+    }))
+
+  test('a held list that is not a list of {id, gate, reason}, or is too long, is refused', () =>
+    withDaemon(async d => {
+      const base = { project: d.alpha, trigger: 'tools', paths: ['a.go'] }
+      const cases: Array<[unknown, RegExp]> = [
+        ['nope', /^held must be an array/],
+        [[{ id: 'x', gate: 'budget' }], /^held must be an array/],
+        [[{ id: 1, gate: 'budget', reason: 'r' }], /^held must be an array/],
+        [Array.from({ length: 65 }, (_, i) => ({ id: `m${i}`, gate: 'budget', reason: 'r' })), /^held holds at most 64 entries$/],
+      ]
+      for (const [held, error] of cases) {
+        const answer = await d.ask('/memory/held', { ...base, held })
+        assert.equal(answer.status, 400)
+        assert.match(String(answer.error), error)
+      }
     }))
 
   test('a listing pages with its cursor and refuses one it did not write; a file outside the project is refused', () =>
