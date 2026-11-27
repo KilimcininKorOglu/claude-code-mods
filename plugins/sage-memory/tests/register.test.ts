@@ -585,6 +585,17 @@ describe('memory reminders', () => {
     expect(bodiesOf(w, '/memory/reminded').filter(b => (b.ids as string[]).includes('t1'))).toHaveLength(1)
   })
 
+  withSidebar('a user rule with a prompt trigger goes once with a prompt, in its trigger block, not in the global rules too', async ($, on) => {
+    const w = readyWorld(on)
+    const PLAIN = memory('g1', 'Never commit secrets.', { scope: 'user' })
+    w.routes.set('/remind/global', globalRoute(w, () => [PLAIN, TURKISH]))
+    w.routes.set('/remind/trigger', triggerRoute({ prompt: [TURKISH] }))
+    await $.session.start(START)
+    const context = (await $.prompt.submit(typed('first question'))).context ?? []
+    expect(context.join('\n').match(/<memory id="t1"/g)).toHaveLength(1)
+    expect(context.find(text => text.startsWith("[sage-memory] the user's global rules"))).toContain('<memory id="g1"')
+  })
+
   withSidebar('a tool trigger rides on every tool result, Bash and MCP tools too, and a failed call also fires the tool_error rules', async ($, on) => {
     const w = readyWorld(on)
     w.routes.set('/remind/trigger', triggerRoute({ tool: [TURKISH], tool_error: [TURKISH, ROOT_CAUSE] }))

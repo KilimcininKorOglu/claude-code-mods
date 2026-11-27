@@ -36,6 +36,7 @@ import {
   triggerReminder,
   editedText,
   isFileTrigger,
+  isTriggered,
   heldBack,
   pathsOf,
   PROMPT_BUDGET,
@@ -1108,8 +1109,9 @@ async function globalRules($: EngineInterface, state: State, loopKey: string, at
   const rules = await ask<Memory[]>($, state, '/remind/global', { sessionId: await $.session.id(), loop: MAIN_LOOP }, REMIND_MS)
   loop.global = true
   // Each block is its own context entry, so none passes the size past which the model reads only a head.
+  // A rule with a trigger comes at its own events, so the global block would send it twice.
   const texts: string[] = []
-  for (const block of globalBlocks(rules)) {
+  for (const block of globalBlocks(rules.filter(rule => !isTriggered(rule)))) {
     const text = await deliver($, state, MAIN_LOOP, 'global', block)
     if (text !== undefined) texts.push(text)
   }
