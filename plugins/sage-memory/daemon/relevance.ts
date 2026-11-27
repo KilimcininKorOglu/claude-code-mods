@@ -211,7 +211,22 @@ export function pathAnchorRelation(memory: Memory, relPath: string): Relevance |
     const found = anchorPathRelation(anchor, relPath, depth)
     if (found && (!best || found.strength > best.strength)) best = found
   }
-  return best
+  return best === undefined ? undefined : withinReach(memory, best)
+}
+
+/** The importance from which a directory's memory reaches every file below it. */
+export const DEEP_REACH_IMPORTANCE = 0.9
+
+/**
+ * A memory of importance 0.9 or more on a directory states a rule for all of it, so a file past the
+ * directory's reach still relates at the floor's edge (0.86): it comes, yet a file's own anchor and
+ * every closer directory still rank before it. A note of default importance keeps the reach, because
+ * a directory near the root holds most of the project.
+ */
+function withinReach(memory: Memory, found: Relevance): Relevance {
+  const pastReach = found.strength < RELATION_FLOOR && found.reasons.some(reason => reason.startsWith('anchor:ancestor:'))
+  if (!pastReach || memory.importance < DEEP_REACH_IMPORTANCE) return found
+  return { strength: ANCESTOR_MIN, reasons: [...found.reasons, 'anchor:important-reach'] }
 }
 
 /** The memory's own weight, before any relation: importance counts most. */

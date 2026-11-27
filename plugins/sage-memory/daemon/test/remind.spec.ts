@@ -45,6 +45,20 @@ describe("a reminder on a file tool's result", () => {
     w.close()
   })
 
+  test('an important memory on a directory reaches every file below it, behind the file\'s own memory; a default one does not', async () => {
+    const w = world()
+    const rule = (await w.remember({ text: 'Every test file under internal applies the six test rules', anchors: [{ type: 'directory', path: 'internal' }], importance: 1 })).memory
+    const plain = (await w.remember({ text: 'Packages under internal never import from cmd', anchors: [{ type: 'directory', path: 'internal' }], importance: 0.6 })).memory
+    const own = (await w.remember({ text: 'The cache test resets the clock before every case', anchors: [{ type: 'file', path: 'internal/rop/store/cache_test.go' }] })).memory
+    const path = 'internal/rop/store/cache_test.go'
+    const ranking = rankForTools(w.readers('s1', 'main'), { paths: [path], query: 'internal rop store cache test go', mutation: false, limit: 8 })
+    const ids = ranking.candidates.map(c => c.memory.id)
+    assert.deepEqual(ids.slice(0, 2), [own.id, rule.id], 'the file\'s own memory first, then the important rule')
+    assert.equal(ranking.candidates.find(c => c.memory.id === rule.id)?.relationStrength, 0.86)
+    assert.equal(ranking.rejected.find(r => r.id === plain.id)?.gate, 'belowScore', 'importance 0.6 keeps the directory\'s reach')
+    w.close()
+  })
+
   test('a memory anchored to the file itself stays a candidate however many important memories its directory holds', async () => {
     const w = world()
     for (let i = 0; i < 20; i++) await w.remember({ text: `Module rule number ${i} for the source tree`, anchors: [{ type: 'directory', path: 'src' }], importance: 0.9, distinct: true })
