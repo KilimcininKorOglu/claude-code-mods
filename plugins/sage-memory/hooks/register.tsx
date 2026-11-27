@@ -31,7 +31,7 @@ import {
   isReminding,
   MAIN_LOOP,
   GLOB_TOOLS,
-  globalReminder,
+  globalBlocks,
   globReminder,
   heldBack,
   pathsOf,
@@ -1026,13 +1026,19 @@ function joined(first: string | undefined, second: string | undefined): string |
  * subagent's loop gets them in its spawn prompt instead. A failed read leaves the context without
  * them, so the next prompt or tool tries again.
  */
-async function globalRules($: EngineInterface, state: State, loopKey: string, atPrompt: boolean): Promise<string | undefined> {
+async function globalRules($: EngineInterface, state: State, loopKey: string, atPrompt: boolean): Promise<string[] | undefined> {
   if (loopKey !== MAIN_LOOP) return undefined
   const loop = loopOf(state, MAIN_LOOP)
   if ((loop.global && !atPrompt) || !(await isReady(state))) return undefined
   const rules = await ask<Memory[]>($, state, '/remind/global', { sessionId: await $.session.id(), loop: MAIN_LOOP }, REMIND_MS)
   loop.global = true
-  return deliver($, state, MAIN_LOOP, 'global', globalReminder(rules, false))
+  // Each block is its own context entry, so none passes the size past which the model reads only a head.
+  const texts: string[] = []
+  for (const block of globalBlocks(rules)) {
+    const text = await deliver($, state, MAIN_LOOP, 'global', block)
+    if (text !== undefined) texts.push(text)
+  }
+  return texts.length === 0 ? undefined : texts
 }
 
 /** A tool call as the reminder reads it: its name, its input, and its result as the model reads it. */
@@ -1051,11 +1057,16 @@ const GUARDED_TOOLS = /^(Edit|Write|NotebookEdit|MultiEdit)$/
  * them, then the reminder of the prompt, or nothing. The global rules are recorded first, so the
  * prompt's ranking leaves them out.
  */
-async function beforePrompt($: EngineInterface, state: State, text: string): Promise<string | undefined> {
+async function beforePrompt($: EngineInterface, state: State, text: string): Promise<string[]> {
   await follow($, state)
   const rules = await guarded($, 'the global rules', () => globalRules($, state, MAIN_LOOP, true))
   const related = await guarded($, 'the reminder with the prompt', () => promptRelated($, state, text))
-  return joined(rules, related)
+  return entries(rules, related)
+}
+
+/** Context entries, each block on its own, the empty ones left out. */
+function entries(first: readonly string[] | undefined, ...rest: (string | undefined)[]): string[] {
+  return [...(first ?? []), ...rest].filter((text): text is string => text !== undefined && text !== '')
 }
 
 /**
@@ -2143,8 +2154,8 @@ async function endHygiene($: EngineInterface, state: State): Promise<void> {
 }
 
 /** A tool result with one more context text the model reads right after it, or unchanged when there is none. */
-function withToolContext<R extends { context?: readonly string[] }>(r: R, text: string | undefined): R {
-  return text === undefined ? r : { ...r, context: [...(r.context ?? []), text] }
+function withToolContext<R extends { context?: readonly string[] }>(r: R, texts: readonly string[]): R {
+  return texts.length === 0 ? r : { ...r, context: [...(r.context ?? []), ...texts] }
 }
 
 /** /clear fixes the system prompt note again and forgets every loop; a compaction starts the main loop over. */
@@ -2262,7 +2273,7 @@ export const register: Register = on => {
     await guarded($, 'counting the used memories', () => countUse($, state, e.agentId ?? MAIN_LOOP, 'tool_anchor', reminded => actedOn(call, reminded)))
     // A compaction in the middle of a turn started the main loop over: its first file tool brings the global rules back.
     const rules = await guarded($, 'the global rules', () => globalRules($, state, e.agentId ?? MAIN_LOOP, false))
-    return withToolContext(r, joined(rules, await guarded($, 'the reminder after the tool', () => afterCall($, state, call, e.agentId ?? MAIN_LOOP))))
+    return withToolContext(r, entries(rules, await guarded($, 'the reminder after the tool', () => afterCall($, state, call, e.agentId ?? MAIN_LOOP))))
   })
 
   on('prompt.submit', async ($, e, next) => {
@@ -2271,8 +2282,8 @@ export const register: Register = on => {
       state.worth = true
       state.asked = noted(state.asked, e.text, MAX_ASKED)
     }
-    const text = isTyped(e) ? await guarded($, 'the reminder with the prompt', () => beforePrompt($, state, e.text)) : undefined
-    return next(text === undefined ? e : { ...e, context: [...(e.context ?? []), text] })
+    const texts = isTyped(e) ? ((await guarded($, 'the reminder with the prompt', () => beforePrompt($, state, e.text))) ?? []) : []
+    return next(texts.length === 0 ? e : { ...e, context: [...(e.context ?? []), ...texts] })
   })
 
   on('agent.spawn', async ($, e, next) => {

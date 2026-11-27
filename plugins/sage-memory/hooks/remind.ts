@@ -326,7 +326,44 @@ export function promptReminder(ranked: readonly Ranked[], visible: string): { te
  * that they reach each context on their own, not only when a prompt or a file makes them relevant.
  */
 export function globalReminder(rules: readonly Memory[], framed: boolean): { text: string; sent: Memory[] } {
-  return reminderBlock("the user's global rules, which hold in every project and every task", rules, framed)
+  return reminderBlock(GLOBAL_HEADER, rules, framed)
+}
+
+const GLOBAL_HEADER = "the user's global rules, which hold in every project and every task"
+
+/**
+ * The longest text one context entry carries. Past 100,000 characters the engine hands the model a
+ * 2,000-character head and a file path instead (measured: a 100.4 KB block of 272 global rules went
+ * as a path), so a block stays well under it.
+ */
+export const CONTEXT_ENTRY_MAX = 90_000
+
+/** The rules cut into runs whose block text stays within `max`, each run whole memories in order. */
+function runsWithin(rules: readonly Memory[], max: number): Memory[][] {
+  const runs: Memory[][] = [[]]
+  let size = 0
+  for (const rule of rules) {
+    const length = memoryEntry(rule).length + 1
+    const run = runs[runs.length - 1]!
+    if (run.length > 0 && size + length > max) {
+      runs.push([rule])
+      size = length
+      continue
+    }
+    run.push(rule)
+    size += length
+  }
+  return runs.filter(run => run.length > 0)
+}
+
+/**
+ * The user's global rules as context entries the engine hands over whole: as many blocks as it takes
+ * to keep each within `CONTEXT_ENTRY_MAX`, each naming its part.
+ */
+export function globalBlocks(rules: readonly Memory[], max = CONTEXT_ENTRY_MAX): { text: string; sent: Memory[] }[] {
+  const runs = runsWithin(rules, max - 200)
+  if (runs.length <= 1) return runs.map(run => reminderBlock(GLOBAL_HEADER, run, false))
+  return runs.map((run, i) => reminderBlock(`${GLOBAL_HEADER} (part ${i + 1} of ${runs.length})`, run, false))
 }
 
 /**

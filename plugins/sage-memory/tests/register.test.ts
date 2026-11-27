@@ -668,6 +668,22 @@ describe('memory reminders', () => {
     expect(bodiesOf(w, '/memory/reminded')[0]).toMatchObject({ loop: 'agent-7', trigger: 'subagent', ids: ['m1', 'm2'] })
   })
 
+  // Past 100,000 characters in one entry the engine hands the model a head and a file path instead.
+  withSidebar('global rules past one entry\'s size go as several entries under 100,000 characters, every rule once, the prompt reminder on its own', async ($, on) => {
+    const w = readyWorld(on)
+    const rules = Array.from({ length: 300 }, (_, i) => memory(`g${i}`, `Global rule number ${i}: ${'keep this rule in every project. '.repeat(10)}`, { scope: 'user', kind: 'convention' }))
+    w.routes.set('/remind/global', globalRoute(w, () => rules))
+    w.routes.set('/remind/prompt', { candidates: [ranked(DAEMON)], rejected: [] })
+    await $.session.start(START)
+    const context = (await $.prompt.submit(typed('how does the daemon start?'))).context ?? []
+    const global = context.filter(text => text.startsWith("[sage-memory] the user's global rules"))
+    expect(global.length).toBeGreaterThan(1)
+    expect(global.every(text => text.length < 100_000)).toBe(true)
+    expect(global.join('\n').match(/<memory id="g\d+"/g)).toHaveLength(300)
+    expect(context.some(text => text.startsWith('[sage-memory] memory related to this prompt') && text.includes('<memory id="m2"'))).toBe(true)
+    expect(global.some(text => text.includes('<memory id="m2"'))).toBe(false)
+  })
+
   withSidebar('every global rule comes with the first prompt of a context, whatever it asks, and again after a compaction and in a subagent', async ($, on) => {
     const w = readyWorld(on)
     const TURKISH = memory('g1', 'All text the user reads must be in Turkish.', { scope: 'user', kind: 'preference' })
@@ -680,6 +696,7 @@ describe('memory reminders', () => {
     expect(first.context?.[0]).toMatch(/^\[sage-memory\] the user's global rules, which hold in every project and every task\n<memory id="g1"/)
     expect(first.context?.[0]).toContain('<memory id="g2"')
     expect(bodiesOf(w, '/memory/reminded')[0]).toMatchObject({ loop: 'main', trigger: 'global', ids: ['g1', 'g2'] })
+    expect(first.context?.slice(1).some(text => text.includes("the user's global rules"))).toBe(false)
     // The rules are no relevance decision, so the section counts them apart from the reminders.
     expect(w.lines.filter(line => line.startsWith('daemon ready')).at(-1)).toContain('global rules 2')
     expect((await $.prompt.submit(typed('and 3 + 3?'))).context).toBe(undefined)
