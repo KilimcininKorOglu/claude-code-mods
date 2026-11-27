@@ -367,6 +367,29 @@ describe('read and reminder routes', () => {
       assert.deepEqual(kept.anchors, [{ type: 'glob', pattern: 'src/**/*.test.ts' }], 'the pattern is normalized and a path is dropped')
     }))
 
+  test('a trigger anchor needs a known event, and only a tool trigger narrows by tools, pattern or symbol', () =>
+    withDaemon(async d => {
+      const refusals: Array<[unknown, RegExp]> = [
+        [{ type: 'trigger' }, /^a trigger anchor needs on: /],
+        [{ type: 'trigger', on: 'turn_end' }, /^a trigger anchor needs on: /],
+        [{ type: 'trigger', on: 'prompt', tools: 'Bash' }, /^only a tool or tool_error trigger/],
+        [{ type: 'trigger', on: 'session', pattern: '**/*.go' }, /^only a tool or tool_error trigger/],
+        [{ type: 'trigger', on: 'tool', tools: '(' }, /valid regular expression$/],
+        [{ type: 'trigger', on: 'tool', tools: 'a'.repeat(201) }, /at most 200 characters$/],
+        [{ type: 'trigger', on: 'tool', pattern: '../**' }, /no '\.\.' segment$/],
+        [{ type: 'trigger', on: 'tool', pattern: '/etc/*' }, /never absolute$/],
+        [{ type: 'trigger', on: 'tool', symbol: 'a b; rm' }, /one identifier/],
+        [{ type: 'trigger', on: 'tool', path: 'src/a.ts' }, /never a path$/],
+      ]
+      for (const [anchor, error] of refusals) {
+        const answer = await d.ask('/memory/remember', { project: d.alpha, input: { text: 'A rule for some event of the session', anchors: [anchor] } })
+        assert.equal(answer.status, 400, JSON.stringify(anchor))
+        assert.match(String(answer.error), error)
+      }
+      const kept = await d.remember(d.alpha, { text: 'A rule for every write under docs', anchors: [{ type: 'trigger', on: 'tool', tools: ' Write|Edit ', pattern: './docs\\**', role: 'ignored' } as never] })
+      assert.deepEqual(kept.anchors, [{ type: 'trigger', on: 'tool', tools: 'Write|Edit', pattern: 'docs/**' }], 'the fields are trimmed, the pattern normalized and a foreign field dropped')
+    }))
+
   test('a held list that is not a list of {id, gate, reason}, or is too long, is refused', () =>
     withDaemon(async d => {
       const base = { project: d.alpha, trigger: 'tools', paths: ['a.go'] }

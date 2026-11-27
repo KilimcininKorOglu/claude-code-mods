@@ -30,6 +30,7 @@ const NODE: Record<Anchor['type'], (anchor: Anchor) => string | undefined> = {
   command: anchor => (anchor.command ? `command:${anchor.command}` : undefined),
   agent: anchor => (anchor.role ? `agent:${anchor.role}` : undefined),
   glob: anchor => (anchor.pattern ? `glob:${anchor.pattern}` : undefined),
+  trigger: anchor => (anchor.on ? `trigger:${anchor.on}` : undefined),
 }
 
 /** The graph node an anchor names: a file, directory, symbol, command or agent. */
@@ -47,6 +48,7 @@ const RELATION: Record<Anchor['type'], string> = {
   command: 'about_command',
   agent: 'about_agent',
   glob: 'about_glob',
+  trigger: 'about_trigger',
 }
 
 export function anchorRelation(anchor: Anchor): string {

@@ -145,6 +145,7 @@ async function verifyAnchor(context: Context, anchor: Anchor): Promise<AnchorVer
     if (anchor.type === 'command' || anchor.type === 'agent') return { anchor, ...(await targetVerdict(context, anchor)) }
     // A pattern names files of every project a user memory reaches, so no file count here makes it stale.
     if (anchor.type === 'glob') return { anchor, ...unknown('a glob anchor names a pattern, not a file') }
+    if (anchor.type === 'trigger') return { anchor, ...unknown('a trigger anchor names an event, not a file') }
     return await pathVerification(context, anchor)
   } catch (err) {
     return { anchor, ...unknown(`the check failed: ${messageOf(err)}`) }

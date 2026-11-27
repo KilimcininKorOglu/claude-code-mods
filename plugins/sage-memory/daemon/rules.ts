@@ -8,6 +8,8 @@ import {
   SCOPES,
   SOURCE_TYPES,
   STRUCTURAL_KINDS,
+  TOOL_TRIGGER_EVENTS,
+  TRIGGER_EVENTS,
   type Anchor,
   type Audience,
   type Kind,
@@ -147,6 +149,43 @@ const TARGET_CHECKS: Partial<Record<Anchor['type'], (anchor: Anchor) => void>> =
     if (typeof anchor.role !== 'string' || !AGENT_ROLE.test(anchor.role.trim())) throw refused("an agent anchor needs a role of 1 to 96 letters, digits, '.', '_' or '-'")
   },
   glob: anchor => checkPattern(anchor.pattern),
+  trigger: checkTrigger,
+}
+
+const MAX_TOOLS = 200
+const IDENTIFIER = /^[\p{L}_$][\p{L}\p{N}_$.:]{0,127}$/u
+
+/** A tool trigger's tool name regex: short, and one the engine can compile. */
+function checkTools(tools: unknown): void {
+  if (typeof tools !== 'string' || tools.trim() === '') throw refused('a trigger tools field is a non-empty regular expression')
+  if (tools.length > MAX_TOOLS) throw refused(`a trigger tools field is at most ${MAX_TOOLS} characters`)
+  try {
+    new RegExp(`^(?:${tools})$`)
+  } catch {
+    throw refused('a trigger tools field must be a valid regular expression')
+  }
+}
+
+/** The narrowing fields a trigger holds, which only a tool trigger can take. */
+function narrows(anchor: Anchor): boolean {
+  return anchor.tools !== undefined || anchor.pattern !== undefined || anchor.symbol !== undefined
+}
+
+/**
+ * A trigger anchor names a known event; a tool trigger may narrow it by the tool's name, the file's
+ * pattern and a symbol the edited text names, and no other event takes those fields.
+ */
+function checkTrigger(anchor: Anchor): void {
+  if (typeof anchor.on !== 'string' || !(TRIGGER_EVENTS as readonly string[]).includes(anchor.on)) throw refused(`a trigger anchor needs on: ${TRIGGER_EVENTS.join(', ')}`)
+  if (!TOOL_TRIGGER_EVENTS.includes(anchor.on) && narrows(anchor)) throw refused('only a tool or tool_error trigger takes tools, pattern or symbol')
+  if (anchor.path !== undefined) throw refused('a trigger anchor takes a pattern, never a path')
+  checkNarrowing(anchor)
+}
+
+function checkNarrowing(anchor: Anchor): void {
+  if (anchor.tools !== undefined) checkTools(anchor.tools)
+  if (anchor.pattern !== undefined) checkPattern(anchor.pattern)
+  if (anchor.symbol !== undefined && (typeof anchor.symbol !== 'string' || !IDENTIFIER.test(anchor.symbol.trim()))) throw refused('a trigger symbol is one identifier of at most 128 characters')
 }
 
 /** The longest pattern a glob anchor holds. */
@@ -339,6 +378,12 @@ const TARGET_KEYS: Partial<Record<Anchor['type'], (anchor: Anchor) => string | u
   command: anchor => (anchor.command ? `command:${anchor.command.normalize('NFKC').trim().toLowerCase()}` : undefined),
   agent: anchor => (anchor.role ? `agent:${anchor.role.toLowerCase()}` : undefined),
   glob: anchor => (anchor.pattern ? `glob:${anchor.pattern}` : undefined),
+  trigger: triggerKey,
+}
+
+/** A trigger's identity: its event and every condition it narrows by. */
+function triggerKey(anchor: Anchor): string | undefined {
+  return anchor.on ? `trigger:${anchor.on}|${anchor.tools ?? ''}|${anchor.pattern ?? ''}|${anchor.symbol ?? ''}` : undefined
 }
 
 function pathKey(anchor: Anchor): string | undefined {

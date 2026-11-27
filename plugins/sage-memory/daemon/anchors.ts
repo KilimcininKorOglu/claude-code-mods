@@ -29,8 +29,21 @@ function normalizeGlob(anchor: Anchor): Anchor {
   return { type: 'glob', pattern: trimmed(anchor.pattern)?.replace(/\\/g, '/').replace(/^(\.\/)+/, '') }
 }
 
+/** A trigger anchor holds its event and the conditions it names, its pattern written as a glob's. */
+function normalizeTrigger(anchor: Anchor): Anchor {
+  const trigger: Anchor = {
+    type: 'trigger',
+    on: anchor.on,
+    tools: trimmed(anchor.tools),
+    pattern: normalizeGlob(anchor).pattern,
+    symbol: trimmed(anchor.symbol),
+  }
+  return JSON.parse(JSON.stringify(trigger)) as Anchor
+}
+
 function normalizeAnchor(root: string | undefined, anchor: Anchor): Anchor {
   if (anchor.type === 'glob') return normalizeGlob(anchor)
+  if (anchor.type === 'trigger') return normalizeTrigger(anchor)
   const path = trimmed(anchor.path)
   if (path !== undefined && root === undefined) throw refused('a path anchor needs the project root')
   const normalized: Anchor = {

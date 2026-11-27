@@ -82,8 +82,18 @@ export type ContextPolicy = (typeof CONTEXT_POLICIES)[number]
 export const STALE_REASONS = ['verification', 'manual', 'review'] as const
 export type StaleReason = (typeof STALE_REASONS)[number]
 
-export const ANCHOR_TYPES = ['file', 'directory', 'symbol', 'package', 'command', 'test', 'git', 'agent', 'glob'] as const
+export const ANCHOR_TYPES = ['file', 'directory', 'symbol', 'package', 'command', 'test', 'git', 'agent', 'glob', 'trigger'] as const
 export type AnchorType = (typeof ANCHOR_TYPES)[number]
+
+/**
+ * The events a trigger anchor names, each one the engine hands the model text with: a typed prompt,
+ * a tool's result (any result, or only a failed one), a subagent's start, and a context's start.
+ */
+export const TRIGGER_EVENTS = ['prompt', 'tool', 'tool_error', 'subagent', 'session'] as const
+export type TriggerEvent = (typeof TRIGGER_EVENTS)[number]
+
+/** The trigger events a tool's name, path or edited text can narrow. */
+export const TOOL_TRIGGER_EVENTS: readonly TriggerEvent[] = ['tool', 'tool_error']
 
 /** Anchor types that name a path in the project, which a `user` memory cannot hold. */
 export const PATH_ANCHOR_TYPES: readonly AnchorType[] = ['file', 'directory', 'symbol', 'package', 'test', 'git']
@@ -102,6 +112,13 @@ export type Anchor = {
    * path, so no root rebases it and no move carries it.
    */
   pattern?: string
+  /**
+   * The event a `trigger` anchor fires on: each match brings the memory again, outside every budget.
+   * Its conditions (`tools`, `pattern`, `symbol`) all hold at once; a memory's anchors are alternatives.
+   */
+  on?: TriggerEvent
+  /** A regular expression the tool's name matches in full, for a `tool` or `tool_error` trigger. */
+  tools?: string
   contentHash?: string
   gitBlobHash?: string
   lineStart?: number
