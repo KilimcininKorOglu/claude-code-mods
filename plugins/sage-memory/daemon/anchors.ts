@@ -24,7 +24,13 @@ function trimmed(value: string | undefined): string | undefined {
   return text === undefined || text === '' ? undefined : text
 }
 
+/** A glob anchor holds its pattern alone, forward slashes and no leading `./`. */
+function normalizeGlob(anchor: Anchor): Anchor {
+  return { type: 'glob', pattern: trimmed(anchor.pattern)?.replace(/\\/g, '/').replace(/^(\.\/)+/, '') }
+}
+
 function normalizeAnchor(root: string | undefined, anchor: Anchor): Anchor {
+  if (anchor.type === 'glob') return normalizeGlob(anchor)
   const path = trimmed(anchor.path)
   if (path !== undefined && root === undefined) throw refused('a path anchor needs the project root')
   const normalized: Anchor = {

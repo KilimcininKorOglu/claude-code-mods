@@ -171,8 +171,8 @@ function priorityOf(memory: Memory): string | undefined {
 /** What every anchor names, `; ` between them: a path with its symbol, a path, a symbol, a command or an agent role. */
 function aboutOf(memory: Memory): string | undefined {
   const named = memory.anchors
-    .filter(a => a.path ?? a.symbol ?? a.command ?? a.role)
-    .map(anchor => `${anchor.type} ${anchor.path && anchor.symbol ? `${anchor.path}#${anchor.symbol}` : (anchor.path ?? anchor.symbol ?? anchor.command ?? anchor.role)}`)
+    .filter(a => a.path ?? a.symbol ?? a.command ?? a.role ?? a.pattern)
+    .map(anchor => `${anchor.type} ${anchor.path && anchor.symbol ? `${anchor.path}#${anchor.symbol}` : (anchor.path ?? anchor.symbol ?? anchor.command ?? anchor.role ?? anchor.pattern)}`)
   return named.length > 0 ? named.join('; ') : undefined
 }
 
@@ -285,6 +285,17 @@ export function toolReminder(ranked: readonly Ranked[], visible: string, budget:
   // Every block reads both stores, so a header names memory, never project memory alone.
   const header = taskAware ? 'task-aware memory for the files just used' : 'memory for the files just used'
   return reminderBlock(header, picked, framed)
+}
+
+/** The tools that name their file themselves, whose paths a glob anchor matches; a search's listing is no touch of a file. */
+export const GLOB_TOOLS = new Set(['Read', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
+
+/**
+ * The rules a glob anchor binds to every file of a kind, with each touch of one: no budget count, no
+ * earlier reminder and no text the context shows already holds them back.
+ */
+export function globReminder(ranked: readonly Ranked[], framed: boolean): { text: string; sent: Memory[] } {
+  return reminderBlock('rules for this kind of file, which hold at every touch of one', ranked.map(item => item.memory), framed)
 }
 
 /**

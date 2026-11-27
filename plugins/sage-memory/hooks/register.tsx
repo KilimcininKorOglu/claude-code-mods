@@ -30,7 +30,9 @@ import {
   CHANGE_TOOLS,
   isReminding,
   MAIN_LOOP,
+  GLOB_TOOLS,
   globalReminder,
+  globReminder,
   heldBack,
   pathsOf,
   PROMPT_BUDGET,
@@ -147,7 +149,7 @@ import { writeDays } from './shared/days'
 import { attributionsOf } from './shared/attribution'
 import { namesOf } from './shared/names'
 import { RULE_SYSTEM, RULE_TOKENS, rulePrompt, ruleVerdictOf, settledLine, settledText, type RuleVerdict, type Settled } from './rule'
-import { MAX_NOTE_CHARS, type AuditEntry, type Candidate, type ClosePair, type FileMemories, type GraphEdge, type HygieneRun, type Memory, type MemoryPage, type StoreStats, type Ranking, type Rejection, type RememberInput, type RememberResult, type RemapReport, type SimilarMemory, type SubagentRanking, type VerifyReport } from './shared/model'
+import { MAX_NOTE_CHARS, type AuditEntry, type Candidate, type ClosePair, type FileMemories, type GraphEdge, type HygieneRun, type Memory, type MemoryPage, type StoreStats, type Ranked, type Ranking, type Rejection, type RememberInput, type RememberResult, type RemapReport, type SimilarMemory, type SubagentRanking, type VerifyReport } from './shared/model'
 import { layoutOf, MAX_SOCKET_BYTES, utf8Bytes, type Layout } from './shared/layout'
 import type { EmbedStatus, ProjectRef, SetupJob, Status } from './shared/protocol'
 
@@ -245,7 +247,7 @@ type State = {
  * ids a tool reminder picked, marked at the pick so a parallel call does not pick them again, and
  * whether the user's global rules went to it.
  */
-type Loop = { visible: string; reminded: Memory[]; claimed: Set<string>; global: boolean; held: Set<string> }
+type Loop = { visible: string; reminded: Memory[]; claimed: Set<string>; global: boolean; held: Set<string>; globSent: Set<string> }
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
@@ -837,7 +839,7 @@ async function isReady(state: State): Promise<boolean> {
 function loopOf(state: State, key: string): Loop {
   const found = state.loops.get(key)
   if (found !== undefined) return found
-  const loop: Loop = { visible: '', reminded: [], claimed: new Set(), global: false, held: new Set() }
+  const loop: Loop = { visible: '', reminded: [], claimed: new Set(), global: false, held: new Set(), globSent: new Set() }
   state.loops.set(key, loop)
   return loop
 }
@@ -910,16 +912,49 @@ async function afterCall($: EngineInterface, state: State, call: ToolCall, loopK
   if (budget.count === 0) return undefined
   const paths = pathsOf(call)
   const tasks = loopKey === MAIN_LOOP ? await tasksOf($, state) : []
-  const body = { sessionId: await $.session.id(), loop: loopKey, paths, query: queryOf([call], paths, tasks, state.project?.root ?? ''), mutation: CHANGE_TOOLS.has(call.tool_name), limit: CANDIDATES }
+  const body = {
+    sessionId: await $.session.id(),
+    loop: loopKey,
+    paths,
+    query: queryOf([call], paths, tasks, state.project?.root ?? ''),
+    mutation: CHANGE_TOOLS.has(call.tool_name),
+    limit: CANDIDATES,
+    glob: GLOB_TOOLS.has(call.tool_name),
+  }
   const ranking = await ask<Ranking>($, state, '/remind/tools', body, REMIND_MS)
+  const rules = await globBlock($, state, loopKey, ranking.glob ?? [])
+  return joined(rules, await anchoredBlock($, state, loopKey, ranking, { budget, taskAware: tasks.length > 0, paths }))
+}
+
+/** What the anchored block is cut to: the context's budget, whether tasks shaped the query, and the paths it is for. */
+type BlockFit = { budget: ReturnType<typeof toolBudget>; taskAware: boolean; paths: readonly string[] }
+
+/** The memories the anchors, the query and the graph brought, picked to the budget, with why the rest stayed out logged. */
+async function anchoredBlock($: EngineInterface, state: State, loopKey: string, ranking: Ranking, fit: BlockFit): Promise<string | undefined> {
+  const loop = loopOf(state, loopKey)
   // The pick and its claim run in one synchronous step: a parallel call's pick comes after it and skips these ids.
   const fresh = ranking.candidates.filter(item => !loop.claimed.has(item.memory.id))
-  const block = toolReminder(fresh, loop.visible, budget, loopKey !== MAIN_LOOP, tasks.length > 0)
+  const block = toolReminder(fresh, loop.visible, fit.budget, loopKey !== MAIN_LOOP, fit.taskAware)
   const held = heldBack(ranking.held ?? [], ranking.candidates, loop.claimed, loop.visible, block.sent)
   for (const memory of block.sent) loop.claimed.add(memory.id)
   const text = await deliver($, state, loopKey, 'tools', block)
-  await guarded($, 'logging the held memories', () => logHeld($, state, loop, held, paths))
+  await guarded($, 'logging the held memories', () => logHeld($, state, loop, held, fit.paths))
   return text
+}
+
+/**
+ * The glob rules of the touched file, at every touch. Only a rule's first send in a context is
+ * recorded, so the repeats count toward no reminder and no use judgment, and the loop learns which
+ * rules its context holds (`globSent`, which the check before an edit reads).
+ */
+async function globBlock($: EngineInterface, state: State, loopKey: string, glob: readonly Ranked[]): Promise<string | undefined> {
+  if (glob.length === 0) return undefined
+  const loop = loopOf(state, loopKey)
+  const block = globReminder(glob, loopKey !== MAIN_LOOP)
+  const first = block.sent.filter(memory => !loop.globSent.has(memory.id))
+  for (const memory of first) loop.globSent.add(memory.id)
+  if (first.length > 0) await record($, state, loopKey, 'tools', { text: block.text, sent: first })
+  return block.text
 }
 
 /**

@@ -550,6 +550,30 @@ describe('memory reminders', () => {
     expect(bodiesOf(w, '/memory/held')[0]).toMatchObject({ held: [{ id: 'p2', gate: 'budget' }] })
   })
 
+  withSidebar('a glob rule rides on every read of a matching file, and only its first send is recorded', async ($, on) => {
+    const w = readyWorld(on)
+    const rule = memory('g1', 'Every Go test file applies the six test rules at once.', { anchors: [{ type: 'glob', pattern: '**/*_test.go' }] })
+    w.routes.set('/remind/tools', { candidates: [], rejected: [], held: [], glob: [ranked(rule, ['anchor:glob:**/*_test.go'])] })
+    await $.session.start(START)
+    const contexts: string[] = []
+    for (const path of ['/src/my app/internal/a_test.go', '/src/my app/internal/b_test.go']) {
+      const r = await $.tool.call({ tool: 'Read', file_path: path } as never)
+      contexts.push('context' in r ? (r.context ?? []).join('\n') : '')
+    }
+    expect(contexts.every(text => text.includes('<memory id="g1"'))).toBe(true)
+    expect(contexts[1]).toContain('rules for this kind of file')
+    expect(bodiesOf(w, '/memory/reminded').filter(b => (b.ids as string[]).includes('g1'))).toHaveLength(1)
+    expect(bodiesOf(w, '/remind/tools').map(b => b.glob)).toEqual([true, true])
+  })
+
+  withSidebar('a search listing asks for no glob match', async ($, on) => {
+    const w = readyWorld(on)
+    w.toolText = '/src/my app/internal/a_test.go'
+    await $.session.start(START)
+    await $.tool.call({ tool: 'Grep', pattern: 'func Test', path: '/src/my app' } as never)
+    expect(bodiesOf(w, '/remind/tools')[0]?.glob).toBe(false)
+  })
+
   withSidebar('Bash and a nearly full context carry no reminder', async ($, on) => {
     const w = readyWorld(on)
     w.routes.set('/remind/tools', { candidates: [ranked(DAEMON, ['anchor:file'])], rejected: [] })

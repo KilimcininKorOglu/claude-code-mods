@@ -82,7 +82,7 @@ export type ContextPolicy = (typeof CONTEXT_POLICIES)[number]
 export const STALE_REASONS = ['verification', 'manual', 'review'] as const
 export type StaleReason = (typeof STALE_REASONS)[number]
 
-export const ANCHOR_TYPES = ['file', 'directory', 'symbol', 'package', 'command', 'test', 'git', 'agent'] as const
+export const ANCHOR_TYPES = ['file', 'directory', 'symbol', 'package', 'command', 'test', 'git', 'agent', 'glob'] as const
 export type AnchorType = (typeof ANCHOR_TYPES)[number]
 
 /** Anchor types that name a path in the project, which a `user` memory cannot hold. */
@@ -96,6 +96,12 @@ export type Anchor = {
   command?: string
   /** The subagent type an `agent` anchor names. */
   role?: string
+  /**
+   * The file pattern a `glob` anchor names, relative to the root of whichever project the session
+   * works in (`**\/*_test.go`); one with no `/` matches a file's name in any directory. It is never a
+   * path, so no root rebases it and no move carries it.
+   */
+  pattern?: string
   contentHash?: string
   gitBlobHash?: string
   lineStart?: number
@@ -358,7 +364,7 @@ export type Rejection = { id: string; gate: 'duplicate' | 'belowScore' | 'remind
  * uncut, the memories an anchor found that a gate other than `reminded` held back: the evidence of
  * why a note anchored where the tool worked did not come.
  */
-export type Ranking = { candidates: Ranked[]; rejected: Rejection[]; held?: Rejection[] }
+export type Ranking = { candidates: Ranked[]; rejected: Rejection[]; held?: Rejection[]; glob?: Ranked[] }
 
 /** The memories a subagent starts with: the ones written for its role or mode, then the ones about its task. */
 export type SubagentRanking = { audience: Memory[]; task: Ranked[] }

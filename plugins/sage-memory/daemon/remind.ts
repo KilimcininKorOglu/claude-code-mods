@@ -9,7 +9,7 @@ import { MEANING_FLOOR_COSINE, MIN_IMPORTANCE, MIN_SCORE, RELATION_FLOOR, TURN_M
 import { namedMemories, type Named } from './named.ts'
 import { memoriesAmong, memoriesForAudience, memoriesForPaths, relativePaths } from './retrieve.ts'
 import { selectMemories, sql } from './rows.ts'
-import { isAbsolute, join } from 'node:path'
+import { isAbsolute, join, matchesGlob } from 'node:path'
 import { rebase } from './nested.ts'
 import { REMINDED_POLICY, type Visibility } from './search.ts'
 import type { SemanticQuery } from './vectors.ts'
@@ -218,6 +218,53 @@ export type ToolsRequest = {
   mutation: boolean
   /** How many memories the reminder may carry. */
   limit: number
+  /** The tool named the paths itself (a read or an edit, not a search's listing): glob anchors match them. */
+  glob?: boolean
+  /** Only the glob matches are wanted: the check before an edit runs. */
+  globOnly?: boolean
+}
+
+/** The relation a matching glob anchor carries: a rule written for every such file. */
+const GLOB_STRENGTH = 0.97
+
+/** The memories with a glob anchor, and each pattern they hold. */
+const GLOB_EDGES = `
+  SELECT substr(from_node, 5) AS id, substr(to_node, 6) AS pattern FROM edges
+  WHERE relation = 'about_glob' AND to_node GLOB 'glob:*' AND from_node GLOB 'mem:*'`
+
+/** Whether a project-relative path matches a pattern; one with no `/` matches the file's name in any directory. */
+export function globMatches(pattern: string, path: string): boolean {
+  if (matchesGlob(path, pattern)) return true
+  return !pattern.includes('/') && matchesGlob(path.split('/').at(-1) ?? '', pattern)
+}
+
+/** The memory ids whose glob anchor matches one of the paths, each with the pattern that matched. */
+function globIds(op: Op, paths: readonly string[]): Map<string, string> {
+  const ids = new Map<string, string>()
+  for (const row of sql(op.store.db, GLOB_EDGES).all() as Array<{ id: string; pattern: string }>) {
+    if (!ids.has(row.id) && paths.some(path => globMatches(row.pattern, path))) ids.set(row.id, row.pattern)
+  }
+  return ids
+}
+
+/**
+ * The memories whose glob anchor matches a touched path, in every store: a rule for every file of a
+ * kind, which goes with every touch of one, so no gate holds it back and no budget counts it. The
+ * paths are read against the session's project root, whichever store holds the memory.
+ */
+function globChannel(readers: Readers, request: ToolsRequest, statuses: readonly Status[]): Ranked[] {
+  const { root } = readers.project
+  if (root === undefined || request.glob !== true) return []
+  const paths = relativePaths(root, request.paths.map(path => (isAbsolute(path) ? path : join(root, path))))
+  if (paths.length === 0) return []
+  const visibility = visibilityFor(readers, statuses)
+  return allOps(readers).flatMap(op => {
+    const ids = globIds(op, paths)
+    return memoriesAmong(op, ids.keys(), visibility, MAX_CANDIDATES).map(memory => {
+      const reasons = [`anchor:glob:${ids.get(memory.id) ?? ''}`]
+      return { memory, relationStrength: GLOB_STRENGTH, score: reminderScore(memory, GLOB_STRENGTH), reasons }
+    })
+  })
 }
 
 /**
@@ -282,6 +329,15 @@ function graphChannel(readers: Readers, request: ToolsRequest, statuses: readonl
  */
 export function rankForTools(readers: Readers, request: ToolsRequest): Ranking {
   const statuses: Status[] = request.mutation ? ['active', 'stale'] : ['active']
+  const glob = seen(readers, { candidates: globChannel(readers, request, statuses), rejected: [] }).candidates
+  if (request.globOnly === true) return { candidates: [], rejected: [], held: [], glob }
+  const ranking = rankAnchored(readers, request, statuses)
+  const globbed = new Set(glob.map(item => item.memory.id))
+  return { ...ranking, candidates: ranking.candidates.filter(item => !globbed.has(item.memory.id)), glob }
+}
+
+/** The memories the anchors, the query and the graph bring for a file tool, through the gates. */
+function rankAnchored(readers: Readers, request: ToolsRequest, statuses: readonly Status[]): Ranking {
   const found = new Map<string, Found>()
   const placed = new Set<string>()
   pathChannel(readers, request, statuses, found, placed)

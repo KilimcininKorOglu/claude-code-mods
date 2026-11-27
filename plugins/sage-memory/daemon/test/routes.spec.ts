@@ -322,6 +322,51 @@ describe('read and reminder routes', () => {
       assert.deepEqual(ranking.held, [])
     }))
 
+  test('a user memory with a glob anchor comes with every touch of a matching file, past the gates', () =>
+    withDaemon(async d => {
+      const rule = await d.remember(d.alpha, { text: 'Every Go test file applies the six test rules at once', scope: 'user', anchors: [{ type: 'glob', pattern: '**/*_test.go' }] })
+      const ask = (path: string, extra: Record<string, unknown> = {}) => d.value<Ranking>('/remind/tools', { project: d.alpha, sessionId: 's1', loop: 'main', paths: [join(d.alpha.root, path)], query: path, limit: 8, glob: true, ...extra })
+      const first = await ask('internal/rop/store/cache_test.go')
+      assert.deepEqual(first.glob?.map(item => [item.memory.id, item.reasons]), [[rule.id, ['anchor:glob:**/*_test.go']]])
+      assert.ok(!first.candidates.some(item => item.memory.id === rule.id), 'a glob match is not a candidate of the budgeted block too')
+      await d.value('/memory/reminded', { project: d.alpha, ids: [rule.id], trigger: 'tools', sessionId: 's1', loop: 'main' })
+      assert.deepEqual((await ask('internal/rop/store/cache_test.go')).glob?.map(item => item.memory.id), [rule.id], 'an earlier reminder in the context does not hold it back')
+      assert.deepEqual((await ask('cache_test.go')).glob?.map(item => item.memory.id), [rule.id], 'a file at the root matches **/ too')
+      assert.deepEqual((await ask('internal/rop/store/cache.go')).glob, [])
+      assert.deepEqual((await ask('internal/rop/store/cache_test.go', { glob: false })).glob, [], 'a search listing is no touch of the file')
+      const other = await d.value<Ranking>('/remind/tools', { project: d.beta, sessionId: 's2', loop: 'main', paths: [join(d.beta.root, 'pkg/a_test.go')], query: 'a', limit: 8, glob: true })
+      assert.deepEqual(other.glob?.map(item => item.memory.id), [rule.id], 'a user memory reaches every project')
+    }))
+
+  test('a glob pattern without a slash matches a file name in any directory; globOnly answers the glob matches alone', () =>
+    withDaemon(async d => {
+      const rule = await d.remember(d.alpha, { text: 'Snapshot files are generated, never edited by hand', anchors: [{ type: 'glob', pattern: '*.snap' }] })
+      await d.remember(d.alpha, { text: 'The web tests live next to their components', anchors: [{ type: 'directory', path: 'web' }] })
+      const only = await d.value<Ranking>('/remind/tools', { project: d.alpha, paths: [join(d.alpha.root, 'web/ui/__snapshots__/a.snap')], query: 'web ui a snap', limit: 8, glob: true, globOnly: true })
+      assert.deepEqual(only.glob?.map(item => item.memory.id), [rule.id])
+      assert.deepEqual(only.candidates, [])
+    }))
+
+  test('a glob anchor needs a relative pattern within the project', () =>
+    withDaemon(async d => {
+      const refusals: Array<[unknown, RegExp]> = [
+        [{ type: 'glob' }, /^a glob anchor needs a pattern$/],
+        [{ type: 'glob', pattern: '   ' }, /^a glob anchor needs a pattern$/],
+        [{ type: 'glob', pattern: '/etc/**' }, /never absolute$/],
+        [{ type: 'glob', pattern: 'C:\\code\\**' }, /never absolute$/],
+        [{ type: 'glob', pattern: '~/x/*' }, /never absolute$/],
+        [{ type: 'glob', pattern: 'src/../../**' }, /no '\.\.' segment$/],
+        [{ type: 'glob', pattern: `${'a/'.repeat(130)}*` }, /at most 256 characters$/],
+      ]
+      for (const [anchor, error] of refusals) {
+        const answer = await d.ask('/memory/remember', { project: d.alpha, input: { text: 'A rule for some files of the project', anchors: [anchor] } })
+        assert.equal(answer.status, 400, JSON.stringify(anchor))
+        assert.match(String(answer.error), error)
+      }
+      const kept = await d.remember(d.alpha, { text: 'A rule for every test file of the project', anchors: [{ type: 'glob', pattern: './src\\**\\*.test.ts', path: 'ignored' } as never] })
+      assert.deepEqual(kept.anchors, [{ type: 'glob', pattern: 'src/**/*.test.ts' }], 'the pattern is normalized and a path is dropped')
+    }))
+
   test('a held list that is not a list of {id, gate, reason}, or is too long, is refused', () =>
     withDaemon(async d => {
       const base = { project: d.alpha, trigger: 'tools', paths: ['a.go'] }

@@ -115,7 +115,7 @@ function cut(text: string, max: number): string {
  * only what the plugin could see, so "reminded 50x, used 0x" would read as a verdict it is not.
  */
 export function ratePrompt(m: Memory, score: Score, now: number): string {
-  const anchors = m.anchors.length > 0 ? m.anchors.map(a => a.path ?? a.symbol ?? a.command ?? a.type).slice(0, 3).join(', ') : 'none'
+  const anchors = m.anchors.length > 0 ? m.anchors.map(a => a.path ?? a.symbol ?? a.command ?? a.pattern ?? a.type).slice(0, 3).join(', ') : 'none'
   return [
     `TEXT: "${cut(m.text, 300)}"`,
     `ANCHORS: ${anchors} | KIND: ${m.kind}`,

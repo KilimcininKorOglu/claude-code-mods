@@ -37,7 +37,14 @@ export function remindRoutes(stores: Stores, embeddings: Embeddings): Routes {
   const readers = (body: Body, query: string, byPiece = true): Promise<Readers> => readersOf(stores, embeddings, body, query, byPiece)
   return {
     '/remind/tools': post(async body => {
-      const request = { paths: stringList(body, 'paths'), query: optionalText(body, 'query'), mutation: flag(body, 'mutation'), limit: optionalCount(body, 'limit', MAX_REMINDER) ?? 8 }
+      const request = {
+        paths: stringList(body, 'paths'),
+        query: optionalText(body, 'query'),
+        mutation: flag(body, 'mutation'),
+        limit: optionalCount(body, 'limit', MAX_REMINDER) ?? 8,
+        glob: flag(body, 'glob'),
+        globOnly: flag(body, 'globOnly'),
+      }
       return rankForTools(await readers(body, request.query, false), request)
     }),
     '/remind/prompt': post(async body => {

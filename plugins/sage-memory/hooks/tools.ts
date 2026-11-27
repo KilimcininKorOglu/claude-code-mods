@@ -25,7 +25,7 @@ const yes = (description: string): Schema => ({ type: 'boolean', description })
 const ANCHORS: Schema = {
   type: 'array',
   description:
-    'The code the memory is about; it is verified and reminded through these, and a memory without one is never checked against the code. Name the narrowest: symbol for a function or class, file for one file, directory for a module, command for a CLI command, test for a test file, package for a dependency, git for a branch or commit, agent for a subagent type.',
+    'The code the memory is about; it is verified and reminded through these, and a memory without one is never checked against the code. Name the narrowest: symbol for a function or class, file for one file, directory for a module, command for a CLI command, test for a test file, package for a dependency, git for a branch or commit, agent for a subagent type, glob for a rule on every file of a kind, which comes with each read or edit of a match.',
   items: object(
     {
       type: choice(ANCHOR_TYPES),
@@ -33,6 +33,7 @@ const ANCHORS: Schema = {
       symbol: text('For symbol.'),
       command: text('For command.'),
       role: text('Subagent type, for agent.'),
+      pattern: text('For glob, relative to the project root: **/*_test.go; without a / it matches a file name anywhere.'),
     },
     ['type'],
   ),

@@ -146,6 +146,22 @@ const TARGET_CHECKS: Partial<Record<Anchor['type'], (anchor: Anchor) => void>> =
   agent: anchor => {
     if (typeof anchor.role !== 'string' || !AGENT_ROLE.test(anchor.role.trim())) throw refused("an agent anchor needs a role of 1 to 96 letters, digits, '.', '_' or '-'")
   },
+  glob: anchor => checkPattern(anchor.pattern),
+}
+
+/** The longest pattern a glob anchor holds. */
+const MAX_PATTERN = 256
+
+/**
+ * A glob anchor's pattern is relative to the project root: an absolute one, or one with a `..`
+ * segment, names files outside every project, and a path would be the wrong anchor type.
+ */
+function checkPattern(pattern: unknown): void {
+  if (typeof pattern !== 'string' || pattern.trim() === '') throw refused('a glob anchor needs a pattern')
+  const text = pattern.trim().replace(/\\/g, '/')
+  if (text.length > MAX_PATTERN) throw refused(`a glob pattern is at most ${MAX_PATTERN} characters`)
+  if (text.startsWith('/') || /^[a-z]:/i.test(text) || text.startsWith('~')) throw refused('a glob pattern is relative to the project root, never absolute')
+  if (text.split('/').includes('..')) throw refused("a glob pattern holds no '..' segment")
 }
 
 function checkAnchorTarget(anchor: Anchor): void {
@@ -319,12 +335,21 @@ const NEAR_DUPLICATE_ANCHORED = 0.72
 const NEAR_DUPLICATE_MIN_TERMS = 5
 
 /** The identity of an anchor for "the same file, symbol, command or agent". */
-export function structuralKey(anchor: Anchor): string | undefined {
-  if (anchor.type === 'command' && anchor.command) return `command:${anchor.command.normalize('NFKC').trim().toLowerCase()}`
-  if (anchor.type === 'agent' && anchor.role) return `agent:${anchor.role.toLowerCase()}`
+const TARGET_KEYS: Partial<Record<Anchor['type'], (anchor: Anchor) => string | undefined>> = {
+  command: anchor => (anchor.command ? `command:${anchor.command.normalize('NFKC').trim().toLowerCase()}` : undefined),
+  agent: anchor => (anchor.role ? `agent:${anchor.role.toLowerCase()}` : undefined),
+  glob: anchor => (anchor.pattern ? `glob:${anchor.pattern}` : undefined),
+}
+
+function pathKey(anchor: Anchor): string | undefined {
   const path = anchor.path?.toLowerCase()
   if (anchor.type === 'symbol' && anchor.symbol) return `symbol:${path ?? ''}#${anchor.symbol.trim().toLowerCase()}`
   return path ? `${anchor.type}:${path}` : undefined
+}
+
+export function structuralKey(anchor: Anchor): string | undefined {
+  const key = TARGET_KEYS[anchor.type]
+  return key ? key(anchor) : pathKey(anchor)
 }
 
 function shareAnchor(a: readonly Anchor[], b: readonly Anchor[]): boolean {
