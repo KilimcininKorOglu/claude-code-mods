@@ -164,7 +164,7 @@ const USAGE = [
   '  hygiene · verify [id] · candidates [list|accept|reject|resolve] · triage [apply] · compact [apply]',
   '  import <path> [--section <heading>] [--kind <kind>] [--scope project|user] [--policy <p>] [--tag <t>] [--importance <n>] [--confidence <n>]',
   '  pane (the memory manager)',
-  '  model [name] · remind tools|prompt|subagent [on|off] · consolidate|curate [on|off] · daily [on|off] · capture outcomes|errors [on|off]',
+  '  model [name] · remind tools|prompt|subagent|guard [on|off] · consolidate|curate [on|off] · daily [on|off] · capture outcomes|errors [on|off]',
   'flags: --kind --scope --status --persistence --expires YYYY-MM-DD --policy --tag --anchor --directory --symbol path#Name --command --agent --role --mode --importance --confidence --freshness --supersedes --contradicts, and --distinct (no value) to write a memory that similar ones held back',
 ].join('\n')
 
@@ -766,6 +766,7 @@ const REMINDS: Record<string, { key: string; what: string }> = {
   tools: { key: 'remindTools', what: 'reminders after file tools' },
   prompt: { key: 'remindPrompt', what: 'reminders with a prompt' },
   subagent: { key: 'remindSubagent', what: 'reminders for a subagent' },
+  guard: { key: 'remindGuard', what: 'the glob rules check before an edit' },
 }
 
 /** An on-by-default setting: stored false turns it off. */
@@ -778,7 +779,7 @@ async function onByDefault($: EngineInterface, key: string, what: string, word: 
 async function remindCommand($: EngineInterface, rest: string): Promise<string> {
   const [which = '', word = ''] = rest.toLowerCase().split(/\s+/)
   const remind = REMINDS[which]
-  return remind === undefined ? 'expects remind tools|prompt|subagent [on|off]' : onByDefault($, remind.key, remind.what, word)
+  return remind === undefined ? 'expects remind tools|prompt|subagent|guard [on|off]' : onByDefault($, remind.key, remind.what, word)
 }
 
 async function settingCommand($: EngineInterface, state: State, word: string, rest: string): Promise<string> {
@@ -969,6 +970,29 @@ async function logHeld($: EngineInterface, state: State, loop: Loop, held: reado
   return undefined
 }
 
+/** The last sentence of the deny before an edit: the harness tells the model a deny is the user's no. */
+const GUARD_RETRY = 'This is not the user declining: apply these rules and run the same call again.'
+
+/**
+ * The deny text for an edit of a file whose glob rules this context does not hold yet, or nothing:
+ * the edit then runs. Each rule is marked held at the deny, in one synchronous step after the daemon
+ * answers, so of parallel edits of one batch only the first is denied, and the retry runs. A failed
+ * daemon call throws to `guarded`, which lets the edit run: the check only adds to the edit.
+ */
+async function guardText($: EngineInterface, state: State, call: ToolCall, loopKey: string): Promise<string | undefined> {
+  if (!(await isReady(state)) || (await $.store.get('remindGuard')) === false || (await $.store.get('remindTools')) === false) return undefined
+  if ((await budgetOf($, loopKey)).count === 0) return undefined
+  const body = { sessionId: await $.session.id(), loop: loopKey, paths: pathsOf(call), query: '', mutation: true, limit: 1, glob: true, globOnly: true }
+  const ranking = await ask<Ranking>($, state, '/remind/tools', body, REMIND_MS)
+  const loop = loopOf(state, loopKey)
+  const unseen = (ranking.glob ?? []).filter(item => !loop.globSent.has(item.memory.id))
+  if (unseen.length === 0) return undefined
+  for (const item of unseen) loop.globSent.add(item.memory.id)
+  const block = globReminder(unseen, false)
+  await record($, state, loopKey, 'tools', block)
+  return `${block.text}\n\n${GUARD_RETRY}`
+}
+
 /** Two reminder texts as one context text, or nothing when neither went. */
 function joined(first: string | undefined, second: string | undefined): string | undefined {
   const texts = [first, second].filter((text): text is string => text !== undefined)
@@ -999,6 +1023,9 @@ function callOfTool(e: { tool: string }, r: { text?: string; result?: unknown })
 
 /** The file tools a reminder rides on, and every MCP tool but this mod's own; `isReminding` narrows an MCP tool to one that names a file. */
 const REMINDING_TOOLS = /^(Read|Grep|Glob|LSP|Edit|Write|NotebookEdit|MultiEdit|mcp__(?!sage-memory__).+)$/
+
+/** The tools that change a file, which the glob rules check runs before. */
+const GUARDED_TOOLS = /^(Edit|Write|NotebookEdit|MultiEdit)$/
 
 /**
  * What goes with a prompt the person typed: the user's global rules when the context has not had
@@ -2198,6 +2225,12 @@ export const register: Register = on => {
 
   // A file tool's result carries the memories of its own paths. Measured on 2.1.283 (10 runs each), the
   // model called a reminder there a suspicious instruction 1 time in 10, and one after the batch 4 times.
+  // An edit of a file whose glob rules the context does not hold yet is denied once, with the rules.
+  on('tool.call', { tool: GUARDED_TOOLS }, async ($, e, next) => {
+    const deny = await guarded($, 'the glob rules before an edit', () => guardText($, state, callOfTool(e, {}), e.agentId ?? MAIN_LOOP))
+    return deny === undefined ? next(e) : { deny }
+  })
+
   on('tool.call', { tool: REMINDING_TOOLS }, async ($, e, next) => {
     const r = await next(e)
     const call = callOfTool(e, r)

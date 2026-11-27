@@ -566,6 +566,56 @@ describe('memory reminders', () => {
     expect(bodiesOf(w, '/remind/tools').map(b => b.glob)).toEqual([true, true])
   })
 
+  const RULE = memory('g1', 'Every Go test file applies the six test rules at once.', { anchors: [{ type: 'glob', pattern: '**/*_test.go' }] })
+  const RETRY = 'This is not the user declining: apply these rules and run the same call again.'
+  const denyOf = (r: object): string | undefined => ('deny' in r ? (r.deny as string | undefined) : undefined)
+
+  withSidebar('the first edit of a file whose glob rules the context lacks is denied once with them; the same call then runs', async ($, on) => {
+    const w = readyWorld(on)
+    w.routes.set('/remind/tools', { candidates: [], rejected: [], held: [], glob: [ranked(RULE, ['anchor:glob:**/*_test.go'])] })
+    await $.session.start(START)
+    const write = { tool: 'Write', file_path: '/src/my app/internal/new_test.go', content: 'package internal' }
+    const first = await $.tool.call(write as never)
+    expect(denyOf(first)).toContain('<memory id="g1"')
+    expect(denyOf(first)?.endsWith(RETRY)).toBe(true)
+    expect(bodiesOf(w, '/remind/tools')[0]).toMatchObject({ globOnly: true, glob: true, paths: ['/src/my app/internal/new_test.go'] })
+    const again = await $.tool.call(write as never)
+    expect(denyOf(again)).toBe(undefined)
+    expect(bodiesOf(w, '/memory/reminded').filter(b => (b.ids as string[]).includes('g1'))).toHaveLength(1)
+  })
+
+  withSidebar('an edit after a read that brought the glob rules is not denied', async ($, on) => {
+    const w = readyWorld(on)
+    w.routes.set('/remind/tools', { candidates: [], rejected: [], held: [], glob: [ranked(RULE, ['anchor:glob:**/*_test.go'])] })
+    await $.session.start(START)
+    await $.tool.call({ tool: 'Read', file_path: '/src/my app/internal/a_test.go' } as never)
+    const edit = await $.tool.call({ tool: 'Edit', file_path: '/src/my app/internal/a_test.go', old_string: 'a', new_string: 'b' } as never)
+    expect(denyOf(edit)).toBe(undefined)
+  })
+
+  withSidebar('of two parallel edits that lack the glob rules, only one is denied', async ($, on) => {
+    const w = readyWorld(on)
+    w.routes.set('/remind/tools', { candidates: [], rejected: [], held: [], glob: [ranked(RULE, ['anchor:glob:**/*_test.go'])] })
+    await $.session.start(START)
+    const results = await Promise.all(['a', 'b'].map(name => $.tool.call({ tool: 'Write', file_path: `/src/my app/internal/${name}_test.go`, content: 'x' } as never)))
+    expect(results.filter(r => denyOf(r) !== undefined)).toHaveLength(1)
+  })
+
+  withSidebar('no glob match, a failed daemon call or the guard turned off lets an edit run', async ($, on) => {
+    const w = readyWorld(on)
+    const write = (name: string) => $.tool.call({ tool: 'Write', file_path: `/src/my app/internal/${name}_test.go`, content: 'x' } as never)
+    w.routes.set('/remind/tools', { candidates: [], rejected: [], held: [], glob: [] })
+    await $.session.start(START)
+    expect(denyOf(await write('none'))).toBe(undefined)
+    w.routes.set('/remind/tools', () => {
+      throw new Error('the daemon broke')
+    })
+    expect(denyOf(await write('broken'))).toBe(undefined)
+    w.routes.set('/remind/tools', { candidates: [], rejected: [], held: [], glob: [ranked(RULE, ['anchor:glob:**/*_test.go'])] })
+    w.store.set('remindGuard', false)
+    expect(denyOf(await write('off'))).toBe(undefined)
+  })
+
   withSidebar('a search listing asks for no glob match', async ($, on) => {
     const w = readyWorld(on)
     w.toolText = '/src/my app/internal/a_test.go'
