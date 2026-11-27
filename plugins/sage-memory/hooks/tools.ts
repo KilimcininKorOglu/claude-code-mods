@@ -5,7 +5,7 @@
  * code; `register.tsx` makes every call.
  */
 import { openingOf, scopeLabel, wordLine, type Line } from './link'
-import { ANCHOR_TYPES, kindGuide, KINDS, MAX_NOTE_CHARS, MODEL_KINDS, MODEL_SOURCES, PERSISTENCES, SCOPES, sourceTypeOf, STATUSES, VERIFY_DEPTHS, type Memory, type RememberResult, type SimilarMemory } from './shared/model'
+import { ANCHOR_TYPES, kindGuide, KINDS, MAX_NOTE_CHARS, MODEL_KINDS, MODEL_SOURCES, PERSISTENCES, SCOPES, sourceTypeOf, STATUSES, TRIGGER_EVENTS, VERIFY_DEPTHS, type Memory, type RememberResult, type SimilarMemory } from './shared/model'
 
 type Schema = Record<string, unknown>
 
@@ -25,15 +25,17 @@ const yes = (description: string): Schema => ({ type: 'boolean', description })
 const ANCHORS: Schema = {
   type: 'array',
   description:
-    'The code the memory is about; it is verified and reminded through these, and a memory without one is never checked against the code. Name the narrowest: symbol for a function or class, file for one file, directory for a module, command for a CLI command, test for a test file, package for a dependency, git for a branch or commit, agent for a subagent type, glob for a rule on every file of a kind, which comes with each read or edit of a match.',
+    'The code the memory is about; it is verified and reminded through these, and a memory without one is never checked against the code. Name the narrowest: symbol for a function or class, file for one file, directory for a module, command for a CLI command, test for a test file, package for a dependency, git for a branch or commit, agent for a subagent type, glob for a rule on every file of a kind, which comes with each read or edit of a match, trigger for a rule that must come at every matching event (every prompt, tool result, failed tool, subagent start or session start), outside any budget.',
   items: object(
     {
       type: choice(ANCHOR_TYPES),
       path: text('Project-relative path, for file, directory, package, test and git.'),
-      symbol: text('For symbol.'),
+      symbol: text('For symbol; for a tool trigger, a function an Edit or Write must name.'),
       command: text('For command.'),
       role: text('Subagent type, for agent.'),
-      pattern: text('For glob, relative to the project root: **/*_test.go; without a / it matches a file name anywhere.'),
+      pattern: text('For glob or a tool trigger, relative to the project root: **/*_test.go; without a / it matches a file name anywhere.'),
+      on: choice(TRIGGER_EVENTS, 'For trigger: the event it fires on. Only tool and tool_error take tools, pattern and symbol, all of which must hold.'),
+      tools: text('For a tool trigger: a regex the whole tool name matches, e.g. Write|Edit or Bash.'),
     },
     ['type'],
   ),

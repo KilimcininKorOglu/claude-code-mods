@@ -18,8 +18,9 @@
  *    no such route.
  * 8: `glob` anchors, `/remind/tools` answers `held` and `glob` (and takes `glob` and `globOnly`), and
  *    `/memory/held` logs held memories; an older daemon refuses the anchor and has no such route.
+ * 9: `trigger` anchors and `/remind/trigger`; an older daemon refuses the anchor and has no such route.
  */
-export const PROTOCOL = 8
+export const PROTOCOL = 9
 
 /** What `GET /hello` answers without a token: enough to tell that a daemon runs, and which build. */
 export type Hello = {
