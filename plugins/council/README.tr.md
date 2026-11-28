@@ -4,7 +4,7 @@ Bazı sorunlar bir deneme daha yapmakla çözülmez: aynı hata her düzeltmeden
 
 ## Ne yapar
 
-1. Üyeler Opus 5.5, Sonnet 5.5, Fable 5.2 ve Haiku 5.5'tir. [gemini-core](../gemini-core) yüklüyse ve bir key'i varsa `gemini-3.8-flash` da üyelere katılır. gemini-core yoksa ya da key'i yoksa Gemini üyeleri atlanır ve sonuç bunun nedenini bildirir. Üye listesi `/council members` ile değiştirilir.
+1. Üyeler Opus 5.5, Sonnet 5.5, Fable 5.2 ve Haiku 5.5'tir. [gemini-core](../gemini-core) yüklüyse ve bir key'i varsa `gemini-4-hydrogen` da üyelere katılır. gemini-core yoksa ya da key'i yoksa Gemini üyeleri atlanır ve sonuç bunun nedenini bildirir. Üye listesi `/council members` ile değiştirilir.
 2. Bütün üyelere aynı anda sorulur:
    - Session'ın kendi modeliyle çalışan üye, session'ı `$.model.fork` ile fork'lar. Böylece bütün konuşmayı prompt cache'ten okur.
    - Diğer her Claude üyesi konuşmayı `$.model.complete` ile, `high` effort'ta metin olarak alır. Konuşma 400.000 karakteri aşarsa önce en uzun tool çıktıları kısaltılır, ardından en eski mesajlar dışarıda bırakılır. `/council members` ile seçilen Haiku 4.5 en fazla 560.000 karakter okur, çünkü context window'u 200k token'dır. Haiku 5.5'in context window'u diğer üyeler gibi 1M token'dır.

@@ -10,7 +10,7 @@ import { renderTranscript } from './transcript'
 
 /** The name gemini-core knows this mod by, and the model it enrolls with; every request names its own. */
 const CONSUMER = 'council'
-const GEMINI_ENROLL_MODEL = 'gemini-3.8-flash'
+const GEMINI_ENROLL_MODEL = 'gemini-4-hydrogen'
 
 const SEND_COMMAND = 'council:send'
 

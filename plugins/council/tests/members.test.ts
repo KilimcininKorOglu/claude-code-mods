@@ -24,7 +24,7 @@ describe('members', () => {
 
   test('the store gives the members, or the defaults when it holds none that name a model', () => {
     expect(storedMembers(['sonnet', 42, 'nope']).map(m => m.label)).toEqual(['sonnet 5.5'])
-    expect(storedMembers(undefined).map(m => m.label)).toEqual(['opus 5.5', 'sonnet 5.5', 'fable 5.2', 'haiku 5.5', 'gemini-3.8-flash'])
+    expect(storedMembers(undefined).map(m => m.label)).toEqual(['opus 5.5', 'sonnet 5.5', 'fable 5.2', 'haiku 5.5', 'gemini-4-hydrogen'])
     // A store that names an older model keeps its label.
     expect(storedMembers(['claude-fable-5-1']).map(m => m.label)).toEqual(['fable 5.1'])
   })

@@ -24,7 +24,7 @@ const LABELS = new Map([
  * The members of a fresh install. `gemini-3.1-pro-preview` is left out, because a free-tier key has no
  * quota for it: all 34 free keys of a check answered HTTP 429 (measured on 2.1.283).
  */
-export const DEFAULT_MEMBERS: readonly string[] = ['opus', 'sonnet', 'fable', 'haiku', 'gemini-3.8-flash']
+export const DEFAULT_MEMBERS: readonly string[] = ['opus', 'sonnet', 'fable', 'haiku', 'gemini-4-hydrogen']
 
 /** A model id goes into a URL path for Gemini, so only a plain id is taken. */
 const MODEL_ID = /^[a-z0-9][a-z0-9.-]{0,79}$/

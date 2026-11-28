@@ -4,7 +4,7 @@ Some problems do not yield to one more attempt: the same error survives every fi
 
 ## What it does
 
-1. The members are Opus 5.5, Sonnet 5.5, Fable 5.2 and Haiku 5.5, plus `gemini-3.8-flash` when [gemini-core](../gemini-core) is installed and has a key. Without gemini-core, or without a key, the Gemini members are skipped and the result says why. `/council members` changes the list.
+1. The members are Opus 5.5, Sonnet 5.5, Fable 5.2 and Haiku 5.5, plus `gemini-4-hydrogen` when [gemini-core](../gemini-core) is installed and has a key. Without gemini-core, or without a key, the Gemini members are skipped and the result says why. `/council members` changes the list.
 2. Every member is asked at the same time:
    - The member that runs on the session's own model forks the session with `$.model.fork`, so it reads the whole conversation from the prompt cache.
    - Every other Claude member gets the conversation as text through `$.model.complete`, at `high` effort. Above 400,000 characters the longest tool outputs are cut first, then the oldest messages are left out. Haiku 4.5, named with `/council members`, reads at most 560,000 characters, because its window is 200k tokens; Haiku 5.5 has 1M, like the other members.

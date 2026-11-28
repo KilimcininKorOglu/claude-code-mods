@@ -86,10 +86,10 @@ function coreRead(e: { status: number; ok: boolean; text: string; attempt: numbe
 
 function seatCore(on: On, w: World): void {
   on('gemini.enroll', (_, e) => { w.enrolled.push(e); return { value: undefined } })
-  on('gemini.settings', () => ({ value: { hasKey: w.core.key !== undefined, keys: 1, tier: w.core.tier, model: 'gemini-3.8-flash', ownModels: true as const } }))
+  on('gemini.settings', () => ({ value: { hasKey: w.core.key !== undefined, keys: 1, tier: w.core.tier, model: 'gemini-4-hydrogen', ownModels: true as const } }))
   on('gemini.request', (_, e) => {
     if (w.core.key === undefined) return { value: { error: 'no Gemini key' } }
-    const model = w.core.old ? 'gemini-3.8-flash' : (e.model ?? 'gemini-3.8-flash')
+    const model = w.core.old ? 'gemini-4-hydrogen' : (e.model ?? 'gemini-4-hydrogen')
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`
     return { value: { http: { url, init: { method: 'POST' as const, headers: { 'x-goog-api-key': w.core.key }, body: JSON.stringify(e.body) } }, model, tier: w.core.tier } }
   })
@@ -153,7 +153,7 @@ describe('council', () => {
     on('prompt.section', (_, e) => ({ text: e.text }))
     await $.session.start(start)
     expect(w.tools).toEqual([])
-    expect(w.enrolled).toEqual([{ consumer: 'council', defaultModel: 'gemini-3.8-flash', ownModels: true }])
+    expect(w.enrolled).toEqual([{ consumer: 'council', defaultModel: 'gemini-4-hydrogen', ownModels: true }])
     expect((await $.command.run(run('on'))).text).toContain('on: the model can call the council tool now')
     expect(w.tools.map(t => t.name)).toEqual(['convene'])
     expect((await $.prompt.section({ name: 'env_info_simple', text: 'W' })).text).toBe('W')
@@ -177,10 +177,10 @@ describe('council', () => {
     expect(w.completes[0]?.prompt).toContain('  [call] Bash {"command":"npm test"}\n  error: FAIL timeout after 5000 ms')
     expect(w.completes[0]?.prompt.endsWith(`The agent asks the council:\n\n${QUESTION}`)).toBe(true)
     expect(w.forks[0]).toBe(forkMemberPrompt(QUESTION))
-    expect(w.fetches.map(f => f.url)).toEqual(['https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent'])
+    expect(w.fetches.map(f => f.url)).toEqual(['https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent'])
     expect(r.result).toContain('Council verdict (5 of 5 members answered; the chair, opus 5.5, wrote it):\n\nVerdict: follow A.')
     expect(r.result).toContain('## A: opus 5.5 · 0 s\n\nthe answer of the fork')
-    expect(r.result).toContain('## E: gemini-3.8-flash · 0 s\n\nthe answer of gemini')
+    expect(r.result).toContain('## E: gemini-4-hydrogen · 0 s\n\nthe answer of gemini')
   })
 
   it('the chair reads the answers by letter, without the models\' names', async ($, on) => {
@@ -214,7 +214,7 @@ describe('council', () => {
     const r = await convene($)
     expect(w.forks).toHaveLength(1)
     expect(r.deny).toContain('the council got no answer: opus 5.5: api-error 529 overloaded;')
-    expect(r.deny).toContain('gemini-3.8-flash: gemini-core has no key')
+    expect(r.deny).toContain('gemini-4-hydrogen: gemini-core has no key')
   })
 
   it('the model of the session forks, whichever member it is, and a subagent\'s call sends no conversation', async ($, on) => {
@@ -259,7 +259,7 @@ describe('Gemini members', () => {
     await $.session.start(start)
     await step($)
     const r = await convene($)
-    expect(r.result).toContain('## gemini-3.8-flash · no answer: gemini-core is not installed')
+    expect(r.result).toContain('## gemini-4-hydrogen · no answer: gemini-core is not installed')
     expect(w.fetches).toEqual([])
     expect(w.logs).not.toContain(expect.stringContaining('refused the enrollment'))
   })
@@ -268,7 +268,7 @@ describe('Gemini members', () => {
     const w = world(on, { key: null })
     answerSteps(on)
     await step($)
-    expect((await convene($)).result).toContain('## gemini-3.8-flash · no answer: gemini-core has no key')
+    expect((await convene($)).result).toContain('## gemini-4-hydrogen · no answer: gemini-core has no key')
     w.core.key = 'KEY'
     w.core.old = true
     await $.command.run(run('members opus gemini-3.1-pro-preview'))
@@ -279,10 +279,10 @@ describe('Gemini members', () => {
     const w = world(on)
     answerSteps(on)
     await step($)
-    await $.command.run(run('members gemini-3.1-pro-preview gemini-3.8-flash'))
+    await $.command.run(run('members gemini-3.1-pro-preview gemini-4-hydrogen'))
     w.statuses.push(503)
     const r = await convene($)
-    expect(w.fetches.map(f => f.url.split('/models/')[1])).toEqual(['gemini-3.1-pro-preview:generateContent', 'gemini-3.8-flash:generateContent', 'gemini-3.1-pro-preview:generateContent'])
+    expect(w.fetches.map(f => f.url.split('/models/')[1])).toEqual(['gemini-3.1-pro-preview:generateContent', 'gemini-4-hydrogen:generateContent', 'gemini-3.1-pro-preview:generateContent'])
     expect(r.result).toContain('(2 of 2 members answered;')
     expect(JSON.parse(w.fetches[0]?.body ?? '{}').contents[0].parts[0].text.startsWith(MEMBER_SYSTEM)).toBe(true)
   })
@@ -291,11 +291,11 @@ describe('Gemini members', () => {
 describe('/council', () => {
   it('sets, shows and resets the members, and refuses a typo', async ($, on) => {
     const w = world(on)
-    expect((await $.command.run(run('members'))).text).toBe('members: opus 5.5, sonnet 5.5, fable 5.2, haiku 5.5, gemini-3.8-flash')
+    expect((await $.command.run(run('members'))).text).toBe('members: opus 5.5, sonnet 5.5, fable 5.2, haiku 5.5, gemini-4-hydrogen')
     expect((await $.command.run(run('members sonnet gemini-3.1-pro-preview'))).text).toBe('members: sonnet 5.5, gemini-3.1-pro-preview')
     expect(w.store.get('members')).toEqual(['sonnet', 'gemini-3.1-pro-preview'])
     expect((await $.command.run(run('members opus sonet'))).text).toContain('sonet is not a model')
-    expect((await $.command.run(run('members reset'))).text).toBe('members: opus 5.5, sonnet 5.5, fable 5.2, haiku 5.5, gemini-3.8-flash')
+    expect((await $.command.run(run('members reset'))).text).toBe('members: opus 5.5, sonnet 5.5, fable 5.2, haiku 5.5, gemini-4-hydrogen')
     expect(w.store.has('members')).toBe(false)
   })
 
@@ -306,7 +306,7 @@ describe('/council', () => {
     await convene($)
     expect((await $.command.run(run(''))).text).toBe([
       'on: the model can call the council when it is stuck',
-      'members: opus 5.5, sonnet 5.5, fable 5.2, haiku 5.5, gemini-3.8-flash (skipped: gemini-core has no key)',
+      'members: opus 5.5, sonnet 5.5, fable 5.2, haiku 5.5, gemini-4-hydrogen (skipped: gemini-core has no key)',
       'chair: opus 5.5, the model of the session, forked',
       'last: 4 of 5 members answered in 0s; the chair wrote the verdict',
     ].join('\n'))
@@ -361,7 +361,7 @@ withSidebar('an open sidebar shows each member as it answers, the chair, and the
     'sonnet 5.5 · complete · running',
     'fable 5.2 · complete · running',
     'haiku 5.5 · complete · running',
-    'gemini-3.8-flash · gemini · running',
+    'gemini-4-hydrogen · gemini · running',
     'chair · opus 5.5 · fork · waiting',
   ])
   expect(sections.at(-1)?.lines.map(l => l.text)).toEqual([
@@ -370,7 +370,7 @@ withSidebar('an open sidebar shows each member as it answers, the chair, and the
     'sonnet 5.5 · complete · answered 0s · 2.1k in, 50 out',
     'fable 5.2 · complete · answered 0s · 2.1k in, 50 out',
     'haiku 5.5 · complete · failed: api-error 529 overloaded',
-    'gemini-3.8-flash · gemini · answered 0s · 1.5k in, 40 out · free tier',
+    'gemini-4-hydrogen · gemini · answered 0s · 1.5k in, 40 out · free tier',
     'chair · opus 5.5 · fork · done 0s',
     'verdict: follow A.',
   ])
