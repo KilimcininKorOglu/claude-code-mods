@@ -37,9 +37,9 @@ The `sent to Gemini free tier` part appears only on the free tier. A transcript 
 
 The review is off after an install, so nothing goes to Gemini before you set a key and turn it on.
 
-The key, the tier, the model (default `gemini-3.8-flash`) and the thinking level belong to gemini-core:
+The key, the tier, the model (default `gemini-4-hydrogen`) and the thinking level belong to gemini-core:
 
-    /gemini-core model plan-review gemini-3.5-flash
+    /gemini-core model plan-review gemini-3.6-flash
     /gemini-core thinking plan-review low
     /gemini-core paid
 

@@ -37,9 +37,9 @@ Her incelemeden sonra 10 saniye görünen bir toast çıkar. `/gemini-plan-revie
 
 İnceleme yüklendikten sonra kapalıdır. Key'i ayarlayıp incelemeyi açana kadar Gemini'ye hiçbir şey gönderilmez.
 
-Key, tier, model (varsayılan `gemini-3.8-flash`) ve thinking seviyesi gemini-core'da tutulur:
+Key, tier, model (varsayılan `gemini-4-hydrogen`) ve thinking seviyesi gemini-core'da tutulur:
 
-    /gemini-core model plan-review gemini-3.5-flash
+    /gemini-core model plan-review gemini-3.6-flash
     /gemini-core thinking plan-review low
     /gemini-core paid
 

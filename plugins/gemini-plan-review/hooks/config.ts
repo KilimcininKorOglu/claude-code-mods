@@ -7,7 +7,7 @@ export const DEFAULTS: Config = { maxInputChars: 2_000_000 }
 
 /** The plugin name gemini-core knows this mod by, and the model it uses until /gemini-core sets another. */
 export const CONSUMER = 'gemini-plan-review'
-export const DEFAULT_MODEL = 'gemini-3.8-flash'
+export const DEFAULT_MODEL = 'gemini-4-hydrogen'
 
 /** No new Gemini attempt starts once this much has passed. */
 export const DEADLINE_MS = 50_000

@@ -67,7 +67,7 @@ function coreRead(e: { status: number; ok: boolean; text: string }) {
 /** gemini-core, seated beneath the plugin: `$.gemini` answered from `core`. */
 function seatCore(on: On, core: Core, enrolled: string[]): void {
   const tierOf = core.tier ?? 'free'
-  const model = core.model ?? 'gemini-3.8-flash'
+  const model = core.model ?? 'gemini-4-hydrogen'
   on('gemini.enroll', (_, e) => { enrolled.push(`${e.consumer} ${e.defaultModel}`); return { value: undefined } })
   on('gemini.settings', () => ({ value: { hasKey: core.key !== undefined, keys: core.key === undefined ? 0 : 1, tier: tierOf, model } }))
   on('gemini.request', (_, e) => {
@@ -213,7 +213,7 @@ describe('gemini-plan-review', () => {
   it('enrolls with gemini-core and shows the last review in the status', async ($, on) => {
     const w = world(on, { key: 'KEY', model: 'gemini-3.5-flash', tier: 'paid' })
     await $.session.start({ surface: null, isInteractive: false, cwd: '/src/app' })
-    expect(w.enrolled).toEqual(['gemini-plan-review gemini-3.8-flash'])
+    expect(w.enrolled).toEqual(['gemini-plan-review gemini-4-hydrogen'])
     w.replies.push({ status: 200, text: reply([MINOR]) })
     await $.tool.call(exitPlan())
     expect(w.requests[0]?.url).toContain('/models/gemini-3.5-flash:generateContent')
