@@ -13,49 +13,34 @@ async function send($: EngineInterface, report: string): Promise<void> {
   }
 }
 
-/** Whether a main-loop turn runs now, and the reports that wait for its end. */
-type State = { busy: boolean; pending: string[] }
-
-/**
- * Runs the command from a timer, because the engine runs a plugin's command once the session is idle and
- * refuses one from a hook the turn waits on; then reports its outcome to the model. A command can finish
- * while the turn still runs, and the engine refuses the send command then, so the report waits for the
- * main loop's turn.complete.
- */
-function runLater($: EngineInterface, state: State, request: Request): void {
-  $.clock.after(0, async () => {
-    const outcome = await $.command.run(request).then(
-      r => ({ text: r.text }),
-      (err: unknown) => ({ error: messageOf(err) }),
-    )
-    const report = reportText(request, outcome)
-    if (state.busy) state.pending.push(report)
-    else await send($, report)
-  })
+/** Runs one command and hands its outcome to the model. */
+async function runAndReport($: EngineInterface, request: Request): Promise<void> {
+  const outcome = await $.command.run(request).then(
+    r => ({ text: r.text }),
+    (err: unknown) => ({ error: messageOf(err) }),
+  )
+  await send($, reportText(request, outcome))
 }
 
-/** Sends the reports that waited for the turn's end, in order, from a timer outside the turn's hooks. */
-function flushLater($: EngineInterface, state: State): void {
-  if (state.pending.length === 0) return
-  const reports = state.pending.splice(0)
+/**
+ * Runs the queued commands, in order, from a timer the main loop's turn.complete sets. The engine ties a
+ * timer to the hook that set it and refuses a command from one a tool.call hook set ("run it from a later
+ * event (turn.complete)"), so the tool only queues.
+ */
+function runQueued($: EngineInterface, queue: Request[]): void {
+  if (queue.length === 0) return
+  const requests = queue.splice(0)
   $.clock.after(0, async () => {
-    for (const report of reports) await send($, report)
+    for (const request of requests) await runAndReport($, request)
   })
 }
 
 export const register: Register = on => {
-  const state: State = { busy: false, pending: [] }
-
-  on('turn.start', async (_, e, next) => {
-    if (e.agentId === undefined) state.busy = true
-    return next(e)
-  })
+  const queue: Request[] = []
 
   on('turn.complete', async ($, e, next) => {
     const r = await next(e)
-    if (e.agentId !== undefined) return r
-    state.busy = false
-    flushLater($, state)
+    if (e.agentId === undefined) runQueued($, queue)
     return r
   })
 
@@ -73,7 +58,7 @@ export const register: Register = on => {
     const known = (await $.command.list()).map(c => c.name)
     const request = requestOf(e as Record<string, unknown>, known)
     if (typeof request === 'string') return { deny: request }
-    runLater($, state, request)
+    queue.push(request)
     return { result: queuedText(request) }
   })
 }

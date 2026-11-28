@@ -19,8 +19,8 @@ For mod development: lets the model run a slash command in its own session, such
 ## How it works
 
 1. The engine runs a plugin's command only once the session is idle, and refuses one from a hook the turn waits on. So the tool queues the command and answers at once: `queued: /reload-plugins runs once this turn ends ... do not report its outcome before that output arrives`. The tool text tells the model to call it as the last step of a turn.
-2. After the turn ends, a `$.clock.after(0)` timer runs the command with `$.command.run`.
-3. The mod hands the output back through its own markdown command `/self-command:send`, whose body is its arguments alone, so the model reads the text as a prompt and not inside a plugin-message frame. The engine refuses the send while the turn that called the tool still runs, and a command can finish before that turn ends, so a report ready mid-turn waits for the main loop's `turn.complete` and goes out from a timer then. A refused send goes out as a plugin prompt with one log line. The report never starts with a slash, because the engine refuses a plugin prompt that does.
+2. The engine ties a timer to the hook that set it, and refuses a command from a timer a `tool.call` hook set. So the main loop's `turn.complete` hook sets a `$.clock.after(0)` timer, which runs the queued commands in order with `$.command.run`. A subagent's `turn.complete` runs nothing.
+3. The mod hands the output back through its own markdown command `/self-command:send`, whose body is its arguments alone, so the model reads the text as a prompt and not inside a plugin-message frame. A refused send goes out as a plugin prompt with one log line. The report never starts with a slash, because the engine refuses a plugin prompt that does.
 
 Measured live with Sonnet 5: `/reload-plugins` ran after the turn, this mod kept its state through the reload because its own files had not changed, and the output reached the model as the next prompt. A reload that changes this mod's own files drops the pending timer, and no report follows.
 
@@ -42,8 +42,8 @@ Claude Code loads function hooks by default, so there is nothing to switch on.
 
 Validated with `claude plugin validate`:
 
-    ❯ ./register.ts hooks: turn.start, turn.complete, session.start, tool.describe{tool=/"^mcp__self-command__run$"/}, tool.call{tool=/"^mcp__self-command__run$"/}
-    ❯ ./register.ts calls: $.clock.after (via flushLater, runLater), $.command.list, $.command.run (via runLater, send), $.prompt.submit (via send), $.tool.register, $.ui.log (via send)
+    ❯ ./register.ts hooks: turn.complete, session.start, tool.describe{tool=/"^mcp__self-command__run$"/}, tool.call{tool=/"^mcp__self-command__run$"/}
+    ❯ ./register.ts calls: $.clock.after (via runQueued), $.command.list, $.command.run (via runAndReport, send), $.prompt.submit (via send), $.tool.register, $.ui.log (via send)
 
 Reach L2, drives Claude.
 

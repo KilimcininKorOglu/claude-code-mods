@@ -35,6 +35,7 @@ function world(on: On): World {
 }
 
 const start = { surface: null, isInteractive: true, cwd: '/repo' } as const
+const mainEnd = { answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as const
 
 describe('requests', () => {
   test('a name loses its slash, and one written with its arguments is split when args is left out', () => {
@@ -59,6 +60,9 @@ describe('self-command', () => {
     expect(r.result).toBe('queued: /reload-plugins runs once this turn ends, and its output comes back as the next prompt. It has not run yet, so do not report its outcome before that output arrives.')
     expect(w.ran).toEqual([])
     await w.clock.settle()
+    expect(w.ran).toEqual([])
+    await $.turn.complete(mainEnd)
+    await w.clock.settle()
     expect(w.ran).toEqual(['reload-plugins', 'self-command:send The command /reload-plugins, which you ran with the self-command tool, ran. Its output:\nReloaded: 12 plugins'])
   })
 
@@ -67,10 +71,12 @@ describe('self-command', () => {
     await $.session.start(start)
     const refused = await $.tool.call({ tool: 'mcp__self-command__run', command: 'clear' })
     expect(refused.result).toBeUndefined()
+    await $.turn.complete(mainEnd)
     await w.clock.settle()
     expect(w.ran).toEqual([])
     w.failing = 'sage-memory'
     await $.tool.call({ tool: 'mcp__self-command__run', command: 'sage-memory', args: 'triage' })
+    await $.turn.complete(mainEnd)
     await w.clock.settle()
     // The test engine reports a world hook that throws as a command no hook implements.
     expect(w.ran).toEqual(['self-command:send The command /sage-memory triage, which you ran with the self-command tool, did not run: no implementation for command.run'])
@@ -81,27 +87,37 @@ describe('self-command', () => {
     w.sendFails = true
     await $.session.start(start)
     await $.tool.call({ tool: 'mcp__self-command__run', command: 'sage-memory', args: 'stats' })
+    await $.turn.complete(mainEnd)
     await w.clock.settle()
     expect(w.ran).toEqual(['sage-memory stats'])
     expect(w.submitted).toEqual(['The command /sage-memory stats, which you ran with the self-command tool, ran. Its output:\n(no text)'])
   })
 
-  // The engine refuses the send command while the turn that called the tool still runs ("run it from a
-  // later event (turn.complete)"), so a report that is ready mid-turn waits for the main loop's end.
-  test('a report ready while the turn runs waits for the main loop turn.complete, not a subagent one', async ($, on) => {
+  // The engine refuses a command from a timer a tool.call hook set ("run it from a later event
+  // (turn.complete)"), so queued commands run only after the main loop's turn ends, never a subagent's.
+  test('a queued command runs at the main loop turn.complete, not at a subagent one', async ($, on) => {
     const w = world(on)
     await $.session.start(start)
     await $.turn.start({ text: 'devam et', turnId: 't1' })
     await $.tool.call({ tool: 'mcp__self-command__run', command: 'reload-plugins' })
+    await $.tool.call({ tool: 'mcp__self-command__run', command: 'sage-memory', args: 'stats' })
     await w.clock.settle()
-    expect(w.ran).toEqual(['reload-plugins'])
-    const subagent: Record<string, unknown> = { answer: 'ok', durationMs: 1, isAborted: false, turnId: 's1', reason: 'answer', agentId: 'a1' }
+    expect(w.ran).toEqual([])
+    const subagent: Record<string, unknown> = { ...mainEnd, turnId: 's1', agentId: 'a1' }
     await $.turn.complete(subagent as never)
     await w.clock.settle()
-    expect(w.ran).toEqual(['reload-plugins'])
-    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+    expect(w.ran).toEqual([])
+    await $.turn.complete(mainEnd)
     await w.clock.settle()
-    expect(w.ran).toEqual(['reload-plugins', 'self-command:send The command /reload-plugins, which you ran with the self-command tool, ran. Its output:\nReloaded: 12 plugins'])
+    expect(w.ran).toEqual([
+      'reload-plugins',
+      'self-command:send The command /reload-plugins, which you ran with the self-command tool, ran. Its output:\nReloaded: 12 plugins',
+      'sage-memory stats',
+      'self-command:send The command /sage-memory stats, which you ran with the self-command tool, ran. Its output:\n(no text)',
+    ])
+    await $.turn.complete(mainEnd)
+    await w.clock.settle()
+    expect(w.ran).toHaveLength(4)
     expect(w.submitted).toEqual([])
   })
 })

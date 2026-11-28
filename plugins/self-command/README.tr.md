@@ -19,8 +19,8 @@ Mod geliştirme aracıdır. Model kendi session'ında bir slash command çalış
 ## Nasıl çalışır
 
 1. Engine bir plugin'in komutunu yalnız session boştayken çalıştırır. Turn'ün beklediği bir hook'tan gelen komut reddedilir. Bu yüzden tool komutu sıraya alır ve hemen cevap verir: `queued: /reload-plugins runs once this turn ends ... do not report its outcome before that output arrives`. Tool açıklaması, modelden tool'u bir turn'ün son adımı olarak çağırmasını ister.
-2. Turn bitince bir `$.clock.after(0)` timer'ı komutu `$.command.run` ile çalıştırır.
-3. Mod çıktıyı kendi markdown komutu `/self-command:send` ile geri verir. Bu komutun gövdesi yalnız argümanlarından oluşur. Bu sayede model metni bir plugin mesajı çerçevesinde değil, normal bir prompt olarak okur. Engine, tool'u çağıran turn sürerken bu gönderimi reddeder. Komut da o turn bitmeden tamamlanabilir. Bu yüzden turn sürerken hazır olan rapor, main loop'un `turn.complete` olayını bekler ve ardından bir timer'dan gönderilir. Gönderim yine de reddedilirse çıktı, tek bir log satırıyla birlikte plugin prompt'u olarak gönderilir. Rapor hiçbir zaman slash ile başlamaz, çünkü engine slash ile başlayan bir plugin prompt'unu reddeder.
+2. Engine bir timer'ı onu kuran hook'a bağlar ve bir `tool.call` hook'unun kurduğu timer'dan gelen komutu reddeder. Bu yüzden timer'ı main loop'un `turn.complete` hook'u kurar. Bu `$.clock.after(0)` timer'ı sıradaki komutları sırayla `$.command.run` ile çalıştırır. Bir subagent'ın `turn.complete` olayı hiçbir komut çalıştırmaz.
+3. Mod çıktıyı kendi markdown komutu `/self-command:send` ile geri verir. Bu komutun gövdesi yalnız argümanlarından oluşur. Bu sayede model metni bir plugin mesajı çerçevesinde değil, normal bir prompt olarak okur. Gönderim reddedilirse çıktı, tek bir log satırıyla birlikte plugin prompt'u olarak gönderilir. Rapor hiçbir zaman slash ile başlamaz, çünkü engine slash ile başlayan bir plugin prompt'unu reddeder.
 
 Sonnet 5 ile canlı ölçüldü. `/reload-plugins` turn bittikten sonra çalıştı. Modun kendi dosyaları değişmediği için mod, reload sırasında state'ini korudu. Çıktı modele bir sonraki prompt olarak ulaştı. Modun kendi dosyalarını değiştiren bir reload ise bekleyen timer'ı iptal eder ve rapor gelmez.
 
@@ -42,8 +42,8 @@ Claude Code function hook'ları varsayılan olarak yükler, bu yüzden açmanız
 
 `claude plugin validate` ile doğrulandı:
 
-    ❯ ./register.ts hooks: turn.start, turn.complete, session.start, tool.describe{tool=/"^mcp__self-command__run$"/}, tool.call{tool=/"^mcp__self-command__run$"/}
-    ❯ ./register.ts calls: $.clock.after (via flushLater, runLater), $.command.list, $.command.run (via runLater, send), $.prompt.submit (via send), $.tool.register, $.ui.log (via send)
+    ❯ ./register.ts hooks: turn.complete, session.start, tool.describe{tool=/"^mcp__self-command__run$"/}, tool.call{tool=/"^mcp__self-command__run$"/}
+    ❯ ./register.ts calls: $.clock.after (via runQueued), $.command.list, $.command.run (via runAndReport, send), $.prompt.submit (via send), $.tool.register, $.ui.log (via send)
 
 Reach L2: Claude'u yönlendirir.
 
