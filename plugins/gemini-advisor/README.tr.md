@@ -31,9 +31,9 @@ Her tavsiyeden sonra 10 saniye görünen bir toast çıkar. `/gemini-advisor` so
 
 Danışman yüklendikten sonra kapalıdır: model ne tool ne de not alır ve Gemini'ye hiçbir şey gönderilmez. `on` tool'u hemen tanımlar. System prompt notu ise ayarı hemen değil, `/clear` sırasında ya da bir sonraki session'da izler. Bunun nedeni, session ortasında değişen bir system prompt'un, sonraki isteğin bütün prompt cache'i yeniden yazmasına neden olmasıdır. `off` komutundan sonra not `/clear` sırasında ya da bir sonraki session'da, tool ise bir sonraki session'da kaldırılır. O zamana kadar bir çağrı danışmanın kapalı olduğunu bildirir. Ayar bütün pencereler için ortaktır. Başka bir pencerede çalıştırılan `on`, tool'u bu pencerede bir sonraki turn'de, notu ise bir sonraki `/clear` ya da session'da tanımlar. Başka bir pencerede çalıştırılan `off` ise bu penceredeki bir çağrının hemen danışmanın kapalı olduğunu bildirmesine neden olur.
 
-Key, tier, model (varsayılan `gemini-3.8-flash`) ve thinking seviyesi gemini-core'da tutulur. Bir değişiklik bir sonraki çağrıdan itibaren geçerli olur:
+Key, tier, model (varsayılan `gemini-4-hydrogen`) ve thinking seviyesi gemini-core'da tutulur. Bir değişiklik bir sonraki çağrıdan itibaren geçerli olur:
 
-    /gemini-core model advisor gemini-3.7-flash
+    /gemini-core model advisor gemini-3.6-flash
     /gemini-core thinking advisor high
     /gemini-core paid
 

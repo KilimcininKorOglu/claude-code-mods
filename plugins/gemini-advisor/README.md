@@ -31,9 +31,9 @@ The `sent to Gemini free tier` part appears only on the free tier. A call from a
 
 The advisor is off after an install: the model gets no tool and no note, and nothing goes to Gemini. `on` declares the tool at once. The system prompt note follows the setting at `/clear` or the next session, not at once, because a change of the system prompt in the middle of a session makes the next request write the whole prompt cache again. After `off` the note leaves at `/clear` or the next session and the tool at the next session; until then a call answers that the advisor is off. The setting is one for every window: an `on` in another window declares the tool here at this window's next turn and the note at its next `/clear` or session, and an `off` there makes a call here answer at once that the advisor is off.
 
-The key, the tier, the model (default `gemini-3.8-flash`) and the thinking level belong to gemini-core, and a change applies from the next call:
+The key, the tier, the model (default `gemini-4-hydrogen`) and the thinking level belong to gemini-core, and a change applies from the next call:
 
-    /gemini-core model advisor gemini-3.7-flash
+    /gemini-core model advisor gemini-3.6-flash
     /gemini-core thinking advisor high
     /gemini-core paid
 
