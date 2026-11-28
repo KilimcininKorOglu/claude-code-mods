@@ -2,7 +2,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { searchableText } from './searchable.ts'
 
 /** The schema this daemon writes. A database at a higher version is refused, never downgraded. */
-export const SCHEMA_VERSION = 3
+export const SCHEMA_VERSION = 4
 
 const PRAGMAS = `
   PRAGMA journal_mode = WAL;
@@ -174,6 +174,16 @@ const SCHEMA_V3 = `
   UPDATE candidates SET data = json_set(data, '$.scope', 'global') WHERE json_extract(data, '$.scope') = 'user';
 `
 
+/**
+ * Version 4. The `file` and `symbol` scopes are gone: a file or symbol anchor on a project memory
+ * does the same work. A row or candidate of either scope becomes a project one and keeps its
+ * anchors, so it still comes with its file.
+ */
+const SCHEMA_V4 = `
+  UPDATE memories SET scope = 'project', data = json_set(data, '$.scope', 'project') WHERE scope IN ('file', 'symbol') OR json_extract(data, '$.scope') IN ('file', 'symbol');
+  UPDATE candidates SET data = json_set(data, '$.scope', 'project') WHERE json_extract(data, '$.scope') IN ('file', 'symbol');
+`
+
 /** Sets the connection pragmas every store runs with. */
 export function applyPragmas(db: DatabaseSync): void {
   db.exec(PRAGMAS)
@@ -254,7 +264,8 @@ export function migrate(db: DatabaseSync): void {
     inTransaction(db, () => {
       if (current < 1) db.exec(SCHEMA_V1)
       if (current < 2) toVersion2(db)
-      db.exec(SCHEMA_V3)
+      if (current < 3) db.exec(SCHEMA_V3)
+      db.exec(SCHEMA_V4)
       db.prepare("INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('schema_version', ?)").run(String(SCHEMA_VERSION))
     })
   }

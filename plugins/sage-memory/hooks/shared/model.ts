@@ -3,7 +3,7 @@
  * share. Pure types and constants.
  */
 
-export const SCOPES = ['project', 'global', 'session', 'file', 'symbol'] as const
+export const SCOPES = ['project', 'global', 'session'] as const
 export type Scope = (typeof SCOPES)[number]
 
 export const KINDS = [
@@ -392,7 +392,7 @@ export type GraphEdge = { from: string; to: string; relation: string; weight: nu
 /** One search hit with its score per channel; the vector channel stays empty until embeddings are set up. */
 export type SearchHit = { memory: Memory; lexicalScore: number | null; vectorScore: number | null; finalScore: number; source: 'lexical' | 'vector' | 'both' }
 
-export type FileMatchVia = 'scope_file' | 'anchor_file' | 'scope_symbol' | 'anchor_symbol' | 'anchor_directory' | 'mention'
+export type FileMatchVia = 'anchor_file' | 'anchor_symbol' | 'anchor_directory' | 'mention'
 
 /** A pending review of a memory, shown beside it. */
 export type PendingReview = { candidateId: string; reason: string; suggestedAction: 'delete' | 'archive' | 'update' | 'investigate'; ageDays: number }

@@ -56,7 +56,7 @@ export type Handlers = {
   candidate: (id: string, action: CandidateAction) => void
 }
 
-const SCOPE_OPTIONS: ScopeFilter[] = ['all', 'project', 'global', 'session', 'file', 'symbol']
+const SCOPE_OPTIONS: ScopeFilter[] = ['all', 'project', 'global', 'session']
 const STATUS_OPTIONS: StatusFilter[] = ['live', 'active', 'stale', 'superseded', 'contradicted', 'archived', 'deleted']
 
 /** The buttons a memory takes: one per change its status and settings allow. */

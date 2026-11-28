@@ -176,6 +176,34 @@ describe('schema', () => {
     }
   })
 
+  test('a schema 3 store turns every file and symbol scope into project, of every status and in candidates, and keeps the anchors', () => {
+    const file = join(tempDir(), 'v3.db')
+    const db = openDatabase(file)
+    const now = new Date().toISOString()
+    const rows: [string, string, string][] = [['f1', 'file', 'active'], ['f2', 'file', 'deleted'], ['s1', 'symbol', 'superseded'], ['g1', 'global', 'active'], ['n1', 'session', 'active']]
+    for (const [id, scope, status] of rows) {
+      const data = JSON.stringify({ id, scope, status, anchors: [{ type: 'file', path: 'src/app.ts' }] })
+      db.prepare(
+        `INSERT INTO memories (id, data, text, status, kind, scope, persistence, context_policy, importance, confidence, freshness, tags, canonical_text, created_at, updated_at)
+         VALUES (?, ?, 'text', ?, 'fact', ?, 'long_lived', 'auto', 0.5, 0.8, 1, '', 'text', ?, ?)`,
+      ).run(id, data, status, scope, now, now)
+    }
+    db.prepare("INSERT INTO candidates (id, data, status, canonical_text, created_at, updated_at) VALUES ('c1', ?, 'pending', 'text', ?, ?)").run(JSON.stringify({ scope: 'symbol' }), now, now)
+    db.prepare("UPDATE schema_meta SET value = '3' WHERE key = 'schema_version'").run()
+    db.close()
+    const again = openDatabase(file)
+    try {
+      const found = again.prepare("SELECT id, scope, json_extract(data, '$.scope') AS stored, json_extract(data, '$.anchors[0].path') AS path FROM memories ORDER BY id").all()
+      assert.deepEqual(found.map(row => `${String(row.id)}:${String(row.scope)}:${String(row.stored)}:${String(row.path)}`), [
+        'f1:project:project:src/app.ts', 'f2:project:project:src/app.ts', 'g1:global:global:src/app.ts', 'n1:session:session:src/app.ts', 's1:project:project:src/app.ts',
+      ])
+      assert.equal(again.prepare("SELECT json_extract(data, '$.scope') AS scope FROM candidates").get()?.scope, 'project')
+      assert.equal(versionOf(again), String(SCHEMA_VERSION))
+    } finally {
+      again.close()
+    }
+  })
+
   test('a database of a newer schema is refused, not downgraded', () => {
     const file = join(tempDir(), 'd.db')
     const db = openDatabase(file)

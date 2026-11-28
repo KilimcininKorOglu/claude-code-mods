@@ -22,7 +22,7 @@
  * 10: the cross-project scope and store label are `global`, not `user`, also in the `global` field
  *    of the answers that cover both stores; an older daemon refuses the scope.
  */
-export const PROTOCOL = 10
+export const PROTOCOL = 11
 
 /** What `GET /hello` answers without a token: enough to tell that a daemon runs, and which build. */
 export type Hello = {

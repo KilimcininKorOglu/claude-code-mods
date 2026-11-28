@@ -6,8 +6,8 @@ import { readCandidate, readMemory } from './rows.ts'
 import type { Store, Stores } from './stores.ts'
 
 /**
- * The two stores a request reaches: its project's store holds the project, session, file and
- * symbol scopes, the global store the global scope. A route that takes an id finds the store that
+ * The two stores a request reaches: its project's store holds the project and session
+ * scopes, the global store the global scope. A route that takes an id finds the store that
  * holds it.
  */
 export type Places = { project: Store; global: Store; root: string; now: string; nested: () => Store[] }

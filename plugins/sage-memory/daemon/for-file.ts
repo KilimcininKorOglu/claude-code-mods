@@ -40,9 +40,8 @@ function overlaps(options: ForFileOptions, lineStart: number | undefined, lineEn
   return start <= lineEnd && end >= lineStart
 }
 
-/** A symbol-scoped note under the cursor matches best; a symbol anchor anywhere in the file still matches. */
-function symbolMatch(memory: Memory, underCursor: boolean): Found {
-  if (memory.scope === 'symbol') return { via: 'scope_symbol', strength: underCursor ? 1 : 0.92 }
+/** A symbol anchor under the cursor matches best; one anywhere in the file still matches. */
+function symbolMatch(underCursor: boolean): Found {
   return { via: 'anchor_symbol', strength: underCursor ? 0.95 : 0.75 }
 }
 
@@ -54,8 +53,8 @@ function holdsFile(anchor: Anchor, target: string): boolean {
 
 function anchorMatch(memory: Memory, target: string, options: ForFileOptions): Found | undefined {
   for (const anchor of memory.anchors) {
-    if (anchor.path === target && anchor.type === 'symbol') return symbolMatch(memory, overlaps(options, anchor.lineStart, anchor.lineEnd))
-    if (anchor.path === target) return memory.scope === 'file' ? { via: 'scope_file', strength: 1 } : { via: 'anchor_file', strength: 0.9 }
+    if (anchor.path === target && anchor.type === 'symbol') return symbolMatch(overlaps(options, anchor.lineStart, anchor.lineEnd))
+    if (anchor.path === target) return { via: 'anchor_file', strength: 0.9 }
     if (anchor.path && holdsFile(anchor, target)) return { via: 'anchor_directory', strength: 0.5 }
   }
   return undefined
@@ -141,8 +140,8 @@ export function groupFileMatches(target: string, matches: readonly FileMatch[], 
       .filter(match => vias.includes(match.matchedVia))
       .sort(byStrength)
       .slice(0, limit)
-  const primaryMatches = group(['scope_file', 'anchor_file', 'anchor_directory'])
-  const symbolMatches = group(['scope_symbol', 'anchor_symbol'])
+  const primaryMatches = group(['anchor_file', 'anchor_directory'])
+  const symbolMatches = group(['anchor_symbol'])
   const relatedMatches = group(['mention'])
   const returned = [...primaryMatches, ...symbolMatches, ...relatedMatches]
   return {

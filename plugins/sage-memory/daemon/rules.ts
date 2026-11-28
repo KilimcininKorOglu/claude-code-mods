@@ -289,15 +289,8 @@ export function takesEndDate(memory: { scope: Scope; persistence?: string }): bo
   return memory.persistence === 'short_lived' || memory.scope === 'session'
 }
 
-/** The anchor type a scope narrower than the project names: a file memory a file, a symbol memory a symbol. */
-const SCOPE_ANCHOR: Partial<Record<Scope, Anchor['type']>> = { file: 'file', symbol: 'symbol' }
-
 const REQUIREMENTS: readonly ((memory: Requirements) => string | undefined)[] = [
   memory => (STRUCTURAL_KINDS.includes(memory.kind) && memory.anchors.length === 0 ? `a ${memory.kind} needs at least one anchor` : undefined),
-  memory => {
-    const type = SCOPE_ANCHOR[memory.scope]
-    return type !== undefined && !memory.anchors.some(anchor => anchor.type === type) ? `a ${memory.scope} memory needs a ${type} anchor: the ${memory.scope} it is about` : undefined
-  },
   memory =>
     memory.persistence === 'short_lived' && memory.expiresAt === undefined
       ? 'a short_lived memory needs expiresAt: the ISO date the state it describes is expected to end, after which it is deleted'
