@@ -27,7 +27,7 @@ Gemini belgelerine göre Gemini 3.1 Pro da `minimal` kabul etmez.
     /gemini-core free | paid                        her Gemini modunun tier'ı; free aşağıdaki uyarıyı yazar
     /gemini-core models [refresh]                   key'in listelediği Gemini text modelleri
     /gemini-core model <mod>                        bu listeden modun modelini seçmek için bir pane
-    /gemini-core model <mod> <id>                   örneğin: model review gemini-3.7-flash; listede olmayan bir id reddedilir
+    /gemini-core model <mod> <id>                   örneğin: model review gemini-3.6-flash; listede olmayan bir id reddedilir
     /gemini-core thinking <mod> <level|default>     örneğin: thinking compact low; default seviyeyi kaldırır
     /gemini-core reset                              tier plugin option'ından alınır, her mod varsayılan modeline döner ve seviyesi kaldırılır
 
@@ -79,7 +79,7 @@ Her Gemini modu `dependencies` içinde `gemini-core`'u listeler. Bu yüzden bir 
 2. Claude Code'u yeniden başlatın ve `/gemini-core` komutunu çalıştırın. İlk satır tier'ı ve key sayısını gösterir, örneğin `free tier · 2 keys, tried in turn`. `no key: set GEMINI_API_KEY ...` satırı, Claude Code'un key'i almadığını gösterir.
 3. Tier'ı seçin. Varsayılan tier `free` değeridir ve bu durumda her Gemini modu bir free tier uyarısı gösterir. Billing'i açık bir key ile `/gemini-core paid` komutunu çalıştırın. Paid ve free key'leri birlikte kullanıyorsanız paid key'i başa yazın, çünkü tek bir tier bütün key'leri kapsar.
 4. İstediğiniz her Gemini modunu açın: `/gemini-review on`, `/gemini-plan-review on`, `/gemini-advisor on`, `/gemini-compact on`. Her mod yüklendikten sonra kapalıdır ve açılana kadar Gemini'ye hiçbir şey göndermez. Bu modda key yokken `on` reddedilir.
-5. Her modun modelinin key'inizde cevap verdiğini kontrol edin. Free bir key'in bir model için kotası olmayabilir: canlı denemelerdeki free key, gemini-review, gemini-plan-review ve gemini-advisor'ın varsayılan modeli olan `gemini-3.8-flash` için HTTP 429, `gemini-3.5-flash` için HTTP 200 döndürdü (ölçüldü). `/gemini-core models` ve `/gemini-core model <mod>` ile başka bir model seçin.
+5. Her modun modelinin key'inizde cevap verdiğini kontrol edin. Free bir key'in bir model için kotası olmayabilir: canlı denemelerdeki free key, gemini-review, gemini-plan-review, gemini-advisor ve council'in varsayılan modeli olan `gemini-4-hydrogen` için HTTP 200, `gemini-4-argon`, `gemini-4-carbon` ve `gemini-4-neon` için HTTP 429 döndürdü (ölçüldü). `/gemini-core models` ve `/gemini-core model <mod>` ile başka bir model seçin.
 
 Ayarlarını kendisi tutan bir Gemini modu sürümünden güncelliyorsanız (gemini-review ve gemini-advisor 0.1.x, gemini-compact 0.2.x): `claude plugin update` gemini-core'u eklemez. Bu yüzden bir kez `claude plugin install gemini-core@kilimcininkoroglu-mods` komutunu çalıştırın. Modun eski `apiKey`, `tier` ve `model` option'ları ile sakladığı `free`, `paid` ve `model` ayarları okunmaz. 1'den 5'e kadar olan adımları yeniden yapın.
 
