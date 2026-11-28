@@ -65,7 +65,7 @@ function coreRead(e: { status: number; ok: boolean; text: string; attempt: numbe
 /** gemini-core, seated beneath the plugin: `$.gemini` answered from `core`. */
 function seatCore(on: On, core: Core, enrolled: string[]): void {
   const tierOf = core.tier ?? 'free'
-  const model = core.model ?? 'gemini-3.8-flash'
+  const model = core.model ?? 'gemini-4-hydrogen'
   const thinking = core.thinking === undefined ? {} : { thinking: core.thinking }
   on('gemini.enroll', (_, e) => { enrolled.push(`${e.consumer} ${e.defaultModel}`); return { value: undefined } })
   on('gemini.settings', () => ({ value: { hasKey: core.key !== undefined, keys: core.key === undefined ? 0 : 1, tier: tierOf, model, ...thinking } }))
@@ -257,7 +257,7 @@ describe('gemini-review', () => {
   it('enrolls with gemini-core, and sends with the model, thinking level and tier it holds', async ($, on) => {
     const w = world(on, { key: 'KEY', model: 'gemini-3.5-flash', thinking: 'low', tier: 'paid' })
     await $.session.start({ surface: null, isInteractive: false, cwd: '/src/app' })
-    expect(w.enrolled).toEqual(['gemini-review gemini-3.8-flash'])
+    expect(w.enrolled).toEqual(['gemini-review gemini-4-hydrogen'])
     w.replies.push({ status: 200, text: reply([]) })
     await $.tool.call({ tool: 'Bash', command: 'git commit -m x' })
     expect(w.requests[0]?.url).toContain('/models/gemini-3.5-flash:generateContent')
@@ -269,7 +269,7 @@ describe('gemini-review', () => {
   it('the command turns the review on and off, and names /gemini-core for the rest', async ($, on) => {
     const w = world(on, { key: 'KEY' })
     expect((await $.command.run(run('off'))).text).toBe('off: commits run without a review')
-    expect((await $.command.run(run(''))).text).toBe('off · gemini-3.8-flash · thinking model default · free tier · key set\noff until /gemini-review on; the model, the thinking level and the tier are /gemini-core settings')
+    expect((await $.command.run(run(''))).text).toBe('off · gemini-4-hydrogen · thinking model default · free tier · key set\noff until /gemini-review on; the model, the thinking level and the tier are /gemini-core settings')
     expect((await $.command.run(run('reset'))).text).toBe('off: back to the default; /gemini-review on turns it on')
     expect([...w.store.keys()]).toEqual([])
     expect((await $.command.run(run('paid'))).text).toBe('expects on, off, or reset; /gemini-core sets the model, the thinking level and the tier')

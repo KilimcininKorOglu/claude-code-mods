@@ -42,9 +42,9 @@ Context ve satır ayrı kanallardan gider: model satırı, siz de context'i hiç
 
 İnceleme yüklendikten sonra kapalıdır. Key'i ayarlayıp incelemeyi açana kadar Gemini'ye hiçbir şey gönderilmez.
 
-Key, tier, model (varsayılan `gemini-3.8-flash`) ve thinking seviyesi gemini-core'da tutulur:
+Key, tier, model (varsayılan `gemini-4-hydrogen`) ve thinking seviyesi gemini-core'da tutulur:
 
-    /gemini-core model review gemini-3.7-flash
+    /gemini-core model review gemini-3.6-flash
     /gemini-core thinking review low
     /gemini-core paid
 

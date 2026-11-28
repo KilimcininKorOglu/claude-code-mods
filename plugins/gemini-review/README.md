@@ -42,9 +42,9 @@ The context and the line are separate channels: the model never reads the line, 
 
 The review is off after an install, so nothing goes to Gemini before you set a key and turn it on.
 
-The key, the tier, the model (default `gemini-3.8-flash`) and the thinking level belong to gemini-core:
+The key, the tier, the model (default `gemini-4-hydrogen`) and the thinking level belong to gemini-core:
 
-    /gemini-core model review gemini-3.7-flash
+    /gemini-core model review gemini-3.6-flash
     /gemini-core thinking review low
     /gemini-core paid
 
