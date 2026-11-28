@@ -47,7 +47,7 @@ Each warning comes once per limit cycle. A new session in the same cycle does no
 
 **A note to the model** when a limit passes 80%, 90% and 95%, so the model learns about it in the middle of its work:
 
-    limit-watch: the account's 5-hour limit passed 90% (now 91%), resets 22:40 (in 1h 5m). Tell the user, and read the limits with mcp__limit-watch__limits before you start new long or costly work.
+    limit-watch: the account's 5-hour limit passed 90% (now 91%), resets 22:40 (in 1h 5m). Tell the user in one line. This is information, not a reason to stop, shorten or defer the current task: keep working unless the user's own instructions say otherwise.
 
 The note comes with the next tool result of the main loop, or with the next prompt when no tool runs first. A jump past more than one level tells only the highest one. Each level is told once per limit cycle in each session, because each session's model needs its own note; the warning another session stored does not hold it back. A subagent's tool result does not take the note. The note informs the model and stops nothing.
 

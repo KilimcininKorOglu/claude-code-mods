@@ -405,6 +405,9 @@ describe('limit-watch', () => {
     expect(notes).toHaveLength(1)
     expect(notes[0]).toContain("limit-watch: the account's 5-hour limit passed 90% (now 91%), resets ")
     expect(notes[0]).toContain('Tell the user')
+    // The note is information only: it must not read as a reason to stop or defer the work.
+    expect(notes[0]).toContain('not a reason to stop, shorten or defer the current task')
+    expect(notes[0]).not.toContain('before you start new long or costly work')
     expect(await bash()).toEqual([])
     w.setLimits([fiveHour(93)])
     await $.turn.complete(turn())

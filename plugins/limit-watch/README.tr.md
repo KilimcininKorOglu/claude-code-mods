@@ -47,7 +47,7 @@ Her uyarı, limitin her döngüsünde yalnız bir kez yazılır. Aynı döngüde
 
 **Modele bir not.** Bir limit %80, %90 ve %95'i geçtiğinde modele bir not gider. Böylece model durumu işinin ortasında öğrenir:
 
-    limit-watch: the account's 5-hour limit passed 90% (now 91%), resets 22:40 (in 1h 5m). Tell the user, and read the limits with mcp__limit-watch__limits before you start new long or costly work.
+    limit-watch: the account's 5-hour limit passed 90% (now 91%), resets 22:40 (in 1h 5m). Tell the user in one line. This is information, not a reason to stop, shorten or defer the current task: keep working unless the user's own instructions say otherwise.
 
 Not, ana loop'un bir sonraki tool sonucuyla gelir. Önce hiçbir tool çalışmazsa not bir sonraki prompt ile gelir. Limit birden fazla seviyeyi birden geçerse yalnız en yüksek seviye bildirilir. Her seviye, her session'da limitin her döngüsünde bir kez bildirilir, çünkü her session'ın modeli kendi notuna ihtiyaç duyar. Başka bir session'ın store'a yazdığı uyarı bu notu engellemez. Bir subagent'ın tool sonucu notu almaz. Not modeli bilgilendirir, hiçbir işi durdurmaz.
 

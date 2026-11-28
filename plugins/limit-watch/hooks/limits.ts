@@ -405,9 +405,12 @@ export function toolText(limits: readonly SessionRateLimit[], tracks: Tracks, no
   return [`Usage limits at ${clockText(now, now)} local time:`, ...limits.map(l => `- ${limitReading(l, tracks, now)}`)].join('\n')
 }
 
-/** The note the model reads when a limit passed a level: what happened, and what to do about it. */
+/**
+ * The note the model reads when a limit passed a level. It is information only: a model that read
+ * "before long work" as a stop order deferred tasks all day, and stop rules belong to the user's own instructions.
+ */
 export function modelNoteText(limit: SessionRateLimit, level: number, now: number): string {
-  return `limit-watch: the account's ${warningText(limit, level, now)}. Tell the user, and read the limits with mcp__limit-watch__limits before you start new long or costly work.`
+  return `limit-watch: the account's ${warningText(limit, level, now)}. Tell the user in one line. This is information, not a reason to stop, shorten or defer the current task: keep working unless the user's own instructions say otherwise.`
 }
 
 export function warningText(limit: SessionRateLimit, level: number, now: number): string {
