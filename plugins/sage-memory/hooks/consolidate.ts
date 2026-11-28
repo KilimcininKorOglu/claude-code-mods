@@ -390,7 +390,7 @@ function anchorOf(raw: unknown, root: string): Anchor | undefined {
   return ANCHOR_TYPES.includes(type) && type !== 'agent' ? withTarget(type, value, root) : undefined
 }
 
-/** At most five anchors of the types the consolidator may name; a user memory keeps none that names a path. */
+/** At most five anchors of the types the consolidator may name; a global memory keeps none that names a path. */
 export function anchorsOf(value: unknown, scope: 'project' | 'global', root: string): Anchor[] {
   if (!Array.isArray(value)) return []
   // Refused anchors go first, so five usable ones are kept even when the model named broken ones before them.

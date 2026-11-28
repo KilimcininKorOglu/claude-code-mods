@@ -31,7 +31,7 @@ export function storeForScope(places: Places, scope: Scope | undefined): Store {
   return scope === 'global' ? places.global : places.project
 }
 
-/** The store that holds an id: the project's, the user's, then one of the projects above or below it, whose memories a session also sees. */
+/** The store that holds an id: the project's, the global one, then one of the projects above or below it, whose memories a session also sees. */
 function holding(places: Places, id: string, has: (store: Store) => boolean, what: string): Store {
   if (has(places.project)) return places.project
   if (has(places.global)) return places.global

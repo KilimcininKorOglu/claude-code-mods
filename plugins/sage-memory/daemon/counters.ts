@@ -20,7 +20,7 @@ const USED = `
   WHERE id = ? AND status != 'deleted'`
 
 /**
- * The trigger that sends every active user memory to each context, whatever it asks. It is no
+ * The trigger that sends every active global memory to each context, whatever it asks. It is no
  * relevance decision, so it counts toward no memory's reminders, which the ranking weighs.
  */
 export const GLOBAL_TRIGGER = 'global'

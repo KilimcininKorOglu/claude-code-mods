@@ -349,7 +349,7 @@ export function promptReminder(ranked: readonly Ranked[], visible: string): { te
 }
 
 /**
- * The user's global rules, every active user memory, with no count or size limit: the user chose
+ * The user's global rules, every active global memory, with no count or size limit: the user chose
  * that they reach each context on their own, not only when a prompt or a file makes them relevant.
  */
 export function globalReminder(rules: readonly Memory[], framed: boolean): { text: string; sent: Memory[] } {

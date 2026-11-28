@@ -23,7 +23,7 @@ function movedAnchors(to: Op, existing: Memory, scope: 'project' | 'global', pat
   return scope === 'global' ? existing.anchors.filter(anchor => !PATH_ANCHOR_TYPES.includes(anchor.type)) : existing.anchors
 }
 
-/** A move takes a live project or user memory and neither deletes nor supersedes it on the way. */
+/** A move takes a live project or global memory and neither deletes nor supersedes it on the way. */
 function checkMovable(existing: Memory, patch: UpdatePatch): void {
   if (existing.scope !== 'project' && existing.scope !== 'global') throw refused(`${existing.id} is a ${existing.scope} memory; a scope change moves only a project memory to global or back`)
   if (existing.status !== 'active' && existing.status !== 'stale') throw conflict(`${existing.id} is ${existing.status}; only a live memory moves to another scope`)
