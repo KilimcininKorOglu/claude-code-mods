@@ -135,7 +135,7 @@ describe('remember', () => {
   test('a relationship must name a live memory of the same store', async () => {
     const w = world()
     await assert.rejects(w.remember({ text: MIGRATIONS, supersedes: ['NOPE'] }), /supersedes names NOPE, which is not a live memory in the project store/)
-    const user = await w.remember({ text: 'Prefer pnpm over npm in every project', scope: 'user' }, w.global)
+    const user = await w.remember({ text: 'Prefer pnpm over npm in every project', scope: 'global' }, w.global)
     await assert.rejects(w.remember({ text: MIGRATIONS, contradicts: [user.memory.id] }), /is not a live memory in the project store/)
     w.close()
   })
@@ -176,9 +176,9 @@ describe('anchors', () => {
 
   test('a user memory takes command and agent anchors, and no path', async () => {
     const w = world()
-    const { memory } = await w.remember({ text: 'Prefer pnpm over npm in every project', scope: 'user', anchors: [{ type: 'command', command: 'pnpm  install' }] }, w.global)
+    const { memory } = await w.remember({ text: 'Prefer pnpm over npm in every project', scope: 'global', anchors: [{ type: 'command', command: 'pnpm  install' }] }, w.global)
     assert.deepEqual(memory.anchors, [{ type: 'command', command: 'pnpm install' }])
-    await assert.rejects(w.remember({ text: 'Prefer pnpm over npm in every project', scope: 'user', anchors: [{ type: 'file', path: 'package.json' }] }, w.global), /takes no file anchor/)
+    await assert.rejects(w.remember({ text: 'Prefer pnpm over npm in every project', scope: 'global', anchors: [{ type: 'file', path: 'package.json' }] }, w.global), /takes no file anchor/)
     w.close()
   })
 })
@@ -220,7 +220,7 @@ describe('the graph', () => {
     const a = await w.remember({ text: 'Deploys go through the staging branch before production' })
     const b = await w.remember({ text: 'Staging deploys need the VPN profile named ops-eu', related: [a.memory.id] })
     assert.deepEqual(w.edges().filter(edge => edge.includes(' related ')), [`mem:${b.memory.id} related mem:${a.memory.id}`])
-    const user = await w.remember({ text: 'Answers are written in Turkish for this person', scope: 'user' }, w.global)
+    const user = await w.remember({ text: 'Answers are written in Turkish for this person', scope: 'global' }, w.global)
     await assert.rejects(w.remember({ text: 'Releases are cut from the main branch every Tuesday', related: [user.memory.id] }), /related names .* not a live memory in the project store/)
     await assert.rejects(w.run(op => updateMemory(op, { id: a.memory.id, patch: { related: [a.memory.id] } })), /relate to itself/)
     await w.run(op => updateMemory(op, { id: a.memory.id, patch: { status: 'deleted', force: true } }))

@@ -17,7 +17,7 @@ import { transaction, type Store } from './stores.ts'
 export type HygieneRequest = { automatic: boolean; options: HygieneOptions }
 
 export type Hygiene = {
-  run: (places: Places, request: HygieneRequest) => Promise<{ project: HygieneRun; user: HygieneRun }>
+  run: (places: Places, request: HygieneRequest) => Promise<{ project: HygieneRun; global: HygieneRun }>
   running: () => boolean
   /** Stops every run between its steps and settles once none runs. */
   stop: () => Promise<void>
@@ -94,7 +94,7 @@ export function createHygiene(context: { dir: string; embeddings: Embeddings }):
   return {
     run: async (places, request) => {
       const project = await runIn(state, places, places.project, request)
-      return { project, user: await runIn(state, places, places.global, request) }
+      return { project, global: await runIn(state, places, places.global, request) }
     },
     running: () => state.jobs.size > 0,
     stop: async () => {

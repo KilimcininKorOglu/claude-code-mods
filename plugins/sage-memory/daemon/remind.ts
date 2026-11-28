@@ -27,7 +27,7 @@ import { wordEvidence, type WordEvidence } from './words.ts'
  * or below the project's root, each op with its own root), the session it is for, the loop whose
  * context it goes to, and the vector of its query while embeddings are on.
  */
-export type Readers = { project: Op; user: Op; nested?: readonly Op[]; sessionId?: string; loop?: string; semantic?: SemanticQuery }
+export type Readers = { project: Op; global: Op; nested?: readonly Op[]; sessionId?: string; loop?: string; semantic?: SemanticQuery }
 
 /** The project stores a reminder reads: the project's own first, then the ones above or below it. */
 function projectOps(readers: Readers): Op[] {
@@ -36,12 +36,12 @@ function projectOps(readers: Readers): Op[] {
 
 /** Every store a reminder reads, the project's first. */
 function allOps(readers: Readers): Op[] {
-  return [readers.project, readers.user, ...(readers.nested ?? [])]
+  return [readers.project, readers.global, ...(readers.nested ?? [])]
 }
 
 /** The store that holds a memory: the user's for a user memory, else the project store whose rows hold its id. */
 function opOf(readers: Readers, memory: Memory): Op {
-  if (memory.scope === 'user') return readers.user
+  if (memory.scope === 'global') return readers.global
   return projectOps(readers).find(op => sql(op.store.db, 'SELECT 1 FROM memories WHERE id = ?').get(memory.id) !== undefined) ?? readers.project
 }
 
@@ -53,7 +53,7 @@ function opOf(readers: Readers, memory: Memory): Op {
 function asSeen(readers: Readers, memory: Memory): Memory {
   const from = opOf(readers, memory).root
   const to = readers.project.root
-  if (memory.scope === 'user' || from === undefined || to === undefined || from === to) return memory
+  if (memory.scope === 'global' || from === undefined || to === undefined || from === to) return memory
   return { ...memory, anchors: memory.anchors.map(anchor => (anchor.path === undefined ? anchor : { ...anchor, path: rebase(anchor.path, from, to) })) }
 }
 
@@ -485,7 +485,7 @@ function promptHits(readers: Readers, request: PromptRequest, named: ReadonlyMap
 /**
  * The memories a reminder with the person's prompt may carry: the memories the prompt names, then
  * what the prompt's words or meaning find in either store, relevant enough and important enough.
- * Only the project store is named and counted for words: the user store's memories reach every
+ * Only the project store is named and counted for words: the global store's memories reach every
  * context on their own.
  */
 export function rankForPrompt(readers: Readers, request: PromptRequest): Ranking {
@@ -510,7 +510,7 @@ function byImportance(left: Memory, right: Memory): number {
 /** Every active user memory for every context, most important first; a memory written for one audience, or set to `never`, takes its own path. */
 const GLOBAL_RULES = `
   SELECT id, data FROM memories
-  WHERE scope = 'user' AND status = 'active' AND context_policy = 'auto' AND audience IS NULL
+  WHERE scope = 'global' AND status = 'active' AND context_policy = 'auto' AND audience IS NULL
   ORDER BY importance DESC, updated_at DESC`
 
 /** The loop a global rules request is for: its session, its loop, and the project store that records its reminders. */
@@ -518,7 +518,7 @@ export type GlobalContext = { project: Op; sessionId: string; loop: string }
 
 /**
  * The user's global rules: every active user memory, whatever the prompt or the task, with no count
- * or size limit. The user chose that a rule of the user scope reaches every context on its own
+ * or size limit. The user chose that a rule of the global scope reaches every context on its own
  * instead of waiting for a relevant prompt or file. For one loop's context, only the rules it was not
  * reminded of yet, or whose text changed since: a rule written or rewritten in another window while
  * the context was open comes with its next prompt, and the rest are not sent twice.

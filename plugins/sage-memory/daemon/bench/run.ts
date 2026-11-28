@@ -109,7 +109,7 @@ function timingLine(name: string, values: number[]): string {
 
 async function promptSent(text: string): Promise<{ ranking: Ranking; sent: Note[] }> {
   const ranking = timedRank(await readers(text), text)
-  const own = ranking.candidates.filter(item => item.memory.scope !== 'user')
+  const own = ranking.candidates.filter(item => item.memory.scope !== 'global')
   return { ranking, sent: (hooks.promptReminder(own, '') as { sent: Memory[] }).sent.map(memory => keyOf.get(memory.id)!) }
 }
 

@@ -271,8 +271,8 @@ function statsLine(name: string, s: StoreStats): string {
   return `${name}: ${s.total} memories (${statuses || 'none'}), ${s.edges} graph edges`
 }
 
-export function statsText(stats: { project: StoreStats; user: StoreStats }): string {
-  return [statsLine('project', stats.project), statsLine('user', stats.user)].join('\n')
+export function statsText(stats: { project: StoreStats; global: StoreStats }): string {
+  return [statsLine('project', stats.project), statsLine('global', stats.global)].join('\n')
 }
 
 export function candidatesText(candidates: readonly Candidate[]): string {
@@ -347,13 +347,13 @@ export const IMPORT_IMPORTANCE = 0.8
 export const IMPORT_CONFIDENCE = 0.9
 
 /** The flags of `import`: the file, the section, and what every imported memory becomes. */
-export type ImportFlags = Pick<Flags, 'kind' | 'contextPolicy' | 'tags' | 'importance' | 'confidence'> & { path: string; section?: string; scope: 'project' | 'user'; errors: string[] }
+export type ImportFlags = Pick<Flags, 'kind' | 'contextPolicy' | 'tags' | 'importance' | 'confidence'> & { path: string; section?: string; scope: 'project' | 'global'; errors: string[] }
 
 function importErrors(words: readonly string[], at: number, flags: Flags, path: string): string[] {
   const section = words[at + 1]
   const errors = [...flags.errors]
   if (at !== -1 && (section === undefined || section.startsWith('--'))) errors.push('--section needs a heading')
-  if (flags.scope !== undefined && flags.scope !== 'project' && flags.scope !== 'user') errors.push('--scope must be project or user')
+  if (flags.scope !== undefined && flags.scope !== 'project' && flags.scope !== 'global') errors.push('--scope must be project or global')
   if (path === '') errors.push('import needs a file path')
   return errors
 }
@@ -366,7 +366,7 @@ export function importFlagsOf(words: readonly string[]): ImportFlags {
   const path = flags.text.split(' ')[0] ?? ''
   const section = at === -1 ? undefined : words[at + 1]
   const { kind, contextPolicy, tags, importance, confidence } = flags
-  return { path, section, kind, contextPolicy, tags, importance, confidence, scope: flags.scope === 'user' ? 'user' : 'project', errors: importErrors(words, at, flags, path) }
+  return { path, section, kind, contextPolicy, tags, importance, confidence, scope: flags.scope === 'global' ? 'global' : 'project', errors: importErrors(words, at, flags, path) }
 }
 
 /** One imported bullet as a memory, with the file as its source. */

@@ -30,7 +30,7 @@ async function readersOf(stores: Stores, embeddings: Embeddings, body: Body, que
   const nested = places.nested()
   return {
     project: opFor(places, places.project),
-    user: opFor(places, places.global),
+    global: opFor(places, places.global),
     nested: nested.map(store => opFor(places, store)),
     sessionId: optionalString(body, 'sessionId'),
     loop: optionalString(body, 'loop'),

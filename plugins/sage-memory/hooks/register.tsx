@@ -166,7 +166,7 @@ const USAGE = [
   '  remember [flags] <text> · update <id> [flags] [text] · delete <id> · forget <query> · recover <id>',
   '  audience remember --role <type> <text> | clear <id> | transfer <from> <to>',
   '  hygiene · verify [id] · candidates [list|accept|reject|resolve] · triage [apply] · compact [apply]',
-  '  import <path> [--section <heading>] [--kind <kind>] [--scope project|user] [--policy <p>] [--tag <t>] [--importance <n>] [--confidence <n>]',
+  '  import <path> [--section <heading>] [--kind <kind>] [--scope project|global] [--policy <p>] [--tag <t>] [--importance <n>] [--confidence <n>]',
   '  pane (the memory manager)',
   '  model [name] · remind tools|prompt|subagent|guard [on|off] · consolidate|curate [on|off] · daily [on|off] · capture outcomes|errors [on|off]',
   'flags: --kind --scope --status --persistence --expires YYYY-MM-DD --policy --tag --anchor --directory --symbol path#Name --command --agent --role --mode --importance --confidence --freshness --supersedes --contradicts, and --distinct (no value) to write a memory that similar ones held back',
@@ -294,8 +294,8 @@ async function toPerson($: EngineInterface, lines: Line[]): Promise<void> {
 /** The active memories of the project's store and the global one, read again at each draw; a failed read keeps the last counts. */
 async function readStored($: EngineInterface, state: State): Promise<void> {
   try {
-    const stats = await ask<{ project: StoreStats; user: StoreStats }>($, state, '/memory/stats', {})
-    state.stored = { project: stats.project.byStatus.active, global: stats.user.byStatus.active }
+    const stats = await ask<{ project: StoreStats; global: StoreStats }>($, state, '/memory/stats', {})
+    state.stored = { project: stats.project.byStatus.active, global: stats.global.byStatus.active }
   } catch (err) {
     await toStream($, 'error', { text: `the store count was not read: ${errorText(err)}`, kind: 'error' })
   }
@@ -591,7 +591,7 @@ async function auditCommand($: EngineInterface, state: State, rest: string): Pro
 }
 
 async function statsCommand($: EngineInterface, state: State): Promise<string> {
-  return statsText(await ask<{ project: StoreStats; user: StoreStats }>($, state, '/memory/stats', {}))
+  return statsText(await ask<{ project: StoreStats; global: StoreStats }>($, state, '/memory/stats', {}))
 }
 
 async function readCommand($: EngineInterface, state: State, word: string, rest: string): Promise<string> {
@@ -633,7 +633,7 @@ async function deleteCommand($: EngineInterface, state: State, rest: string): Pr
 
 async function forgetCommand($: EngineInterface, state: State, rest: string): Promise<string> {
   const flags = flagsOf(wordsOf(rest))
-  if (flags.text.length < 3) return 'expects forget <query of at least 3 characters> [--scope project|user|session]'
+  if (flags.text.length < 3) return 'expects forget <query of at least 3 characters> [--scope project|global|session]'
   const result = await ask<{ removed: string[]; skippedPermanent: string[] }>($, state, '/memory/forget', { query: flags.text, scope: flags.scope, force: true })
   return `forgot ${result.removed.length} memory(ies)${result.skippedPermanent.length > 0 ? `, kept ${result.skippedPermanent.length} permanent` : ''}`
 }
@@ -686,8 +686,8 @@ async function writeCommand($: EngineInterface, state: State, word: string, rest
 // ── Upkeep ─────────────────────────────────────────────────────────────
 
 async function hygieneCommand($: EngineInterface, state: State): Promise<string> {
-  const runs = await ask<{ project: HygieneRun; user: HygieneRun }>($, state, '/memory/hygiene', {})
-  return [runs.project, runs.user].map(run => (run.state === 'done' ? hygieneText(run.report) : `hygiene ${run.state}`)).join('\n')
+  const runs = await ask<{ project: HygieneRun; global: HygieneRun }>($, state, '/memory/hygiene', {})
+  return [runs.project, runs.global].map(run => (run.state === 'done' ? hygieneText(run.report) : `hygiene ${run.state}`)).join('\n')
 }
 
 async function verifyCommand($: EngineInterface, state: State, id: string): Promise<string> {
@@ -721,7 +721,7 @@ async function candidateAction($: EngineInterface, state: State, action: string,
   return `resolved ${id}: ${resolution.decision}${resolution.applied ? '' : ' (the target was left as it is)'}`
 }
 
-const IMPORT_USAGE = 'expects import <path> [--section <heading>] [--kind <kind>] [--scope project|user] [--policy auto|never] [--tag <tags>] [--importance <0-1>] [--confidence <0-1>]'
+const IMPORT_USAGE = 'expects import <path> [--section <heading>] [--kind <kind>] [--scope project|global] [--policy auto|never] [--tag <tags>] [--importance <0-1>] [--confidence <0-1>]'
 
 /** Writes one imported bullet and counts what the daemon did with it. */
 async function importOne($: EngineInterface, state: State, input: RememberInput, tally: ImportTally): Promise<void> {
@@ -1318,7 +1318,7 @@ async function completedOf($: EngineInterface): Promise<string[]> {
 }
 
 /** The active memories of one store, most important first. */
-async function topOf($: EngineInterface, state: State, scope: 'project' | 'user', limit: number): Promise<Memory[]> {
+async function topOf($: EngineInterface, state: State, scope: 'project' | 'global', limit: number): Promise<Memory[]> {
   const page = await ask<MemoryPage>($, state, '/memory/list', { scope, statuses: ['active'], limit: 200 })
   return topByImportance(page.memories, limit)
 }
@@ -1564,7 +1564,7 @@ async function existingFor($: EngineInterface, state: State, since: Since, answe
   const pieces = queryPieces([answer, ...since.asked].join(' '))
   const limit = pieces.length === 1 ? SEARCH_LIMIT : PIECE_LIMIT
   add(takeInTurn(await Promise.all(pieces.map(query => ask<Memory[]>($, state, '/memory/search', { query, limit })))))
-  add([...(await topOf($, state, 'project', 5)), ...(await topOf($, state, 'user', 5))])
+  add([...(await topOf($, state, 'project', 5)), ...(await topOf($, state, 'global', 5))])
   return [...found.values()]
 }
 
@@ -2098,7 +2098,7 @@ async function scheduleDaily($: EngineInterface, state: State): Promise<void> {
 
 /** Asks the model for a compact proposal over the active and stale project memories, and keeps it. */
 async function proposeCompact($: EngineInterface, state: State): Promise<string> {
-  const memories = (await allMemories($, state)).filter(memory => memory.scope !== 'user').slice(0, COMPACT_MAX)
+  const memories = (await allMemories($, state)).filter(memory => memory.scope !== 'global').slice(0, COMPACT_MAX)
   if (memories.length === 0) return 'no active or stale project memory to compact'
   const r = await $.model.complete({ model: await jobModel($), system: compactSystem(memories), prompt: compactPrompt(memories.length), maxTokens: COMPACT_TOKENS, timeoutMs: COMPACT_MS })
   if (!r.isAnswered) return `the model gave no answer (${r.reason}); nothing was proposed`

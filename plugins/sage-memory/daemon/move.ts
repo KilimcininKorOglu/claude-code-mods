@@ -10,22 +10,22 @@ import { checkPatch, checkPatchRelations, relationFields, statusFields, weighing
 import { dropVectors } from './vectors.ts'
 
 /**
- * Moving a memory between the project store and the user store: `update` with the other scope. The
+ * Moving a memory between the project store and the global store: `update` with the other scope. The
  * memory keeps its id, scores and history and takes the patch's other fields on the way. The two
  * stores are two databases with no shared transaction, so the move is steps the route runs in
  * turn: build the record from the source, write it into the target, remove it from the source,
  * and take the copy out of the target again when the removal fails.
  */
 
-/** A moved memory's anchors: the patch's, else its own; the user store keeps no path anchor. */
-function movedAnchors(to: Op, existing: Memory, scope: 'project' | 'user', patch: UpdatePatch): Anchor[] {
+/** A moved memory's anchors: the patch's, else its own; the global store keeps no path anchor. */
+function movedAnchors(to: Op, existing: Memory, scope: 'project' | 'global', patch: UpdatePatch): Anchor[] {
   if (patch.anchors !== undefined) return normalizeAnchors(to.root, scope, patch.anchors)
-  return scope === 'user' ? existing.anchors.filter(anchor => !PATH_ANCHOR_TYPES.includes(anchor.type)) : existing.anchors
+  return scope === 'global' ? existing.anchors.filter(anchor => !PATH_ANCHOR_TYPES.includes(anchor.type)) : existing.anchors
 }
 
 /** A move takes a live project or user memory and neither deletes nor supersedes it on the way. */
 function checkMovable(existing: Memory, patch: UpdatePatch): void {
-  if (existing.scope !== 'project' && existing.scope !== 'user') throw refused(`${existing.id} is a ${existing.scope} memory; a scope change moves only a project memory to user or back`)
+  if (existing.scope !== 'project' && existing.scope !== 'global') throw refused(`${existing.id} is a ${existing.scope} memory; a scope change moves only a project memory to global or back`)
   if (existing.status !== 'active' && existing.status !== 'stale') throw conflict(`${existing.id} is ${existing.status}; only a live memory moves to another scope`)
   if (patch.status === 'deleted' || patch.status === 'superseded' || patch.supersededBy !== undefined) throw refused('a scope change cannot also delete or supersede the memory')
   if (patch.text !== undefined && isEphemeral(collapseSpace(patch.text))) throw refused(EPHEMERAL_REFUSAL)

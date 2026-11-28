@@ -10,8 +10,8 @@ import type { Store } from './stores.ts'
 export type Op = { store: Store; root: string | undefined; now: string }
 
 /** The store a name is shown as in messages: `user` for the global store, `project` otherwise. */
-export function storeLabel(store: Store): 'user' | 'project' {
-  return store.name === 'global' ? 'user' : 'project'
+export function storeLabel(store: Store): 'global' | 'project' {
+  return store.name === 'global' ? 'global' : 'project'
 }
 
 export function mustRead(op: Op, id: string): Memory {

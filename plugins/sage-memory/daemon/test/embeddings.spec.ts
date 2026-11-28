@@ -118,7 +118,7 @@ describe('fusion', () => {
     const query = 'iadeler hangi belgeye yazılıyor'
     fake.vectors.set(query, toward(0, 0.5))
     const readers = w.readers('s1', 'main')
-    const hits = searchHybrid([readers.project.store.db, readers.user.store.db], query, SHOWN, 20, await embeddings.semantic(query, []), MEANING_FLOOR_COSINE)
+    const hits = searchHybrid([readers.project.store.db, readers.global.store.db], query, SHOWN, 20, await embeddings.semantic(query, []), MEANING_FLOOR_COSINE)
     assert.deepEqual(hits.map(hit => hit.memory.id), [refunds.id])
     w.close()
   })
@@ -659,7 +659,7 @@ function projectRef(dir: string, name: string): ProjectRef {
 }
 
 async function rememberIn(store: Store, root: string | undefined, text: string): Promise<void> {
-  await transaction(store, () => remember({ store, root, now: new Date().toISOString() }, { text, scope: root === undefined ? 'user' : 'project' }))
+  await transaction(store, () => remember({ store, root, now: new Date().toISOString() }, { text, scope: root === undefined ? 'global' : 'project' }))
 }
 
 describe('the setup job', () => {

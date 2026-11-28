@@ -109,7 +109,7 @@ describe("a reminder on a file tool's result", () => {
     const minor = (await w.remember({ text: 'The app entry has a comment about the old logo', anchors, importance: 0.3 })).memory
     await w.remember({ text: 'The app entry holds the license banner', anchors, contextPolicy: 'never' })
     const project = (await w.remember({ text: 'The app entry is started by the dev server', anchors })).memory
-    await w.remember({ text: 'The app entry is started by the dev server', scope: 'user' }, w.global)
+    await w.remember({ text: 'The app entry is started by the dev server', scope: 'global' }, w.global)
     const ranking = rankForTools(w.readers('s1', 'main'), { ...READ_APP, query: 'The app entry is started by the dev server' })
     assert.deepEqual(ranking.candidates.map(c => c.memory.id), [project.id])
     assert.equal(ranking.rejected.find(r => r.id === minor.id)?.gate, 'belowScore')
@@ -185,7 +185,7 @@ describe('what a subagent starts with', () => {
   test('the memories for its role, then the ones its task finds', async () => {
     const w = world()
     const role = (await w.remember({ text: 'Explore agents read the ADR folder first', audience: { roles: ['explore'] } })).memory
-    const user = (await w.remember({ text: 'Explore agents answer with file paths and line numbers', scope: 'user', audience: { roles: ['explore'] }, importance: 0.9 }, w.global)).memory
+    const user = (await w.remember({ text: 'Explore agents answer with file paths and line numbers', scope: 'global', audience: { roles: ['explore'] }, importance: 0.9 }, w.global)).memory
     const task = (await w.remember({ text: 'Payment webhooks retry with exponential backoff up to six times', importance: 0.9, confidence: 0.9, anchors: [{ type: 'file', path: 'src/app.ts' }] })).memory
     // Words single a memory out only against others: a store of one memory holds nothing rare.
     await w.remember({ text: 'Invoices are numbered per tenant' })

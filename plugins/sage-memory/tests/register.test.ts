@@ -235,7 +235,7 @@ describe('sage-memory', () => {
 
   withSidebar('a request that lands while the daemon is closing relinks and asks again, with no error line', async ($, on) => {
     const w = world(on)
-    w.routes.set('/memory/stats', { project: { total: 2, byStatus: { active: 2 }, byKind: {}, edges: 0 }, user: { total: 0, byStatus: {}, byKind: {}, edges: 0 } })
+    w.routes.set('/memory/stats', { project: { total: 2, byStatus: { active: 2 }, byKind: {}, edges: 0 }, global: { total: 0, byStatus: {}, byKind: {}, edges: 0 } })
     await $.session.start(START)
     w.lost = 'closing'
     const stats = await $.command.run(run('stats'))
@@ -249,7 +249,7 @@ describe('sage-memory', () => {
   withSidebar("the section counts the active memories of the project's store and the global one, and a failed count read says so", async ($, on) => {
     const w = world(on)
     const stats = (active: number) => ({ total: active + 3, byStatus: { active, stale: 3 }, byKind: {}, edges: 0 })
-    w.routes.set('/memory/stats', { project: stats(2031), user: stats(12) })
+    w.routes.set('/memory/stats', { project: stats(2031), global: stats(12) })
     await $.session.start(START)
     const section = 'daemon ready · my app / embeddings off · /sage-memory setup / this project: 2031 rules · global: 12 rules / this session: reminded 0 · added 0 · used 0 · global rules 0'
     expect(w.lines.at(-1)).toBe(section)
@@ -263,10 +263,10 @@ describe('sage-memory', () => {
   withSidebar('the section reads the counts again every 60 s, so a memory another session saved shows while this one is idle', async ($, on) => {
     const w = world(on)
     const stats = (active: number) => ({ total: active, byStatus: { active }, byKind: {}, edges: 0 })
-    w.routes.set('/memory/stats', { project: stats(5), user: stats(1) })
+    w.routes.set('/memory/stats', { project: stats(5), global: stats(1) })
     await $.session.start(START)
     expect(w.lines.at(-1)).toContain('this project: 5 rules · global: 1 rules')
-    w.routes.set('/memory/stats', { project: stats(6), user: stats(2) })
+    w.routes.set('/memory/stats', { project: stats(6), global: stats(2) })
     await w.clock.advance(59_000)
     expect(w.lines.at(-1)).toContain('this project: 5 rules · global: 1 rules')
     await w.clock.advance(1000)
@@ -339,7 +339,7 @@ describe('sage-memory', () => {
 
   withSidebar('a session end asks for the automatic hygiene run', async ($, on) => {
     const w = world(on)
-    w.routes.set('/memory/hygiene', { project: { state: 'started' }, user: { state: 'recent', lastAt: '' } })
+    w.routes.set('/memory/hygiene', { project: { state: 'started' }, global: { state: 'recent', lastAt: '' } })
     await $.session.start(START)
     await $.session.end({ reason: 'other' } as never)
     expect(w.fetches.filter(f => f.url === '/memory/hygiene').map(f => f.body.automatic)).toEqual([true])
@@ -354,7 +354,7 @@ describe('sage-memory', () => {
 
   withSidebar('a daemon that closed while idle, or was replaced, is launched again once and the request goes through', async ($, on) => {
     const w = world(on)
-    w.routes.set('/memory/stats', { project: { total: 2, byStatus: { active: 2 }, byKind: {}, edges: 0 }, user: { total: 0, byStatus: {}, byKind: {}, edges: 0 } })
+    w.routes.set('/memory/stats', { project: { total: 2, byStatus: { active: 2 }, byKind: {}, edges: 0 }, global: { total: 0, byStatus: {}, byKind: {}, edges: 0 } })
     w.routes.set('/audit', [])
     await $.session.start(START)
     const launches = () => w.argvs.filter(a => a.includes('--dir')).length
@@ -463,13 +463,13 @@ describe('memory reminders', () => {
     expect(bodiesOf(w, '/remind/subagent')[0]).toMatchObject({ task })
   })
 
-  withSidebar('a prompt reminder that carries a user rule does not call it project memory', async ($, on) => {
+  withSidebar('a prompt reminder that carries a global rule does not call it project memory', async ($, on) => {
     const w = readyWorld(on)
-    const RULE = memory('g1', 'All text the user reads must be in Turkish.', { scope: 'user', kind: 'preference' })
+    const RULE = memory('g1', 'All text the user reads must be in Turkish.', { scope: 'global', kind: 'preference' })
     w.routes.set('/remind/prompt', { candidates: [ranked(PNPM), ranked(RULE)], rejected: [] })
     await $.session.start(START)
     const block = (await $.prompt.submit(typed('which package manager do we use here?'))).context?.join('\n') ?? ''
-    expect(block).toContain('<memory id="g1" kind="preference" scope="user"')
+    expect(block).toContain('<memory id="g1" kind="preference" scope="global"')
     expect(block).not.toContain('project memory')
   })
 
@@ -570,8 +570,8 @@ describe('memory reminders', () => {
   /** Answers `/remind/trigger` with the memories each event fires, as the daemon matches them. */
   const triggerRoute = (fired: Record<string, Memory[]>) => (body: Record<string, unknown>) => (fired[String(body.event)] ?? []).map(item => ranked(item, [`anchor:trigger:${String(body.event)}`]))
   const contextOf = (r: object): string[] => ('context' in r ? [...((r.context as string[] | undefined) ?? [])] : [])
-  const TURKISH = memory('t1', 'Every reply to the user is written in Turkish.', { scope: 'user', anchors: [{ type: 'trigger', on: 'prompt' }, { type: 'trigger', on: 'tool' }] })
-  const ROOT_CAUSE = memory('t2', 'After a failed tool call find the root cause before trying again.', { scope: 'user', anchors: [{ type: 'trigger', on: 'tool_error' }] })
+  const TURKISH = memory('t1', 'Every reply to the user is written in Turkish.', { scope: 'global', anchors: [{ type: 'trigger', on: 'prompt' }, { type: 'trigger', on: 'tool' }] })
+  const ROOT_CAUSE = memory('t2', 'After a failed tool call find the root cause before trying again.', { scope: 'global', anchors: [{ type: 'trigger', on: 'tool_error' }] })
 
   withSidebar('a prompt trigger comes with every typed prompt as an entry of its own, and its first send alone is recorded', async ($, on) => {
     const w = readyWorld(on)
@@ -585,9 +585,9 @@ describe('memory reminders', () => {
     expect(bodiesOf(w, '/memory/reminded').filter(b => (b.ids as string[]).includes('t1'))).toHaveLength(1)
   })
 
-  withSidebar('a user rule with a prompt trigger goes once with a prompt, in its trigger block, not in the global rules too', async ($, on) => {
+  withSidebar('a global rule with a prompt trigger goes once with a prompt, in its trigger block, not in the global rules too', async ($, on) => {
     const w = readyWorld(on)
-    const PLAIN = memory('g1', 'Never commit secrets.', { scope: 'user' })
+    const PLAIN = memory('g1', 'Never commit secrets.', { scope: 'global' })
     w.routes.set('/remind/global', globalRoute(w, () => [PLAIN, TURKISH]))
     w.routes.set('/remind/trigger', triggerRoute({ prompt: [TURKISH] }))
     await $.session.start(START)
@@ -627,8 +627,8 @@ describe('memory reminders', () => {
 
   withSidebar('a session trigger opens each main-loop context once, and a subagent trigger goes in every spawn prompt', async ($, on) => {
     const w = readyWorld(on)
-    const SESSION = memory('t3', 'Read AGENTS.md before the first change of a session.', { scope: 'user', anchors: [{ type: 'trigger', on: 'session' }] })
-    const AGENT = memory('t4', 'A subagent reports measured facts only.', { scope: 'user', anchors: [{ type: 'trigger', on: 'subagent' }] })
+    const SESSION = memory('t3', 'Read AGENTS.md before the first change of a session.', { scope: 'global', anchors: [{ type: 'trigger', on: 'session' }] })
+    const AGENT = memory('t4', 'A subagent reports measured facts only.', { scope: 'global', anchors: [{ type: 'trigger', on: 'subagent' }] })
     w.routes.set('/remind/trigger', triggerRoute({ session: [SESSION], subagent: [AGENT] }))
     await $.session.start(START)
     expect((await $.prompt.submit(typed('first'))).context?.join('\n')).toContain('<memory id="t3"')
@@ -757,7 +757,7 @@ describe('memory reminders', () => {
   // Past 100,000 characters in one entry the engine hands the model a head and a file path instead.
   withSidebar('global rules past one entry\'s size go as several entries under 100,000 characters, every rule once, the prompt reminder on its own', async ($, on) => {
     const w = readyWorld(on)
-    const rules = Array.from({ length: 300 }, (_, i) => memory(`g${i}`, `Global rule number ${i}: ${'keep this rule in every project. '.repeat(10)}`, { scope: 'user', kind: 'convention' }))
+    const rules = Array.from({ length: 300 }, (_, i) => memory(`g${i}`, `Global rule number ${i}: ${'keep this rule in every project. '.repeat(10)}`, { scope: 'global', kind: 'convention' }))
     w.routes.set('/remind/global', globalRoute(w, () => rules))
     w.routes.set('/remind/prompt', { candidates: [ranked(DAEMON)], rejected: [] })
     await $.session.start(START)
@@ -772,8 +772,8 @@ describe('memory reminders', () => {
 
   withSidebar('every global rule comes with the first prompt of a context, whatever it asks, and again after a compaction and in a subagent', async ($, on) => {
     const w = readyWorld(on)
-    const TURKISH = memory('g1', 'All text the user reads must be in Turkish.', { scope: 'user', kind: 'preference' })
-    const LONG = memory('g2', `Keep technical terms in their original form. ${'x'.repeat(5000)}`, { scope: 'user', kind: 'convention' })
+    const TURKISH = memory('g1', 'All text the user reads must be in Turkish.', { scope: 'global', kind: 'preference' })
+    const LONG = memory('g2', `Keep technical terms in their original form. ${'x'.repeat(5000)}`, { scope: 'global', kind: 'convention' })
     w.routes.set('/remind/global', globalRoute(w, () => [TURKISH, LONG]))
     w.routes.set('/remind/subagent', { audience: [TURKISH], task: [ranked(DAEMON)] })
     await $.session.start(START)
@@ -804,10 +804,10 @@ describe('memory reminders', () => {
     ])
   })
 
-  withSidebar('a user rule written while the context is open comes with the next prompt, alone', async ($, on) => {
+  withSidebar('a global rule written while the context is open comes with the next prompt, alone', async ($, on) => {
     const w = readyWorld(on)
-    const TURKISH = memory('g1', 'All text the user reads must be in Turkish.', { scope: 'user', kind: 'preference' })
-    const LATER = memory('g3', 'Never push to a shared remote without running the tests.', { scope: 'user', kind: 'preference' })
+    const TURKISH = memory('g1', 'All text the user reads must be in Turkish.', { scope: 'global', kind: 'preference' })
+    const LATER = memory('g3', 'Never push to a shared remote without running the tests.', { scope: 'global', kind: 'preference' })
     let rules = [TURKISH]
     w.routes.set('/remind/global', globalRoute(w, () => rules))
     await $.session.start(START)
@@ -857,7 +857,7 @@ describe('memory reminders', () => {
     await $.session.start(START)
     const note = (await $.prompt.section({ name: 'env_info_simple', text: 'env' })).text
     expect(note).toContain('The user installed the sage-memory plugin.')
-    expect(note).toContain('Every note of the user scope is a global rule of the user: all of them come with the first prompt of a context')
+    expect(note).toContain('Every note of the global scope is a global rule of the user: all of them come with the first prompt of a context')
     for (const tool of ['search', 'for_file', 'update', 'delete', 'remember']) expect(note).toContain(TOOL(tool))
     expect(note).toContain('Save proactively, not only at the turn\'s end')
     expect(note).toContain('a reason that names this project\'s structure, files or tools makes it project, anchored to its file or symbol')
@@ -912,10 +912,10 @@ describe('memory tools', () => {
 
   withSidebar('what the model adds, merges, rewrites, deletes or forgets is named with only its verb coloured, and an addition counts', async ($, on) => {
     const w = readyWorld(on)
-    const GLOBAL = { ...PNPM, id: 'm9', scope: 'user', text: 'Answer in Turkish.' }
+    const GLOBAL = { ...PNPM, id: 'm9', scope: 'global', text: 'Answer in Turkish.' }
     w.routes.set('/memory/remember', (body: Record<string, unknown>) => {
       const input = body.input as { text: string; scope?: string }
-      return { memory: input.scope === 'user' ? GLOBAL : PNPM, outcome: input.text === 'again' ? 'merged' : 'added' }
+      return { memory: input.scope === 'global' ? GLOBAL : PNPM, outcome: input.text === 'again' ? 'merged' : 'added' }
     })
     w.routes.set('/memory/update', { memory: PNPM })
     w.routes.set('/memory/delete', { deleted: true })
@@ -923,7 +923,7 @@ describe('memory tools', () => {
     await $.session.start(START)
     await $.tool.call({ tool: TOOL('remember'), text: PNPM.text } as never)
     // A `user` memory lives in the global store, so its line says global, as the section's count does.
-    await $.tool.call({ tool: TOOL('remember'), text: GLOBAL.text, scope: 'user' } as never)
+    await $.tool.call({ tool: TOOL('remember'), text: GLOBAL.text, scope: 'global' } as never)
     await $.tool.call({ tool: TOOL('remember'), text: 'again' } as never)
     await $.tool.call({ tool: TOOL('update'), id: 'm2', text: 'The limit is 20.' } as never)
     await $.tool.call({ tool: TOOL('delete'), id: 'm1', force: true, reason: 'the daemon reconnects by itself since 5a9c2c4' } as never)
@@ -1136,7 +1136,7 @@ describe('memory tools', () => {
     const wrong = await $.tool.call({ tool: TOOL('update'), id: 'm1', owner: 'me' } as never)
     expect(wrong).toMatchObject({ isError: true })
     expect(String(wrong.result)).toMatch(/^update takes no owner; its fields are id, scope, text, /)
-    const search = await $.tool.call({ tool: TOOL('search'), query: 'pnpm', scope: 'user' } as never)
+    const search = await $.tool.call({ tool: TOOL('search'), query: 'pnpm', scope: 'global' } as never)
     expect(String(search.result)).toMatch(/^search takes no scope; /)
     expect(bodiesOf(w, '/memory/update')).toHaveLength(1)
   })
@@ -1166,7 +1166,7 @@ describe('consolidator', () => {
     w.modelText = JSON.stringify({
       candidates: [
         { text: 'The daemon closes after five idle minutes', is: 'keep', memory: { text: 'The daemon closes itself five minutes after its last request.', kind: 'fact', priority: 'high', confidence: 0.9, tags: ['daemon'], anchors: [{ type: 'file', path: 'daemon/server.ts' }], related: ['m1', 'zz'] } },
-        { text: 'The user prefers short answers', is: 'keep', memory: { text: 'The user prefers short answers.', scope: 'user', kind: 'preference', anchors: [{ type: 'file', path: 'a.ts' }], related: ['m1'] } },
+        { text: 'The user prefers short answers', is: 'keep', memory: { text: 'The user prefers short answers.', scope: 'global', kind: 'preference', anchors: [{ type: 'file', path: 'a.ts' }], related: ['m1'] } },
         { text: 'The turn read the daemon server', is: 'done', memory: { text: 'The turn read daemon/server.ts.', kind: 'fact' } },
         { text: 'Next the timer gets a test', is: 'next' },
       ],
@@ -1189,7 +1189,7 @@ describe('consolidator', () => {
     // Only the kept memories are written; no session digest of the answer follows them.
     expect(inputs.map(input => input.kind)).toEqual(['fact', 'preference'])
     expect(inputs[0]).toMatchObject({ scope: 'project', importance: 0.8, confidence: 0.9, anchors: [{ type: 'file', path: 'daemon/server.ts' }], sources: [{ type: 'session', sessionId: 'sess-1' }] })
-    expect(inputs[1]).toMatchObject({ scope: 'user', anchors: [] })
+    expect(inputs[1]).toMatchObject({ scope: 'global', anchors: [] })
     // A related id must be an entry the model was shown, of the memory's own scope: the daemon refuses a link into the other store.
     expect(inputs.map(input => input.related)).toEqual([['m1'], undefined])
     expect(streamOf(w, 'consolidator')).toEqual(Array(2).fill('added (project): The daemon closes itself five minutes after its last request.'))
@@ -1345,7 +1345,7 @@ describe('consolidator', () => {
 
   withSidebar('the consolidator judges the memories relevance reminded, not the global rules, and its verdict is only audited', async ($, on) => {
     const w = readyWorld(on)
-    const RULE = memory('g1', 'All text the user reads must be in Turkish.', { scope: 'user', kind: 'preference' })
+    const RULE = memory('g1', 'All text the user reads must be in Turkish.', { scope: 'global', kind: 'preference' })
     w.routes.set('/remind/global', [RULE])
     w.routes.set('/remind/prompt', { candidates: [ranked(PNPM)], rejected: [] })
     w.routes.set('/memory/list', { memories: [], nextCursor: null, total: 0, statusCounts: {} })
@@ -1392,7 +1392,7 @@ describe('consolidator', () => {
     const w = readyWorld(on)
     w.routes.set('/memory/list', { memories: [], nextCursor: null, total: 0, statusCounts: {} })
     w.routes.set('/memory/remember', { memory: DAEMON, outcome: 'added' })
-    w.routes.set('/memory/stats', { project: { total: 1, byStatus: { active: 1 }, byKind: {}, edges: 0 }, user: { total: 0, byStatus: { active: 0 }, byKind: {}, edges: 0 } })
+    w.routes.set('/memory/stats', { project: { total: 1, byStatus: { active: 1 }, byKind: {}, edges: 0 }, global: { total: 0, byStatus: { active: 0 }, byKind: {}, edges: 0 } })
     w.modelText = JSON.stringify({ candidates: [{ text: 'The daemon closes after five idle minutes', is: 'keep', memory: { text: 'The daemon closes itself five minutes after its last request.', kind: 'fact', anchors: [{ type: 'file', path: 'daemon/server.ts' }] } }] })
     w.emptyReplies = 1
     await $.session.start(START)
@@ -1412,7 +1412,7 @@ describe('consolidator', () => {
   withSidebar('one api-error is retried once with the same request, and the retry writes what the call lost', async ($, on) => {
     const w = readyWorld(on)
     w.routes.set('/memory/remember', { memory: DAEMON, outcome: 'added' })
-    w.routes.set('/memory/stats', { project: { total: 1, byStatus: { active: 1 }, byKind: {}, edges: 0 }, user: { total: 0, byStatus: { active: 0 }, byKind: {}, edges: 0 } })
+    w.routes.set('/memory/stats', { project: { total: 1, byStatus: { active: 1 }, byKind: {}, edges: 0 }, global: { total: 0, byStatus: { active: 0 }, byKind: {}, edges: 0 } })
     w.modelText = JSON.stringify({ candidates: [{ text: 'The daemon closes after five idle minutes', is: 'keep', memory: { text: 'The daemon closes itself five minutes after its last request.', kind: 'fact', anchors: [{ type: 'file', path: 'daemon/server.ts' }] } }] })
     w.noAnswer = { reason: 'api-error', times: 1, status: 429, error: 'rate limited' }
     await $.session.start(START)
@@ -1429,7 +1429,7 @@ describe('consolidator', () => {
 
   withSidebar('one aborted call is retried once with a raised timeout', async ($, on) => {
     const w = readyWorld(on)
-    w.routes.set('/memory/stats', { project: { total: 1, byStatus: { active: 1 }, byKind: {}, edges: 0 }, user: { total: 0, byStatus: { active: 0 }, byKind: {}, edges: 0 } })
+    w.routes.set('/memory/stats', { project: { total: 1, byStatus: { active: 1 }, byKind: {}, edges: 0 }, global: { total: 0, byStatus: { active: 0 }, byKind: {}, edges: 0 } })
     w.modelText = JSON.stringify({ candidates: [] })
     w.noAnswer = { reason: 'aborted', times: 1 }
     await $.session.start(START)
@@ -1443,7 +1443,7 @@ describe('consolidator', () => {
 
   withSidebar('an api-error that survives the retry names the status in the red line', async ($, on) => {
     const w = readyWorld(on)
-    w.routes.set('/memory/stats', { project: { total: 1, byStatus: { active: 1 }, byKind: {}, edges: 0 }, user: { total: 0, byStatus: { active: 0 }, byKind: {}, edges: 0 } })
+    w.routes.set('/memory/stats', { project: { total: 1, byStatus: { active: 1 }, byKind: {}, edges: 0 }, global: { total: 0, byStatus: { active: 0 }, byKind: {}, edges: 0 } })
     w.noAnswer = { reason: 'api-error', times: 5, status: 429, error: 'rate limited' }
     await $.session.start(START)
     await $.prompt.submit(typed('what is the timeout?'))
@@ -1457,7 +1457,7 @@ describe('consolidator', () => {
   withSidebar('a turn whose daemon is not ready hands its material to the next turn', async ($, on) => {
     const w = readyWorld(on)
     w.routes.set('/memory/remember', { memory: DAEMON, outcome: 'added' })
-    w.routes.set('/memory/stats', { project: { total: 1, byStatus: { active: 1 }, byKind: {}, edges: 0 }, user: { total: 0, byStatus: { active: 0 }, byKind: {}, edges: 0 } })
+    w.routes.set('/memory/stats', { project: { total: 1, byStatus: { active: 1 }, byKind: {}, edges: 0 }, global: { total: 0, byStatus: { active: 0 }, byKind: {}, edges: 0 } })
     w.modelText = JSON.stringify({ candidates: [{ text: 'The daemon closes after five idle minutes', is: 'keep', memory: { text: 'The daemon closes itself five minutes after its last request.', kind: 'fact', anchors: [{ type: 'file', path: 'daemon/server.ts' }] } }] })
     // The store is off, so the first turn ends with no daemon and no consolidation.
     w.store.set('enabled', false)
@@ -1483,7 +1483,7 @@ describe('consolidator', () => {
   withSidebar('a long turn consolidates mid-turn, without waiting for its end', async ($, on) => {
     const w = readyWorld(on)
     w.routes.set('/memory/remember', { memory: DAEMON, outcome: 'added' })
-    w.routes.set('/memory/stats', { project: { total: 1, byStatus: { active: 1 }, byKind: {}, edges: 0 }, user: { total: 0, byStatus: { active: 0 }, byKind: {}, edges: 0 } })
+    w.routes.set('/memory/stats', { project: { total: 1, byStatus: { active: 1 }, byKind: {}, edges: 0 }, global: { total: 0, byStatus: { active: 0 }, byKind: {}, edges: 0 } })
     w.modelText = JSON.stringify({ candidates: [] })
     await $.session.start(START)
     await $.prompt.submit(typed('scan the project'))
@@ -1775,12 +1775,12 @@ describe('commands', () => {
     await $.session.start(START)
     await $.command.run(run('update m1 --policy never --freshness 0.5'))
     expect(bodiesOf(w, '/memory/update')[0]).toMatchObject({ id: 'm1', patch: { contextPolicy: 'never', freshness: 0.5 } })
-    await $.command.run(run('update m1 --scope user'))
-    expect(bodiesOf(w, '/memory/update')[1]).toMatchObject({ id: 'm1', patch: { scope: 'user' } })
+    await $.command.run(run('update m1 --scope global'))
+    expect(bodiesOf(w, '/memory/update')[1]).toMatchObject({ id: 'm1', patch: { scope: 'global' } })
     expect((await $.command.run(run('delete m1 obsolete rule'))).text).toBe('deleted m1; /sage-memory recover m1 brings it back')
     expect(bodiesOf(w, '/memory/delete')[0]).toMatchObject({ id: 'm1', force: true, reason: 'obsolete rule' })
-    expect((await $.command.run(run('forget ab'))).text).toBe('expects forget <query of at least 3 characters> [--scope project|user|session]')
-    expect((await $.command.run(run('forget pnpm --scope user'))).text).toBe('forgot 2 memory(ies), kept 1 permanent')
+    expect((await $.command.run(run('forget ab'))).text).toBe('expects forget <query of at least 3 characters> [--scope project|global|session]')
+    expect((await $.command.run(run('forget pnpm --scope global'))).text).toBe('forgot 2 memory(ies), kept 1 permanent')
     expect(String((await $.command.run(run('recover m1'))).text)).toMatch(/^recovered m1/)
   })
 
@@ -1789,12 +1789,12 @@ describe('commands', () => {
     w.routes.set('/memory/remember', { memory: PNPM, outcome: 'added' })
     w.files.set('/notes/MEMORY.md', '# Project\n\n## CRITICAL RULES\n\n- Use pnpm.\n- Run the tests\n  with the cache off.\n\n## Other\n\n- Not this one.\n')
     await $.session.start(START)
-    const r = await $.command.run(run('import /notes/MEMORY.md --section "CRITICAL RULES" --scope user --policy never --tag rules'))
+    const r = await $.command.run(run('import /notes/MEMORY.md --section "CRITICAL RULES" --scope global --policy never --tag rules'))
     expect(r.text).toBe('imported 2 of 2 bullet(s) from /notes/MEMORY.md: 2 added, 0 added to a memory, 0 already there, 0 stated by a memory, 0 not judged, 0 refused')
     const source = [{ type: 'legacy_memory', path: '/notes/MEMORY.md', sessionId: 'sess-1' }]
     expect(bodiesOf(w, '/memory/remember').map(b => b.input)).toEqual([
-      { text: 'Use pnpm.', scope: 'user', kind: 'convention', persistence: 'long_lived', contextPolicy: 'never', tags: ['rules'], importance: 0.8, confidence: 0.9, sources: source },
-      { text: 'Run the tests with the cache off.', scope: 'user', kind: 'convention', persistence: 'long_lived', contextPolicy: 'never', tags: ['rules'], importance: 0.8, confidence: 0.9, sources: source },
+      { text: 'Use pnpm.', scope: 'global', kind: 'convention', persistence: 'long_lived', contextPolicy: 'never', tags: ['rules'], importance: 0.8, confidence: 0.9, sources: source },
+      { text: 'Run the tests with the cache off.', scope: 'global', kind: 'convention', persistence: 'long_lived', contextPolicy: 'never', tags: ['rules'], importance: 0.8, confidence: 0.9, sources: source },
     ])
     expect((await $.command.run(run('import /notes/MEMORY.md --section Missing'))).text).toBe('/notes/MEMORY.md has no heading "Missing"')
   })
@@ -1880,9 +1880,9 @@ describe('pane', () => {
     expect(bodiesOf(w, '/memory/list').at(-1)).toMatchObject({ query: 'build' })
     expect(bodiesOf(w, '/memory/list').at(-1)?.cursor).toBe(undefined)
     await ui.select({ key: 'status', value: 'deleted' })
-    await ui.select({ key: 'scope', value: 'user' })
+    await ui.select({ key: 'scope', value: 'global' })
     await settled(w)
-    expect(bodiesOf(w, '/memory/list').at(-1)).toMatchObject({ query: 'build', scope: 'user', statuses: ['deleted'] })
+    expect(bodiesOf(w, '/memory/list').at(-1)).toMatchObject({ query: 'build', scope: 'global', statuses: ['deleted'] })
   })
 
   withSidebar('the buttons change the chosen memory, delete asks twice, and a deleted memory offers recover alone', async ($, on) => {

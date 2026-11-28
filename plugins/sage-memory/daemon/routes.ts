@@ -43,11 +43,11 @@ async function write<T extends object>(stores: Stores, embeddings: Embeddings, b
 }
 
 /** Runs `work` on each store in turn, the project's first. */
-async function both<T>(stores: Stores, body: Body, work: (op: Op) => T): Promise<{ project: T; user: T }> {
+async function both<T>(stores: Stores, body: Body, work: (op: Op) => T): Promise<{ project: T; global: T }> {
   const places = placesOf(stores, body)
   const project = await transaction(places.project, () => work(opFor(places, places.project)))
-  const user = await transaction(places.global, () => work(opFor(places, places.global)))
-  return { project, user }
+  const global = await transaction(places.global, () => work(opFor(places, places.global)))
+  return { project, global }
 }
 
 function sessionOf(body: Body): string | undefined {
@@ -81,7 +81,7 @@ function updateOrMove(stores: Stores, embeddings: Embeddings, body: Body): Promi
   const places = placesOf(stores, body)
   const from = memoryStore(places, request.id)
   const scope = request.patch.scope
-  const to = scope === 'project' || scope === 'user' ? storeForScope(places, scope) : from
+  const to = scope === 'project' || scope === 'global' ? storeForScope(places, scope) : from
   if (to !== from) return moveMemory(places, from, to, request, embeddings)
   return write(stores, embeddings, body, () => from, op => updateMemory(op, request))
 }
@@ -133,7 +133,7 @@ async function lease(stores: Stores, leases: Map<string, number>, version: strin
   const now = Date.now()
   const held = (id: string): boolean => (leases.get(id) ?? 0) > now
   const found = await both(stores, body, op => find(op, limit, version, held))
-  const memories = [...found.project, ...found.user].slice(0, limit)
+  const memories = [...found.project, ...found.global].slice(0, limit)
   for (const memory of memories) leases.set(memory.id, now + LEASE_MS)
   for (const [id, until] of leases) if (until <= now) leases.delete(id)
   return memories
@@ -194,7 +194,7 @@ export function memoryRoutes(stores: Stores, embeddings: Embeddings): Routes {
     '/audit': post(async body => {
       const limit = optionalCount(body, 'limit', 1000) ?? 50
       const logs = await both(stores, body, op => readAudit(op.store.db, limit))
-      return [...logs.project, ...logs.user].sort((a: AuditEntry, b: AuditEntry) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0)).slice(0, limit)
+      return [...logs.project, ...logs.global].sort((a: AuditEntry, b: AuditEntry) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0)).slice(0, limit)
     }),
   }
 }
@@ -265,7 +265,7 @@ function candidateRoutes(stores: Stores, embeddings: Embeddings, post: Post): Ro
   return {
     '/candidates/list': post(async body => {
       const lists = await both(stores, body, op => listCandidates(op, flag(body, 'includeResolved')))
-      return [...lists.project, ...lists.user].sort((a: Candidate, b: Candidate) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0))
+      return [...lists.project, ...lists.global].sort((a: Candidate, b: Candidate) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0))
     }),
     '/candidates/propose': post(body => run(stores, body, places => proposeStore(body, places), op => propose(op, requiredObject<ProposeInput>(body, 'input')))),
     '/candidates/accept': post(body => write(stores, embeddings, body, byId(body), op => accept(op, requiredString(body, 'id')))),

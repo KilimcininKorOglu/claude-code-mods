@@ -60,7 +60,7 @@ const KIND = choice(MODEL_KINDS, `The most specific kind. ${kindGuide()}.`)
 
 const SCOPE = choice(
   SCOPES,
-  'project (default): this repository; user: holds in every project; session: this session only, deleted after 7 days; file: one file only, needs a file anchor; symbol: one function or class only, needs a symbol anchor.',
+  'project (default): this repository; global: holds in every project; session: this session only, deleted after 7 days; file: one file only, needs a file anchor; symbol: one function or class only, needs a symbol anchor.',
 )
 
 const SOURCE = choice(MODEL_SOURCES, 'Where the fact comes from: user (the person said it), tool_result, file, test, command, project_instruction (CLAUDE.md or another instruction file). Leave it out for what you concluded yourself.')
@@ -162,7 +162,7 @@ export const TOOLS: readonly ToolDef[] = [
     inputSchema: object(
       {
         id: text('The memory id.'),
-        scope: choice(['project', 'user'], 'Move it to this scope; the id stays. A move to user drops path anchors, so a file_note or symbol_note left without one needs a new kind in the same call.'),
+        scope: choice(['project', 'global'], 'Move it to this scope; the id stays. A move to global drops path anchors, so a file_note or symbol_note left without one needs a new kind in the same call.'),
         text: text(`Replacement text, at most ${MAX_NOTE_CHARS} characters.`),
         tags: texts('Replacement tags, without #.'),
         kind: KIND,

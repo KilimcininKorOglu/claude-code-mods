@@ -66,7 +66,7 @@ function checkLists(patch: UpdatePatch): void {
 
 export function checkPatch(patch: UpdatePatch): void {
   checkKeys(patch)
-  oneOf(['project', 'user'], patch.scope, 'scope')
+  oneOf(['project', 'global'], patch.scope, 'scope')
   if (patch.text !== undefined) checkedText(patch.text)
   oneOf(PERSISTENCES, patch.persistence, 'persistence')
   oneOf(CONTEXT_POLICIES, patch.contextPolicy, 'contextPolicy')
@@ -194,7 +194,7 @@ export function updateMemory(op: Op, request: UpdateRequest): UpdateResult {
   checkPatch(patch)
   const existing = mustRead(op, request.id)
   checkOwner(existing, request.sessionId)
-  if (patch.scope !== undefined && patch.scope !== existing.scope) throw refused(`${existing.id} is a ${existing.scope} memory; a scope change moves only a project memory to user or back`)
+  if (patch.scope !== undefined && patch.scope !== existing.scope) throw refused(`${existing.id} is a ${existing.scope} memory; a scope change moves only a project memory to global or back`)
   if (patch.status === 'deleted') return deleteByPatch(op, existing, patch, request.sessionId)
   checkEditable(existing, patch)
   checkLinks(op, existing, patch)

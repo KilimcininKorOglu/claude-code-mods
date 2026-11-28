@@ -7,7 +7,7 @@ import type { Store, Stores } from './stores.ts'
 
 /**
  * The two stores a request reaches: its project's store holds the project, session, file and
- * symbol scopes, the global store the user scope. A route that takes an id finds the store that
+ * symbol scopes, the global store the global scope. A route that takes an id finds the store that
  * holds it.
  */
 export type Places = { project: Store; global: Store; root: string; now: string; nested: () => Store[] }
@@ -28,7 +28,7 @@ export function opFor(places: Places, store: Store): Op {
 }
 
 export function storeForScope(places: Places, scope: Scope | undefined): Store {
-  return scope === 'user' ? places.global : places.project
+  return scope === 'global' ? places.global : places.project
 }
 
 /** The store that holds an id: the project's, the user's, then one of the projects above or below it, whose memories a session also sees. */
@@ -37,7 +37,7 @@ function holding(places: Places, id: string, has: (store: Store) => boolean, wha
   if (has(places.global)) return places.global
   const nested = places.nested().find(has)
   if (nested !== undefined) return nested
-  throw notFound(`no ${what} ${id} in the project store, the user store or a project store above or below it`)
+  throw notFound(`no ${what} ${id} in the project store, the global store or a project store above or below it`)
 }
 
 export function memoryStore(places: Places, id: string): Store {

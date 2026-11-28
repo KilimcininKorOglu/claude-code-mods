@@ -82,12 +82,12 @@ async function withDaemon(work: (daemon: Daemon) => Promise<void>, runtime?: Run
 describe('where a memory is kept', () => {
   test('a user memory is kept in the global store, and a project memory in its own project store', () =>
     withDaemon(async d => {
-      const user = await d.remember(d.alpha, { text: PREFERENCE, scope: 'user' })
+      const user = await d.remember(d.alpha, { text: PREFERENCE, scope: 'global' })
       const own = await d.remember(d.alpha, { text: MIGRATIONS })
-      assert.equal((await d.value<Memory>('/memory/get', { project: d.beta, id: user.id })).scope, 'user', 'every project reads the user store')
+      assert.equal((await d.value<Memory>('/memory/get', { project: d.beta, id: user.id })).scope, 'global', 'every project reads the global store')
       const hidden = await d.ask('/memory/get', { project: d.beta, id: own.id })
       // alpha and beta are sibling folders, so neither reads the other's store.
-      assert.deepEqual([hidden.status, hidden.error], [404, `no memory ${own.id} in the project store, the user store or a project store above or below it`])
+      assert.deepEqual([hidden.status, hidden.error], [404, `no memory ${own.id} in the project store, the global store or a project store above or below it`])
       assert.equal((await d.value<Memory>('/memory/get', { project: d.alpha, id: own.id })).text, MIGRATIONS)
       assert.ok(existsSync(layoutOf(d.dir).globalDb))
       const recorded = JSON.parse(readFileSync(join(d.dir, d.alpha.key, 'project.json'), 'utf8')) as ProjectRef
@@ -97,20 +97,20 @@ describe('where a memory is kept', () => {
   test('forget reaches the store of the scope it names, and clear without a scope the project store alone', () =>
     withDaemon(async d => {
       const project = await d.remember(d.alpha, { text: 'Deploy previews run pnpm build with the staging environment' })
-      const user = await d.remember(d.alpha, { text: PREFERENCE, scope: 'user' })
-      const forgotten = await d.value<{ removed: string[] }>('/memory/forget', { project: d.alpha, query: 'pnpm', scope: 'user', force: true })
+      const user = await d.remember(d.alpha, { text: PREFERENCE, scope: 'global' })
+      const forgotten = await d.value<{ removed: string[] }>('/memory/forget', { project: d.alpha, query: 'pnpm', scope: 'global', force: true })
       assert.deepEqual(forgotten.removed, [user.id])
       assert.equal((await d.value<Memory>('/memory/get', { project: d.alpha, id: project.id })).status, 'active')
-      const kept = await d.remember(d.alpha, { text: 'Prefer tabs over spaces in every project', scope: 'user' })
+      const kept = await d.remember(d.alpha, { text: 'Prefer tabs over spaces in every project', scope: 'global' })
       assert.equal((await d.value<{ cleared: number }>('/memory/clear', { project: d.alpha, force: true })).cleared, 1)
       assert.equal((await d.value<Memory>('/memory/get', { project: d.alpha, id: project.id })).status, 'deleted')
-      assert.equal((await d.value<Memory>('/memory/get', { project: d.alpha, id: kept.id })).status, 'active', 'the user store is shared by every project')
+      assert.equal((await d.value<Memory>('/memory/get', { project: d.alpha, id: kept.id })).status, 'active', 'the global store is shared by every project')
     }))
 
   test('reminders and uses count in whichever store holds each id, and an unknown id is skipped', () =>
     withDaemon(async d => {
       const project = await d.remember(d.alpha, { text: MIGRATIONS })
-      const user = await d.remember(d.alpha, { text: PREFERENCE, scope: 'user' })
+      const user = await d.remember(d.alpha, { text: PREFERENCE, scope: 'global' })
       const ids = [project.id, user.id, 'NOPE']
       assert.deepEqual(await d.value('/memory/reminded', { project: d.alpha, ids, trigger: 'tool_batch', sessionId: 's1' }), { counted: 2 })
       assert.deepEqual(await d.value('/memory/used', { project: d.beta, ids, source: 'answer', sessionId: 's1' }), { counted: 1 }, 'another project reaches the user memory alone')
@@ -125,7 +125,7 @@ describe('where a memory is kept', () => {
   test('the audit log merges both stores, newest first', () =>
     withDaemon(async d => {
       const project = await d.remember(d.alpha, { text: MIGRATIONS })
-      const user = await d.remember(d.alpha, { text: PREFERENCE, scope: 'user' })
+      const user = await d.remember(d.alpha, { text: PREFERENCE, scope: 'global' })
       await d.value('/memory/delete', { project: d.alpha, id: user.id, force: true })
       await d.value('/memory/delete', { project: d.alpha, id: project.id, force: true })
       const entries = await d.value<AuditEntry[]>('/audit', { project: d.alpha, limit: 10 })
@@ -143,50 +143,50 @@ describe('where a memory is kept', () => {
     withDaemon(async d => {
       const anchors = [{ type: 'command', command: 'pnpm install' }, { type: 'file', path: 'package.json' }]
       const memory = await d.remember(d.alpha, { text: PREFERENCE, kind: 'preference', anchors })
-      const moved = await d.value<UpdateResult>('/memory/update', { project: d.alpha, id: memory.id, patch: { scope: 'user', importance: 0.9 } })
-      assert.deepEqual([moved.memory.id, moved.memory.scope, moved.memory.importance, moved.memory.revision], [memory.id, 'user', 0.9, memory.revision + 1])
-      assert.deepEqual(moved.memory.anchors, [{ type: 'command', command: 'pnpm install' }], 'the user store keeps no path anchor')
-      assert.equal((await d.value<Memory>('/memory/get', { project: d.beta, id: memory.id })).scope, 'user', 'every project reads it now')
-      assert.equal((await d.value<Memory>('/memory/get', { project: d.alpha, id: memory.id })).scope, 'user', 'no project copy shadows it')
+      const moved = await d.value<UpdateResult>('/memory/update', { project: d.alpha, id: memory.id, patch: { scope: 'global', importance: 0.9 } })
+      assert.deepEqual([moved.memory.id, moved.memory.scope, moved.memory.importance, moved.memory.revision], [memory.id, 'global', 0.9, memory.revision + 1])
+      assert.deepEqual(moved.memory.anchors, [{ type: 'command', command: 'pnpm install' }], 'the global store keeps no path anchor')
+      assert.equal((await d.value<Memory>('/memory/get', { project: d.beta, id: memory.id })).scope, 'global', 'every project reads it now')
+      assert.equal((await d.value<Memory>('/memory/get', { project: d.alpha, id: memory.id })).scope, 'global', 'no project copy shadows it')
       const back = await d.value<UpdateResult>('/memory/update', { project: d.beta, id: memory.id, patch: { scope: 'project' } })
       assert.equal(back.memory.scope, 'project')
       assert.equal((await d.ask('/memory/get', { project: d.alpha, id: memory.id })).status, 404, 'it moved into the project that asked')
       const actions = (await d.value<AuditEntry[]>('/audit', { project: d.alpha, limit: 10 })).filter(entry => entry.memoryId === memory.id).map(entry => entry.action)
-      assert.deepEqual(actions.filter(action => action.startsWith('memory.moved')).sort(), ['memory.moved_in', 'memory.moved_out', 'memory.moved_out'], "alpha's store and the user store, not beta's")
+      assert.deepEqual(actions.filter(action => action.startsWith('memory.moved')).sort(), ['memory.moved_in', 'memory.moved_out', 'memory.moved_out'], "alpha's store and the global store, not beta's")
     }))
 
-  test('a move refuses a session memory, a tombstone, and a file note the user store would leave without an anchor', () =>
+  test('a move refuses a session memory, a tombstone, and a file note the global store would leave without an anchor', () =>
     withDaemon(async d => {
       const note = await d.remember(d.alpha, { text: 'The app entry registers the router first', kind: 'file_note', anchors: [{ type: 'file', path: 'src/app.ts' }] })
       const session = await d.remember(d.alpha, { text: 'The websocket reconnect test fails on the CI runner', scope: 'session', ownerSessionId: 's1' })
       const gone = await d.remember(d.alpha, { text: MIGRATIONS })
       await d.value('/memory/delete', { project: d.alpha, id: gone.id, force: true })
       const cases: Array<[id: string, status: number, error: string]> = [
-        [note.id, 400, "a file_note needs at least one anchor, and the user store keeps none of this one's; pass another kind with the scope"],
-        [session.id, 400, `${session.id} is a session memory; a scope change moves only a project memory to user or back`],
+        [note.id, 400, "a file_note needs at least one anchor, and the global store keeps none of this one's; pass another kind with the scope"],
+        [session.id, 400, `${session.id} is a session memory; a scope change moves only a project memory to global or back`],
         [gone.id, 409, `${gone.id} is deleted; only a live memory moves to another scope`],
       ]
       for (const [id, status, error] of cases) {
-        const reply = await d.ask('/memory/update', { project: d.alpha, id, patch: { scope: 'user' } })
+        const reply = await d.ask('/memory/update', { project: d.alpha, id, patch: { scope: 'global' } })
         assert.deepEqual([reply.status, reply.error], [status, error])
       }
       const unknown = await d.ask('/memory/update', { project: d.alpha, id: note.id, patch: { scope: 'session' } })
-      assert.deepEqual([unknown.status, unknown.error], [400, 'scope must be one of: project, user'])
+      assert.deepEqual([unknown.status, unknown.error], [400, 'scope must be one of: project, global'])
       assert.equal((await d.value<Memory>('/memory/get', { project: d.alpha, id: note.id })).scope, 'project', 'a refused move wrote nothing')
-      const fact = await d.value<UpdateResult>('/memory/update', { project: d.alpha, id: note.id, patch: { scope: 'user', kind: 'fact' } })
-      assert.deepEqual([fact.memory.scope, fact.memory.kind, fact.memory.anchors], ['user', 'fact', []])
+      const fact = await d.value<UpdateResult>('/memory/update', { project: d.alpha, id: note.id, patch: { scope: 'global', kind: 'fact' } })
+      assert.deepEqual([fact.memory.scope, fact.memory.kind, fact.memory.anchors], ['global', 'fact', []])
     }))
 
   test('backfill reports each store on its own', () =>
     withDaemon(async d => {
       const project = await d.remember(d.alpha, { text: MIGRATIONS })
-      const user = await d.remember(d.alpha, { text: PREFERENCE, scope: 'user' })
+      const user = await d.remember(d.alpha, { text: PREFERENCE, scope: 'global' })
       await d.value('/memory/delete', { project: d.alpha, id: project.id, force: true })
       await d.value('/memory/delete', { project: d.alpha, id: user.id, force: true })
-      const dry = await d.value<{ project: BackfillReport; user: BackfillReport }>('/memory/backfill', { project: d.alpha })
-      assert.deepEqual([dry.project.recoverable, dry.user.recoverable, dry.project.recovered + dry.user.recovered], [1, 1, 0])
-      const applied = await d.value<{ project: BackfillReport; user: BackfillReport }>('/memory/backfill', { project: d.alpha, apply: true, filter: { scopes: ['user'] } })
-      assert.deepEqual([applied.project.recovered, applied.user.recovered], [0, 1])
+      const dry = await d.value<{ project: BackfillReport; global: BackfillReport }>('/memory/backfill', { project: d.alpha })
+      assert.deepEqual([dry.project.recoverable, dry.global.recoverable, dry.project.recovered + dry.global.recovered], [1, 1, 0])
+      const applied = await d.value<{ project: BackfillReport; global: BackfillReport }>('/memory/backfill', { project: d.alpha, apply: true, filter: { scopes: ['global'] } })
+      assert.deepEqual([applied.project.recovered, applied.global.recovered], [0, 1])
     }))
 })
 
@@ -200,7 +200,9 @@ describe('what a request is refused for', () => {
         ['/memory/get', { project: { ...d.alpha, root: 'relative' }, id: memory.id }, /^project\.root must be an absolute path$/],
         ['/memory/get', { project: d.alpha }, /^id must be a non-empty string$/],
         ['/memory/remember', { project: d.alpha, input: MIGRATIONS }, /^input must be an object$/],
-        ['/memory/forget', { project: d.alpha, query: 'pnpm', scope: 'team', force: true }, /^scope must be one of: project, user, session, file, symbol$/],
+        ['/memory/forget', { project: d.alpha, query: 'pnpm', scope: 'team', force: true }, /^scope must be one of: project, global, session, file, symbol$/],
+        ['/memory/remember', { project: d.alpha, input: { text: 'Answer every question in Turkish', scope: 'user' } }, /^scope must be one of: project, global, session, file, symbol$/],
+        ['/memory/update', { project: d.alpha, id: memory.id, patch: { scope: 'user' } }, /^scope must be one of: project, global$/],
         ['/memory/delete', { project: d.alpha, id: memory.id, force: 'yes' }, /^force must be true or false$/],
         ['/memory/reminded', { project: d.alpha, ids: memory.id, trigger: 'tool_batch' }, /^ids must be an array of strings$/],
         ['/audit', { project: d.alpha, limit: 0 }, /^limit must be a whole number from 1 to 1000$/],
@@ -210,7 +212,9 @@ describe('what a request is refused for', () => {
         assert.equal(reply.status, 400, `${path} ${JSON.stringify(body)}`)
         assert.match(reply.error ?? '', error)
       }
-      assert.equal((await d.value<Memory>('/memory/get', { project: d.alpha, id: memory.id })).status, 'active', 'the refused delete wrote nothing')
+      const kept = await d.value<Memory>('/memory/get', { project: d.alpha, id: memory.id })
+      assert.deepEqual([kept.status, kept.scope], ['active', 'project'], 'the refused delete and the refused user scope wrote nothing')
+      assert.equal((await d.value<{ global: { total: number } }>('/memory/stats', { project: d.alpha })).global.total, 0, 'the old user scope wrote no global memory')
       assert.equal(existsSync(join(d.dir, '..', 'up')), false)
     }))
 
@@ -240,7 +244,7 @@ describe('read and reminder routes', () => {
   test('a search reads both stores rank by rank, and the explained search scores each hit by its place', () =>
     withDaemon(async d => {
       const project = await d.remember(d.alpha, { text: 'Use pnpm workspaces for the monorepo packages' })
-      const user = await d.remember(d.alpha, { text: PREFERENCE, scope: 'user' })
+      const user = await d.remember(d.alpha, { text: PREFERENCE, scope: 'global' })
       assert.deepEqual((await d.value<Memory[]>('/memory/search', { project: d.alpha, query: 'pnpm' })).map(m => m.id), [project.id, user.id])
       const explained = await d.value<SearchHit[]>('/memory/explain', { project: d.beta, query: 'pnpm' })
       assert.deepEqual(explained.map(hit => [hit.memory.id, hit.lexicalScore, hit.source]), [[user.id, 1, 'lexical']], 'another project finds the user memory alone')
@@ -251,26 +255,26 @@ describe('read and reminder routes', () => {
       const texts = Array.from({ length: 60 }, (_, i) => `Global rule number ${i} holds in every project the user opens`)
       const rules = []
       // The 60 texts differ only in their number, so each is written as distinct.
-      for (const [i, text] of texts.entries()) rules.push(await d.remember(d.alpha, { text, scope: 'user', importance: i === 59 ? 0.99 : 0.5, distinct: true }))
+      for (const [i, text] of texts.entries()) rules.push(await d.remember(d.alpha, { text, scope: 'global', importance: i === 59 ? 0.99 : 0.5, distinct: true }))
       await d.remember(d.alpha, { text: MIGRATIONS })
-      await d.remember(d.alpha, { text: 'Answer the reviewer agent in short bullet lines', scope: 'user', audience: { roles: ['reviewer'] } })
-      await d.remember(d.alpha, { text: 'Never remind this rule without a reason to', scope: 'user' }).then(m => d.value('/memory/update', { project: d.alpha, id: m.id, patch: { contextPolicy: 'never' } }))
-      await d.remember(d.alpha, { text: 'An old rule the user no longer holds anywhere', scope: 'user' }).then(m => d.value('/memory/update', { project: d.alpha, id: m.id, patch: { status: 'stale' } }))
+      await d.remember(d.alpha, { text: 'Answer the reviewer agent in short bullet lines', scope: 'global', audience: { roles: ['reviewer'] } })
+      await d.remember(d.alpha, { text: 'Never remind this rule without a reason to', scope: 'global' }).then(m => d.value('/memory/update', { project: d.alpha, id: m.id, patch: { contextPolicy: 'never' } }))
+      await d.remember(d.alpha, { text: 'An old rule the user no longer holds anywhere', scope: 'global' }).then(m => d.value('/memory/update', { project: d.alpha, id: m.id, patch: { status: 'stale' } }))
       const got = await d.value<Memory[]>('/remind/global', { project: d.beta })
       assert.equal(got.length, 60, 'every active user memory, from any project, with no count limit')
       assert.equal(got[0]?.id, rules[59]?.id, 'most important first')
-      assert.ok(got.every(memory => memory.scope === 'user' && memory.status === 'active' && memory.audience === undefined))
+      assert.ok(got.every(memory => memory.scope === 'global' && memory.status === 'active' && memory.audience === undefined))
     }))
 
   test('a loop gets each global rule once, a rule added or rewritten later with its next ask, and all again once its context starts over', () =>
     withDaemon(async d => {
-      const first = await d.remember(d.alpha, { text: 'All text the user reads must be in Turkish', scope: 'user' })
+      const first = await d.remember(d.alpha, { text: 'All text the user reads must be in Turkish', scope: 'global' })
       const ask = { project: d.alpha, sessionId: 's1', loop: 'main' }
       const ids = async (body: object) => (await d.value<Memory[]>('/remind/global', body)).map(memory => memory.id)
       assert.deepEqual(await ids(ask), [first.id])
       await d.value('/memory/reminded', { ...ask, ids: [first.id], trigger: 'global' })
       assert.deepEqual(await ids(ask), [], 'a rule the context holds is not sent twice')
-      const later = await d.remember(d.alpha, { text: 'Never push to a shared remote without running the tests', scope: 'user' })
+      const later = await d.remember(d.alpha, { text: 'Never push to a shared remote without running the tests', scope: 'global' })
       assert.deepEqual(await ids(ask), [later.id], 'a rule written while the context was open')
       await d.value('/memory/reminded', { ...ask, ids: [later.id], trigger: 'global' })
       await d.value('/memory/update', { project: d.alpha, id: first.id, patch: { text: 'All text the user reads must be in Turkish, code comments in English' } })
@@ -325,7 +329,7 @@ describe('read and reminder routes', () => {
 
   test('a user memory with a glob anchor comes with every touch of a matching file, past the gates', () =>
     withDaemon(async d => {
-      const rule = await d.remember(d.alpha, { text: 'Every Go test file applies the six test rules at once', scope: 'user', anchors: [{ type: 'glob', pattern: '**/*_test.go' }] })
+      const rule = await d.remember(d.alpha, { text: 'Every Go test file applies the six test rules at once', scope: 'global', anchors: [{ type: 'glob', pattern: '**/*_test.go' }] })
       const ask = (path: string, extra: Record<string, unknown> = {}) => d.value<Ranking>('/remind/tools', { project: d.alpha, sessionId: 's1', loop: 'main', paths: [join(d.alpha.root, path)], query: path, limit: 8, glob: true, ...extra })
       const first = await ask('internal/rop/store/cache_test.go')
       assert.deepEqual(first.glob?.map(item => [item.memory.id, item.reasons]), [[rule.id, ['anchor:glob:**/*_test.go']]])
@@ -394,7 +398,7 @@ describe('read and reminder routes', () => {
   test('a trigger fires on its event alone, every condition of one anchor must hold, and any one anchor of a memory fires it', () =>
     withDaemon(async d => {
       const ids = async (body: Record<string, unknown>): Promise<string[]> => (await d.value<Ranked[]>('/remind/trigger', { project: d.alpha, paths: [], ...body })).map(item => item.memory.id).sort()
-      const prompt = await d.remember(d.alpha, { text: 'Every reply to the user is written in Turkish', scope: 'user', anchors: [{ type: 'trigger', on: 'prompt' }, { type: 'trigger', on: 'tool' }] })
+      const prompt = await d.remember(d.alpha, { text: 'Every reply to the user is written in Turkish', scope: 'global', anchors: [{ type: 'trigger', on: 'prompt' }, { type: 'trigger', on: 'tool' }] })
       const docs = await d.remember(d.alpha, { text: 'A file under docs is written in plain English sentences', anchors: [{ type: 'trigger', on: 'tool', tools: 'Write|Edit', pattern: 'docs/**' }] })
       const failure = await d.remember(d.alpha, { text: 'After a failed tool call find the root cause before trying again', anchors: [{ type: 'trigger', on: 'tool_error' }] })
       const symbol = await d.remember(d.alpha, { text: 'The function rankForTools keeps relation before importance in its order', anchors: [{ type: 'trigger', on: 'tool', tools: 'Edit', symbol: 'rankForTools' }] })
@@ -449,15 +453,15 @@ describe('read and reminder routes', () => {
       assert.deepEqual([bad.status, bad.error], [400, 'the cursor is not one a listing wrote'])
       const outside = await d.ask('/memory/for-file', { project: d.alpha, path: '/etc/hosts' })
       assert.deepEqual([outside.status, outside.error], [400, 'the path is outside the project root'])
-      const stats = await d.value<{ project: StoreStats; user: StoreStats }>('/memory/stats', { project: d.alpha })
-      assert.deepEqual([stats.project.total, stats.user.total], [3, 0])
+      const stats = await d.value<{ project: StoreStats; global: StoreStats }>('/memory/stats', { project: d.alpha })
+      assert.deepEqual([stats.project.total, stats.global.total], [3, 0])
     }))
 })
 
 describe('candidate routes', () => {
-  test('a review of a user memory is kept in the user store, and every project finds it by its id', () =>
+  test('a review of a user memory is kept in the global store, and every project finds it by its id', () =>
     withDaemon(async d => {
-      const user = await d.remember(d.alpha, { text: PREFERENCE, scope: 'user' })
+      const user = await d.remember(d.alpha, { text: PREFERENCE, scope: 'global' })
       const input = { text: 'Stale and untouched for 90 days', targetMemoryId: user.id, reviewReason: 'freshness_low', suggestedAction: 'archive' }
       const review = await d.value<Candidate>('/candidates/propose', { project: d.alpha, input })
       assert.deepEqual((await d.value<Candidate[]>('/candidates/list', { project: d.beta })).map(candidate => candidate.id), [review.id])
@@ -465,14 +469,14 @@ describe('candidate routes', () => {
       assert.equal(accepted.resolution.applied, true)
       assert.equal((await d.value<Memory>('/memory/get', { project: d.alpha, id: user.id })).status, 'archived')
       const missing = await d.ask('/candidates/reject', { project: d.alpha, id: 'candidate_NOPE' })
-      assert.deepEqual([missing.status, missing.error], [404, 'no candidate candidate_NOPE in the project store, the user store or a project store above or below it'])
+      assert.deepEqual([missing.status, missing.error], [404, 'no candidate candidate_NOPE in the project store, the global store or a project store above or below it'])
     }))
 
-  test('a proposal of the user scope is kept in the user store and accepted into a user memory', () =>
+  test('a proposal of the user scope is kept in the global store and accepted into a user memory', () =>
     withDaemon(async d => {
-      const proposal = await d.value<Candidate>('/candidates/propose', { project: d.alpha, input: { text: PREFERENCE, scope: 'user' } })
+      const proposal = await d.value<Candidate>('/candidates/propose', { project: d.alpha, input: { text: PREFERENCE, scope: 'global' } })
       const accepted = await d.value<{ memory: Memory }>('/candidates/accept', { project: d.beta, id: proposal.id })
-      assert.equal(accepted.memory.scope, 'user')
+      assert.equal(accepted.memory.scope, 'global')
       assert.equal((await d.value<Memory>('/memory/get', { project: d.beta, id: accepted.memory.id })).text, PREFERENCE)
       assert.deepEqual(await d.value('/candidates/list', { project: d.alpha }), [], 'the accepted proposal is no longer pending')
     }))
@@ -493,7 +497,7 @@ describe('upkeep routes', () => {
       sourceFile(d.alpha, 'app.ts')
       const kept = await d.remember(d.alpha, { text: ENTRY, anchors: [{ type: 'file', path: 'src/app.ts' }] })
       const gone = await d.remember(d.alpha, { text: 'The old worker drains the job queue on shutdown', anchors: [{ type: 'file', path: 'src/worker.ts' }] })
-      const user = await d.remember(d.alpha, { text: 'Format shell scripts with the shfmt formatter', scope: 'user', anchors: [{ type: 'command', command: 'missing-tool-xyz -w' }] })
+      const user = await d.remember(d.alpha, { text: 'Format shell scripts with the shfmt formatter', scope: 'global', anchors: [{ type: 'command', command: 'missing-tool-xyz -w' }] })
       await d.remember(d.alpha, { text: MIGRATIONS })
       const all = await d.value<VerifyReport>('/memory/verify', { project: d.alpha })
       assert.deepEqual(
@@ -546,7 +550,7 @@ describe('upkeep routes', () => {
     }))
 })
 
-type HygieneRuns = { project: HygieneRun; user: HygieneRun }
+type HygieneRuns = { project: HygieneRun; global: HygieneRun }
 
 /** Waits until the audit log of both stores holds `count` completed hygiene reports. */
 async function hygieneCompleted(d: Daemon, count: number): Promise<void> {
@@ -563,12 +567,12 @@ describe('hygiene route', () => {
   test('an automatic run starts in the background at most once an hour per store, and one asked for runs at once', () =>
     withDaemon(async d => {
       await d.remember(d.alpha, { text: MIGRATIONS })
-      assert.deepEqual(await d.value<HygieneRuns>('/memory/hygiene', { project: d.alpha, automatic: true }), { project: { state: 'started' }, user: { state: 'started' } })
+      assert.deepEqual(await d.value<HygieneRuns>('/memory/hygiene', { project: d.alpha, automatic: true }), { project: { state: 'started' }, global: { state: 'started' } })
       await hygieneCompleted(d, 2)
       const again = await d.value<HygieneRuns>('/memory/hygiene', { project: d.alpha, automatic: true })
-      assert.deepEqual([again.project.state, again.user.state], ['recent', 'recent'])
+      assert.deepEqual([again.project.state, again.global.state], ['recent', 'recent'])
       const other = await d.value<HygieneRuns>('/memory/hygiene', { project: d.beta, automatic: true })
-      assert.deepEqual([other.project.state, other.user.state], ['started', 'recent'], 'beta has a store of its own, and the user store is shared')
+      assert.deepEqual([other.project.state, other.global.state], ['started', 'recent'], 'beta has a store of its own, and the global store is shared')
       const asked = await d.value<HygieneRuns>('/memory/hygiene', { project: d.alpha, options: { verifyDepth: 'content' } })
       assert.deepEqual([asked.project.state, asked.project.state === 'done' && asked.project.report.depth], ['done', 'content'])
       const refused = await d.ask('/memory/hygiene', { project: d.alpha, options: { retentionDays: 90 } })
@@ -628,7 +632,7 @@ describe('embedding routes', () => {
     const fake = fakeRuntime(false)
     return withDaemon(async d => {
       await d.remember(d.alpha, { text: MIGRATIONS })
-      await d.remember(d.alpha, { text: PREFERENCE, scope: 'user' })
+      await d.remember(d.alpha, { text: PREFERENCE, scope: 'global' })
       const started = await d.value<SetupJob>('/embed/setup', {})
       assert.equal(started.state, 'running')
       const status = await setupEnded(d)

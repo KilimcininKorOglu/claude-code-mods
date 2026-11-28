@@ -98,7 +98,7 @@ describe('score caps for defaulted scores', () => {
   })
 
   test('a user or session memory keeps its importance without an anchor', () => {
-    const caps = assessQuality({ ...base, scope: 'user', text: 'Prefer pnpm over npm in every project' })
+    const caps = assessQuality({ ...base, scope: 'global', text: 'Prefer pnpm over npm in every project' })
     assert.deepEqual([caps.confidence, caps.importance], [0.75, 1])
   })
 

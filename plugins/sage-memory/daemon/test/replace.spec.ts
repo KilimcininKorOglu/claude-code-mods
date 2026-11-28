@@ -64,7 +64,7 @@ describe('the 250-character limit', () => {
     await w.run(op => deleteMemory(op, { id: old.id, reason: 'test', force: true }))
     await w.run(op => recoverMemory(op, { id: old.id, reason: 'test' }))
     assert.equal(w.read(old.id).status, 'active')
-    const request = { id: old.id, patch: { scope: 'user' as const } }
+    const request = { id: old.id, patch: { scope: 'global' as const } }
     const moved = await w.run(source => movedMemory(source, w.op(w.global), request))
     await w.run(target => insertMoved(target, moved, 'project', undefined), w.global)
     await w.run(source => removeMoved(source, moved, 'global', undefined))

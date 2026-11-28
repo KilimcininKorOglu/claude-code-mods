@@ -14,11 +14,11 @@ test('a source changed after the move read it is not removed, and the copy can b
   const w = world()
   try {
     const { memory } = await w.remember({ text: TEXT, kind: 'preference' })
-    const moved = await w.run(op => movedMemory(op, w.op(w.global), { id: memory.id, patch: { scope: 'user' } }))
+    const moved = await w.run(op => movedMemory(op, w.op(w.global), { id: memory.id, patch: { scope: 'global' } }))
     await w.run(op => insertMoved(op, moved, 'project', undefined), w.global)
     await w.run(op => updateMemory(op, { id: memory.id, patch: { importance: 0.9 } }))
     await assert.rejects(
-      w.run(op => removeMoved(op, moved, 'user', undefined)),
+      w.run(op => removeMoved(op, moved, 'global', undefined)),
       { message: `${memory.id} changed while it moved; try the scope change again` },
     )
     assert.equal(w.read(memory.id).importance, 0.9, 'the change made during the move is kept')
@@ -33,9 +33,9 @@ test('an id the target holds already is refused', async () => {
   const w = world()
   try {
     const { memory } = await w.remember({ text: TEXT, kind: 'preference' })
-    const moved = await w.run(op => movedMemory(op, w.op(w.global), { id: memory.id, patch: { scope: 'user' } }))
+    const moved = await w.run(op => movedMemory(op, w.op(w.global), { id: memory.id, patch: { scope: 'global' } }))
     await w.run(op => insertMoved(op, moved, 'project', undefined), w.global)
-    await assert.rejects(w.run(op => insertMoved(op, moved, 'project', undefined), w.global), { message: `the user store holds ${memory.id} already` })
+    await assert.rejects(w.run(op => insertMoved(op, moved, 'project', undefined), w.global), { message: `the global store holds ${memory.id} already` })
   } finally {
     w.close()
   }

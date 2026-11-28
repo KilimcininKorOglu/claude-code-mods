@@ -203,8 +203,8 @@ out when the answer concluded it.
 Memory kinds, pick the most specific:
 ${KIND_LINES}
 
-Scope is "project" for knowledge about this project, and "user" for a
-preference of the user that holds in every project. A "user" entry takes no
+Scope is "project" for knowledge about this project, and "global" for a
+preference of the user that holds in every project. A "global" entry takes no
 file, directory, symbol, package, test, or git anchor.
 
 Priority values are "critical", "high", "medium", or "low".
@@ -391,11 +391,11 @@ function anchorOf(raw: unknown, root: string): Anchor | undefined {
 }
 
 /** At most five anchors of the types the consolidator may name; a user memory keeps none that names a path. */
-export function anchorsOf(value: unknown, scope: 'project' | 'user', root: string): Anchor[] {
+export function anchorsOf(value: unknown, scope: 'project' | 'global', root: string): Anchor[] {
   if (!Array.isArray(value)) return []
   // Refused anchors go first, so five usable ones are kept even when the model named broken ones before them.
   const anchors = value.map(raw => anchorOf(raw, root)).filter((anchor): anchor is Anchor => anchor !== undefined)
-  return (scope === 'user' ? anchors.filter(anchor => !PATH_ANCHOR_TYPES.includes(anchor.type)) : anchors).slice(0, MAX_ANCHORS)
+  return (scope === 'global' ? anchors.filter(anchor => !PATH_ANCHOR_TYPES.includes(anchor.type)) : anchors).slice(0, MAX_ANCHORS)
 }
 
 function tagsOf(value: unknown): string[] | undefined {
@@ -464,7 +464,7 @@ export function takeInTurn<T>(lists: readonly (readonly T[])[]): T[] {
  * the memory's own scope, because the daemon refuses a link into the other store and would drop the
  * memory with it. A replaced entry is never a protected one: the daemon retires whatever it is named.
  */
-function shownIdsOf(value: unknown, scope: 'project' | 'user', existing: readonly Memory[], max: number, retires = false): string[] | undefined {
+function shownIdsOf(value: unknown, scope: 'project' | 'global', existing: readonly Memory[], max: number, retires = false): string[] | undefined {
   if (!Array.isArray(value)) return undefined
   const allowed = new Set(existing.filter(memory => memory.scope === scope && !(retires && isProtected(memory))).map(memory => memory.id))
   const ids = [...new Set(value.filter((id): id is string => typeof id === 'string' && allowed.has(id)))].slice(0, max)
@@ -493,7 +493,9 @@ type Context = { sessionId: string; root: string; existing: readonly Memory[]; n
 export function additionOf(op: Op, context: Context): RememberInput | undefined {
   const text = trimmed(op.text, 2000)
   if (text === undefined) return undefined
-  const scope = op.scope === 'user' ? 'user' : 'project'
+  // A scope other than these two (an old reply's "user") drops the write rather than filing a global rule as project knowledge.
+  if (op.scope !== undefined && op.scope !== 'project' && op.scope !== 'global') return undefined
+  const scope = op.scope === 'global' ? 'global' : 'project'
   const anchors = anchorsOf(op.anchors, scope, context.root)
   return {
     related: shownIdsOf(op.related, scope, context.existing, MAX_RELATED),

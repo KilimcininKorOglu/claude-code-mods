@@ -33,7 +33,7 @@ function readerVisibility(body: Body, statuses: readonly Status[]): Visibility {
 }
 
 /**
- * The project's store, the user store and the project stores above or below the project, searched
+ * The project's store, the global store and the project stores above or below the project, searched
  * through the text index and, while embeddings are on, the vector channel too.
  */
 async function search(stores: Stores, embeddings: Embeddings, body: Body): Promise<SearchHit[]> {
@@ -117,7 +117,7 @@ function listOptions(body: Body): ListOptions {
 /** A listing without a scope reads both stores; with one, the store that holds it. */
 function storesFor(places: Places, scope: Scope | undefined): Store[] {
   if (scope === undefined) return [places.project, places.global]
-  return [scope === 'user' ? places.global : places.project]
+  return [scope === 'global' ? places.global : places.project]
 }
 
 /** The graph edges of the page's first memories, each edge once. */
@@ -126,7 +126,7 @@ function pageRelations(places: Places, memories: readonly Memory[]): GraphEdge[]
   const relations: GraphEdge[] = []
   const visibility: Visibility = { statuses: STATUSES, policies: EVERY_POLICY, audienceScoped: true, allSessions: true }
   for (const memory of memories) {
-    const store = memory.scope === 'user' ? places.global : places.project
+    const store = memory.scope === 'global' ? places.global : places.project
     for (const edge of graphFor(opFor(places, store), memory.id, visibility, 1, 100)) {
       const key = `${edge.from}\0${edge.to}\0${edge.relation}`
       if (seen.has(key)) continue
@@ -164,7 +164,7 @@ export function readRoutes(stores: Stores, embeddings: Embeddings): Routes {
     '/memory/gather': post(body => gather(stores, body)),
     '/memory/stats': post(body => {
       const places = placesOf(stores, body)
-      return { project: storeStats(places.project.db), user: storeStats(places.global.db) }
+      return { project: storeStats(places.project.db), global: storeStats(places.global.db) }
     }),
   }
 }

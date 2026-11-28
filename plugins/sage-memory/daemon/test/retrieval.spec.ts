@@ -142,7 +142,7 @@ describe('listing', () => {
       ids.push((await w.remember({ text })).memory.id)
     }
     for (const text of ['Prefer tabs over spaces in every editor', 'Answer in the language of the question']) {
-      ids.push((await w.remember({ text, scope: 'user' }, w.global)).memory.id)
+      ids.push((await w.remember({ text, scope: 'global' }, w.global)).memory.id)
     }
     const dbs = [w.project.db, w.global.db]
     const first = listPage(dbs, options())

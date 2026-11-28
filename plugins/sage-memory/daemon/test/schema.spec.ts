@@ -148,6 +148,34 @@ describe('schema', () => {
     }
   })
 
+  test('a schema 2 store renames every user scope to global, of every status and in candidates, and keeps a user source', () => {
+    const file = join(tempDir(), 'v2.db')
+    const db = openDatabase(file)
+    const now = new Date().toISOString()
+    const rows: [string, string, string][] = [['g1', 'user', 'active'], ['g2', 'user', 'deleted'], ['g3', 'user', 'superseded'], ['p1', 'project', 'active']]
+    for (const [id, scope, status] of rows) {
+      const data = JSON.stringify({ id, scope, status, sources: [{ type: 'user', sessionId: 's1' }] })
+      db.prepare(
+        `INSERT INTO memories (id, data, text, status, kind, scope, persistence, context_policy, importance, confidence, freshness, tags, canonical_text, created_at, updated_at)
+         VALUES (?, ?, 'text', ?, 'fact', ?, 'long_lived', 'auto', 0.5, 0.8, 1, '', 'text', ?, ?)`,
+      ).run(id, data, status, scope, now, now)
+    }
+    db.prepare("INSERT INTO candidates (id, data, status, canonical_text, created_at, updated_at) VALUES ('c1', ?, 'pending', 'text', ?, ?)").run(JSON.stringify({ scope: 'user' }), now, now)
+    db.prepare("UPDATE schema_meta SET value = '2' WHERE key = 'schema_version'").run()
+    db.close()
+    const again = openDatabase(file)
+    try {
+      const found = again.prepare("SELECT id, scope, json_extract(data, '$.scope') AS stored, json_extract(data, '$.sources[0].type') AS source FROM memories ORDER BY id").all()
+      assert.deepEqual(found.map(row => `${String(row.id)}:${String(row.scope)}:${String(row.stored)}:${String(row.source)}`), [
+        'g1:global:global:user', 'g2:global:global:user', 'g3:global:global:user', 'p1:project:project:user',
+      ])
+      assert.equal(again.prepare("SELECT json_extract(data, '$.scope') AS scope FROM candidates").get()?.scope, 'global')
+      assert.equal(versionOf(again), String(SCHEMA_VERSION))
+    } finally {
+      again.close()
+    }
+  })
+
   test('a database of a newer schema is refused, not downgraded', () => {
     const file = join(tempDir(), 'd.db')
     const db = openDatabase(file)
@@ -156,7 +184,7 @@ describe('schema', () => {
     assert.throws(() => openDatabase(file), new RegExp(`schema ${SCHEMA_VERSION + 1}, newer than this daemon's ${SCHEMA_VERSION}`))
   })
 
-  test('a schema 1 store moves to schema 2: Japanese words, camelCase words and the rest are found', () => {
+  test('a schema 1 store moves to the current schema: Japanese words, camelCase words and the rest are found', () => {
     const file = join(tempDir(), 'v1.db')
     const old = versionOne(file)
     insertMemory(old, 'm1', 'アプリケーションのログは90日間保存した後、削除します。', '', false)
@@ -165,7 +193,7 @@ describe('schema', () => {
     old.close()
     const db = openDatabase(file)
     try {
-      assert.equal(versionOf(db), '2')
+      assert.equal(versionOf(db), String(SCHEMA_VERSION))
       assert.deepEqual(matches(db, splitCjk('ログ')), ['m1'])
       assert.deepEqual(matches(db, splitCjk('保存')), ['m1'])
       assert.deepEqual(matches(db, 'retry AND limit'), ['m2'])

@@ -71,7 +71,7 @@ describe('curate', () => {
   })
 
   test('a link adds to one side of two shown memories of one scope, a permanent one too, and an unlink takes it out again', () => {
-    const user = { ...memory('u'), scope: 'user' as const }
+    const user = { ...memory('u'), scope: 'global' as const }
     const shown = [memory('a'), memory('b'), memory('p', true), { ...memory('l'), related: ['a'] }, user]
     const run = (operations: unknown[]) => stepsOf(JSON.stringify({ operations }), shown, { sessionId: 's1', root: '/repo' })
     expect(run([
@@ -135,6 +135,13 @@ describe('curate', () => {
     expect(additionsOf(JSON.stringify({ candidates: [{ is: 'keep', memory: { text: 'A note.', kind: 'reference', anchors: [] } }] }), { sessionId: 's1', root: '/repo', existing: [], now: 0 }).map(i => i.kind)).toEqual(['fact'])
   })
 
+  test('a kept memory of the old user scope or an unknown scope is dropped, and global and no scope are kept', () => {
+    const scopes = ['user', 'team', 'global', undefined]
+    const candidates = scopes.map((scope, i) => ({ is: 'keep', memory: { text: `Rule number ${i}.`, scope } }))
+    const kept = additionsOf(JSON.stringify({ candidates }), { sessionId: 's1', root: '/repo', existing: [], now: 0 })
+    expect(kept.map(input => [input.text, input.scope])).toEqual([['Rule number 2.', 'global'], ['Rule number 3.', 'project']])
+  })
+
   test('a kept memory never replaces a permanent entry or one of importance 0.9, and may still name them as related', () => {
     // The daemon retires whatever a memory replaces, with no check of its own.
     const weighty = { ...memory('w'), importance: 0.9 }
@@ -145,7 +152,7 @@ describe('curate', () => {
 
   test('a kept memory replaces only shown entries of its scope, a state ends on a later date, and the source is one the model may name', () => {
     const now = Date.parse('2026-11-15T00:00:00Z')
-    const user = { ...memory('u'), scope: 'user' as const }
+    const user = { ...memory('u'), scope: 'global' as const }
     const kept = (memory: Record<string, unknown>) =>
       additionsOf(JSON.stringify({ candidates: [{ is: 'keep', memory: { text: 'Staging runs 3.4.1 until the migration.', ...memory } }] }), { sessionId: 's1', root: '/repo', existing: [...SHOWN, user], now })[0]
     expect(kept({ supersedes: ['a', 'zz', 'u'] })?.supersedes).toEqual(['a'])

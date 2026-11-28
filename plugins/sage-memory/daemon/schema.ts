@@ -2,7 +2,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { searchableText } from './searchable.ts'
 
 /** The schema this daemon writes. A database at a higher version is refused, never downgraded. */
-export const SCHEMA_VERSION = 2
+export const SCHEMA_VERSION = 3
 
 const PRAGMAS = `
   PRAGMA journal_mode = WAL;
@@ -163,6 +163,17 @@ function toVersion2(db: DatabaseSync): void {
   db.exec(SCHEMA_V2_INDEX)
 }
 
+/**
+ * Version 3. The cross-project scope is named `global`, because `user` read as the person rather
+ * than the store. Every row and candidate of any status is renamed, so `recover` never brings back
+ * a scope the daemon refuses; a source type of `user` is a different field and stays. The version
+ * raise makes an older daemon refuse the store instead of reading it with no global rules.
+ */
+const SCHEMA_V3 = `
+  UPDATE memories SET scope = 'global', data = json_set(data, '$.scope', 'global') WHERE scope = 'user' OR json_extract(data, '$.scope') = 'user';
+  UPDATE candidates SET data = json_set(data, '$.scope', 'global') WHERE json_extract(data, '$.scope') = 'user';
+`
+
 /** Sets the connection pragmas every store runs with. */
 export function applyPragmas(db: DatabaseSync): void {
   db.exec(PRAGMAS)
@@ -242,7 +253,8 @@ export function migrate(db: DatabaseSync): void {
   if (current < SCHEMA_VERSION) {
     inTransaction(db, () => {
       if (current < 1) db.exec(SCHEMA_V1)
-      toVersion2(db)
+      if (current < 2) toVersion2(db)
+      db.exec(SCHEMA_V3)
       db.prepare("INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('schema_version', ?)").run(String(SCHEMA_VERSION))
     })
   }

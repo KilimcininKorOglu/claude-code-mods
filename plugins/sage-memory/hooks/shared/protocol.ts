@@ -19,8 +19,10 @@
  * 8: `glob` anchors, `/remind/tools` answers `held` and `glob` (and takes `glob` and `globOnly`), and
  *    `/memory/held` logs held memories; an older daemon refuses the anchor and has no such route.
  * 9: `trigger` anchors and `/remind/trigger`; an older daemon refuses the anchor and has no such route.
+ * 10: the cross-project scope and store label are `global`, not `user`, also in the `global` field
+ *    of the answers that cover both stores; an older daemon refuses the scope.
  */
-export const PROTOCOL = 9
+export const PROTOCOL = 10
 
 /** What `GET /hello` answers without a token: enough to tell that a daemon runs, and which build. */
 export type Hello = {

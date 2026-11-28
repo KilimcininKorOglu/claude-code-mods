@@ -62,12 +62,12 @@ function normalizeAnchor(root: string | undefined, anchor: Anchor): Anchor {
 
 /**
  * Anchors with their paths made relative to the project root, their strings trimmed and repeats
- * dropped. A `user` memory is shared by every project, so it takes no path anchor.
+ * dropped. A `global` memory is shared by every project, so it takes no path anchor.
  */
 export function normalizeAnchors(root: string | undefined, scope: Scope, anchors: readonly Anchor[]): Anchor[] {
-  if (scope === 'user') {
+  if (scope === 'global') {
     const pathed = anchors.find(anchor => PATH_ANCHOR_TYPES.includes(anchor.type))
-    if (pathed) throw refused(`a user memory is shared by every project, so it takes no ${pathed.type} anchor; use the project scope`)
+    if (pathed) throw refused(`a global memory is shared by every project, so it takes no ${pathed.type} anchor; use the project scope`)
   }
   return distinct(anchors.map(anchor => normalizeAnchor(root, anchor)))
 }

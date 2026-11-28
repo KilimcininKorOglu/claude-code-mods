@@ -88,9 +88,9 @@ export function openingOf(text: string): string {
   return text.split(/\s+/).slice(0, 10).join(' ')
 }
 
-/** A scope as a stream line names it: `user` memories live in the global store, which the section calls global. */
+/** A scope as a stream line names it. */
 export function scopeLabel(scope: string): string {
-  return scope === 'user' ? 'global' : scope
+  return scope
 }
 
 function embeddingText(e: EmbedState, setup: SetupJob | undefined): string {

@@ -3,7 +3,7 @@
  * share. Pure types and constants.
  */
 
-export const SCOPES = ['project', 'user', 'session', 'file', 'symbol'] as const
+export const SCOPES = ['project', 'global', 'session', 'file', 'symbol'] as const
 export type Scope = (typeof SCOPES)[number]
 
 export const KINDS = [
@@ -252,8 +252,8 @@ export type RememberResult =
 export type RememberWritten = Extract<RememberResult, { memory: Memory }>
 
 export type UpdatePatch = {
-  /** Moves a project memory to the user store or back, keeping its id; no other scope moves. */
-  scope?: 'project' | 'user'
+  /** Moves a project memory to the global store or back, keeping its id; no other scope moves. */
+  scope?: 'project' | 'global'
   text?: string
   tags?: string[]
   persistence?: Persistence
@@ -457,7 +457,7 @@ export type HygieneOptions = {
 
 /** What one hygiene run changed in one store; every count is of memories written, or of sessions for `sessionsForgotten`. */
 export type HygieneReport = {
-  store: 'project' | 'user'
+  store: 'project' | 'global'
   automatic: boolean
   startedAt: string
   completedAt: string

@@ -352,7 +352,7 @@ export function assessQuality(input: QualityInput): Caps {
   const unanchored = input.anchors.length === 0
   if (input.text.length < 12) cap(0.55, 0.55, 'short_text')
   if (tokenize(input.text).length < 3) cap(0.6, 0.6, 'few_tokens')
-  if (unanchored) cap(0.75, input.scope === 'session' || input.scope === 'user' ? 1 : 0.7, 'unanchored')
+  if (unanchored) cap(0.75, input.scope === 'session' || input.scope === 'global' ? 1 : 0.7, 'unanchored')
   if (input.tags.length === 0) caps.reasons.push('untagged')
   if (input.kind === 'bug_root_cause' && unanchored) cap(0.65, 0.75, 'root_cause_unanchored')
   if (isEphemeral(input.text)) cap(0.35, 0.35, 'ephemeral_pattern')

@@ -66,7 +66,7 @@ export function world(): World {
     global,
     run,
     op,
-    readers: (sessionId, loop) => ({ project: op(project), user: op(global), sessionId, loop }),
+    readers: (sessionId, loop) => ({ project: op(project), global: op(global), sessionId, loop }),
     remember: (input, store) =>
       run(next => {
         const result = remember(next, input)

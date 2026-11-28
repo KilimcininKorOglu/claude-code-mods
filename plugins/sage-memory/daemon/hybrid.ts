@@ -5,7 +5,7 @@ import { interleave, searchStore, type Visibility } from './search.ts'
 import { vectorHits, type SemanticQuery } from './vectors.ts'
 
 /**
- * A search over the project's store, the user store and the project stores above or below the
+ * A search over the project's store, the global store and the project stores above or below the
  * project (`dbs`, the project's first): the text index of each, merged rank by rank, and, while
  * embeddings are on, the vector hits of all of them fused in by reciprocal rank. A blank
  * query lists the most important memories and asks the vector channel nothing. Every memory with a
