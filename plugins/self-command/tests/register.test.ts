@@ -29,6 +29,8 @@ function world(on: On): World {
     return { text: e.text }
   })
   on('ui.log', () => ({ value: undefined }))
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
   return w
 }
 
@@ -82,5 +84,24 @@ describe('self-command', () => {
     await w.clock.settle()
     expect(w.ran).toEqual(['sage-memory stats'])
     expect(w.submitted).toEqual(['The command /sage-memory stats, which you ran with the self-command tool, ran. Its output:\n(no text)'])
+  })
+
+  // The engine refuses the send command while the turn that called the tool still runs ("run it from a
+  // later event (turn.complete)"), so a report that is ready mid-turn waits for the main loop's end.
+  test('a report ready while the turn runs waits for the main loop turn.complete, not a subagent one', async ($, on) => {
+    const w = world(on)
+    await $.session.start(start)
+    await $.turn.start({ text: 'devam et', turnId: 't1' })
+    await $.tool.call({ tool: 'mcp__self-command__run', command: 'reload-plugins' })
+    await w.clock.settle()
+    expect(w.ran).toEqual(['reload-plugins'])
+    const subagent: Record<string, unknown> = { answer: 'ok', durationMs: 1, isAborted: false, turnId: 's1', reason: 'answer', agentId: 'a1' }
+    await $.turn.complete(subagent as never)
+    await w.clock.settle()
+    expect(w.ran).toEqual(['reload-plugins'])
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+    await w.clock.settle()
+    expect(w.ran).toEqual(['reload-plugins', 'self-command:send The command /reload-plugins, which you ran with the self-command tool, ran. Its output:\nReloaded: 12 plugins'])
+    expect(w.submitted).toEqual([])
   })
 })
