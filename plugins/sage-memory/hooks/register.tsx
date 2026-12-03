@@ -1507,11 +1507,23 @@ async function completeWithRetry(
   $: EngineInterface,
   request: Parameters<EngineInterface['model']['complete']>[0],
 ): Promise<Awaited<ReturnType<EngineInterface['model']['complete']>>> {
-  let r = await $.model.complete(request)
-  if (!r.isAnswered && r.reason === 'empty-reply') r = await $.model.complete({ ...request, maxTokens: (request.maxTokens ?? 0) * 2 })
-  if (!r.isAnswered && r.reason === 'api-error') r = await $.model.complete(request)
-  if (!r.isAnswered && r.reason === 'aborted') r = await $.model.complete({ ...request, timeoutMs: (request.timeoutMs ?? 0) + 120_000 })
-  return r
+  return (await completeTracked($, request)).r
+}
+
+/** completeWithRetry, plus the token budget of the call that produced the result. */
+async function completeTracked(
+  $: EngineInterface,
+  request: Parameters<EngineInterface['model']['complete']>[0],
+): Promise<{ r: Awaited<ReturnType<EngineInterface['model']['complete']>>; maxTokens: number }> {
+  let used = request
+  let r = await $.model.complete(used)
+  if (!r.isAnswered && r.reason === 'empty-reply') {
+    used = { ...request, maxTokens: (request.maxTokens ?? 0) * 2 }
+    r = await $.model.complete(used)
+  }
+  if (!r.isAnswered && r.reason === 'api-error') r = await $.model.complete(used)
+  if (!r.isAnswered && r.reason === 'aborted') r = await $.model.complete({ ...used, timeoutMs: (request.timeoutMs ?? 0) + 120_000 })
+  return { r, maxTokens: used.maxTokens ?? 0 }
 }
 
 /** The status and error text an api-error result carries, when the engine includes them. */
@@ -1536,9 +1548,10 @@ async function jsonAnswer(
   $: EngineInterface,
   request: Parameters<EngineInterface['model']['complete']>[0],
 ): Promise<{ r: Awaited<ReturnType<EngineInterface['model']['complete']>>; problem?: string }> {
-  const first = await completeWithRetry($, request)
+  const { r: first, maxTokens } = await completeTracked($, request)
   if (!first.isAnswered || objectProblem(first.text) === undefined) return { r: first }
-  const r = await completeWithRetry($, { ...request, maxTokens: (request.maxTokens ?? 0) * 2 })
+  // Twice the budget the cut answer had, which an empty first reply already doubled.
+  const r = await completeWithRetry($, { ...request, maxTokens: maxTokens * 2 })
   return { r, problem: r.isAnswered ? objectProblem(r.text) : undefined }
 }
 

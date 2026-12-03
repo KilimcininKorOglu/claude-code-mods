@@ -1907,6 +1907,18 @@ describe('triage, compact and capture', () => {
     expect(bodiesOf(w, '/memory/update').length + bodiesOf(w, '/memory/delete').length).toBe(0)
   })
 
+  withSidebar('a compact answer cut after an empty reply is asked again with twice the budget it was cut at', async ($, on) => {
+    const w = triageWorld(on)
+    w.emptyReplies = 1
+    w.replies = ['{"operations":[{"action":"rewrite","targets":["g1"],"newText":"The build writes']
+    w.modelText = JSON.stringify({ operations: [{ action: 'rewrite', targets: ['g1'], newText: 'The build writes its bundle into dist.', reason: 'shorter' }] })
+    await $.session.start(START)
+    const proposal = String((await $.command.run(run('compact'))).text)
+    const budget = w.asked[0]?.maxTokens ?? 0
+    expect(w.asked.map(a => a.maxTokens)).toEqual([budget, budget * 2, budget * 4])
+    expect(proposal).toContain('compact proposal over 4 memories')
+  })
+
   withSidebar('an api-error that survives the compact retry names its status and proposes nothing', async ($, on) => {
     const w = triageWorld(on)
     w.noAnswer = { reason: 'api-error', times: 2, status: 429, error: 'rate limited' }
