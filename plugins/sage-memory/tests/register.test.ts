@@ -1844,6 +1844,29 @@ describe('triage, compact and capture', () => {
     expect(applied).toContain('failed: delete w1: w1 changed since the proposal')
   })
 
+  withSidebar('a compact answer cut inside its JSON is asked once more with twice the budget, and the second answer is proposed', async ($, on) => {
+    const w = triageWorld(on)
+    w.replies = ['{"operations":[{"action":"rewrite","targets":["g1"],"newText":"The build writes']
+    w.modelText = JSON.stringify({ operations: [{ action: 'rewrite', targets: ['g1'], newText: 'The build writes its bundle into dist.', reason: 'shorter' }] })
+    await $.session.start(START)
+    const proposal = String((await $.command.run(run('compact'))).text)
+    expect(w.asked).toHaveLength(2)
+    expect(w.asked[1]?.maxTokens).toBe((w.asked[0]?.maxTokens ?? 0) * 2)
+    expect(proposal).toContain('compact proposal over 4 memories')
+    expect(bodiesOf(w, '/memory/update')).toEqual([])
+  })
+
+  withSidebar('a compact answer without usable JSON twice proposes nothing', async ($, on) => {
+    const w = triageWorld(on)
+    w.modelText = 'Every entry looks fine to me.'
+    await $.session.start(START)
+    const proposal = String((await $.command.run(run('compact'))).text)
+    expect(w.asked).toHaveLength(2)
+    expect(proposal).toBe("the model's answer is not usable JSON (no JSON object in it); nothing was proposed")
+    expect(String((await $.command.run(run('compact apply'))).text)).toBe('no compact proposal in this window; /sage-memory compact makes one')
+    expect(bodiesOf(w, '/memory/update').length + bodiesOf(w, '/memory/delete').length).toBe(0)
+  })
+
   withSidebar('the daily cleanup is on after an install, runs an hour after a start once a day and applies the triage', async ($, on) => {
     const w = triageWorld(on)
     w.routes.set('/memory/hygiene', { project: { state: 'started' } })
