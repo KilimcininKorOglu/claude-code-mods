@@ -45,6 +45,13 @@ function keeperFirst(left: Memory, right: Memory): number {
   return PERSISTENCES.indexOf(left.persistence) - PERSISTENCES.indexOf(right.persistence) || byWeight(left, right)
 }
 
+/** The relation ids every copy named, without any copy itself; undefined when none is left. */
+function joinedRelation(all: readonly Memory[], pick: (memory: Memory) => string[] | undefined): string[] | undefined {
+  const copies = new Set(all.map(member => member.id))
+  const ids = [...new Set(all.flatMap(member => pick(member) ?? []))].filter(id => !copies.has(id))
+  return ids.length > 0 ? ids : undefined
+}
+
 /** Writes the survivor with the lists of every member folded in, then supersedes the members; answers it and the ids it moved. */
 function absorb(op: Op, keeper: Memory, members: readonly Memory[], text: string): { memory: Memory; moved: string[] } {
   const all = [keeper, ...members]
@@ -54,6 +61,8 @@ function absorb(op: Op, keeper: Memory, members: readonly Memory[], text: string
     tags: [...new Set(all.flatMap(member => member.tags))],
     anchors: distinct(all.flatMap(member => member.anchors)),
     sources: distinct(all.flatMap(member => member.sources)),
+    contradicts: joinedRelation(all, member => member.contradicts),
+    related: joinedRelation(all, member => member.related),
     supersedes: [...new Set([...(keeper.supersedes ?? []), ...members.map(member => member.id)])],
     revision: keeper.revision + 1,
     updatedAt: op.now,

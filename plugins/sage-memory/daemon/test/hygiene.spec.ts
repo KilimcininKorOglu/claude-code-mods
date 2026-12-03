@@ -172,6 +172,20 @@ describe('hygiene merges', () => {
     assert.deepEqual([w.read(state.id).status, w.read(state.id).supersededBy], ['superseded', lasting.id])
     w.close()
   })
+
+  test('the survivor keeps every relation its copies named, and names no copy of its own text', async () => {
+    const w = world()
+    const keeper = await rewritten(w, 'A placeholder about the office plants', SAME, 0.9)
+    const copy = await rewritten(w, 'Another placeholder about the lunch menu', `${SAME.toUpperCase()}.`, 0.5)
+    const near = await remembered(w, { text: 'Release tags are pushed after the changelog is merged' })
+    const against = await remembered(w, { text: 'Release notes live in a CHANGELOG file at the repository root' })
+    await w.run(op => updateMemory(op, { id: copy.id, patch: { related: [near.id, keeper.id], contradicts: [against.id] } }))
+    const report = await hygieneAt(w, 0, { verify: false })
+    assert.equal(report.merged, 1)
+    const survivor = w.read(keeper.id)
+    assert.deepEqual([survivor.related, survivor.contradicts], [[near.id], [against.id]])
+    w.close()
+  })
 })
 
 describe('hygiene reviews', () => {
