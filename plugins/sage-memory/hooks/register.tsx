@@ -1751,9 +1751,9 @@ async function allMemories($: EngineInterface, state: State): Promise<Memory[]> 
   return memories
 }
 
-/** One short model answer, or undefined when the model gave none: no answer is no verdict. */
+/** One short model answer, or undefined when the model gave none after one retry: no answer is no verdict. */
 async function answerOf($: EngineInterface, system: string, prompt: string, misses?: Record<string, number>): Promise<string | undefined> {
-  const r = await $.model.complete({ model: await jobModel($), system, prompt, maxTokens: 512, timeoutMs: TRIAGE_MS })
+  const r = await completeWithRetry($, { model: await jobModel($), system, prompt, maxTokens: 512, timeoutMs: TRIAGE_MS })
   const text = r.isAnswered ? r.text.trim() : ''
   if (text !== '') return text
   const reason = r.isAnswered ? 'empty-reply' : `${r.reason}${apiErrorDetail(r)}`

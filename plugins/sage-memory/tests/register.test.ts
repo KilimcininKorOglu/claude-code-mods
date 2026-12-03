@@ -1709,6 +1709,32 @@ describe('triage, compact and capture', () => {
     expect(bodiesOf(w, '/memory/update').length + bodiesOf(w, '/memory/delete').length + bodiesOf(w, '/candidates/propose').length).toBe(0)
   })
 
+  withSidebar('a triage question whose first answer is empty is asked again with twice the budget, and its verdict counts', async ($, on) => {
+    const w = triageWorld(on)
+    w.emptyReplies = 1
+    await $.session.start(START)
+    const text = await triaged($, w, 'triage')
+    // Two questions (the gray rating and the merge pair), one of them asked twice.
+    expect(w.asked).toHaveLength(3)
+    expect(w.asked.map(a => a.maxTokens)).toContain(1024)
+    expect(text).toContain('(1 rated, 0 without a rating)')
+    expect(text).toContain('1 merge(s)')
+    expect(text).not.toContain('questions without an answer')
+  })
+
+  withSidebar('a triage question unanswered twice counts as a miss and changes nothing', async ($, on) => {
+    const w = triageWorld(on)
+    w.noAnswer = { reason: 'api-error', times: 4, status: 429, error: 'rate limited' }
+    await $.session.start(START)
+    const text = await triaged($, w, 'triage apply')
+    expect(w.asked).toHaveLength(4)
+    expect(text).toContain('(0 rated, 1 without a rating)')
+    expect(text).toContain('questions without an answer: api-error 429 rate limited 2')
+    // Only the rule discard runs; the unrated memory and the unjudged pair stay as they are.
+    expect(bodiesOf(w, '/memory/delete').map(b => b.id)).toEqual(['w1'])
+    expect(bodiesOf(w, '/memory/update')).toEqual([])
+  })
+
   withSidebar('triage apply deletes what it rated as noise and lets the permanent keeper supersede its twin and take its anchors', async ($, on) => {
     const w = triageWorld(on)
     await $.session.start(START)
