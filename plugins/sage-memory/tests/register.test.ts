@@ -722,7 +722,8 @@ describe('memory reminders', () => {
   withSidebar('an edit a file or symbol trigger names is denied once with its rules when the context lacks them', async ($, on) => {
     const w = readyWorld(on)
     const DOCS = memory('t5', 'A file under docs is written in plain English sentences.', { anchors: [{ type: 'trigger', on: 'tool', tools: 'Write|Edit', pattern: 'docs/**' }] })
-    w.routes.set('/remind/trigger', triggerRoute({ tool: [DOCS, TURKISH] }))
+    // A tool_error rule too, so the guard's own deny would carry it if a trigger hook sat above the guard.
+    w.routes.set('/remind/trigger', triggerRoute({ tool: [DOCS, TURKISH], tool_error: [ROOT_CAUSE] }))
     await $.session.start(START)
     const write = { tool: 'Write', file_path: '/src/my app/docs/a.md', content: 'text' }
     const first = await $.tool.call(write as never)
