@@ -5,7 +5,7 @@
  * phase 5 turns the verdicts into patches and review proposals. Pure code; `register.tsx` asks the
  * model and applies the result.
  */
-import { isProtected, type Candidate, type ClosePair, type Memory, type SuggestedAction, type UpdatePatch } from './shared/model'
+import { isProtected, isTriggered, type Candidate, type ClosePair, type Memory, type SuggestedAction, type UpdatePatch } from './shared/model'
 import { textKey, tokenize } from './shared/text'
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -26,6 +26,8 @@ const KEEP_RULES: readonly ((m: Memory, now: number) => string | undefined)[] = 
   // its own end date decides instead, and the expiry rule below drops it once that date has passed.
   (m, now) => (m.persistence === 'short_lived' && m.expiresAt !== undefined && Date.parse(m.expiresAt) >= now ? `state until ${m.expiresAt}` : undefined),
   m => (m.persistence === 'permanent' ? 'permanent' : undefined),
+  // A rule with a trigger holds at every matching event; only the model or the person retires it.
+  m => (isTriggered(m) ? 'trigger rule' : undefined),
   // SAGE also kept every memory an answer used. An answer that names a memory to say it is wrong counts
   // as a use, so that rule kept exactly the memories to drop; the use count still raises the value score.
   m => (m.kind === 'decision' || m.kind === 'bug_root_cause' ? `kind ${m.kind}` : undefined),

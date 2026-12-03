@@ -188,14 +188,20 @@ export type Memory = {
  */
 export const MAX_NOTE_CHARS = 250
 
+/** Whether a memory holds a trigger anchor, which brings it at its own events instead of with the global rules. */
+export function isTriggered(memory: Pick<Memory, 'anchors'>): boolean {
+  return memory.anchors.some(anchor => anchor.type === 'trigger')
+}
+
 /**
- * A memory that is permanent or of importance 0.9 or more. The consolidator never names it in
- * `supersedes`, the curator never deletes, rewrites, merges away, splits or lowers it, compact never
- * deletes or merges it away, and triage never lets it lose a merge. Hygiene's dedupe still folds a
- * same-text copy of it into the copy it keeps.
+ * A memory that is permanent, of importance 0.9 or more, or a rule with a trigger. The consolidator
+ * never names it in `supersedes`, the curator never deletes, rewrites, merges away, splits or lowers
+ * it, compact never deletes or merges it away, triage never lets it lose a merge or discards it, and
+ * no review deletes it on its own. Hygiene's dedupe still folds a same-text copy of it into the copy
+ * it keeps, and a trigger rule that is short_lived is deleted once its end date passes.
  */
-export function isProtected(memory: Pick<Memory, 'persistence' | 'importance'>): boolean {
-  return memory.persistence === 'permanent' || memory.importance >= 0.9
+export function isProtected(memory: Pick<Memory, 'persistence' | 'importance' | 'anchors'>): boolean {
+  return memory.persistence === 'permanent' || memory.importance >= 0.9 || isTriggered(memory)
 }
 
 export type RememberInput = {

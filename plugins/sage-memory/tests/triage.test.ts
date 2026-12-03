@@ -23,6 +23,14 @@ describe('triage', () => {
     expect(preFilter(memory('d', { expiresAt: '2026-09-01T00:00:00Z' }), NOW).reasons).toEqual(['expired at 2026-09-01T00:00:00Z'])
   })
 
+  test('a rule with a trigger is protected: phase 1 keeps it whatever its text, and it never loses a merge', () => {
+    const trigger = { anchors: [{ type: 'trigger' as const, on: 'tool' as const, tools: 'Bash' }] }
+    expect(preFilter(memory('r', { ...trigger, text: 'wip: always run rg' }), NOW)).toEqual({ verdict: 'keep', reasons: ['trigger rule'] })
+    const rule = memory('rule', { ...trigger, text: 'Search with rg.' })
+    const longer = memory('long', { text: 'Search code and files with rg, never grep, in every Bash command of every project.' })
+    expect(mergeOf({ a: longer, b: rule })).toMatchObject({ keeper: { id: 'rule' }, loser: { id: 'long' } })
+  })
+
   test('phase 1 keeps a state until its end date, so the model never rates it down as transient before then', () => {
     const state = { persistence: 'short_lived' as const, text: 'Staging still runs 3.4.1 until the database migration lands.' }
     expect(preFilter(memory('s', { ...state, expiresAt: '2026-10-15T00:00:00Z' }), NOW)).toEqual({ verdict: 'keep', reasons: ['state until 2026-10-15T00:00:00Z'] })

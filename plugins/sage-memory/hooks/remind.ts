@@ -315,10 +315,7 @@ export function editedText(call: ToolCall): string {
   return [...own, ...nested].filter(text => text !== '').join('\n')
 }
 
-/** Whether a memory holds a trigger anchor, which brings it at its own events instead of with the global rules. */
-export function isTriggered(memory: Memory): boolean {
-  return memory.anchors.some(anchor => anchor.type === 'trigger')
-}
+export { isTriggered } from './shared/model'
 
 /** Whether a memory holds a trigger narrowed to files, which the check before an edit also brings. */
 export function isFileTrigger(memory: Memory): boolean {

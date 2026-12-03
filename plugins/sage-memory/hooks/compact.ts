@@ -6,7 +6,7 @@
  * and the counts are of memories. Pure code; `register.tsx` asks the model and applies the plan.
  */
 import { operationsOf } from './consolidate'
-import { isProtected, MAX_NOTE_CHARS, type Memory } from './shared/model'
+import { isProtected, isTriggered, MAX_NOTE_CHARS, type Memory } from './shared/model'
 
 export const COMPACT_MS = 120_000
 export const COMPACT_TOKENS = 16_000
@@ -91,9 +91,15 @@ function newTextOf(op: Op): string | undefined {
   return typeof op.newText === 'string' && op.newText.trim() !== '' ? op.newText.trim() : undefined
 }
 
+/** Why a protected memory stays: the first of permanent, a trigger rule or its importance. */
+function protection(m: Memory): string {
+  if (m.persistence === 'permanent') return 'permanent'
+  return isTriggered(m) ? 'a trigger rule' : `of importance ${m.importance}`
+}
+
 function removable(m: Memory, skipped: string[], what: string): boolean {
   if (!isProtected(m)) return true
-  skipped.push(`${m.id} is ${m.persistence === 'permanent' ? 'permanent' : `of importance ${m.importance}`} and is not ${what}`)
+  skipped.push(`${m.id} is ${protection(m)} and is not ${what}`)
   return false
 }
 
