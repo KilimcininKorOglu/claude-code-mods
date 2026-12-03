@@ -975,9 +975,12 @@ async function globBlock($: EngineInterface, state: State, loopKey: string, glob
 /** What a trigger request names besides its event: the tool, the paths it named and what it wrote. */
 type TriggerAsk = { event: TriggerEvent; tool?: string; paths?: readonly string[]; text?: string }
 
-/** The memories whose trigger fires for this event, or none while the daemon is not ready or the context is full. */
+/**
+ * The memories whose trigger fires for this event, or none while the daemon is not ready. A trigger
+ * rule holds at every match, so a full context does not hold it back: no budget counts it.
+ */
 async function triggered($: EngineInterface, state: State, loopKey: string, request: TriggerAsk): Promise<Ranked[]> {
-  if (!(await isReady(state)) || (await budgetOf($, loopKey)).count === 0) return []
+  if (!(await isReady(state))) return []
   return ask<Ranked[]>($, state, '/remind/trigger', { sessionId: await $.session.id(), loop: loopKey, paths: [], ...request }, REMIND_MS)
 }
 

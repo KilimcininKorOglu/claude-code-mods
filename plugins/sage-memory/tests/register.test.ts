@@ -639,6 +639,19 @@ describe('memory reminders', () => {
     expect(w.spawned.filter(prompt => prompt.includes('<memory id="t4"') && prompt.endsWith('Find the idle timeout.'))).toHaveLength(2)
   })
 
+  // A trigger rule holds at every match, outside every budget: a context past 95% still gets it.
+  withSidebar('a nearly full context still gets every trigger rule: with a prompt, after a tool and in a spawn prompt', async ($, on) => {
+    const w = readyWorld(on)
+    const AGENT = memory('t4', 'A subagent reports measured facts only.', { scope: 'global', anchors: [{ type: 'trigger', on: 'subagent' }] })
+    w.routes.set('/remind/trigger', triggerRoute({ prompt: [TURKISH], tool: [TURKISH], subagent: [AGENT] }))
+    await $.session.start(START)
+    w.percent = 96
+    expect((await $.prompt.submit(typed('first question'))).context?.join('\n')).toContain('<memory id="t1"')
+    expect(contextOf(await $.tool.call({ tool: 'Bash', command: 'ls' } as never)).join('\n')).toContain('<memory id="t1"')
+    await $.agent.spawn({ tool_use_id: 't1', prompt: 'Find the idle timeout.', description: 'find', subagentType: 'Explore', permissionMode: 'default' } as never)
+    expect(w.spawned[0]).toContain('<memory id="t4"')
+  })
+
   withSidebar('an edit a file or symbol trigger names is denied once with its rules when the context lacks them', async ($, on) => {
     const w = readyWorld(on)
     const DOCS = memory('t5', 'A file under docs is written in plain English sentences.', { anchors: [{ type: 'trigger', on: 'tool', tools: 'Write|Edit', pattern: 'docs/**' }] })
