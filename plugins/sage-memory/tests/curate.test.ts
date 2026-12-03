@@ -25,6 +25,20 @@ describe('curate', () => {
     expect(steps([{ action: 'supersede', targetId: 'b' }, { action: 'recalibrate', targetId: 'a', status: 'archived' }]).map(s => (s.kind === 'delete' ? s.id : s.kind))).toEqual(['b', 'a'])
   })
 
+  // The user's rule: a stale mark a person or a review set is undone only by them, never by the curator.
+  test('the curator makes a memory a failed check staled active again, never one a person or a review marked stale', () => {
+    const shown = [
+      { ...memory('m'), status: 'stale' as const, staleReason: 'manual' as const },
+      { ...memory('r'), status: 'stale' as const, staleReason: 'review' as const },
+      { ...memory('v'), status: 'stale' as const, staleReason: 'verification' as const },
+    ]
+    const run = (operations: unknown[]) => stepsOf(JSON.stringify({ operations }), shown, { sessionId: 's1', root: '/repo' })
+    const active = (id: string) => ({ action: 'recalibrate', targetId: id, status: 'active' })
+    expect(run([active('m'), active('r'), active('v')])).toEqual([{ kind: 'update', id: 'v', patch: { status: 'active' }, count: 'recalibrated' }])
+    // A score change on a held memory still goes through; only its stale mark stays.
+    expect(run([{ ...active('m'), confidence: 0.5 }])).toEqual([{ kind: 'update', id: 'm', patch: { confidence: 0.5 }, count: 'recalibrated' }])
+  })
+
   test('a memory of importance 0.9 or more is protected like a permanent one: never deleted, rewritten, merged away or split', () => {
     const shown = [memory('a'), { ...memory('w'), importance: 0.9 }]
     const run = (operations: unknown[]) => stepsOf(JSON.stringify({ operations }), shown, { sessionId: 's1', root: '/repo' })

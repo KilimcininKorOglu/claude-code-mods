@@ -8,7 +8,7 @@
  */
 import { anchorsOf, confidenceOf, importanceOf, keptKind, kindOf, operationsOf } from './consolidate'
 import { faint, listed, partsLine, type Line } from './link'
-import { isProtected, MAX_NOTE_CHARS, type Memory, type RememberInput, type UpdatePatch } from './shared/model'
+import { heldStale, isProtected, MAX_NOTE_CHARS, type Memory, type RememberInput, type UpdatePatch } from './shared/model'
 
 /** 2.1.288 enforces this timeout on a timer-launched call; 30 s cut the curator's answer as aborted. */
 export const CURATE_MS = 180_000
@@ -147,10 +147,13 @@ function splitStep(op: Op, shown: Shown, writer: Writer): Step | undefined {
 }
 
 const SCORES = ['importance', 'confidence', 'freshness'] as const
-/** A new status: a protected memory may only become active again, and a stale one is marked as a review's. */
-function statusPatch(op: Op, id: string, shown: Shown): UpdatePatch {
-  if (op.status === 'active') return { status: 'active' }
-  return op.status === 'stale' && shown.retirable(id) ? { status: 'stale', staleReason: 'review' } : {}
+/**
+ * A new status: a protected memory may only become active again, and a stale one is marked as a review's.
+ * A stale mark a person or a review set stays: only they undo it, never the curator's next turn.
+ */
+function statusPatch(op: Op, memory: Memory, shown: Shown): UpdatePatch {
+  if (op.status === 'active') return heldStale(memory) ? {} : { status: 'active' }
+  return op.status === 'stale' && shown.retirable(memory.id) ? { status: 'stale', staleReason: 'review' } : {}
 }
 
 /**
@@ -170,7 +173,7 @@ function recalibrateStep(op: Op, shown: Shown): Step | undefined {
   const memory = typeof id === 'string' ? shown.all.get(id) : undefined
   if (typeof id !== 'string' || memory === undefined) return undefined
   if (op.status === 'archived' && shown.retirable(id)) return deleteStep(op, shown)
-  const patch: UpdatePatch = { ...statusPatch(op, id, shown), ...scoresPatch(op, memory) }
+  const patch: UpdatePatch = { ...statusPatch(op, memory, shown), ...scoresPatch(op, memory) }
   return Object.keys(patch).length > 0 ? { kind: 'update', id, patch, count: 'recalibrated' } : undefined
 }
 
