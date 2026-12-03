@@ -6,6 +6,7 @@ import type { Op } from './op.ts'
 import { ascending } from './order.ts'
 import { supersede } from './remember.ts'
 import { audienceKey, selectMemories, writeMemory } from './rows.ts'
+import { takesEndDate } from './rules.ts'
 
 /**
  * Hygiene's merges: active memories of one scope (one session's, for session memories) and one
@@ -52,6 +53,15 @@ function joinedRelation(all: readonly Memory[], pick: (memory: Memory) => string
   return ids.length > 0 ? ids : undefined
 }
 
+/**
+ * The end date a same-text write would leave: each copy replayed in write order, a dated one
+ * replacing the date before it; none when the survivor is not a state.
+ */
+function joinedEndDate(keeper: Memory, all: readonly Memory[]): string | undefined {
+  if (!takesEndDate(keeper)) return undefined
+  return [...all].sort((left, right) => ascending(left.updatedAt, right.updatedAt)).reduce<string | undefined>((at, member) => member.expiresAt ?? at, undefined)
+}
+
 /** Writes the survivor with the lists of every member folded in, then supersedes the members; answers it and the ids it moved. */
 function absorb(op: Op, keeper: Memory, members: readonly Memory[], text: string): { memory: Memory; moved: string[] } {
   const all = [keeper, ...members]
@@ -67,6 +77,7 @@ function absorb(op: Op, keeper: Memory, members: readonly Memory[], text: string
     importance: Math.max(...all.map(member => member.importance)),
     confidence: Math.max(...all.map(member => member.confidence)),
     freshness: Math.max(...all.map(member => member.freshness)),
+    expiresAt: joinedEndDate(keeper, all),
     supersedes: [...new Set([...(keeper.supersedes ?? []), ...members.map(member => member.id)])],
     revision: keeper.revision + 1,
     updatedAt: op.now,
