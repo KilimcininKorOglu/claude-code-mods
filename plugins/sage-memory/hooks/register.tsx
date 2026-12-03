@@ -1104,7 +1104,7 @@ function joined(first: string | undefined, second: string | undefined): string |
  * or with the first file tool after a compaction started it over in the middle of a turn; with each
  * later prompt, a rule written or rewritten since (in this window or another). The daemon answers from
  * what it recorded for this loop, so a reloaded module does not send the held rules again. A
- * subagent's loop gets them in its spawn prompt instead. A failed read leaves the context without
+ * subagent's loop gets them in its spawn prompt instead, and after a compaction from `subagentRules`. A failed read leaves the context without
  * them, so the next prompt or tool tries again.
  */
 async function globalRules($: EngineInterface, state: State, loopKey: string, atPrompt: boolean): Promise<string[] | undefined> {
@@ -1121,6 +1121,20 @@ async function globalRules($: EngineInterface, state: State, loopKey: string, at
     if (text !== undefined) texts.push(text)
   }
   return texts.length === 0 ? undefined : texts
+}
+
+/**
+ * The global rules a subagent's context lost to a compaction, with its next tool of any kind, in the
+ * spawn block's set and frame. The daemon answers from what it recorded for the agent's loop: a fresh
+ * subagent's spawn block is recorded there, so it gets none; a compaction opened a new epoch, so it
+ * gets them all again.
+ */
+async function subagentRules($: EngineInterface, state: State, agentId: string): Promise<string | undefined> {
+  const loop = loopOf(state, agentId)
+  if (loop.global || !(await isReady(state))) return undefined
+  const rules = await ask<Memory[]>($, state, '/remind/global', { sessionId: await $.session.id(), loop: agentId }, REMIND_MS)
+  loop.global = true
+  return deliver($, state, agentId, 'global', subagentReminder(rules, [], []))
 }
 
 /** A tool call as the reminder reads it: its name, its input, and its result as the model reads it. */
@@ -2452,7 +2466,10 @@ export const register: Register = on => {
     if ('deny' in r && r.deny !== undefined) return r
     const isError = 'isError' in r && r.isError === true
     const text = await guarded($, 'the rules the tool fires', () => toolTriggers($, state, callOfTool(e, r), isError, e.agentId ?? MAIN_LOOP))
-    return withToolContext(r, entries(undefined, text))
+    // Every tool kind carries it, so a subagent that only runs Bash gets its rules back after a compaction too.
+    const agentId = e.agentId
+    const rules = agentId === undefined ? undefined : await guarded($, 'the global rules after a compaction', () => subagentRules($, state, agentId))
+    return withToolContext(r, entries(undefined, rules, text))
   })
 
   on('prompt.submit', async ($, e, next) => {

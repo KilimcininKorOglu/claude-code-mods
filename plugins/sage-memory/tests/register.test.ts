@@ -166,7 +166,7 @@ function world(on: On): World {
   on('prompt.attachment', (_, e) => ({ text: e.text }))
   on('classic.SessionStart', () => ({}))
   on('classic.PostToolBatch', () => ({}))
-  on('session.compact', () => ({ messages: [] }) as never)
+  on('session.compact', (_, e) => ({ messages: e.messages }) as never)
   on('agent.spawn', (_, e) => {
     w.spawned.push(e.prompt)
     return { model: 'sonnet', agentId: 'agent-7' }
@@ -678,6 +678,27 @@ describe('memory reminders', () => {
     expect(prompt.match(/<memory id="g1"/g)).toHaveLength(1)
     const tool = contextOf(await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'agent-7' } as never)).join('\n')
     expect(tool).toContain('<memory id="t6"')
+  })
+
+  // AGENTS.md: every active global memory goes after a compaction and to every subagent.
+  withSidebar('a compacted subagent gets its global rules again with its next tool of any kind, and a fresh one gets them only in its spawn prompt', async ($, on) => {
+    const w = readyWorld(on)
+    const AGENT = memory('t4', 'A subagent reports measured facts only.', { scope: 'global', anchors: [{ type: 'trigger', on: 'subagent' }] })
+    const PLAIN = memory('g1', 'Never commit secrets.', { scope: 'global' })
+    w.routes.set('/remind/global', globalRoute(w, () => [AGENT, PLAIN]))
+    w.routes.set('/remind/subagent', { audience: [], task: [] })
+    w.routes.set('/remind/trigger', triggerRoute({ subagent: [AGENT] }))
+    await $.session.start(START)
+    await $.agent.spawn({ tool_use_id: 't1', prompt: 'Find the idle timeout.', description: 'find', subagentType: 'Explore', permissionMode: 'default' } as never)
+    expect(w.spawned[0]).toContain('<memory id="g1"')
+    const fresh = contextOf(await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'agent-7' } as never)).join('\n')
+    expect(fresh).not.toContain('<memory id="g1"')
+    await $.session.compact({ agentId: 'agent-7', messages: [{ role: 'user', text: 'The summary of the work so far.', toolUses: [] }] } as never)
+    const after = contextOf(await $.tool.call({ tool: 'Bash', command: 'pwd', agentId: 'agent-7' } as never)).join('\n')
+    expect(after.match(/<memory id="g1"/g)).toHaveLength(1)
+    expect(after).not.toContain('<memory id="t4"')
+    const next = contextOf(await $.tool.call({ tool: 'Bash', command: 'ls -a', agentId: 'agent-7' } as never)).join('\n')
+    expect(next).not.toContain('<memory id="g1"')
   })
 
   withSidebar('an edit a file or symbol trigger names is denied once with its rules when the context lacks them', async ($, on) => {
