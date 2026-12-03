@@ -1648,20 +1648,25 @@ async function applyStep($: EngineInterface, state: State, step: Step, tally: Ta
   }
 }
 
+/** The curator's answer text, or nothing after a red line when the model gave none or no usable JSON. */
+async function curatorAnswer($: EngineInterface, prompt: string): Promise<string | undefined> {
+  const { r, problem } = await jsonAnswer($, { model: await jobModel($), system: CURATOR_SYSTEM, prompt, maxTokens: CURATE_TOKENS, timeoutMs: CURATE_MS })
+  if (r.isAnswered && problem === undefined) return r.text
+  const text = r.isAnswered ? `the curator got an answer that is not usable JSON (${problem})` : `the curator got no answer (${r.reason}${apiErrorDetail(r)})`
+  await toStream($, 'error', { text, kind: 'error' })
+  return undefined
+}
+
 /** Audits the memories about the files a turn wrote, and applies what the model decided about the ids it was shown. */
 async function curate($: EngineInterface, state: State, answer: string, written: readonly string[]): Promise<void> {
   if (written.length === 0 || !(await isReady(state)) || (await $.store.get('curate')) === false) return
   const targets = await curatorTargets($, state, written.map(path => relativeTo(state.project?.root ?? '', path)))
   if (targets.length === 0) return
   await working($, state, jobText('curating', targets.length))
-  const prompt = curatorPrompt(written.map(path => relativeTo(state.project?.root ?? '', path)), answer, targets)
-  const r = await completeWithRetry($, { model: await jobModel($), system: CURATOR_SYSTEM, prompt, maxTokens: CURATE_TOKENS, timeoutMs: CURATE_MS })
-  if (!r.isAnswered) {
-    await toStream($, 'error', { text: `the curator got no answer (${r.reason}${apiErrorDetail(r)})`, kind: 'error' })
-    return
-  }
+  const text = await curatorAnswer($, curatorPrompt(written.map(path => relativeTo(state.project?.root ?? '', path)), answer, targets))
+  if (text === undefined) return
   const tally = emptyTally()
-  for (const step of stepsOf(r.text, targets, { sessionId: await $.session.id(), root: state.project?.root ?? '' })) await applyStep($, state, step, tally)
+  for (const step of stepsOf(text, targets, { sessionId: await $.session.id(), root: state.project?.root ?? '' })) await applyStep($, state, step, tally)
   const line = tallyLine(tally)
   if (line !== undefined) await toStream($, 'curator', line)
 }

@@ -1654,7 +1654,45 @@ describe('curator', () => {
     expect([...new Set(jobs)]).toEqual(['consolidating…', 'curating 2 memories…'])
     expect(section.at(-1)).not.toContain('…')
   })
+
+  withSidebar('a curator answer cut inside its JSON is asked once more with twice the budget, and the second answer is applied', async ($, on) => {
+    const w = curatorWorld(on)
+    w.replies = ['{"candidates":[]}', '{"operations":[{"action":"delete","targetId":"m3","reason":"the timer']
+    w.curatorText = JSON.stringify({ operations: [{ action: 'delete', targetId: 'm3', reason: 'the timer is gone' }] })
+    await curatorTurn($, w)
+    expect(w.asked).toHaveLength(3)
+    expect(w.asked[2]?.maxTokens).toBe((w.asked[1]?.maxTokens ?? 0) * 2)
+    expect(bodiesOf(w, '/memory/delete').map(b => b.id)).toEqual(['m3'])
+    expect(streamOf(w, 'error')).toEqual([])
+  })
+
+  withSidebar('a curator answer without usable JSON twice applies nothing and says why', async ($, on) => {
+    const w = curatorWorld(on)
+    w.curatorText = 'These memories look fine.'
+    await curatorTurn($, w)
+    expect(w.asked).toHaveLength(3)
+    expect(streamOf(w, 'error')).toEqual(['the curator got an answer that is not usable JSON (no JSON object in it)'])
+    expect(bodiesOf(w, '/memory/update').length + bodiesOf(w, '/memory/delete').length).toBe(0)
+  })
 })
+
+function curatorWorld(on: On): World {
+  const w = readyWorld(on)
+  w.routes.set('/memory/stats', { project: { total: 1, byStatus: { active: 1 }, byKind: {}, edges: 0 }, global: { total: 0, byStatus: {}, byKind: {}, edges: 0 } })
+  w.routes.set('/memory/for-path', [memory('m3', 'The daemon closes itself ten minutes after its last request.', { anchors: [{ type: 'file', path: 'daemon/server.ts' }] })])
+  w.routes.set('/candidates/list', [])
+  w.routes.set('/memory/delete', { deleted: true })
+  w.modelText = '{"candidates":[]}'
+  return w
+}
+
+async function curatorTurn($: Parameters<TestBody>[0], w: World): Promise<void> {
+  await $.session.start(START)
+  await $.turn.start({ text: 'x', turnId: 't' } as never)
+  await $.classic.PostToolBatch({ tool_calls: [{ tool_name: 'Edit', tool_input: { file_path: '/src/my app/daemon/server.ts' }, tool_use_id: 't1', tool_response: 'ok' }] } as never)
+  await $.turn.complete(answered('The idle timeout is now five minutes in the daemon server.'))
+  await settled(w)
+}
 
 describe('triage, compact and capture', () => {
   const GRAY = memory('g1', 'The build writes its bundle into the dist folder before the tests run.')
