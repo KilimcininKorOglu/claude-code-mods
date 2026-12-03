@@ -2137,7 +2137,7 @@ async function proposeCompact($: EngineInterface, state: State): Promise<string>
   const memories = (await allMemories($, state)).filter(memory => memory.scope !== 'global').slice(0, COMPACT_MAX)
   if (memories.length === 0) return 'no active or stale project memory to compact'
   const { r, problem } = await jsonAnswer($, { model: await jobModel($), system: compactSystem(memories), prompt: compactPrompt(memories.length), maxTokens: COMPACT_TOKENS, timeoutMs: COMPACT_MS })
-  if (!r.isAnswered) return `the model gave no answer (${r.reason}); nothing was proposed`
+  if (!r.isAnswered) return `the model gave no answer (${r.reason}${apiErrorDetail(r)}); nothing was proposed`
   if (problem !== undefined) return `the model's answer is not usable JSON (${problem}); nothing was proposed`
   state.compactPlan = planOf(r.text, memories)
   return planText(state.compactPlan)

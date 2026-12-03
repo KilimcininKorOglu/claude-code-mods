@@ -1856,6 +1856,15 @@ describe('triage, compact and capture', () => {
     expect(bodiesOf(w, '/memory/update')).toEqual([])
   })
 
+  withSidebar('an api-error that survives the compact retry names its status and proposes nothing', async ($, on) => {
+    const w = triageWorld(on)
+    w.noAnswer = { reason: 'api-error', times: 2, status: 429, error: 'rate limited' }
+    await $.session.start(START)
+    const proposal = String((await $.command.run(run('compact'))).text)
+    expect(w.asked).toHaveLength(2)
+    expect(proposal).toBe('the model gave no answer (api-error 429 rate limited); nothing was proposed')
+  })
+
   withSidebar('a compact answer without usable JSON twice proposes nothing', async ($, on) => {
     const w = triageWorld(on)
     w.modelText = 'Every entry looks fine to me.'
