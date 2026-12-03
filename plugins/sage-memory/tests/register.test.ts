@@ -175,6 +175,7 @@ function world(on: On): World {
   on('session.end', () => ({ sessionId: 'sess-1' }) as never)
   on('tool.call', (_, e) => {
     if (e.tool === 'TaskList') return { result: { tasks: w.tasks } } as never
+    if ((e as { command?: string }).command === GATED) return { deny: GATE_TEXT } as never
     return { result: w.toolText, isError: w.toolFails } as never
   })
   on('http.fetch', (_, e) => {
@@ -194,6 +195,10 @@ function world(on: On): World {
 }
 
 const START = { surface: 'terminal', isInteractive: true, cwd: '/src/my app/sub' } as const
+
+/** A Bash command another mod's gate denies beneath this mod, and the text it denies with. */
+const GATED = 'git push --force'
+const GATE_TEXT = 'A force push is refused by the push gate.'
 
 describe('sage-memory', () => {
   test('the session counts line draws reminded blue, the global rules faint, used yellow and added green', () => {
@@ -680,6 +685,19 @@ describe('memory reminders', () => {
     expect(tool).toContain('<memory id="t6"')
   })
 
+  // A deny reaches the model as a failed call, so the tool_error rules hold there too.
+  withSidebar('a call another hook denies fires the tool and tool_error rules once each, and keeps its deny text', async ($, on) => {
+    const w = readyWorld(on)
+    w.routes.set('/remind/trigger', triggerRoute({ tool: [TURKISH], tool_error: [TURKISH, ROOT_CAUSE] }))
+    await $.session.start(START)
+    const r = await $.tool.call({ tool: 'Bash', command: GATED } as never)
+    expect(denyOf(r)).toBe(GATE_TEXT)
+    const context = contextOf(r).join('\n')
+    expect(context.match(/<memory id="t1"/g)).toHaveLength(1)
+    expect(context.match(/<memory id="t2"/g)).toHaveLength(1)
+    expect(bodiesOf(w, '/remind/trigger').map(b => [b.event, b.tool])).toEqual([['tool_error', 'Bash']])
+  })
+
   // AGENTS.md: every active global memory goes after a compaction and to every subagent.
   withSidebar('a compacted subagent gets its global rules again with its next tool of any kind, and a fresh one gets them only in its spawn prompt', async ($, on) => {
     const w = readyWorld(on)
@@ -707,10 +725,12 @@ describe('memory reminders', () => {
     w.routes.set('/remind/trigger', triggerRoute({ tool: [DOCS, TURKISH] }))
     await $.session.start(START)
     const write = { tool: 'Write', file_path: '/src/my app/docs/a.md', content: 'text' }
-    const denied = denyOf(await $.tool.call(write as never))
+    const first = await $.tool.call(write as never)
+    const denied = denyOf(first)
     expect(denied).toContain('<memory id="t5"')
     expect(denied).toContain('rules for this moment')
     expect(denied).not.toContain('<memory id="t1"')
+    expect(contextOf(first)).toEqual([])
     expect(denyOf(await $.tool.call(write as never))).toBe(undefined)
   })
 

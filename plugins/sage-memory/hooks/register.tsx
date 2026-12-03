@@ -2463,9 +2463,12 @@ export const register: Register = on => {
     // This mod's own task read is not a tool the model ran, so it fires no rule.
     if (e.tool === 'TaskList' && state.ownTaskReads > 0) return next(e)
     const r = await next(e)
-    if ('deny' in r && r.deny !== undefined) return r
-    const isError = 'isError' in r && r.isError === true
+    // A deny from beneath reads to the model as a failed call. This mod's own guard deny never gets
+    // here: its hook is registered above this one and answers without calling next.
+    const denied = 'deny' in r && r.deny !== undefined
+    const isError = denied || ('isError' in r && r.isError === true)
     const text = await guarded($, 'the rules the tool fires', () => toolTriggers($, state, callOfTool(e, r), isError, e.agentId ?? MAIN_LOOP))
+    if (denied) return withToolContext(r, entries(undefined, text))
     // Every tool kind carries it, so a subagent that only runs Bash gets its rules back after a compaction too.
     const agentId = e.agentId
     const rules = agentId === undefined ? undefined : await guarded($, 'the global rules after a compaction', () => subagentRules($, state, agentId))

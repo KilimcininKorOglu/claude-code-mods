@@ -14,7 +14,7 @@ Mod, [memory-save](../memory-save) ile birlikte çalışır: memory-save, sessio
    - Bir `trigger` anchor'ının adlandırdığı her olayda o kayıt gönderilir. Kayıt budget'a ve context başına bir kez kuralına takılmaz, kendi başlığıyla ve kendi context girdisinde gelir. `on` olayı belirtir:
      - `prompt`: yazdığınız her prompt.
      - `tool`: her tool sonucu. Bash, Skill, Task ve MCP tool'ları dahildir, bu modun kendi tool'ları hariçtir.
-     - `tool_error`: yalnız başarısız bir tool sonucu.
+     - `tool_error`: yalnız başarısız bir tool sonucu ve başka bir mod'un hook'unun reddettiği bir çağrı, çünkü model bu reddi başarısız bir çağrı olarak okur.
      - `subagent`: her spawn prompt'u.
      - `session`: her context'in başı ve compaction sonrası.
 
