@@ -45,7 +45,7 @@ type Daemon = {
   ask: (path: string, body: object) => Promise<Reply>
   /** The value of an answer that must be 200; any other status fails with the error it carried. */
   value: <T>(path: string, body: object) => Promise<T>
-  /** Remembers a text in a project, the user scope when `scope` says so. */
+  /** Remembers a text in a project, the global scope when `scope` says so. */
   remember: (project: ProjectRef, input: object) => Promise<Memory>
 }
 
@@ -474,7 +474,7 @@ describe('candidate routes', () => {
       assert.deepEqual([missing.status, missing.error], [404, 'no candidate candidate_NOPE in the project store, the global store or a project store above or below it'])
     }))
 
-  test('a proposal of the user scope is kept in the global store and accepted into a user memory', () =>
+  test('a proposal of the global scope is kept in the global store and accepted into a global memory', () =>
     withDaemon(async d => {
       const proposal = await d.value<Candidate>('/candidates/propose', { project: d.alpha, input: { text: PREFERENCE, scope: 'global' } })
       const accepted = await d.value<{ memory: Memory }>('/candidates/accept', { project: d.beta, id: proposal.id })
