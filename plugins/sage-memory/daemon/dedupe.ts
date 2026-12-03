@@ -63,6 +63,10 @@ function absorb(op: Op, keeper: Memory, members: readonly Memory[], text: string
     sources: distinct(all.flatMap(member => member.sources)),
     contradicts: joinedRelation(all, member => member.contradicts),
     related: joinedRelation(all, member => member.related),
+    // The larger scores, as a same-text write takes them, so a merge never drops a copy's protection.
+    importance: Math.max(...all.map(member => member.importance)),
+    confidence: Math.max(...all.map(member => member.confidence)),
+    freshness: Math.max(...all.map(member => member.freshness)),
     supersedes: [...new Set([...(keeper.supersedes ?? []), ...members.map(member => member.id)])],
     revision: keeper.revision + 1,
     updatedAt: op.now,

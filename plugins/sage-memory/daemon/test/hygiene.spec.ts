@@ -173,6 +173,19 @@ describe('hygiene merges', () => {
     w.close()
   })
 
+  test('the survivor takes the larger scores of its copies, as a same-text write does, so a merge never drops a protection', async () => {
+    const w = world()
+    const lasting = await rewritten(w, 'A placeholder about the backup rotation', SAME, 0.5)
+    const expiresAt = new Date(Date.parse(w.op().now) + 30 * DAY_MS).toISOString()
+    const state = await remembered(w, { text: 'Another placeholder about the staging freeze', persistence: 'short_lived', expiresAt, importance: 0.95, confidence: 1 })
+    await w.run(op => updateMemory(op, { id: state.id, patch: { text: `${SAME.toUpperCase()}.` } }))
+    const report = await hygieneAt(w, 0, { verify: false })
+    assert.equal(report.merged, 1)
+    const survivor = w.read(lasting.id)
+    assert.deepEqual([survivor.persistence, survivor.importance, survivor.confidence], ['long_lived', 0.95, 1])
+    w.close()
+  })
+
   test('the survivor keeps every relation its copies named, and names no copy of its own text', async () => {
     const w = world()
     const keeper = await rewritten(w, 'A placeholder about the office plants', SAME, 0.9)
