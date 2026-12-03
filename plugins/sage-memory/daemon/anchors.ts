@@ -8,6 +8,14 @@ export function keyOf(value: object): string {
   return JSON.stringify(entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
 }
 
+/**
+ * Whether hygiene can check the anchor against the project: a glob names a pattern and a trigger an
+ * event, so neither can ever be found verified or stale.
+ */
+export function isCheckable(anchor: Anchor): boolean {
+  return anchor.type !== 'glob' && anchor.type !== 'trigger'
+}
+
 /** The items with a repeated identity dropped, first one kept. */
 export function distinct<T extends object>(items: readonly T[]): T[] {
   const seen = new Set<string>()

@@ -4,6 +4,7 @@ import { readFile, realpath, stat } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import type { Anchor, AnchorVerification, Memory, MemoryVerification, Status, VerificationStatus, VerifyDepth } from '../hooks/shared/model.ts'
 import { agentNames, verifyAgent, type AgentNames } from './agents.ts'
+import { isCheckable } from './anchors.ts'
 import { gitBlobs, type Blobs } from './blobs.ts'
 import { verifyCommand, type Verdict } from './commands.ts'
 import { unlessMissingAsync } from './files.ts'
@@ -45,7 +46,12 @@ export function containsSymbol(text: string, symbol: string): boolean {
   return new RegExp(`(?<![\\p{L}\\p{N}_$])${escaped}(?![\\p{L}\\p{N}_$])`, 'u').test(text)
 }
 
-export function aggregate(anchors: readonly AnchorVerification[]): VerificationStatus {
+/**
+ * The memory's verdict from the anchors hygiene can check; a glob or trigger anchor keeps its own
+ * `unknown` row but does not hold the memory at `unknown`, or a rule could never be verified again.
+ */
+export function aggregate(verifications: readonly AnchorVerification[]): VerificationStatus {
+  const anchors = verifications.filter(verification => isCheckable(verification.anchor))
   if (anchors.length === 0) return 'unknown'
   if (anchors.some(anchor => anchor.status === 'stale')) return 'stale'
   return anchors.every(anchor => anchor.status === 'verified') ? 'verified' : 'unknown'

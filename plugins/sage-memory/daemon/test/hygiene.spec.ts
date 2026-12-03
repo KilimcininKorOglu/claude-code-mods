@@ -92,6 +92,30 @@ describe('hygiene verification', () => {
     w.close()
   })
 
+  test('glob and trigger anchors leave the verdict to the anchors hygiene can check', async () => {
+    const w = world()
+    const bash = { type: 'trigger', on: 'tool', tools: 'Bash' } as const
+    const app = { type: 'file', path: 'src/app.ts' } as const
+    const rule = await remembered(w, { text: 'Run the app migrations before any git push', anchors: [app, bash] })
+    const globbed = await remembered(w, { text: 'Every TypeScript module exports its public names', anchors: [app, { type: 'glob', pattern: '**/*.ts' }] })
+    const held = await remembered(w, { text: 'The router setup waits for the release owner', anchors: [app, bash] })
+    await patched(w, rule.id, { status: 'stale', staleReason: 'verification' })
+    await patched(w, globbed.id, { status: 'stale', staleReason: 'verification' })
+    await patched(w, held.id, { status: 'stale', staleReason: 'manual' })
+    const gone = await remembered(w, { text: 'The old worker drains its queue before each git push', anchors: [{ type: 'file', path: 'src/gone.ts' }, bash] })
+    const symbol = await remembered(w, { text: 'The bootRouter function runs before git hooks', anchors: [{ ...app, symbol: 'bootRouter' }, bash] })
+    const only = await remembered(w, { text: 'Read the diff before every git commit', anchors: [bash] })
+    const untouched = [w.read(symbol.id), w.read(only.id), w.read(held.id)]
+    await hygieneAt(w, 0)
+    assert.deepEqual([w.read(rule.id).status, w.read(globbed.id).status], ['active', 'active'], 'a file that is still there brings the rule back')
+    assert.deepEqual([w.read(gone.id).status, w.read(gone.id).staleReason], ['stale', 'verification'], 'a file that is gone still stales it')
+    for (const before of untouched) {
+      const after = w.read(before.id)
+      assert.deepEqual([after.status, after.staleReason, after.revision], [before.status, before.staleReason, before.revision], `${before.text} keeps its status`)
+    }
+    w.close()
+  })
+
   test('the existence depth leaves a symbol alone, the content depth reads it, and verify off checks nothing', async () => {
     const w = world()
     const memory = await remembered(w, { text: 'The start function boots the app', anchors: [{ type: 'symbol', path: 'src/app.ts', symbol: 'start' }] })
