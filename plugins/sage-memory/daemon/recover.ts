@@ -12,19 +12,34 @@ const MAX_CHAIN = 64
 
 const DAY_MS = 86_400_000
 
-/** The active memory at the end of a `supersededBy` chain, or undefined when the chain breaks or loops. */
-function chainHead(op: Op, memory: Memory): Memory | undefined {
+/**
+ * Where a `supersededBy` chain ends: at an active memory (`head`), at a superseded one whose
+ * successor is gone (`orphan`: a delete or a move to the other store clears the pointer), or
+ * nowhere usable (`blocked`: a live successor that is not active, a loop, a long chain).
+ */
+type ChainEnd = { head: Memory } | { orphan: Memory } | { blocked: true }
+
+function chainEnd(op: Op, memory: Memory): ChainEnd {
   let current = memory
   const seen = new Set([current.id])
   for (let step = 0; step < MAX_CHAIN; step++) {
-    if (current.supersededBy === undefined) return current.status === 'active' ? current : undefined
-    if (seen.has(current.supersededBy)) return undefined
+    if (current.supersededBy === undefined) {
+      if (current.status === 'active') return { head: current }
+      return current.status === 'superseded' ? { orphan: current } : { blocked: true }
+    }
+    if (seen.has(current.supersededBy)) return { blocked: true }
     seen.add(current.supersededBy)
     const next = readMemory(op.store.db, current.supersededBy)
-    if (!next) return undefined
+    if (!next) return { blocked: true }
     current = next
   }
-  return undefined
+  return { blocked: true }
+}
+
+/** The active memory at the end of a `supersededBy` chain, or undefined when it ends anywhere else. */
+function chainHead(op: Op, memory: Memory): Memory | undefined {
+  const end = chainEnd(op, memory)
+  return 'head' in end ? end.head : undefined
 }
 
 const SUCCESSORS = `
@@ -67,18 +82,26 @@ function restored(op: Op, memory: Memory, reason: string, sessionId: string | un
 }
 
 /**
- * Restores a memory: an active one answers itself, a superseded one the active head of its chain,
- * a tombstone its backfilled successor or itself made active again. Its context policy stays.
+ * A superseded memory's newest version: the active head of its chain, or, when the last link's
+ * successor was deleted or moved away, that link made active again. A delete or a move clears
+ * both sides of the link, so no live memory still names the orphan as superseded.
+ */
+function recoverSuperseded(op: Op, memory: Memory, request: { reason?: string; sessionId?: string }): Recovered {
+  const end = chainEnd(op, memory)
+  if ('head' in end) return led(op, memory.id, end.head, 'superseded')
+  if (!('orphan' in end)) throw conflict(`${memory.id} is superseded, but its chain ends at no active memory`)
+  return restored(op, end.orphan, request.reason ?? 'recovered: its successor is gone', request.sessionId)
+}
+
+/**
+ * Restores a memory: an active one answers itself, a superseded one its newest version, a
+ * tombstone its backfilled successor or itself made active again. Its context policy stays.
  */
 export function recoverMemory(op: Op, request: { id: string; reason?: string; sessionId?: string }): Recovered {
   const memory = mustRead(op, request.id)
   checkOwner(memory, request.sessionId)
   if (memory.status === 'active') return { memory, noop: true }
-  if (memory.status === 'superseded') {
-    const head = chainHead(op, memory)
-    if (!head) throw conflict(`${memory.id} is superseded, but no active memory ends its chain`)
-    return led(op, memory.id, head, 'superseded')
-  }
+  if (memory.status === 'superseded') return recoverSuperseded(op, memory, request)
   if (memory.status !== 'deleted') throw conflict(`${memory.id} is ${memory.status}, which recover does not change; update its status instead`)
   const successor = successorHead(op, memory.id)
   if (successor) return led(op, memory.id, successor, 'backfilled')

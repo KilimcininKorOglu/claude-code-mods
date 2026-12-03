@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, describe, test } from 'node:test'
+import { insertMoved, movedMemory, removeMoved } from '../move.ts'
 import { backfill, recoverMemory } from '../recover.ts'
 import { clear, deleteMemory, forget } from '../remove.ts'
 import { audit, readAudit } from '../rows.ts'
@@ -214,9 +215,36 @@ describe('recover and backfill', () => {
     const [a, b] = await three(w)
     await w.run(op => updateMemory(op, { id: b, patch: { status: 'superseded', supersededBy: a } }))
     await w.run(op => updateMemory(op, { id: a, patch: { status: 'archived' } }))
-    await assert.rejects(w.run(op => recoverMemory(op, { id: b })), /no active memory ends its chain/)
+    await assert.rejects(w.run(op => recoverMemory(op, { id: b })), /its chain ends at no active memory/)
+    assert.deepEqual([w.read(b).status, w.read(b).supersededBy], ['superseded', a], 'a refused recover leaves the old memory as it was')
     await w.run(op => updateMemory(op, { id: a, patch: { status: 'stale' } }))
     await assert.rejects(w.run(op => recoverMemory(op, { id: a })), /is stale, which recover does not change/)
+    w.close()
+  })
+
+  test('a memory whose successor was deleted comes back active, and an older link leads to it', async () => {
+    const w = world()
+    const [a, b, c] = await three(w)
+    await w.run(op => updateMemory(op, { id: b, patch: { supersedes: [a] } }))
+    await w.run(op => updateMemory(op, { id: c, patch: { supersedes: [b] } }))
+    await w.run(op => deleteMemory(op, { id: c, reason: 'wrong', force: true }))
+    const back = await w.run(op => recoverMemory(op, { id: a }))
+    assert.deepEqual([back.noop, back.memory.id, back.memory.status, back.memory.supersededBy], [false, b, 'active', undefined])
+    assert.deepEqual([w.read(b).status, w.read(b).supersededBy], ['active', undefined])
+    assert.deepEqual([w.read(a).status, w.read(a).supersededBy], ['superseded', b], 'the older link still leads to its newest version')
+    w.close()
+  })
+
+  test('a memory whose successor moved to the global store comes back active', async () => {
+    const w = world()
+    const [a, b] = await three(w)
+    await w.run(op => updateMemory(op, { id: b, patch: { supersedes: [a] } }))
+    const moved = await w.run(op => movedMemory(op, w.op(w.global), { id: b, patch: { scope: 'global' } }))
+    await w.run(op => insertMoved(op, moved, 'project', undefined), w.global)
+    await w.run(op => removeMoved(op, moved, 'global', undefined))
+    const back = await w.run(op => recoverMemory(op, { id: a }))
+    assert.deepEqual([back.noop, back.memory.id, back.memory.status], [false, a, 'active'])
+    assert.deepEqual([w.read(a).status, w.read(a).supersededBy], ['active', undefined])
     w.close()
   })
 
