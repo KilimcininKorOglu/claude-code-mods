@@ -25,6 +25,33 @@ describe('curate', () => {
     expect(steps([{ action: 'supersede', targetId: 'b' }, { action: 'recalibrate', targetId: 'a', status: 'archived' }]).map(s => (s.kind === 'delete' ? s.id : s.kind))).toEqual(['b', 'a'])
   })
 
+  // Task: a merge or split keeps the scope, persistence, source, audience and end date of what it replaces.
+  test('a merge or split keeps the store, lifetime, end date, audience, sources and rule anchors of what it replaces', () => {
+    const user = { type: 'user' as const, sessionId: 'old' }
+    const glob = { type: 'glob' as const, pattern: '**/*.ts' }
+    const g = { ...memory('g'), scope: 'global' as const, persistence: 'short_lived' as const, expiresAt: '2027-01-01T00:00:00.000Z', audience: { roles: ['explore'] }, sources: [user], anchors: [glob] }
+    const h = { ...g, id: 'h', expiresAt: '2027-02-01T00:00:00.000Z' }
+    const lasting = { ...memory('l'), scope: 'global' as const, audience: { roles: ['explore'] } }
+    const run = (operations: unknown[]) => stepsOf(JSON.stringify({ operations }), [g, h, lasting, memory('a'), { ...g, id: 'n', audience: undefined }], { sessionId: 's1', root: '/repo' })
+    const kept = { scope: 'global', persistence: 'short_lived', expiresAt: '2027-02-01T00:00:00.000Z', audience: { roles: ['explore'] }, sources: [user], anchors: [glob] }
+    // A global memory keeps no path anchor, so the job model's file anchor is dropped.
+    expect(run([{ action: 'merge', targetIds: ['g', 'h'], text: 'One fact.', anchors: [{ type: 'file', path: 'src/a.ts' }] }])).toMatchObject([{ kind: 'replace', replaced: ['g', 'h'], inputs: [kept] }])
+    expect(run([{ action: 'split', targetId: 'h', items: [{ text: 'Part one.' }, { text: 'Part two.' }] }])).toMatchObject([{ kind: 'replace', inputs: [kept, kept] }])
+    // The most durable lifetime wins, and a lasting memory takes no end date.
+    const [durable] = run([{ action: 'merge', targetIds: ['g', 'l'], text: 'One fact.' }])
+    expect(durable).toMatchObject({ kind: 'replace', inputs: [{ persistence: 'long_lived', sources: [user] }] })
+    expect(durable?.kind === 'replace' ? durable.inputs[0]?.expiresAt : 'none').toBeUndefined()
+  })
+
+  test('a merge across two stores or two audiences is dropped, and the memories stay as they are', () => {
+    const g = { ...memory('g'), scope: 'global' as const, audience: { roles: ['explore'] } }
+    // Each pair differs in one field only, so each refusal stands on its own.
+    const project = { ...memory('a'), audience: { roles: ['explore'] } }
+    const run = (operations: unknown[]) => stepsOf(JSON.stringify({ operations }), [g, project, { ...g, id: 'n', audience: undefined }], { sessionId: 's1', root: '/repo' })
+    expect(run([{ action: 'merge', targetIds: ['g', 'a'], text: 'One fact.' }])).toEqual([])
+    expect(run([{ action: 'merge', targetIds: ['g', 'n'], text: 'One fact.' }])).toEqual([])
+  })
+
   // The user's rule: only the main model or the person adds a glob or trigger rule, never a job model.
   test('a job model names no agent, glob or trigger anchor, even one that carries a project path', () => {
     const named = [

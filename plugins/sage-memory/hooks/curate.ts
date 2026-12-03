@@ -8,7 +8,7 @@
  */
 import { anchorsOf, confidenceOf, importanceOf, keptKind, kindOf, operationsOf } from './consolidate'
 import { faint, listed, partsLine, type Line } from './link'
-import { heldStale, isProtected, MAX_NOTE_CHARS, type Memory, type RememberInput, type UpdatePatch } from './shared/model'
+import { heldStale, isProtected, MAX_NOTE_CHARS, PERSISTENCES, type Anchor, type Memory, type RememberInput, type UpdatePatch } from './shared/model'
 
 /** 2.1.288 enforces this timeout on a timer-launched call; 30 s cut the curator's answer as aborted. */
 export const CURATE_MS = 180_000
@@ -99,19 +99,48 @@ function shownOf(targets: readonly Memory[]): Shown {
 /** Who writes a new memory and the project root its path anchors must lie under. */
 export type Writer = { sessionId: string; root: string }
 
-function inputOf(raw: Op, writer: Writer): RememberInput | undefined {
+/**
+ * What a memory written in place of others keeps from their stored records, never from the job model's
+ * reply: their store, lifetime, audience, provenance, and the rule anchors a job model may not name.
+ */
+type Heritage = Required<Pick<RememberInput, 'scope' | 'persistence' | 'sources'>> & Pick<RememberInput, 'expiresAt' | 'audience'> & { anchors: Anchor[] }
+
+const keyOf = (value: unknown): string => JSON.stringify(value ?? null)
+const unique = <T>(items: readonly T[]): T[] => [...new Map(items.map(item => [keyOf(item), item])).values()]
+
+/** The heritage of the memories a step replaces, or undefined when they lie in two stores or speak to two audiences. */
+function heritageOf(origins: readonly Memory[]): Heritage | undefined {
+  const [first] = origins
+  if (first === undefined || origins.some(memory => memory.scope !== first.scope || keyOf(memory.audience) !== keyOf(first.audience))) return undefined
+  // The most durable lifetime wins, as on a same-text merge; a state keeps its latest end date.
+  const persistence = origins.reduce((best, memory) => (PERSISTENCES.indexOf(memory.persistence) < PERSISTENCES.indexOf(best) ? memory.persistence : best), first.persistence)
+  const ends = origins.map(memory => memory.expiresAt).filter((at): at is string => at !== undefined).sort()
+  return {
+    scope: first.scope,
+    persistence,
+    expiresAt: persistence === 'short_lived' ? ends.at(-1) : undefined,
+    audience: first.audience,
+    sources: unique(origins.flatMap(memory => memory.sources)),
+    anchors: unique(origins.flatMap(memory => memory.anchors).filter(anchor => anchor.type === 'glob' || anchor.type === 'agent')),
+  }
+}
+
+function inputOf(raw: Op, writer: Writer, heritage: Heritage): RememberInput | undefined {
   if (typeof raw.text !== 'string' || raw.text.trim() === '') return undefined
-  const anchors = anchorsOf(raw.anchors, 'project', writer.root)
+  const named = anchorsOf(raw.anchors, heritage.scope === 'global' ? 'global' : 'project', writer.root)
+  const anchors = unique([...heritage.anchors, ...named])
   return {
     text: raw.text.trim(),
-    scope: 'project',
+    scope: heritage.scope,
     kind: keptKind(kindOf(raw.type), anchors),
     importance: importanceOf(raw.priority),
     confidence: typeof raw.confidence === 'number' ? confidenceOf(raw.confidence) : 0.85,
     tags: Array.isArray(raw.tags) ? raw.tags.filter((tag): tag is string => typeof tag === 'string').slice(0, 3) : undefined,
     anchors,
-    persistence: 'long_lived',
-    sources: [{ type: 'session', sessionId: writer.sessionId }],
+    persistence: heritage.persistence,
+    expiresAt: heritage.expiresAt,
+    audience: heritage.audience,
+    sources: heritage.sources.length > 0 ? heritage.sources : [{ type: 'session', sessionId: writer.sessionId }],
   }
 }
 
@@ -136,14 +165,17 @@ function contradictStep(op: Op, shown: Shown): Step | undefined {
 
 function mergeStep(op: Op, shown: Shown, writer: Writer): Step | undefined {
   const replaced = Array.isArray(op.targetIds) ? [...new Set(op.targetIds.filter(shown.retirable))] : []
-  const input = inputOf(op, writer)
+  const heritage = heritageOf(replaced.flatMap(id => shown.all.get(id) ?? []))
+  const input = heritage === undefined ? undefined : inputOf(op, writer, heritage)
   return replaced.length === 0 || input === undefined ? undefined : { kind: 'replace', replaced, inputs: [input], count: 'merged' }
 }
 
 function splitStep(op: Op, shown: Shown, writer: Writer): Step | undefined {
+  if (!shown.retirable(op.targetId)) return undefined
+  const heritage = heritageOf(shown.all.get(op.targetId) === undefined ? [] : [shown.all.get(op.targetId) as Memory])
   const items = Array.isArray(op.items) ? op.items.slice(0, MAX_SPLIT) : []
-  const inputs = items.map(item => (typeof item === 'object' && item !== null ? inputOf(item as Op, writer) : undefined)).filter((input): input is RememberInput => input !== undefined)
-  return shown.retirable(op.targetId) && inputs.length > 0 ? { kind: 'replace', replaced: [op.targetId], inputs, count: 'split' } : undefined
+  const inputs = heritage === undefined ? [] : items.map(item => (typeof item === 'object' && item !== null ? inputOf(item as Op, writer, heritage) : undefined)).filter((input): input is RememberInput => input !== undefined)
+  return inputs.length > 0 ? { kind: 'replace', replaced: [op.targetId], inputs, count: 'split' } : undefined
 }
 
 const SCORES = ['importance', 'confidence', 'freshness'] as const
