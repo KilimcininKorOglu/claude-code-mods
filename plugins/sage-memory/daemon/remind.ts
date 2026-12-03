@@ -2,6 +2,7 @@ import type { Anchor, Memory, Ranked, Ranking, Rejection, SearchHit, Status, Sub
 import { textKey } from '../hooks/shared/text.ts'
 import { remindedAt, remindedIn } from './contexts.ts'
 import { searchHybrid, searchWithCosines } from './hybrid.ts'
+import { log, messageOf } from './log.ts'
 import type { Op } from './op.ts'
 import { descending } from './order.ts'
 import { findRelated } from './related.ts'
@@ -291,13 +292,21 @@ function firedEvents(event: TriggerEvent): TriggerEvent[] {
   return event === 'tool_error' ? ['tool', 'tool_error'] : [event]
 }
 
+/** The invalid tools patterns already named in daemon.log, so one bad row is logged once, not at every tool call. */
+const reportedTools = new Set<string>()
+
 function toolMatches(tools: string | undefined, tool: string | undefined): boolean {
   if (tools === undefined) return true
   if (tool === undefined) return false
   try {
     return new RegExp(`^(?:${tools})$`).test(tool)
-  } catch {
-    // The daemon refuses an invalid regex on write, so only a row written by hand reaches here.
+  } catch (err) {
+    // The daemon refuses an invalid regex on write, so only a row changed outside it reaches here; that
+    // anchor fires on nothing, and every other trigger still runs.
+    if (!reportedTools.has(tools)) {
+      reportedTools.add(tools)
+      log(`trigger tools pattern ${JSON.stringify(tools)} is not a valid regular expression, so it fires on no tool: ${messageOf(err)}`)
+    }
     return false
   }
 }

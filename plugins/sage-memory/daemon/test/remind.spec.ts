@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, describe, test } from 'node:test'
 import { markReminded, nextEpoch } from '../contexts.ts'
-import { rankForPrompt, rankForSubagent, rankForTools, type ToolsRequest } from '../remind.ts'
+import { rankForPrompt, rankForSubagent, rankForTools, triggerFires, type ToolsRequest } from '../remind.ts'
 import { updateMemory } from '../update.ts'
 import { cleanUp } from './support.ts'
 import { world } from './world.ts'
@@ -9,6 +9,22 @@ import { world } from './world.ts'
 after(cleanUp)
 
 const READ_APP: ToolsRequest = { paths: ['src/app.ts'], query: 'src/app.ts app.ts app', mutation: false, limit: 8 }
+
+describe('a trigger whose tools pattern is not a regular expression', () => {
+  // The write rules refuse such a pattern, so only a row changed outside the daemon holds one: it must not throw at
+  // every tool call, and it must not fail silently, so daemon.log names it once.
+  test('fires on no tool and is logged once, not at every call', t => {
+    const written: string[] = []
+    t.mock.method(process.stderr, 'write', (chunk: string | Uint8Array) => { written.push(String(chunk)); return true })
+    const anchor = { type: 'trigger' as const, on: 'tool' as const, tools: '(Edit|Write' }
+    const request = { event: 'tool' as const, tool: 'Edit', paths: [], text: '' }
+    assert.equal(triggerFires(anchor, request, []), false)
+    assert.equal(triggerFires(anchor, request, []), false)
+    const lines = written.filter(line => line.includes('(Edit|Write'))
+    assert.equal(lines.length, 1, `one line for the pattern, got ${JSON.stringify(written)}`)
+    assert.match(lines[0] ?? '', /not a valid regular expression/)
+  })
+})
 
 describe("a reminder on a file tool's result", () => {
   test('a memory anchored to the touched file is a candidate; one word in common is not evidence enough', async () => {
