@@ -1,6 +1,6 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 import { planOf } from '../hooks/compact'
-import { additionsOf } from '../hooks/consolidate'
+import { additionsOf, anchorsOf } from '../hooks/consolidate'
 import { stepsOf, tallyLine } from '../hooks/curate'
 import type { Memory } from '../hooks/shared/model'
 
@@ -23,6 +23,17 @@ describe('curate', () => {
     ])
     // SAGE's supersede still reaches the curator's answers; it deletes too, and an archive does.
     expect(steps([{ action: 'supersede', targetId: 'b' }, { action: 'recalibrate', targetId: 'a', status: 'archived' }]).map(s => (s.kind === 'delete' ? s.id : s.kind))).toEqual(['b', 'a'])
+  })
+
+  // The user's rule: only the main model or the person adds a glob or trigger rule, never a job model.
+  test('a job model names no agent, glob or trigger anchor, even one that carries a project path', () => {
+    const named = [
+      { type: 'glob', pattern: '**/*.ts', path: 'src/a.ts' },
+      { type: 'trigger', on: 'prompt', path: 'src/a.ts' },
+      { type: 'agent', role: 'Explore', path: 'src/a.ts' },
+      { type: 'file', path: 'src/a.ts' },
+    ]
+    expect(anchorsOf(named, 'project', '/repo')).toEqual([{ type: 'file', path: 'src/a.ts' }])
   })
 
   // The user's rule: a stale mark a person or a review set is undone only by them, never by the curator.

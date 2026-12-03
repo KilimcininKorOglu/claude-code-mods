@@ -387,8 +387,14 @@ function anchorOf(raw: unknown, root: string): Anchor | undefined {
   if (typeof raw !== 'object' || raw === null) return undefined
   const value = raw as Record<string, unknown>
   const type = value.type as AnchorType
-  return ANCHOR_TYPES.includes(type) && type !== 'agent' ? withTarget(type, value, root) : undefined
+  return ANCHOR_TYPES.includes(type) && !UNNAMED_TYPES.includes(type) ? withTarget(type, value, root) : undefined
 }
+
+/**
+ * Types a job model never names: an agent audience, and a glob or trigger rule, which reaches the model at
+ * every match outside any budget, so only the main model or the person adds one.
+ */
+const UNNAMED_TYPES: readonly AnchorType[] = ['agent', 'glob', 'trigger']
 
 /** At most five anchors of the types the consolidator may name; a global memory keeps none that names a path. */
 export function anchorsOf(value: unknown, scope: 'project' | 'global', root: string): Anchor[] {
