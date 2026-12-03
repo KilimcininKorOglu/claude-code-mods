@@ -1,4 +1,4 @@
-import { heldStale, type Anchor, type Audience, type ContextPolicy, type Kind, type Memory, type Persistence, type RememberInput, type RememberResult, type Scope, type SimilarMemory, type Source, type Status } from '../hooks/shared/model.ts'
+import { heldStale, PERSISTENCES, type Anchor, type Audience, type ContextPolicy, type Kind, type Memory, type Persistence, type RememberInput, type RememberResult, type Scope, type SimilarMemory, type Source, type Status } from '../hooks/shared/model.ts'
 import { canonicalText, normalizeTags } from '../hooks/shared/text.ts'
 import { distinct, normalizeAnchors, normalizeSources } from './anchors.ts'
 import { refused } from './errors.ts'
@@ -157,9 +157,10 @@ function without(list: readonly string[], id: string): string[] | undefined {
   return kept.length > 0 ? kept : undefined
 }
 
+/** The more durable of the two: a state written over a lasting fact never makes it expire, while a lasting write keeps a state. */
 function mergedPersistence(existing: Persistence, incoming: Persistence | undefined): Persistence {
-  if (incoming === undefined || existing === 'permanent') return existing
-  return incoming
+  if (incoming === undefined) return existing
+  return PERSISTENCES.indexOf(incoming) < PERSISTENCES.indexOf(existing) ? incoming : existing
 }
 
 /** The lists of both writes joined, and no memory naming itself. */

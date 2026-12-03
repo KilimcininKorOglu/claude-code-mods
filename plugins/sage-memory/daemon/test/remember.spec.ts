@@ -135,6 +135,19 @@ describe('remember', () => {
     w.close()
   })
 
+  test('a state written over a lasting fact leaves it lasting, and a lasting write over a state makes it last', async () => {
+    const w = world()
+    const { memory } = await w.remember({ text: MIGRATIONS })
+    const state = await w.remember({ text: MIGRATIONS, persistence: 'short_lived', expiresAt: '2026-12-01T00:00:00Z' })
+    assert.equal(state.memory.id, memory.id)
+    assert.deepEqual([state.memory.persistence, state.memory.expiresAt], ['long_lived', undefined], 'the lasting fact takes no end date and is never deleted with a state')
+    const other = await w.remember({ text: 'The staging database is down for maintenance', persistence: 'short_lived', expiresAt: '2026-12-01T00:00:00Z' })
+    const lasting = await w.remember({ text: other.memory.text, persistence: 'long_lived' })
+    assert.equal(lasting.memory.id, other.memory.id)
+    assert.deepEqual([lasting.memory.persistence, lasting.memory.expiresAt], ['long_lived', undefined])
+    w.close()
+  })
+
   test('the memories a new one supersedes become superseded by it', async () => {
     const w = world()
     const old = await w.remember({ text: 'Deploys go through the staging branch before production' })
