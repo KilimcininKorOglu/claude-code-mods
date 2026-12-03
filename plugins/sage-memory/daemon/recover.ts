@@ -90,6 +90,8 @@ function recoverSuperseded(op: Op, memory: Memory, request: { reason?: string; s
   const end = chainEnd(op, memory)
   if ('head' in end) return led(op, memory.id, end.head, 'superseded')
   if (!('orphan' in end)) throw conflict(`${memory.id} is superseded, but its chain ends at no active memory`)
+  // The orphan can be another session's session memory that superseded this one.
+  checkOwner(end.orphan, request.sessionId)
   return restored(op, end.orphan, request.reason ?? 'recovered: its successor is gone', request.sessionId)
 }
 

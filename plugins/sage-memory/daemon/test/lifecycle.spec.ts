@@ -235,6 +235,22 @@ describe('recover and backfill', () => {
     w.close()
   })
 
+  test("recovering a memory does not revive another session's session memory left at the end of its chain", async () => {
+    const w = world()
+    const a = (await w.remember({ text: 'Deploys go out from the release branch only' })).memory.id
+    const b = (await w.remember({ text: 'Deploys go out from the hotfix branch this week', scope: 'session', ownerSessionId: 's2' })).memory.id
+    const c = (await w.remember({ text: 'Deploys go out from the main branch after review' })).memory.id
+    await w.run(op => updateMemory(op, { id: b, patch: { supersedes: [a] }, sessionId: 's2' }))
+    await w.run(op => updateMemory(op, { id: c, patch: { supersedes: [b] } }))
+    await w.run(op => deleteMemory(op, { id: c, reason: 'wrong', force: true }))
+    const before = w.read(b)
+    await assert.rejects(w.run(op => recoverMemory(op, { id: a, sessionId: 's1' })), /is a session memory of another session/)
+    assert.deepEqual([w.read(b).status, w.read(b).revision], ['superseded', before.revision])
+    const back = await w.run(op => recoverMemory(op, { id: a, sessionId: 's2' }))
+    assert.deepEqual([back.memory.id, back.memory.status], [b, 'active'])
+    w.close()
+  })
+
   test('a memory whose successor moved to the global store comes back active', async () => {
     const w = world()
     const [a, b] = await three(w)
