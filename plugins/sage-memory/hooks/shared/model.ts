@@ -188,6 +188,9 @@ export type Memory = {
  */
 export const MAX_NOTE_CHARS = 250
 
+/** How long a state lasts when nobody named its end: a consolidated state without a date, a recovered expired one. */
+export const STATE_DAYS = 30
+
 /** Whether a memory holds a trigger anchor, which brings it at its own events instead of with the global rules. */
 export function isTriggered(memory: Pick<Memory, 'anchors'>): boolean {
   return memory.anchors.some(anchor => anchor.type === 'trigger')
@@ -479,6 +482,10 @@ export type HygieneReport = {
   contradictions: number
   reviewsOpened: number
   sessionDeleted: number
+  /** States (short_lived, not session) whose end date passed, deleted recoverably. */
+  expiredDeleted: number
+  /** Pending reviews closed because the memory they review is gone. */
+  reviewsClosed: number
   purged: number
   /** Sessions whose transcripts Claude Code deleted, and whose reminder records went with them. */
   sessionsForgotten: number

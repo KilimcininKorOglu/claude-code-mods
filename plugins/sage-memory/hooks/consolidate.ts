@@ -7,7 +7,7 @@
  * digests were most of what triage found as noise. Pure code; `register.tsx` makes every call.
  */
 import { openingOf, scopeLabel, wordLine, type Line } from './link'
-import { ANCHOR_TYPES, isProtected, KIND_MEANINGS, MAX_NOTE_CHARS, MODEL_KINDS, oneOf, PATH_ANCHOR_TYPES, sourceTypeOf, STRUCTURAL_KINDS, type Anchor, type AnchorType, type Kind, type Memory, type RememberInput } from './shared/model'
+import { ANCHOR_TYPES, isProtected, KIND_MEANINGS, MAX_NOTE_CHARS, MODEL_KINDS, oneOf, PATH_ANCHOR_TYPES, sourceTypeOf, STATE_DAYS, STRUCTURAL_KINDS, type Anchor, type AnchorType, type Kind, type Memory, type RememberInput } from './shared/model'
 
 /** The model the LLM jobs use until the person names another with `/sage-memory model`. */
 export const DEFAULT_MODEL = 'haiku'
@@ -472,8 +472,6 @@ function shownIdsOf(value: unknown, scope: 'project' | 'global', existing: reado
 }
 
 const DAY_MS = 86_400_000
-/** How long a state lasts when the model gave no usable end date: the 30 days the prompt names. */
-export const STATE_DAYS = 30
 
 /**
  * A state the model kept ends on the date it named when that date is later than now, else 30 days

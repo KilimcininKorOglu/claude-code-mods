@@ -240,7 +240,7 @@ export const TOOLS: readonly ToolDef[] = [
     name: 'hygiene',
     listed: false,
     description:
-      'Clean the store: check anchors, merge memories with the same text, mark contradictions, open reviews for stale and low-confidence memories, and remove expired session memories. It never deletes a live project or global memory.',
+      'Clean the store: check anchors, merge memories with the same text, mark contradictions, open reviews for stale and low-confidence memories, and remove expired session memories and expired states (short_lived, recoverable). It never deletes any other live project or global memory.',
     inputSchema: object({
       verify: yes('true by default.'),
       verifyDepth: choice(VERIFY_DEPTHS, 'existence by default.'),

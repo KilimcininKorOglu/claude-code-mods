@@ -1,4 +1,4 @@
-import type { BackfillFilter, BackfillRecord, BackfillReport, Memory } from '../hooks/shared/model.ts'
+import { STATE_DAYS, type BackfillFilter, type BackfillRecord, type BackfillReport, type Memory } from '../hooks/shared/model.ts'
 import { textKey } from '../hooks/shared/text.ts'
 import { conflict } from './errors.ts'
 import { syncEdges } from './graph.ts'
@@ -9,6 +9,8 @@ import { ulid } from './ulid.ts'
 /** Bringing memories back: a tombstone in place (`recover`), or as a new memory beside it (`backfill`). */
 
 const MAX_CHAIN = 64
+
+const DAY_MS = 86_400_000
 
 /** The active memory at the end of a `supersededBy` chain, or undefined when the chain breaks or loops. */
 function chainHead(op: Op, memory: Memory): Memory | undefined {
@@ -46,8 +48,18 @@ function led(op: Op, id: string, head: Memory, why: string): Recovered {
   return { memory: head, noop: true }
 }
 
+/**
+ * The end date a returning memory keeps: a state whose date passed gets STATE_DAYS from now, so the
+ * next hygiene run does not delete what was just brought back; any other date stays.
+ */
+function renewedEnd(memory: Memory, now: string): string | undefined {
+  const end = memory.expiresAt
+  if (memory.persistence !== 'short_lived' || end === undefined || Date.parse(end) > Date.parse(now)) return end
+  return new Date(Date.parse(now) + STATE_DAYS * DAY_MS).toISOString()
+}
+
 function restored(op: Op, memory: Memory, reason: string, sessionId: string | undefined): Recovered {
-  const next: Memory = { ...memory, status: 'active', revision: memory.revision + 1, updatedAt: op.now }
+  const next: Memory = { ...memory, status: 'active', expiresAt: renewedEnd(memory, op.now), revision: memory.revision + 1, updatedAt: op.now }
   writeMemory(op.store.db, next)
   syncEdges(op.store.db, next, op.now)
   audit(op.store, op.now, 'memory.recovered', { memoryId: memory.id, sessionId, detail: { reason } })
@@ -119,6 +131,7 @@ function revived(op: Op, original: Memory): Memory {
     id: ulid(),
     revision: 1,
     status: 'active',
+    expiresAt: renewedEnd(original, op.now),
     staleReason: undefined,
     tags: [...new Set([...original.tags, 'backfill:recovered'])],
     supersedes: [original.id],

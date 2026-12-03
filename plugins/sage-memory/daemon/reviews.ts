@@ -6,14 +6,15 @@ import { dropEdges, syncEdges } from './graph.ts'
 import type { Op } from './op.ts'
 import { ascending } from './order.ts'
 import { tombstone } from './remove.ts'
-import { audit, readMemory, selectCandidates, selectIds, selectMemories, sql, writeMemory } from './rows.ts'
+import { audit, readMemory, selectCandidates, selectIds, selectMemories, sql, writeCandidate, writeMemory } from './rows.ts'
 import { isPossiblyContradictory } from './rules.ts'
 import { dropVectors } from './vectors.ts'
 
 /**
  * Hygiene's reviews and deletions, ported from SAGE: a pair that cannot both hold is flagged, a
  * memory that looks stale or doubtful gets a review a person decides, an expired session
- * memory is deleted, and old tombstones can be removed for good. A memory with a pending review
+ * memory or state is deleted, a pending review of a deleted memory is closed, and old tombstones
+ * can be removed for good. A memory with a pending review
  * gets no second one, and one a person reviewed in the last 90 days is not asked about again while
  * it says the same thing.
  */
@@ -124,6 +125,15 @@ function sessionExpired(memory: Memory, nowMs: number, limits: ReviewLimits): bo
   return nowMs - Date.parse(memory.updatedAt) >= limits.sessionRetentionMs
 }
 
+/**
+ * A state whose end date passed: its writer said it ends then, so it is deleted (recoverable). A
+ * memory of importance 0.9 or more is left to a person, who gets a review instead.
+ */
+function stateExpired(memory: Memory, nowMs: number): boolean {
+  if (memory.scope === 'session' || memory.persistence !== 'short_lived' || memory.importance >= 0.9) return false
+  return memory.expiresAt !== undefined && Date.parse(memory.expiresAt) <= nowMs
+}
+
 /** A doubtful memory left alone long enough, or a stale one left alone longer. */
 function agedReview(memory: Memory, age: number, limits: ReviewLimits): Review | undefined {
   if (memory.confidence < 0.5 && age >= limits.lowConfidenceMs) return { reason: 'confidence_low', action: 'investigate' }
@@ -138,7 +148,7 @@ function reviewOf(memory: Memory, nowMs: number, limits: ReviewLimits): Review |
   return agedReview(memory, age, limits)
 }
 
-type Pass = { nowMs: number; limits: ReviewLimits; pending: Set<string>; reviewed: Map<string, string[]>; reviews: number; sessionDeleted: number }
+type Pass = { nowMs: number; limits: ReviewLimits; pending: Set<string>; reviewed: Map<string, string[]>; reviews: number; sessionDeleted: number; expiredDeleted: number }
 
 function reviewedUnchanged(pass: Pass, memory: Memory): boolean {
   const key = textKey(memory.text)
@@ -152,23 +162,48 @@ function reviewOne(op: Op, memory: Memory, pass: Pass): void {
     pass.sessionDeleted++
     return
   }
+  if (stateExpired(memory, pass.nowMs)) {
+    tombstone(op, memory)
+    audit(op.store, op.now, 'memory.expired', { memoryId: memory.id, detail: { expiresAt: memory.expiresAt } })
+    pass.expiredDeleted++
+    return
+  }
   const review = reviewOf(memory, pass.nowMs, pass.limits)
   if (review !== undefined && !reviewedUnchanged(pass, memory) && openReview(op, memory, review, pass.pending)) pass.reviews++
 }
 
+const PENDING_REVIEWS = "SELECT id, data FROM candidates WHERE status = 'pending' AND target_memory_id IS NOT NULL"
+
 /**
- * Deletes the expired session memories and opens the reviews the rules ask for, over every memory
- * that is neither permanent nor gone. Each memory is read as it is when its turn comes, since a
- * deletion takes its id out of the memories that named it.
+ * Closes each pending review whose memory is deleted or gone: nothing is left to decide, and an
+ * open one keeps a review list a person reads full of dead entries.
  */
-export function reviewAndCollect(op: Op, limits: ReviewLimits): { reviews: number; sessionDeleted: number } {
+function closeOrphanReviews(op: Op): number {
+  let closed = 0
+  for (const candidate of selectCandidates(op.store.db, PENDING_REVIEWS)) {
+    const target = readMemory(op.store.db, candidate.targetMemoryId as string)
+    if (target !== undefined && target.status !== 'deleted') continue
+    writeCandidate(op.store.db, { ...candidate, status: 'rejected', reason: 'the reviewed memory is deleted', updatedAt: op.now })
+    audit(op.store, op.now, 'memory.candidate_closed', { memoryId: candidate.targetMemoryId, detail: { candidateId: candidate.id } })
+    closed++
+  }
+  return closed
+}
+
+/**
+ * Deletes the expired session memories and states, opens the reviews the rules ask for over every
+ * memory that is neither permanent nor gone, then closes the pending reviews of deleted memories.
+ * Each memory is read as it is when its turn comes, since a deletion takes its id out of the
+ * memories that named it.
+ */
+export function reviewAndCollect(op: Op, limits: ReviewLimits): { reviews: number; sessionDeleted: number; expiredDeleted: number; reviewsClosed: number } {
   const nowMs = Date.parse(op.now)
-  const pass: Pass = { nowMs, limits, pending: pendingTargets(op), reviewed: reviewedTexts(op, nowMs), reviews: 0, sessionDeleted: 0 }
+  const pass: Pass = { nowMs, limits, pending: pendingTargets(op), reviewed: reviewedTexts(op, nowMs), reviews: 0, sessionDeleted: 0, expiredDeleted: 0 }
   for (const id of selectIds(op.store.db, REVIEWABLE)) {
     const memory = readMemory(op.store.db, id)
     if (memory !== undefined) reviewOne(op, memory, pass)
   }
-  return { reviews: pass.reviews, sessionDeleted: pass.sessionDeleted }
+  return { reviews: pass.reviews, sessionDeleted: pass.sessionDeleted, expiredDeleted: pass.expiredDeleted, reviewsClosed: closeOrphanReviews(op) }
 }
 
 const PURGEABLE = "SELECT id FROM memories WHERE status = 'deleted' AND persistence != 'permanent' AND updated_at <= ?"

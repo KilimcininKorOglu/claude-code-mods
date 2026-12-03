@@ -286,7 +286,7 @@ export function verifyText(report: VerifyReport): string {
 }
 
 export function hygieneText(report: HygieneReport): string {
-  const counts = `${report.checked} checked, ${report.staled} staled, ${report.reactivated} reactivated, ${report.merged} merged, ${report.embedded} embedded, ${report.contradictions} contradiction(s), ${report.reviewsOpened} review(s) opened, ${report.sessionDeleted} session memory(ies) deleted, ${report.purged} purged`
+  const counts = `${report.checked} checked, ${report.staled} staled, ${report.reactivated} reactivated, ${report.merged} merged, ${report.embedded} embedded, ${report.contradictions} contradiction(s), ${report.reviewsOpened} review(s) opened, ${report.sessionDeleted} session memory(ies) deleted, ${report.expiredDeleted} expired state(s) deleted, ${report.reviewsClosed} review(s) of deleted memories closed, ${report.purged} purged`
   return [`${report.store}: ${counts}`, ...report.notes.map(note => `  ${note}`)].join('\n')
 }
 

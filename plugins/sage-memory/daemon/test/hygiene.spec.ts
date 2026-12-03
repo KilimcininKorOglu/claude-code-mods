@@ -8,6 +8,7 @@ import { markReminded, nextEpoch, recordedSessions } from '../contexts.ts'
 import { createEmbeddings } from '../embeddings.ts'
 import { checkedOptions, runHygiene, type HygieneJob } from '../hygiene.ts'
 import type { Op } from '../op.ts'
+import { backfill, recoverMemory } from '../recover.ts'
 import { deleteMemory } from '../remove.ts'
 import { readAudit, readMemory, selectCandidates, sql, writeMemory } from '../rows.ts'
 import { transaction, type Store } from '../stores.ts'
@@ -214,6 +215,61 @@ describe('hygiene deletions', () => {
     )
     const reasons = readAudit(w.project.db, 50).filter(entry => entry.action === 'memory.session_gc').map(entry => (entry.detail as { reason: string }).reason)
     assert.deepEqual(reasons.sort(), ['expires_at_passed', 'session_retention'])
+    w.close()
+  })
+
+  test('a state past its end date is deleted recoverably, a trigger rule too; importance 0.9 gets a review and a live state stays', async () => {
+    const w = world()
+    const state = { persistence: 'short_lived' as const, expiresAt: '2026-09-05T00:00:00.000Z' }
+    const active = await remembered(w, { ...state, text: 'Staging runs release 3.4.1 until the migration lands' })
+    const stale = await remembered(w, { ...state, text: 'The nightly export job is paused for the audit' })
+    await w.run(op => updateMemory(op, { id: stale.id, patch: { status: 'stale' } }))
+    const rule = await remembered(w, { ...state, text: 'Run every git command with the freeze flag during the code freeze', anchors: [{ type: 'trigger', on: 'tool', tools: 'Bash' }] })
+    const vital = await remembered(w, { ...state, text: 'The production database is read-only for the failover drill', importance: 0.9 })
+    const live = await remembered(w, { persistence: 'short_lived', expiresAt: '2026-12-01T00:00:00.000Z', text: 'The payment provider sandbox is down for maintenance' })
+    const report = await hygieneAt(w, 10)
+    assert.equal(report.expiredDeleted, 3)
+    assert.deepEqual([active, stale, rule, vital, live].map(m => w.read(m.id).status), ['deleted', 'deleted', 'deleted', 'active', 'active'])
+    assert.deepEqual(pendingReviews(w), [[vital.id, 'expires_at_passed', 'delete']])
+    const expired = readAudit(w.project.db, 50).filter(entry => entry.action === 'memory.expired').map(entry => entry.memoryId)
+    assert.deepEqual(expired.sort(), [active.id, stale.id, rule.id].sort())
+    assert.equal(w.read(active.id).contextPolicy, 'auto', 'an expired state may be recovered and reminded again')
+    w.close()
+  })
+
+  test('a recovered expired state gets 30 days from the recovery, so the next run keeps it', async () => {
+    const w = world()
+    const state = await remembered(w, { persistence: 'short_lived', expiresAt: '2026-09-05T00:00:00.000Z', text: 'Staging runs release 3.4.1 until the migration lands' })
+    await hygieneAt(w, 10)
+    const recoveredAt = later(w, 11)
+    await transaction(w.project, () => recoverMemory(recoveredAt, { id: state.id }))
+    assert.equal(w.read(state.id).expiresAt, new Date(Date.parse(recoveredAt.now) + 30 * DAY_MS).toISOString())
+    assert.equal((await hygieneAt(w, 12)).expiredDeleted, 0)
+    assert.equal(w.read(state.id).status, 'active')
+    w.close()
+  })
+
+  test('backfill brings an expired state back as a new memory with 30 days from the backfill', async () => {
+    const w = world()
+    await remembered(w, { persistence: 'short_lived', expiresAt: '2026-09-05T00:00:00.000Z', text: 'Staging runs release 3.4.1 until the migration lands', anchors: [{ type: 'file', path: 'deploy.yml' }] })
+    await hygieneAt(w, 10)
+    const backfilledAt = later(w, 11)
+    const report = await transaction(w.project, () => backfill(backfilledAt, { apply: true }))
+    assert.equal(report.recovered, 1)
+    const live = w.project.db.prepare("SELECT json_extract(data, '$.expiresAt') AS end FROM memories WHERE status = 'active'").all() as { end: string }[]
+    assert.deepEqual(live.map(row => row.end), [new Date(Date.parse(backfilledAt.now) + 30 * DAY_MS).toISOString()])
+    w.close()
+  })
+
+  test('a pending review of a memory deleted since is closed, and one of a live memory stays open', async () => {
+    const w = world()
+    const gone = await remembered(w, { text: 'The cache layer may keep sessions for an hour', confidence: 0.4 })
+    const kept = await remembered(w, { text: 'The search index may rebuild itself every night', confidence: 0.4 })
+    assert.equal((await hygieneAt(w, 31)).reviewsOpened, 2)
+    await w.run(op => deleteMemory(op, { id: gone.id, reason: 'obsolete', force: true }))
+    const report = await hygieneAt(w, 32)
+    assert.equal(report.reviewsClosed, 1)
+    assert.deepEqual(pendingReviews(w), [[kept.id, 'confidence_low', 'investigate']])
     w.close()
   })
 

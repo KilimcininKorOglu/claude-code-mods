@@ -89,6 +89,8 @@ const reviewStep: Step = async (job, report) => {
   const reviewed = await transaction(job.op.store, () => reviewAndCollect(job.op, limitsOf(job.options)))
   report.reviewsOpened += reviewed.reviews
   report.sessionDeleted = reviewed.sessionDeleted
+  report.expiredDeleted = reviewed.expiredDeleted
+  report.reviewsClosed = reviewed.reviewsClosed
 }
 
 /**
@@ -134,6 +136,8 @@ function emptyReport(job: HygieneJob): HygieneReport {
     contradictions: 0,
     reviewsOpened: 0,
     sessionDeleted: 0,
+    expiredDeleted: 0,
+    reviewsClosed: 0,
     purged: 0,
     sessionsForgotten: 0,
     notes: [],
