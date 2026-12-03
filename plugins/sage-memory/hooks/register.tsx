@@ -2134,6 +2134,8 @@ async function scheduleDaily($: EngineInterface, state: State): Promise<void> {
 
 /** Asks the model for a compact proposal over the active and stale project memories, and keeps it. */
 async function proposeCompact($: EngineInterface, state: State): Promise<string> {
+  // A failed proposal must not leave an older plan for `compact apply` to write.
+  state.compactPlan = undefined
   const memories = (await allMemories($, state)).filter(memory => memory.scope !== 'global').slice(0, COMPACT_MAX)
   if (memories.length === 0) return 'no active or stale project memory to compact'
   const { r, problem } = await jsonAnswer($, { model: await jobModel($), system: compactSystem(memories), prompt: compactPrompt(memories.length), maxTokens: COMPACT_TOKENS, timeoutMs: COMPACT_MS })

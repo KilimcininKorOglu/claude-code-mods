@@ -1856,6 +1856,19 @@ describe('triage, compact and capture', () => {
     expect(bodiesOf(w, '/memory/update')).toEqual([])
   })
 
+  withSidebar('a failed compact proposal drops the older plan, so compact apply writes nothing', async ($, on) => {
+    const w = triageWorld(on)
+    w.routes.set('/memory/get', (body: Record<string, unknown>) => (body.id === 'g1' ? GRAY : WIP))
+    w.routes.set('/memory/delete', { deleted: true })
+    w.modelText = JSON.stringify({ operations: [{ action: 'rewrite', targets: ['g1'], newText: 'The build writes its bundle into dist.', reason: 'shorter' }] })
+    await $.session.start(START)
+    expect(String((await $.command.run(run('compact'))).text)).toContain('compact proposal over 4 memories')
+    w.modelText = 'Every entry looks fine to me.'
+    expect(String((await $.command.run(run('compact'))).text)).toContain('nothing was proposed')
+    expect(String((await $.command.run(run('compact apply'))).text)).toBe('no compact proposal in this window; /sage-memory compact makes one')
+    expect(bodiesOf(w, '/memory/update').length + bodiesOf(w, '/memory/delete').length).toBe(0)
+  })
+
   withSidebar('an api-error that survives the compact retry names its status and proposes nothing', async ($, on) => {
     const w = triageWorld(on)
     w.noAnswer = { reason: 'api-error', times: 2, status: 429, error: 'rate limited' }
