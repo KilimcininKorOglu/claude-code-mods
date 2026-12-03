@@ -1536,11 +1536,6 @@ function apiErrorDetail(r: Awaited<ReturnType<EngineInterface['model']['complete
 }
 
 /**
- * Asks the model what the turn taught and writes each memory it kept. It also judges which of the
- * memories relevance reminded the turn followed; the verdict goes to the audit log alone, until it is
- * measured against real turns. One empty reply is retried once with the same request.
- */
-/**
  * A job answer and why it holds no usable JSON object, if it does not. An answer cut at its token
  * budget, or one with no object, is asked once more with twice the budget, as an empty reply is.
  */
@@ -1599,6 +1594,11 @@ async function existingFor($: EngineInterface, state: State, since: Since, answe
   return [...found.values()]
 }
 
+/**
+ * Asks the model what the turn taught and writes each memory it kept. It also judges which of the
+ * memories relevance reminded the turn followed; the verdict goes to the audit log alone, until it is
+ * measured against real turns. A missed or unusable answer is asked again as jsonAnswer says.
+ */
 async function consolidate($: EngineInterface, state: State, answer: string, since: Since): Promise<void> {
   if (!(await isReady(state))) return handBack(state, since)
   if ((await $.store.get('consolidate')) === false) return
