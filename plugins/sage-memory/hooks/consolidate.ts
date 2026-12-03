@@ -91,7 +91,7 @@ const KIND_LINES = Object.entries(KIND_MEANINGS)
   .map(([kind, meaning]) => `- "${kind}": ${meaning}`)
   .join('\n')
 
-export const CONSOLIDATOR_SYSTEM = `You are a memory consolidator. Extract only durable, reusable project or user
+export const CONSOLIDATOR_SYSTEM = `You are a memory consolidator. Extract only durable, reusable project or global
 knowledge from the supplied session record. Most turns teach nothing durable,
 and {"candidates":[]} is the usual answer.
 
@@ -144,7 +144,7 @@ Examples, none of them from this project:
   retries after that." Keep: a constraint and its reason.
 - "Token refresh failed when the server clock ran ahead; the client now pads
   the expiry by 60 s." Keep: the cause of a bug.
-- "The user wants commit messages in English." Keep: a standing preference.
+- "Commit messages are written in English." Keep: a standing preference.
 - "Staging still runs 3.4.1 until the migration is done." Keep as a state:
   short_lived, with the date it is expected to end.
 
@@ -152,6 +152,12 @@ Leave out of a memory text the day the fact was learned or decided ("as of
 today", "decided on 18.11.2026"): the entry records when it was written. Keep a
 date that is part of the fact: a deadline, an expiry, or the day something
 started or was released.
+
+Write the fact or the rule itself, never who wanted, preferred or said it: no
+"the user wants", "the user prefers", "as the user prefers", and no person's
+name. Write "Release notes list breaking changes first.", not "The user prefers
+release notes to list breaking changes first." The "source" field records that
+the person stated it.
 
 A state is a fact a later session needs that holds now and will change: a
 version a server runs, a service that is down, a workaround until a fix. Keep

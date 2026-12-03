@@ -1,6 +1,7 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 import { planOf } from '../hooks/compact'
-import { additionsOf, anchorsOf } from '../hooks/consolidate'
+import { additionsOf, anchorsOf, CONSOLIDATOR_SYSTEM } from '../hooks/consolidate'
+import { attributionsOf } from '../hooks/shared/attribution'
 import { stepsOf, tallyLine } from '../hooks/curate'
 import type { Memory } from '../hooks/shared/model'
 
@@ -217,6 +218,16 @@ describe('curate', () => {
     expect(kept({ source: 'legacy_memory' })?.sources).toEqual([{ type: 'session', sessionId: 's1' }])
     expect(kept({ kind: 'security_signal' })?.kind).toBe('security_signal')
     expect(kept({ kind: 'memory_review' })?.kind).toBe('fact')
+  })
+
+  // A memory states the fact, never who wanted it (the remember tool's rule), so the examples the consolidator copies must not either.
+  test("the consolidator's prompt names the global scope and its examples state the fact, not who wanted it", () => {
+    const examples = [...CONSOLIDATOR_SYSTEM.matchAll(/^- "([^"]+)"/gm)].map(match => match[1] ?? '')
+    expect(examples.length).toBeGreaterThan(5)
+    expect(examples.flatMap(attributionsOf)).toEqual([])
+    expect(CONSOLIDATOR_SYSTEM).not.toContain('project or user')
+    // Fixing the example alone left haiku writing "as the user prefers" in 8 of 20 texts; the stated rule brought it to 0 of 10.
+    expect(CONSOLIDATOR_SYSTEM).toContain('Write the fact or the rule itself, never who wanted, preferred or said it')
   })
 
   test('the line names only the counts that moved, a deletion red and any other change yellow', () => {
