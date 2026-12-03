@@ -55,6 +55,15 @@ describe('triage', () => {
     expect(preFilter(memory('t', { ...state, expiresAt: '2026-09-15T00:00:00Z' }), NOW).verdict).toBe('discard')
   })
 
+  test('a state past its end date is discarded whatever its kind or trigger, as the daily hygiene deletes it; importance 0.9 keeps it', () => {
+    const ended = { persistence: 'short_lived' as const, expiresAt: '2026-09-15T00:00:00Z' }
+    const decision = memory('d', { ...ended, kind: 'decision', text: 'Releases are frozen until the audit ends.' })
+    expect(preFilter(decision, NOW)).toEqual({ verdict: 'discard', reasons: ['expired at 2026-09-15T00:00:00Z'] })
+    const rule = memory('r', { ...ended, anchors: [{ type: 'trigger', on: 'tool', tools: 'Bash' }], text: 'Deploy only from the release branch this week.' })
+    expect(preFilter(rule, NOW).verdict).toBe('discard')
+    expect(preFilter({ ...decision, importance: 0.95 }, NOW)).toEqual({ verdict: 'keep', reasons: ['importance ≥ 0.9'] })
+  })
+
   test('phase 2 adds the five sub-scores into its bands', () => {
     const anchored = memory('a', { anchors: [{ type: 'file', path: 'a.ts' }, { type: 'symbol', symbol: 'f', path: 'a.ts' }], tags: ['x', 'y', 'z'], useCount: 2, lastVerifiedAt: '2026-09-20T00:00:00Z' })
     expect(valueScore(anchored, NOW)).toEqual({ total: 21 + 22 + 20 + 12 + 10, band: 'keep' })

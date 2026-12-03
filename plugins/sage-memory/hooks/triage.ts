@@ -46,8 +46,19 @@ function discardReasons(m: Memory, now: number): string[] {
   return DISCARD_RULES.map(rule => rule(m, now)).filter((reason): reason is string => reason !== undefined)
 }
 
-/** Keep checks first (safety first), then discard checks; the rest is uncertain. */
+/**
+ * A state past its end date, which the daily hygiene deletes too (`stateExpired` in daemon/reviews.ts):
+ * its writer said it ends then, whatever its kind or trigger. Importance 0.9 or more is left to a person.
+ */
+function expiredState(m: Memory, now: number): string | undefined {
+  if (m.persistence !== 'short_lived' || m.importance >= 0.9 || m.expiresAt === undefined) return undefined
+  return Date.parse(m.expiresAt) < now ? `expired at ${m.expiresAt}` : undefined
+}
+
+/** An expired state is discarded first, then keep checks (safety first), then discard checks; the rest is uncertain. */
 export function preFilter(m: Memory, now: number): Verdict {
+  const expired = expiredState(m, now)
+  if (expired !== undefined) return { verdict: 'discard', reasons: [expired] }
   for (const rule of KEEP_RULES) {
     const reason = rule(m, now)
     if (reason !== undefined) return { verdict: 'keep', reasons: [reason] }
