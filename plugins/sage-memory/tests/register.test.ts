@@ -893,7 +893,11 @@ describe('memory reminders', () => {
     await $.session.start(START)
     const note = (await $.prompt.section({ name: 'env_info_simple', text: 'env' })).text
     expect(note).toContain('The user installed the sage-memory plugin.')
-    expect(note).toContain('Every note of the global scope is a global rule of the user: all of them come with the first prompt of a context')
+    expect(note).toContain('Every note of the global scope is a global rule of the user and holds in every task.')
+    expect(note).toContain('A global note without a trigger anchor comes with the first prompt of a context and again after a compaction.')
+    expect(note).toContain('A note with a trigger anchor comes instead at every event the trigger names')
+    expect(note).toContain('a note with a glob anchor also comes at each read or edit of a file it matches')
+    expect(note).not.toContain('all of them come with the first prompt')
     for (const tool of ['search', 'for_file', 'update', 'delete', 'remember']) expect(note).toContain(TOOL(tool))
     expect(note).toContain('Save proactively, not only at the turn\'s end')
     expect(note).toContain('a reason that names this project\'s structure, files or tools makes it project, anchored to its file or symbol')
