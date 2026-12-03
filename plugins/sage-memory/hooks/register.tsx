@@ -2073,19 +2073,28 @@ const dailyKey = (state: State): string => `dailyAt:${state.project?.key ?? ''}`
 /**
  * The daily cleanup: hygiene, then a triage bounded to 40 ratings and 15 pairs, applied as
  * `/sage-memory triage apply` applies it. The time of each project's last run is kept in the store,
- * so one window per project runs it.
+ * so one window per project runs it. Every exit schedules the next run: a daemon not ready yet or a
+ * failed run once ended the chain, and the window cleaned nothing more until a restart.
  */
 async function dailyRun($: EngineInterface, state: State): Promise<void> {
   state.daily = undefined
+  try {
+    await dailyCleanup($, state)
+  } finally {
+    await scheduleDaily($, state)
+  }
+}
+
+/** One daily cleanup, when it is on, the daemon is ready and this project's last run is a day old. */
+async function dailyCleanup($: EngineInterface, state: State): Promise<void> {
   if (!(await isDailyOn($)) || !(await isReady(state))) return
   const last = await $.store.get(dailyKey(state))
   const now = await $.clock.now()
-  if (typeof last === 'number' && now - last < DAY_MS) return scheduleDaily($, state)
+  if (typeof last === 'number' && now - last < DAY_MS) return
   await $.store.set(dailyKey(state), now)
   await ask($, state, '/memory/hygiene', { automatic: true })
   const { report, applied = '' } = await triageRun($, state, DAILY_LIMITS, true)
   await toStream($, 'triage', { text: `daily cleanup of ${report.total} memories: ${applied}`, kind: applied.includes('failed:') ? 'error' : 'ok' })
-  await scheduleDaily($, state)
 }
 
 /** Schedules the next daily run: an hour after the start when the last run is a day old, else a day after it. */

@@ -1790,6 +1790,33 @@ describe('triage, compact and capture', () => {
     expect(bodiesOf(w, '/memory/hygiene')).toEqual([])
   })
 
+  withSidebar('a daily cleanup that finds the daemon not ready tries again an hour later', async ($, on) => {
+    const w = triageWorld(on)
+    w.routes.set('/memory/hygiene', { project: { state: 'started' } })
+    await $.session.start(START)
+    await $.command.run(run('off'))
+    await w.clock.advance(60 * 60 * 1000)
+    await settled(w)
+    expect(bodiesOf(w, '/memory/hygiene')).toEqual([])
+    await $.command.run(run('on'))
+    await w.clock.advance(60 * 60 * 1000)
+    await settled(w)
+    expect(bodiesOf(w, '/memory/hygiene')).toHaveLength(1)
+  })
+
+  withSidebar('a daily cleanup that fails runs again a day after it started', async ($, on) => {
+    const w = triageWorld(on)
+    // No hygiene route: the daemon answers the first step of the cleanup with an error.
+    await $.session.start(START)
+    await w.clock.advance(60 * 60 * 1000)
+    await settled(w)
+    expect(bodiesOf(w, '/memory/hygiene')).toHaveLength(1)
+    expect(streamOf(w, 'error').some(line => line.startsWith('the daily triage failed'))).toBe(true)
+    await w.clock.advance(24 * 60 * 60 * 1000)
+    await settled(w)
+    expect(bodiesOf(w, '/memory/hygiene')).toHaveLength(2)
+  })
+
   withSidebar('outcome capture writes a failed command once an hour while the person turned it on', async ($, on) => {
     const w = triageWorld(on)
     w.routes.set('/memory/remember', { memory: GRAY, outcome: 'added' })
