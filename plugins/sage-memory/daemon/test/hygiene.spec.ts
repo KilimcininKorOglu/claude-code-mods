@@ -158,6 +158,20 @@ describe('hygiene merges', () => {
     assert.deepEqual([w.read(tabs.id).text, w.read(spaces.id).text], [tabs.text, spaces.text])
     w.close()
   })
+
+  test('a lasting memory survives a heavier state with its text, so the fact never expires with the state', async () => {
+    const w = world()
+    const lasting = await rewritten(w, 'A placeholder about the backup rotation', SAME, 0.5)
+    const expiresAt = new Date(Date.parse(w.op().now) + 30 * DAY_MS).toISOString()
+    const state = await remembered(w, { text: 'Another placeholder about the staging freeze', persistence: 'short_lived', expiresAt, importance: 0.8 })
+    await w.run(op => updateMemory(op, { id: state.id, patch: { text: `${SAME.toUpperCase()}.` } }))
+    const report = await hygieneAt(w, 0, { verify: false })
+    assert.equal(report.merged, 1)
+    const survivor = w.read(lasting.id)
+    assert.deepEqual([survivor.status, survivor.persistence, survivor.expiresAt], ['active', 'long_lived', undefined])
+    assert.deepEqual([w.read(state.id).status, w.read(state.id).supersededBy], ['superseded', lasting.id])
+    w.close()
+  })
 })
 
 describe('hygiene reviews', () => {

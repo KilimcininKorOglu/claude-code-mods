@@ -1,4 +1,4 @@
-import type { Memory } from '../hooks/shared/model.ts'
+import { PERSISTENCES, type Memory } from '../hooks/shared/model.ts'
 import { canonicalText } from '../hooks/shared/text.ts'
 import { distinct } from './anchors.ts'
 import { syncEdges } from './graph.ts'
@@ -40,9 +40,9 @@ function byWeight(left: Memory, right: Memory): number {
   return right.importance - left.importance || right.confidence - left.confidence || ascending(left.createdAt, right.createdAt) || ascending(left.id, right.id)
 }
 
-/** The survivor first: a permanent memory, then by weight. */
+/** The survivor first: the most durable memory, so a lasting fact never expires with a state of its text, then by weight. */
 function keeperFirst(left: Memory, right: Memory): number {
-  return Number(right.persistence === 'permanent') - Number(left.persistence === 'permanent') || byWeight(left, right)
+  return PERSISTENCES.indexOf(left.persistence) - PERSISTENCES.indexOf(right.persistence) || byWeight(left, right)
 }
 
 /** Writes the survivor with the lists of every member folded in, then supersedes the members; answers it and the ids it moved. */
