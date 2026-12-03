@@ -140,7 +140,9 @@ export type Action = 'keep' | 'keep_llm_override' | 'stale' | 'delete' | 'invest
 
 /**
  * SAGE's table from the rating and the score to an action, with its archive turned into a deletion, as
- * the user chose; importance ≥ 0.9 is never deleted, only marked stale and left to a person.
+ * the user chose. A memory of importance ≥ 0.9 never reaches it in a triage run, because preFilter's
+ * first keep rule holds it back unrated; the guard only keeps this table from deleting one if that
+ * rule ever changes.
  */
 export function actionOf(m: Memory, score: Score, rating: Rating): Action {
   const guarded = m.importance >= 0.9
