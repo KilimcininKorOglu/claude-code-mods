@@ -421,6 +421,20 @@ describe('read and reminder routes', () => {
       assert.deepEqual(await d.value<Ranked[]>('/remind/trigger', { project: d.beta, event: 'prompt', paths: [] }).then(items => items.map(item => item.memory.id)), [prompt.id], 'a user trigger fires in every project')
     }))
 
+  // The tool schema: a symbol is "a function an Edit or Write must name", and every condition of one anchor must hold.
+  test('a symbol trigger fires on an edit that names it, and on a read only of a file its pattern matches', () =>
+    withDaemon(async d => {
+      const ids = async (body: Record<string, unknown>): Promise<string[]> => (await d.value<Ranked[]>('/remind/trigger', { project: d.alpha, paths: [], text: '', ...body })).map(item => item.memory.id).sort()
+      const bare = await d.remember(d.alpha, { text: 'The function mergeScopes keeps the newer scope of two notes', anchors: [{ type: 'trigger', on: 'tool', symbol: 'mergeScopes' }] })
+      const filed = await d.remember(d.alpha, { text: 'The function moveScope deletes the source copy only after the target write', anchors: [{ type: 'trigger', on: 'tool', pattern: 'daemon/**', symbol: 'moveScope' }] })
+      assert.deepEqual(await ids({ event: 'tool', tool: 'Read', paths: [join(d.alpha.root, 'src/a.ts')] }), [], 'a read names no symbol, and no pattern narrows the bare symbol to a file')
+      assert.deepEqual(await ids({ event: 'tool', tool: 'Read', paths: [join(d.alpha.root, 'daemon/move.ts')] }), [filed.id], 'a read of a file the pattern matches')
+      assert.deepEqual(await ids({ event: 'tool', tool: 'Edit', paths: [join(d.alpha.root, 'src/a.ts')], text: 'function mergeScopes(a, b) {' }), [bare.id])
+      assert.deepEqual(await ids({ event: 'tool', tool: 'Edit', paths: [join(d.alpha.root, 'src/a.ts')], text: 'function mergeScopesLater() {}' }), [], 'the symbol is matched as a whole word')
+      assert.deepEqual(await ids({ event: 'tool', tool: 'Edit', paths: [join(d.alpha.root, 'src/a.ts')], text: 'moveScope(memory)' }), [], 'an edit outside the pattern')
+      assert.deepEqual(await ids({ event: 'tool', tool: 'Edit', paths: [join(d.alpha.root, 'daemon/move.ts')], text: 'moveScope(memory)' }), [filed.id])
+    }))
+
   test('a trigger request with an unknown event is refused', () =>
     withDaemon(async d => {
       const answer = await d.ask('/remind/trigger', { project: d.alpha, event: 'turn_end', paths: [] })

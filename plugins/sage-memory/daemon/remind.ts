@@ -302,9 +302,14 @@ function toolMatches(tools: string | undefined, tool: string | undefined): boole
   }
 }
 
-/** A symbol fires on a read of a matching file, or on an edit whose text names it as a whole word. */
-function symbolMatches(symbol: string | undefined, request: TriggerRequest): boolean {
-  if (symbol === undefined || request.tool === 'Read') return true
+/**
+ * A symbol fires on an edit whose text names it as a whole word, or on a read of a file the anchor's
+ * pattern matched: a read names no symbol, so without a pattern it would fire on every file read.
+ */
+function symbolMatches(anchor: Anchor, request: TriggerRequest): boolean {
+  const symbol = anchor.symbol
+  if (symbol === undefined) return true
+  if (request.tool === 'Read') return anchor.pattern !== undefined
   return new RegExp(`(?<![\\p{L}\\p{N}_$])${symbol.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}_$])`, 'u').test(request.text)
 }
 
@@ -313,7 +318,7 @@ export function triggerFires(anchor: Anchor, request: TriggerRequest, paths: rea
   if (anchor.type !== 'trigger' || anchor.on === undefined || !firedEvents(request.event).includes(anchor.on)) return false
   if (!toolMatches(anchor.tools, request.tool)) return false
   if (anchor.pattern !== undefined && !paths.some(path => globMatches(anchor.pattern ?? '', path))) return false
-  return symbolMatches(anchor.symbol, request)
+  return symbolMatches(anchor, request)
 }
 
 /** The trigger anchors that fire, as reasons, or none. */
