@@ -652,6 +652,29 @@ describe('memory reminders', () => {
     expect(w.spawned[0]).toContain('<memory id="t4"')
   })
 
+  // A subagent raises spawn and tool events, never prompt or session ones.
+  withSidebar('a spawn prompt holds a rule its trigger fires in the subagent once, and only at that event; prompt-only and plain rules stay in the block', async ($, on) => {
+    const w = readyWorld(on)
+    const AGENT = memory('t4', 'A subagent reports measured facts only.', { scope: 'global', anchors: [{ type: 'trigger', on: 'subagent' }] })
+    const BASH = memory('t6', 'Every Bash command passes its paths after --.', { scope: 'global', anchors: [{ type: 'trigger', on: 'tool', tools: 'Bash' }] })
+    const ASKED = memory('t7', 'Answer the question asked before any other work.', { scope: 'global', anchors: [{ type: 'trigger', on: 'prompt' }] })
+    const PLAIN = memory('g1', 'Never commit secrets.', { scope: 'global' })
+    w.routes.set('/remind/global', globalRoute(w, () => [AGENT, BASH, ASKED, PLAIN]))
+    const LINT = memory('t8', 'Run make lint after every edit of a hooks file.', { anchors: [{ type: 'trigger', on: 'tool', tools: 'Edit' }] })
+    w.routes.set('/remind/subagent', { audience: [AGENT, BASH], task: [ranked(BASH), ranked(LINT)] })
+    w.routes.set('/remind/trigger', triggerRoute({ subagent: [AGENT], tool: [BASH] }))
+    await $.session.start(START)
+    await $.agent.spawn({ tool_use_id: 't1', prompt: 'Find the idle timeout.', description: 'find', subagentType: 'Explore', permissionMode: 'default' } as never)
+    const prompt = w.spawned[0] ?? ''
+    expect(prompt.match(/<memory id="t4"/g)).toHaveLength(1)
+    expect(prompt).not.toContain('<memory id="t6"')
+    expect(prompt).not.toContain('<memory id="t8"')
+    expect(prompt.match(/<memory id="t7"/g)).toHaveLength(1)
+    expect(prompt.match(/<memory id="g1"/g)).toHaveLength(1)
+    const tool = contextOf(await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'agent-7' } as never)).join('\n')
+    expect(tool).toContain('<memory id="t6"')
+  })
+
   withSidebar('an edit a file or symbol trigger names is denied once with its rules when the context lacks them', async ($, on) => {
     const w = readyWorld(on)
     const DOCS = memory('t5', 'A file under docs is written in plain English sentences.', { anchors: [{ type: 'trigger', on: 'tool', tools: 'Write|Edit', pattern: 'docs/**' }] })

@@ -196,6 +196,17 @@ export function isTriggered(memory: Pick<Memory, 'anchors'>): boolean {
   return memory.anchors.some(anchor => anchor.type === 'trigger')
 }
 
+/** The trigger events a subagent's loop raises: its spawn prompt, and its tool results. */
+const SUBAGENT_EVENTS: readonly string[] = ['subagent', 'tool', 'tool_error']
+
+/**
+ * Whether a rule's trigger can fire in a subagent, which then brings it at its own events: a spawn
+ * block that held it too would send it twice. A rule bound only to prompts or context starts cannot.
+ */
+export function firesInSubagent(memory: Pick<Memory, 'anchors'>): boolean {
+  return memory.anchors.some(anchor => anchor.type === 'trigger' && SUBAGENT_EVENTS.includes(anchor.on ?? ''))
+}
+
 /**
  * A memory that is permanent, of importance 0.9 or more, or a rule with a trigger. The consolidator
  * never names it in `supersedes`, the curator never deletes, rewrites, merges away, splits or lowers

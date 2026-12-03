@@ -4,7 +4,7 @@
  * and whether an answer used what it was reminded of. Pure code; `register.tsx` makes every call.
  */
 import { wordLine, type Line } from './link'
-import type { Anchor, Memory, Ranked, Rejection } from './shared/model'
+import { firesInSubagent, type Anchor, type Memory, type Ranked, type Rejection } from './shared/model'
 import { collapseSpace, textKey } from './shared/text'
 
 /** Tools that read a file; each one's result carries the active memories about it. */
@@ -393,11 +393,12 @@ export function globalBlocks(rules: readonly Memory[], max = CONTEXT_ENTRY_MAX):
 /**
  * What a subagent starts with: the user's global rules in full, then the memories written for its
  * role or mode and the ones about its task, each once; the daemon bounds their counts. `rules` names
- * the global rules it sent, which are recorded apart from the rest.
+ * the global rules it sent, which are recorded apart from the rest. A rule whose trigger fires in a
+ * subagent comes at its own events there, so the block leaves it out.
  */
 export function subagentReminder(rules: readonly Memory[], audience: readonly Memory[], task: readonly Ranked[]): { text: string; sent: Memory[]; rules: Memory[] } {
-  const global = globalReminder(rules, true)
-  const all = [...audience, ...task.map(item => item.memory)].filter(memory => !rules.some(rule => rule.id === memory.id))
+  const global = globalReminder(rules.filter(rule => !firesInSubagent(rule)), true)
+  const all = [...audience, ...task.map(item => item.memory)].filter(memory => !firesInSubagent(memory) && !rules.some(rule => rule.id === memory.id))
   const memories = all.filter((memory, i) => all.findIndex(other => other.id === memory.id) === i)
   const own = reminderBlock('memory for this agent and its task', memories, global.sent.length === 0)
   const blocks = [global, own].filter(block => block.sent.length > 0)
