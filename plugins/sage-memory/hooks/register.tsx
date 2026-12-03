@@ -233,8 +233,8 @@ type State = {
   captured: Map<string, number>
   /** The timer of the next daily cleanup. */
   daily?: { cancel: () => void }
-  /** Whether a triage the person started runs in the background, so a second waits for it. */
-  triaging: boolean
+  /** Which triage runs in this window, the one the person started or the daily cleanup's, so no second one runs beside it. */
+  triaging?: 'manual' | 'daily'
   /** Whether this window rewrites the memories written before the length limit. */
   shortening: boolean
   /** A rewrite of memories that hold their write day runs in this window. */
@@ -1936,9 +1936,10 @@ async function applyTriage($: EngineInterface, state: State, report: Report): Pr
  */
 async function triageCommand($: EngineInterface, state: State, rest: string): Promise<string> {
   if (!(await isReady(state))) return `the daemon is not ready: ${statusText(state.enabled, state.link, state.project?.name ?? '')}`
-  if (state.triaging) return 'a triage runs already; its report comes when it ends'
+  if (state.triaging === 'daily') return 'the daily cleanup runs a triage now; start one when its line in the sidebar says it ended'
+  if (state.triaging === 'manual') return 'a triage runs already; its report comes when it ends'
   const apply = rest.trim().toLowerCase() === 'apply'
-  state.triaging = true
+  state.triaging = 'manual'
   $.clock.after(0, () => void triageJob($, state, apply))
   return `triage started${apply ? ' (apply)' : ' (dry run)'}: ${JOB_PARALLEL} questions at a time go to the job model; the report comes when it ends`
 }
@@ -1950,7 +1951,7 @@ async function triageJob($: EngineInterface, state: State, apply: boolean): Prom
     $.ui.log(reportText(done.report, done.applied))
     await toStream($, 'triage', { text: `triage of ${done.report.total} memories ended; the report is in the transcript`, kind: 'ok' })
   } finally {
-    state.triaging = false
+    state.triaging = undefined
   }
 }
 
@@ -2091,10 +2092,18 @@ async function dailyCleanup($: EngineInterface, state: State): Promise<void> {
   const last = await $.store.get(dailyKey(state))
   const now = await $.clock.now()
   if (typeof last === 'number' && now - last < DAY_MS) return
-  await $.store.set(dailyKey(state), now)
-  await ask($, state, '/memory/hygiene', { automatic: true })
-  const { report, applied = '' } = await triageRun($, state, DAILY_LIMITS, true)
-  await toStream($, 'triage', { text: `daily cleanup of ${report.total} memories: ${applied}`, kind: applied.includes('failed:') ? 'error' : 'ok' })
+  // A triage the person started holds this window's store; the cleanup steps aside before it stamps
+  // the day, so the next try comes an hour on, not a day. No await may sit between check and claim.
+  if (state.triaging !== undefined) return
+  state.triaging = 'daily'
+  try {
+    await $.store.set(dailyKey(state), now)
+    await ask($, state, '/memory/hygiene', { automatic: true })
+    const { report, applied = '' } = await triageRun($, state, DAILY_LIMITS, true)
+    await toStream($, 'triage', { text: `daily cleanup of ${report.total} memories: ${applied}`, kind: applied.includes('failed:') ? 'error' : 'ok' })
+  } finally {
+    state.triaging = undefined
+  }
 }
 
 /** Schedules the next daily run: an hour after the start when the last run is a day old, else a day after it. */
@@ -2298,7 +2307,7 @@ function isTyped(e: { text: string; origin: { kind: string } }): boolean {
 }
 
 export const register: Register = on => {
-  const state: State = { enabled: true, ownTaskReads: 0, link: { state: 'off' }, polling: false, guidance: false, loops: new Map(), declared: false, turn: emptyEvidence(), worth: false, turnMid: false, asked: [], relevant: [], captured: new Map(), triaging: false, shortening: false, redating: false, pane: emptyPane(), counts: { reminded: 0, rules: 0, used: 0, added: 0 }, redrawing: false }
+  const state: State = { enabled: true, ownTaskReads: 0, link: { state: 'off' }, polling: false, guidance: false, loops: new Map(), declared: false, turn: emptyEvidence(), worth: false, turnMid: false, asked: [], relevant: [], captured: new Map(), shortening: false, redating: false, pane: emptyPane(), counts: { reminded: 0, rules: 0, used: 0, added: 0 }, redrawing: false }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)

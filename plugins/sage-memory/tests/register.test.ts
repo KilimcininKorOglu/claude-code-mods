@@ -57,6 +57,8 @@ type World = {
   emptyReplies: number
   /** How many model calls the world answers with this unanswered reason, before the texts flow again. */
   noAnswer?: { reason: 'aborted' | 'api-error'; times: number; status?: number; error?: string }
+  /** While set, every job model call waits for it, so a test can hold a running job at its first question. */
+  gate?: Promise<void>
   curatorText?: string
   rateText?: string
   mergeText?: string
@@ -139,8 +141,9 @@ function world(on: On): World {
     return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('session.id', () => ({ value: 'sess-1' }))
-  on('model.complete', (_, e) => {
+  on('model.complete', async (_, e) => {
     w.asked.push({ system: e.system ?? '', prompt: e.prompt, model: e.model, maxTokens: e.maxTokens, timeoutMs: e.timeoutMs })
+    if (w.gate !== undefined) await w.gate
     if (w.noAnswer !== undefined && w.noAnswer.times > 0) {
       w.noAnswer.times -= 1
       return { value: { isAnswered: false, reason: w.noAnswer.reason, status: w.noAnswer.status, error: w.noAnswer.error, usage: {} } } as never
@@ -1815,6 +1818,50 @@ describe('triage, compact and capture', () => {
     await w.clock.advance(24 * 60 * 60 * 1000)
     await settled(w)
     expect(bodiesOf(w, '/memory/hygiene')).toHaveLength(2)
+  })
+
+  /** Holds every job model question until the returned function is called. */
+  function holdJobs(w: World): () => void {
+    let release = (): void => undefined
+    w.gate = new Promise<void>(resolve => { release = resolve })
+    return () => {
+      w.gate = undefined
+      release()
+    }
+  }
+
+  withSidebar('the daily cleanup steps aside while a triage the person started runs, and runs an hour later', async ($, on) => {
+    const w = triageWorld(on)
+    w.routes.set('/memory/hygiene', { project: { state: 'started' } })
+    await $.session.start(START)
+    await w.clock.advance(59 * 60 * 1000)
+    const release = holdJobs(w)
+    expect(String((await $.command.run(run('triage apply'))).text)).toStartWith('triage started (apply)')
+    await settled(w)
+    expect(w.asked.length).toBeGreaterThan(0)
+    await w.clock.advance(60 * 1000)
+    await settled(w)
+    expect(bodiesOf(w, '/memory/hygiene')).toEqual([])
+    release()
+    await settled(w)
+    expect(w.logs.filter(line => line.startsWith('triage of'))).toHaveLength(1)
+    await w.clock.advance(60 * 60 * 1000)
+    await settled(w)
+    expect(bodiesOf(w, '/memory/hygiene')).toHaveLength(1)
+  })
+
+  withSidebar('a triage the person starts while the daily cleanup runs is refused with the cleanup named', async ($, on) => {
+    const w = triageWorld(on)
+    w.routes.set('/memory/hygiene', { project: { state: 'started' } })
+    await $.session.start(START)
+    const release = holdJobs(w)
+    await w.clock.advance(60 * 60 * 1000)
+    await settled(w)
+    expect(bodiesOf(w, '/memory/hygiene')).toHaveLength(1)
+    expect(String((await $.command.run(run('triage'))).text)).toBe('the daily cleanup runs a triage now; start one when its line in the sidebar says it ended')
+    release()
+    await settled(w)
+    expect(String((await $.command.run(run('triage'))).text)).toStartWith('triage started')
   })
 
   withSidebar('outcome capture writes a failed command once an hour while the person turned it on', async ($, on) => {
