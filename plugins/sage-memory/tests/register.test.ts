@@ -57,6 +57,8 @@ type World = {
   emptyReplies: number
   /** How many model calls the world answers with this unanswered reason, before the texts flow again. */
   noAnswer?: { reason: 'aborted' | 'api-error'; times: number; status?: number; error?: string }
+  /** Texts the next model calls answer, one each, before `modelText` and the job answers flow again. */
+  replies?: string[]
   /** While set, every job model call waits for it, so a test can hold a running job at its first question. */
   gate?: Promise<void>
   curatorText?: string
@@ -152,7 +154,7 @@ function world(on: On): World {
       w.emptyReplies -= 1
       return { value: { isAnswered: false, reason: 'empty-reply', usage: {} } } as never
     }
-    const text = answerFor(w, e.system ?? '', e.prompt)
+    const text = w.replies?.shift() ?? answerFor(w, e.system ?? '', e.prompt)
     return { value: text === undefined ? { isAnswered: false, reason: 'empty-reply', usage: {} } : { isAnswered: true, text, usage: {} } } as never
   })
   on('tool.register', (_, e) => { w.tools.push(e.name); return { value: undefined } as never })
@@ -1444,6 +1446,59 @@ describe('consolidator', () => {
     await settled(w)
     expect(w.lines).toContain('the consolidator got no answer (empty-reply)')
     expect(bodiesOf(w, '/memory/remember')).toEqual([])
+  })
+
+  withSidebar('an answer cut inside its JSON leaves a red line, writes nothing and hands the turn to the next consolidation', async ($, on) => {
+    const w = readyWorld(on)
+    w.routes.set('/memory/remember', { memory: DAEMON, outcome: 'added' })
+    w.routes.set('/memory/stats', { project: { total: 1, byStatus: { active: 1 }, byKind: {}, edges: 0 }, global: { total: 0, byStatus: { active: 0 }, byKind: {}, edges: 0 } })
+    // An answer cut at its token budget: the object never closes, but an inner one does.
+    w.modelText = '{"candidates":[{"text":"The daemon closes","is":"keep","memory":{"text":"The daemon closes itself.","kind":"fact"}},{"text":"The idle'
+    await $.session.start(START)
+    await $.prompt.submit(typed('why does the daemon close?'))
+    await $.turn.complete(answered('The daemon closes itself five minutes after its last request.'))
+    await settled(w)
+    expect(w.asked).toHaveLength(2)
+    expect(streamOf(w, 'error')).toHaveLength(1)
+    expect(streamOf(w, 'error')[0]).toStartWith('the consolidator got an answer that is not usable JSON (')
+    expect(bodiesOf(w, '/memory/remember')).toEqual([])
+    w.modelText = JSON.stringify({ candidates: [{ text: 'The daemon closes after five idle minutes', is: 'keep', memory: { text: 'The daemon closes itself five minutes after its last request.', kind: 'fact' } }] })
+    await $.prompt.submit(typed('and what wakes it again?'))
+    await $.turn.complete(answered('A request wakes the daemon; the timer closes it five minutes later.'))
+    await settled(w)
+    expect(w.asked.at(-1)?.prompt).toContain('why does the daemon close?')
+    expect(bodiesOf(w, '/memory/remember')).toHaveLength(1)
+  })
+
+  withSidebar('an answer without any JSON object leaves a red line and writes nothing', async ($, on) => {
+    const w = readyWorld(on)
+    w.routes.set('/memory/remember', { memory: DAEMON, outcome: 'added' })
+    w.routes.set('/memory/stats', { project: { total: 1, byStatus: { active: 1 }, byKind: {}, edges: 0 }, global: { total: 0, byStatus: { active: 0 }, byKind: {}, edges: 0 } })
+    w.modelText = 'Nothing in this turn is worth keeping.'
+    await $.session.start(START)
+    await $.prompt.submit(typed('what is the timeout?'))
+    await $.turn.complete(answered('The idle timeout is five minutes.'))
+    await settled(w)
+    expect(w.asked).toHaveLength(2)
+    expect(streamOf(w, 'error')).toEqual(['the consolidator got an answer that is not usable JSON (no JSON object in it)'])
+    expect(bodiesOf(w, '/memory/remember')).toEqual([])
+  })
+
+  withSidebar('an answer cut inside its JSON is asked once more with twice the token budget, and the second answer is written', async ($, on) => {
+    const w = readyWorld(on)
+    w.routes.set('/memory/remember', { memory: DAEMON, outcome: 'added' })
+    w.routes.set('/memory/stats', { project: { total: 1, byStatus: { active: 1 }, byKind: {}, edges: 0 }, global: { total: 0, byStatus: { active: 0 }, byKind: {}, edges: 0 } })
+    w.replies = ['{"candidates":[{"text":"The daemon closes","is":"keep","memory":{"text":"The daemon closes itself.","kind":"fact"}},{"text":"The idle']
+    w.modelText = JSON.stringify({ candidates: [{ text: 'The daemon closes after five idle minutes', is: 'keep', memory: { text: 'The daemon closes itself five minutes after its last request.', kind: 'fact' } }] })
+    await $.session.start(START)
+    await $.prompt.submit(typed('why does the daemon close?'))
+    await $.turn.complete(answered('The daemon closes itself five minutes after its last request.'))
+    await settled(w)
+    expect(w.asked).toHaveLength(2)
+    expect(w.asked[1]?.prompt).toBe(w.asked[0]?.prompt)
+    expect(w.asked[1]?.maxTokens).toBe((w.asked[0]?.maxTokens ?? 0) * 2)
+    expect(streamOf(w, 'error')).toEqual([])
+    expect(bodiesOf(w, '/memory/remember')).toHaveLength(1)
   })
 
   withSidebar('one empty reply is retried once, and the retry writes what the call lost', async ($, on) => {

@@ -342,6 +342,20 @@ function objectOf(text: string): Op | undefined {
   return found === null ? undefined : (JSON.parse(found[0]) as Op)
 }
 
+/**
+ * Why a model answer holds no usable JSON object, as every job prompt asks for one: none in the text,
+ * or one that does not parse (an answer cut at its token budget); nothing for a usable answer.
+ */
+export function objectProblem(text: string): string | undefined {
+  if (!/\{[\s\S]*\}/.test(text)) return 'no JSON object in it'
+  try {
+    objectOf(text)
+    return undefined
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err)
+  }
+}
+
 /** The operations of a model answer, or nothing when it holds none. */
 export function operationsOf(text: string): Op[] {
   const operations = objectOf(text)?.operations

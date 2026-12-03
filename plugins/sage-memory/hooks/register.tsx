@@ -74,6 +74,7 @@ import {
   evidenceText,
   followedOf,
   followedEvidence,
+  objectProblem,
   judgedNext,
   MIN_ANSWER,
   noted,
@@ -1528,23 +1529,35 @@ function apiErrorDetail(r: Awaited<ReturnType<EngineInterface['model']['complete
  * measured against real turns. One empty reply is retried once with the same request.
  */
 /**
- * The consolidator's answer, or undefined when it gave none: the red line is written and the turn's
- * material is handed back for the next consolidation. A fresh store still lacks what a first scan
- * teaches, so the loosened keep rules join the system prompt there alone.
+ * A job answer and why it holds no usable JSON object, if it does not. An answer cut at its token
+ * budget, or one with no object, is asked once more with twice the budget, as an empty reply is.
  */
-async function consolidatorAnswer(
+async function jsonAnswer(
   $: EngineInterface,
-  state: State,
-  prompt: string,
-  since: Since,
-): Promise<Awaited<ReturnType<EngineInterface['model']['complete']>>> {
+  request: Parameters<EngineInterface['model']['complete']>[0],
+): Promise<{ r: Awaited<ReturnType<EngineInterface['model']['complete']>>; problem?: string }> {
+  const first = await completeWithRetry($, request)
+  if (!first.isAnswered || objectProblem(first.text) === undefined) return { r: first }
+  const r = await completeWithRetry($, { ...request, maxTokens: (request.maxTokens ?? 0) * 2 })
+  return { r, problem: r.isAnswered ? objectProblem(r.text) : undefined }
+}
+
+/**
+ * The text of the consolidator's answer, or undefined when it gave none or one that holds no JSON
+ * object that parses: the red line is written and the turn's material is handed back for the next
+ * consolidation. An answer cut at its token budget once threw inside the parse and lost the turn's
+ * material. A fresh store still lacks what a first scan teaches, so the loosened keep rules join the
+ * system prompt there alone.
+ */
+async function consolidatorAnswer($: EngineInterface, state: State, prompt: string, since: Since): Promise<string | undefined> {
   await readStored($, state)
   const system = (state.stored?.project ?? 0) < FRESH_STORE ? CONSOLIDATOR_SYSTEM + FRESH_RULES : CONSOLIDATOR_SYSTEM
-  const r = await completeWithRetry($, { model: await jobModel($), system, prompt, maxTokens: CONSOLIDATE_TOKENS, timeoutMs: CONSOLIDATE_MS })
-  if (r.isAnswered) return r
-  await toStream($, 'error', { text: `the consolidator got no answer (${r.reason}${apiErrorDetail(r)})`, kind: 'error' })
+  const { r, problem } = await jsonAnswer($, { model: await jobModel($), system, prompt, maxTokens: CONSOLIDATE_TOKENS, timeoutMs: CONSOLIDATE_MS })
+  if (r.isAnswered && problem === undefined) return r.text
+  const why = r.isAnswered ? `an answer that is not usable JSON (${problem ?? ''})` : `no answer (${r.reason}${apiErrorDetail(r)})`
+  await toStream($, 'error', { text: `the consolidator got ${why}`, kind: 'error' })
   handBack(state, since)
-  return r
+  return undefined
 }
 
 /** How many entries one search over a turn's words returns: the whole turn in one piece, or each of several pieces. */
@@ -1581,11 +1594,11 @@ async function consolidate($: EngineInterface, state: State, answer: string, sin
   const existing = await existingFor($, state, since, answer)
   const now = await $.clock.now()
   const prompt = consolidatorPrompt(since.asked, answer, evidenceText(root, since.turn, await completedOf($)), existing, since.relevant, now)
-  const r = await consolidatorAnswer($, state, prompt, since)
-  if (!r.isAnswered) return
+  const text = await consolidatorAnswer($, state, prompt, since)
+  if (text === undefined) return
   const sessionId = await $.session.id()
-  if (since.relevant.length > 0) await ask($, state, '/memory/judged', { sessionId, judged: since.relevant.map(memory => memory.id), followed: followedOf(r.text, since.relevant), evidence: followedEvidence(r.text, since.relevant) })
-  const additions = additionsOf(r.text, { sessionId, root, existing, now })
+  if (since.relevant.length > 0) await ask($, state, '/memory/judged', { sessionId, judged: since.relevant.map(memory => memory.id), followed: followedOf(text, since.relevant), evidence: followedEvidence(text, since.relevant) })
+  const additions = additionsOf(text, { sessionId, root, existing, now })
   if (additions.length > 0) await working($, state, jobText('saving', additions.length))
   for (const input of additions) await writeOne($, state, input)
 }
