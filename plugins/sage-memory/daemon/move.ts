@@ -5,8 +5,8 @@ import { conflict, refused } from './errors.ts'
 import { clearReferences, dropEdges, syncEdges } from './graph.ts'
 import { checkOwner, mustRead, storeLabel, type Op } from './op.ts'
 import { audit, readMemory, sql, writeMemory } from './rows.ts'
-import { EPHEMERAL_REFUSAL, isEphemeral, normalizeAudience, rejectSecrets } from './rules.ts'
-import { checkPatch, checkPatchRelations, relationFields, statusFields, weighingFields, type UpdateRequest } from './update.ts'
+import { checkRequirements, EPHEMERAL_REFUSAL, isEphemeral, normalizeAudience, rejectSecrets } from './rules.ts'
+import { checkPatch, checkPatchRelations, patchedExpiresAt, relationFields, statusFields, weighingFields, type UpdateRequest } from './update.ts'
 import { dropVectors } from './vectors.ts'
 
 /**
@@ -37,6 +37,21 @@ function movedRelations(to: Op, existing: Memory, patch: UpdatePatch): Partial<M
   return { supersedes: undefined, contradicts: undefined, related: undefined, supersededBy: undefined, ...relationFields(patch) }
 }
 
+type Shape = Pick<Memory, 'scope' | 'kind' | 'anchors' | 'expiresAt' | 'audience'>
+
+/**
+ * What the moved memory is in the target, checked against the rules a write there keeps: the
+ * anchors its kind needs, the end date its persistence takes or drops, the audience its kind needs.
+ */
+function movedShape(to: Op, existing: Memory, scope: 'project' | 'global', patch: UpdatePatch): Shape {
+  const anchors = movedAnchors(to, existing, scope, patch)
+  const kind = patch.kind ?? existing.kind
+  if (STRUCTURAL_KINDS.includes(kind) && anchors.length === 0) throw refused(`a ${kind} needs at least one anchor, and the ${scope} store keeps none of this one's; pass another kind with the scope`)
+  const shape: Shape = { scope, kind, anchors, expiresAt: patchedExpiresAt(existing, patch), audience: patch.audience === undefined ? existing.audience : normalizeAudience(patch.audience) }
+  checkRequirements({ ...shape, persistence: patch.persistence ?? existing.persistence })
+  return shape
+}
+
 /**
  * The record a move writes into the target, built from the source's copy with the patch applied.
  * Its links to other memories are dropped, since they name ids of the source store; the patch may
@@ -50,20 +65,15 @@ export function movedMemory(from: Op, to: Op, request: UpdateRequest): Memory {
   const existing = mustRead(from, request.id)
   checkOwner(existing, request.sessionId)
   checkMovable(existing, patch)
-  const anchors = movedAnchors(to, existing, patch.scope, patch)
-  const kind = patch.kind ?? existing.kind
-  if (STRUCTURAL_KINDS.includes(kind) && anchors.length === 0) throw refused(`a ${kind} needs at least one anchor, and the ${patch.scope} store keeps none of this one's; pass another kind with the scope`)
+  const moved = movedShape(to, existing, patch.scope, patch)
   return {
     ...existing,
     ...weighingFields(patch),
     ...statusFields(patch),
     ...movedRelations(to, existing, patch),
-    scope: patch.scope,
-    kind,
-    anchors,
+    ...moved,
     text: patch.text === undefined ? existing.text : collapseSpace(patch.text),
     tags: patch.tags === undefined ? existing.tags : normalizeTags(patch.tags),
-    audience: patch.audience === undefined ? existing.audience : normalizeAudience(patch.audience),
     ownerSessionId: undefined,
     revision: existing.revision + 1,
     updatedAt: from.now,

@@ -109,7 +109,7 @@ function checkEditable(existing: Memory, patch: UpdatePatch): void {
 }
 
 /** The end date after the patch: a memory made durable drops the one it had, so it is not deleted with the state it left. */
-function patchedExpiresAt(existing: Memory, patch: UpdatePatch): string | undefined {
+export function patchedExpiresAt(existing: Memory, patch: UpdatePatch): string | undefined {
   if (patch.expiresAt !== undefined) return patch.expiresAt
   const persistence = patch.persistence ?? existing.persistence
   return takesEndDate({ scope: existing.scope, persistence }) ? existing.expiresAt : undefined

@@ -10,6 +10,41 @@ after(cleanUp)
 
 const TEXT = 'Prefer pnpm over npm in every project'
 
+const STATE = 'Staging still runs release 3.4.1 until the database migration lands'
+
+test('a move applies the end date the patch gives, and a state made durable drops its end date', async () => {
+  const w = world()
+  try {
+    const { memory } = await w.remember({ text: STATE, persistence: 'short_lived', expiresAt: '2099-01-01T00:00:00.000Z' })
+    const later = await w.run(op => movedMemory(op, w.op(w.global), { id: memory.id, patch: { scope: 'global', expiresAt: '2099-06-01T00:00:00.000Z' } }))
+    assert.equal(later.expiresAt, '2099-06-01T00:00:00.000Z')
+    const durable = await w.run(op => movedMemory(op, w.op(w.global), { id: memory.id, patch: { scope: 'global', persistence: 'long_lived' } }))
+    assert.deepEqual([durable.persistence, durable.expiresAt], ['long_lived', undefined])
+  } finally {
+    w.close()
+  }
+})
+
+test('a move that leaves the memory without what its kind or persistence needs is refused, and changes nothing', async () => {
+  const w = world()
+  try {
+    const { memory } = await w.remember({ text: TEXT, kind: 'preference' })
+    const refusals: [Record<string, unknown>, RegExp][] = [
+      [{ persistence: 'short_lived' }, /a short_lived memory needs expiresAt/],
+      [{ expiresAt: '2099-01-01T00:00:00.000Z' }, /expiresAt goes with a short_lived or session memory/],
+      [{ kind: 'role_operational' }, /a role_operational memory needs audience.roles/],
+    ]
+    for (const [extra, message] of refusals) {
+      await assert.rejects(w.run(op => movedMemory(op, w.op(w.global), { id: memory.id, patch: { scope: 'global', ...extra } })), message)
+    }
+    const stored = w.read(memory.id)
+    assert.deepEqual([stored.scope, stored.revision, stored.persistence, stored.kind], ['project', memory.revision, 'long_lived', 'preference'])
+    assert.equal(readMemory(w.global.db, memory.id), undefined)
+  } finally {
+    w.close()
+  }
+})
+
 test('a source changed after the move read it is not removed, and the copy can be taken out of the target again', async () => {
   const w = world()
   try {
