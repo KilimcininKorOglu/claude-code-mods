@@ -6,7 +6,7 @@ import { recordHeld, recordJudged, recordReminder, recordUse, type HeldEntry } f
 import type { Embeddings } from './embeddings.ts'
 import { dropMemory, insertMoved, movedMemory, removeMoved } from './move.ts'
 import { storeLabel, type Op } from './op.ts'
-import { candidateStore, memoryStore, opFor, placesOf, storeForScope, type Places } from './places.ts'
+import { candidateStore, memoryStore, moveTarget, opFor, placesOf, storeForScope, type Places } from './places.ts'
 import { backfill, recoverMemory } from './recover.ts'
 import { datedMemories, redateFailed, redateMemory, type RedateRequest } from './redate.ts'
 import { refused } from './errors.ts'
@@ -80,8 +80,7 @@ function updateOrMove(stores: Stores, embeddings: Embeddings, body: Body): Promi
   const request: UpdateRequest = { id: requiredString(body, 'id'), patch: requiredObject<UpdatePatch>(body, 'patch'), sessionId: sessionOf(body) }
   const places = placesOf(stores, body)
   const from = memoryStore(places, request.id)
-  const scope = request.patch.scope
-  const to = scope === 'project' || scope === 'global' ? storeForScope(places, scope) : from
+  const to = moveTarget(places, from, request.patch.scope)
   if (to !== from) return moveMemory(places, from, to, request, embeddings)
   return write(stores, embeddings, body, () => from, op => updateMemory(op, request))
 }

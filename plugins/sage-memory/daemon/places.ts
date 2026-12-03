@@ -31,6 +31,17 @@ export function storeForScope(places: Places, scope: Scope | undefined): Store {
   return scope === 'global' ? places.global : places.project
 }
 
+/**
+ * The store a patch's scope moves a memory into: the global store for `global`, the session's
+ * project store for `project` on a global memory, else the store that holds it. A project memory
+ * of a store above or below the project stays in its own store, whose root its anchors are written in.
+ */
+export function moveTarget(places: Places, from: Store, scope: Scope | undefined): Store {
+  if (scope === 'global') return places.global
+  if (scope === 'project' && from === places.global) return places.project
+  return from
+}
+
 /** The store that holds an id: the project's, the global one, then one of the projects above or below it, whose memories a session also sees. */
 function holding(places: Places, id: string, has: (store: Store) => boolean, what: string): Store {
   if (has(places.project)) return places.project

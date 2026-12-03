@@ -92,6 +92,21 @@ describe('the project stores above and below a session', () => {
       assert.equal(ranking.candidates.filter(item => item.memory.text === text).length, 1)
     }))
 
+  test('a patch naming the project scope of a memory above the session updates it in its own store', () =>
+    withNested(async ({ app, ios, value, ask }) => {
+      const parent = await remember(value, app, { text: 'The App struct is the entry point of the app', anchors: [{ type: 'file', path: 'Sources/App.swift' }] })
+      await value('/memory/update', { project: ios, id: parent.id, patch: { scope: 'project', importance: 0.9 } })
+      const ranking = await value<Ranking>('/remind/tools', { project: app, paths: [join(app.root, 'Sources', 'App.swift')], query: 'App struct entry point', limit: 8 })
+      const kept = ranking.candidates.find(item => item.memory.id === parent.id)
+      assert.ok(kept, 'the memory still comes for the file of the store above that it names')
+      assert.deepEqual([kept.memory.importance, kept.memory.anchors], [0.9, [{ type: 'file', path: 'Sources/App.swift' }]])
+      const own = await remember(value, app, { text: 'Release notes are drafted during the review meeting', scope: 'session', ownerSessionId: 's1' })
+      const refused = await ask('/memory/update', { project: ios, id: own.id, sessionId: 's1', patch: { scope: 'project' } })
+      assert.match(refused.error ?? '', /a scope change moves only a project memory to global or back/)
+      const unchanged = await value<Memory>('/memory/get', { project: app, id: own.id })
+      assert.deepEqual([unchanged.scope, unchanged.revision], ['session', own.revision])
+    }))
+
   test('a sibling folder memory is not reached by id', () =>
     withNested(async ({ ios, web, value, ask }) => {
       const sibling = await remember(value, web, { text: 'The web site deploys from the main branch' })
