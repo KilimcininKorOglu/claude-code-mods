@@ -161,6 +161,16 @@ export function statusFields(patch: UpdatePatch): Partial<Memory> {
   return fields
 }
 
+/**
+ * A memory verification made stale comes back active once the patch leaves it no anchor: the
+ * anchor it failed on is gone, and hygiene checks no memory without one, so it would stay stale.
+ * A status the patch names, and a person's or a review's stale mark, stay.
+ */
+export function settled(memory: Memory, patch: UpdatePatch): Memory {
+  const stranded = memory.status === 'stale' && memory.staleReason === 'verification' && memory.anchors.length === 0
+  return stranded && patch.status === undefined ? { ...memory, status: 'active', staleReason: undefined } : memory
+}
+
 export function relationFields(patch: UpdatePatch): Partial<Memory> {
   const fields: Partial<Memory> = {}
   const listOf = (list: readonly string[]): string[] | undefined => {
@@ -198,16 +208,19 @@ export function updateMemory(op: Op, request: UpdateRequest): UpdateResult {
   if (patch.status === 'deleted') return deleteByPatch(op, existing, patch, request.sessionId)
   checkEditable(existing, patch)
   checkLinks(op, existing, patch)
-  const memory: Memory = {
-    ...existing,
-    ...describingFields(op, existing, patch),
-    ...weighingFields(patch),
-    expiresAt: patchedExpiresAt(existing, patch),
-    ...statusFields(patch),
-    ...relationFields(patch),
-    revision: existing.revision + 1,
-    updatedAt: op.now,
-  }
+  const memory = settled(
+    {
+      ...existing,
+      ...describingFields(op, existing, patch),
+      ...weighingFields(patch),
+      expiresAt: patchedExpiresAt(existing, patch),
+      ...statusFields(patch),
+      ...relationFields(patch),
+      revision: existing.revision + 1,
+      updatedAt: op.now,
+    },
+    patch,
+  )
   writeMemory(op.store.db, memory)
   syncEdges(op.store.db, memory, op.now)
   const added = (memory.supersedes ?? []).filter(id => !(existing.supersedes ?? []).includes(id))

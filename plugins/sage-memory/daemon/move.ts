@@ -6,7 +6,7 @@ import { clearReferences, dropEdges, syncEdges } from './graph.ts'
 import { checkOwner, mustRead, storeLabel, type Op } from './op.ts'
 import { audit, readMemory, sql, writeMemory } from './rows.ts'
 import { checkRequirements, EPHEMERAL_REFUSAL, isEphemeral, normalizeAudience, rejectSecrets } from './rules.ts'
-import { checkPatch, checkPatchRelations, patchedExpiresAt, relationFields, statusFields, weighingFields, type UpdateRequest } from './update.ts'
+import { checkPatch, checkPatchRelations, patchedExpiresAt, relationFields, settled, statusFields, weighingFields, type UpdateRequest } from './update.ts'
 import { dropVectors } from './vectors.ts'
 
 /**
@@ -66,7 +66,7 @@ export function movedMemory(from: Op, to: Op, request: UpdateRequest): Memory {
   checkOwner(existing, request.sessionId)
   checkMovable(existing, patch)
   const moved = movedShape(to, existing, patch.scope, patch)
-  return {
+  return settled({
     ...existing,
     ...weighingFields(patch),
     ...statusFields(patch),
@@ -77,7 +77,7 @@ export function movedMemory(from: Op, to: Op, request: UpdateRequest): Memory {
     ownerSessionId: undefined,
     revision: existing.revision + 1,
     updatedAt: from.now,
-  }
+  }, patch)
 }
 
 /** Writes the moved memory into the target; an id the target holds already is refused. */

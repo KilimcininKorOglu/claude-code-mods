@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
-import { readMemory } from '../rows.ts'
+import type { Anchor } from '../../hooks/shared/model.ts'
+import { readMemory, writeMemory } from '../rows.ts'
 import { dropMemory, insertMoved, movedMemory, removeMoved } from '../move.ts'
 import { updateMemory } from '../update.ts'
 import { cleanUp } from './support.ts'
-import { world } from './world.ts'
+import { world, type World } from './world.ts'
 
 after(cleanUp)
 
@@ -20,6 +21,41 @@ test('a move applies the end date the patch gives, and a state made durable drop
     assert.equal(later.expiresAt, '2099-06-01T00:00:00.000Z')
     const durable = await w.run(op => movedMemory(op, w.op(w.global), { id: memory.id, patch: { scope: 'global', persistence: 'long_lived' } }))
     assert.deepEqual([durable.persistence, durable.expiresAt], ['long_lived', undefined])
+  } finally {
+    w.close()
+  }
+})
+
+/** A project memory anchored at `anchors`, marked stale with `staleReason` as hygiene or a person would. */
+async function staleMemory(w: World, anchors: Anchor[], staleReason: 'verification' | 'manual'): Promise<string> {
+  const { memory } = await w.remember({ text: TEXT, kind: 'preference', anchors })
+  await w.run(op => writeMemory(op.store.db, { ...w.read(memory.id), status: 'stale', staleReason }))
+  return memory.id
+}
+
+test('a memory verification made stale comes back active once a move or an update leaves it no anchor', async () => {
+  const w = world()
+  try {
+    const moved = await staleMemory(w, [{ type: 'file', path: 'src/app.ts' }], 'verification')
+    const global = await w.run(op => movedMemory(op, w.op(w.global), { id: moved, patch: { scope: 'global' } }))
+    assert.deepEqual([global.anchors, global.status, global.staleReason], [[], 'active', undefined])
+    const updated = await staleMemory(w, [{ type: 'file', path: 'src/app.ts' }], 'verification')
+    const { memory } = await w.run(op => updateMemory(op, { id: updated, patch: { anchors: [] } }))
+    assert.deepEqual([memory.status, memory.staleReason], ['active', undefined])
+  } finally {
+    w.close()
+  }
+})
+
+test("a person's stale mark, and a verification mark on a memory that keeps an anchor, stay on a move", async () => {
+  const w = world()
+  try {
+    const manual = await staleMemory(w, [{ type: 'file', path: 'src/app.ts' }], 'manual')
+    const kept = await w.run(op => movedMemory(op, w.op(w.global), { id: manual, patch: { scope: 'global' } }))
+    assert.deepEqual([kept.status, kept.staleReason], ['stale', 'manual'])
+    const anchored = await staleMemory(w, [{ type: 'file', path: 'src/app.ts' }, { type: 'command', command: 'make serve' }], 'verification')
+    const still = await w.run(op => movedMemory(op, w.op(w.global), { id: anchored, patch: { scope: 'global' } }))
+    assert.deepEqual([still.anchors, still.status, still.staleReason], [[{ type: 'command', command: 'make serve' }], 'stale', 'verification'])
   } finally {
     w.close()
   }
