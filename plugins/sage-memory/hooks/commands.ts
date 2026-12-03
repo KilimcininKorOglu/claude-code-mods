@@ -183,7 +183,7 @@ export function rememberInputOf(flags: Flags, sessionId: string): RememberInput 
   return defined(input) as RememberInput
 }
 
-/** The patch of `update`; a scope other than project or user reaches the daemon, which refuses it with the reason. */
+/** The patch of `update`; a scope other than project or global reaches the daemon, which refuses it with the reason. */
 export function patchOf(flags: Flags): UpdatePatch {
   const patch = {
     scope: flags.scope,

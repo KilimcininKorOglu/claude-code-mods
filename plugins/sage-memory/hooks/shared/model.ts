@@ -95,7 +95,7 @@ export type TriggerEvent = (typeof TRIGGER_EVENTS)[number]
 /** The trigger events a tool's name, path or edited text can narrow. */
 export const TOOL_TRIGGER_EVENTS: readonly TriggerEvent[] = ['tool', 'tool_error']
 
-/** Anchor types that name a path in the project, which a `user` memory cannot hold. */
+/** Anchor types that name a path in the project, which a `global` memory cannot hold. */
 export const PATH_ANCHOR_TYPES: readonly AnchorType[] = ['file', 'directory', 'symbol', 'package', 'test', 'git']
 
 export type Anchor = {

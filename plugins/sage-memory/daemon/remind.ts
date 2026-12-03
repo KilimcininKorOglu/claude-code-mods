@@ -523,8 +523,8 @@ export type GlobalContext = { project: Op; sessionId: string; loop: string }
  * reminded of yet, or whose text changed since: a rule written or rewritten in another window while
  * the context was open comes with its next prompt, and the rest are not sent twice.
  */
-export function globalRules(user: Op, context?: GlobalContext): Memory[] {
-  const rules = selectMemories(user.store.db, GLOBAL_RULES)
+export function globalRules(global: Op, context?: GlobalContext): Memory[] {
+  const rules = selectMemories(global.store.db, GLOBAL_RULES)
   if (context === undefined) return rules
   const sent = remindedAt(context.project.store.db, context.sessionId, context.loop)
   return rules.filter(rule => {

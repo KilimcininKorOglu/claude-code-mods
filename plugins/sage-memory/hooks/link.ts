@@ -141,7 +141,7 @@ export function setupText(job: SetupJob): string {
  */
 export type SessionCounts = { reminded: number; rules: number; used: number; added: number }
 
-/** The active memories of this project's store and of the global store, whose `user` memories every project is reminded of. */
+/** The active memories of this project's store and of the global store, whose `global` memories every project is reminded of. */
 export type StoredCounts = { project: number; global: number }
 
 /** The sidebar's line of what the stores hold, once the daemon has answered it. */

@@ -18,7 +18,7 @@ const REFS_MS = 30_000
 export type Store = { name: string; file: string; db: DatabaseSync; lastUsed: number; queue: Promise<void>; pending: number; auditWrites: number; root?: string }
 
 export type Stores = {
-  /** The cross-project store (`user` scope). */
+  /** The cross-project store (`global` scope). */
   global: () => Store
   /** One project's store, opened on first use; the project's `project.json` is written then. */
   project: (ref: ProjectRef) => Store

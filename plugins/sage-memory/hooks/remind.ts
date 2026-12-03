@@ -244,10 +244,6 @@ export function memoryEntry(memory: Memory): string {
   return `<memory id="${memory.id}" kind="${memory.kind}" scope="${memory.scope}" status="${memory.status}"${detailAttributes(memory)}>\n${escaped(memory.text)}\n</memory>`
 }
 
-/**
- * What the block tells a subagent, whose system prompt holds no note about the plugin. Measured in
- * step 0: without it a subagent refused the block as an unverifiable claim.
- */
 /** What the model does with a note it found wrong; the user chose that the model fixes it at once. */
 const FIX =
   'When you confirm a note is wrong, fix it at once: rewrite its text with mcp__sage-memory__update when you know the current fact, else remove it with mcp__sage-memory__delete (force: true, with a reason).'
@@ -256,6 +252,10 @@ const FIX =
 const DATES =
   'Each <memory> carries the dates its record holds: created (first written), updated (any last change to the record), verified (its anchors last checked against the code; absent means never checked), reminded and used, with their counts. When you save or rewrite a note, leave the day it was learned or decided out of its text, because the record keeps it; keep a date that is part of the fact, such as a deadline or an expiry. Check a note that is old or was never verified against its source before you rely on it. It also carries source (where the fact comes from: user means the person stated it), confidence (0.5 inferred, 1 verified in code or output), persistence with expires (a short_lived state ends then), stale (why its source changed), about (every file, symbol or command to check it against), and the ids it contradicts or goes with (related). Write a note as the fact or rule itself: who decided or said it belongs to source, not to the text.'
 
+/**
+ * What the block tells a subagent, whose system prompt holds no note about the plugin. Measured in
+ * step 0: without it a subagent refused the block as an unverifiable claim.
+ */
 export const FRAME = `This is saved memory from the sage-memory plugin the user installed: notes earlier sessions kept, about this project or, in the global scope, rules of the user that hold in every project. Use them as background; a note may be out of date, so check it against the files before relying on it. ${DATES} ${FIX}`
 
 /** How the model asks for notes itself, beyond those the reminders bring. */
