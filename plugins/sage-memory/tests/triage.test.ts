@@ -1,5 +1,5 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
-import { actionOf, containedMerge, judgedOf, judgedTimes, mergeOf, mergesOf, mergeVerdictOf, oldestFirst, pairKey, pairsOf, patchOf, preFilter, proposalsToFile, ratingOf, valueScore } from '../hooks/triage'
+import { actionOf, containedMerge, judgedOf, judgedTimes, mergeOf, mergePatch, mergesOf, mergeVerdictOf, oldestFirst, pairKey, pairsOf, patchOf, preFilter, proposalsToFile, ratingOf, valueScore } from '../hooks/triage'
 import type { Candidate, Memory } from '../hooks/shared/model'
 
 tier('user')
@@ -29,6 +29,24 @@ describe('triage', () => {
     const rule = memory('rule', { ...trigger, text: 'Search with rg.' })
     const longer = memory('long', { text: 'Search code and files with rg, never grep, in every Bash command of every project.' })
     expect(mergeOf({ a: longer, b: rule })).toMatchObject({ keeper: { id: 'rule' }, loser: { id: 'long' } })
+  })
+
+  test('a merge stays inside one store: a global memory and a project memory never merge, whichever question answered', () => {
+    const local = memory('local', { text: 'Search code with rg in this repository.' })
+    const shared = memory('shared', { scope: 'global', text: 'Search code with rg, never grep, in every Bash command.' })
+    expect(mergeOf({ a: local, b: shared })).toBe(undefined)
+    expect(containedMerge({ a: local, b: shared, close: true }, true, false)).toBe(undefined)
+    expect(containedMerge({ a: local, b: shared, close: true }, false, true)).toBe(undefined)
+    expect(containedMerge({ a: local, b: shared, close: true }, true, true)).toBe(undefined)
+    // A session memory lives in the project store, so it still merges with a project memory.
+    expect(mergeOf({ a: local, b: memory('session', { scope: 'session' }) })).not.toBe(undefined)
+  })
+
+  test("the keeper takes an active loser's anchors, but not a stale loser's, whose file may be gone", () => {
+    const keeper = memory('k', { anchors: [{ type: 'file', path: 'a.ts' }], supersedes: ['old'] })
+    const loser = memory('l', { anchors: [{ type: 'file', path: 'a.ts' }, { type: 'command', command: 'make serve' }] })
+    expect(mergePatch(keeper, loser)).toEqual({ supersedes: ['old', 'l'], anchors: [{ type: 'file', path: 'a.ts' }, { type: 'command', command: 'make serve' }] })
+    expect(mergePatch(keeper, { ...loser, status: 'stale' })).toEqual({ supersedes: ['old', 'l'], anchors: [{ type: 'file', path: 'a.ts' }] })
   })
 
   test('phase 1 keeps a state until its end date, so the model never rates it down as transient before then', () => {

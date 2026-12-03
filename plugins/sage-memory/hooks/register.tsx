@@ -124,6 +124,7 @@ import {
   oldestFirst,
   pairKey,
   pairPrompt,
+  mergePatch,
   pairsOf,
   patchOf,
   preFilter,
@@ -1911,7 +1912,7 @@ async function attempt(failed: string[], what: string, work: () => Promise<unkno
 async function applyMerge($: EngineInterface, state: State, merge: Merge): Promise<void> {
   const keeper = await ask<Memory | null>($, state, '/memory/get', { id: merge.keeper.id })
   if (keeper === null || (keeper.status !== 'active' && keeper.status !== 'stale')) throw new Error(`keeper ${merge.keeper.id} is no longer live`)
-  await ask($, state, '/memory/update', { id: keeper.id, patch: { supersedes: [...new Set([...(keeper.supersedes ?? []), merge.loser.id])] } })
+  await ask($, state, '/memory/update', { id: keeper.id, patch: mergePatch(keeper, merge.loser) })
 }
 
 /** Applies the deletions, patches and merges and files the proposals; returns the lines that say what was written. */

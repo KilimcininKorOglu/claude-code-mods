@@ -338,10 +338,18 @@ function keeperScore(m: Memory): number {
 
 export type Merge = { keeper: Memory; loser: Memory }
 
+/**
+ * Whether both memories live in one store: a merge supersedes inside one store only, because
+ * global.db and a project's sage.db share no transaction.
+ */
+function oneStore(pair: Pair): boolean {
+  return (pair.a.scope === 'global') === (pair.b.scope === 'global')
+}
+
 /** Which memory stays: a protected one always, else the better keeper score, else the older one. */
 export function mergeOf(pair: Pair): Merge | undefined {
   const { a, b } = pair
-  if (isProtected(a) && isProtected(b)) return undefined
+  if (!oneStore(pair) || (isProtected(a) && isProtected(b))) return undefined
   if (isProtected(a) !== isProtected(b)) return isProtected(a) ? { keeper: a, loser: b } : { keeper: b, loser: a }
   const diff = keeperScore(a) - keeperScore(b)
   if (diff !== 0) return diff > 0 ? { keeper: a, loser: b } : { keeper: b, loser: a }
@@ -354,6 +362,7 @@ export function mergeOf(pair: Pair): Merge | undefined {
  * YES does; otherwise none.
  */
 export function containedMerge(pair: Pair, aInB: boolean, bInA: boolean): Merge | undefined {
+  if (!oneStore(pair)) return undefined
   if (aInB && bInA) return mergeOf(pair)
   if (aInB && !isProtected(pair.a)) return { keeper: pair.b, loser: pair.a }
   if (bInA && !isProtected(pair.b)) return { keeper: pair.a, loser: pair.b }
@@ -370,6 +379,17 @@ export function uniqueMerges(candidates: readonly Merge[]): Merge[] {
     merges.push(merge)
   }
   return merges
+}
+
+/**
+ * The keeper's patch for a merge: the loser becomes superseded by it, and an active loser's anchors
+ * join the keeper's, so a memory that was found through a file or command is still found there after
+ * the merge. A stale loser's anchors may name a file that is gone, which would stale the keeper too.
+ */
+export function mergePatch(keeper: Memory, loser: Memory): UpdatePatch {
+  const carried = loser.status === 'active' ? loser.anchors : []
+  const anchors = [...new Map([...keeper.anchors, ...carried].map(anchor => [JSON.stringify(anchor), anchor])).values()]
+  return { supersedes: [...new Set([...(keeper.supersedes ?? []), loser.id])], anchors }
 }
 
 /** The merges of the YES pairs. */

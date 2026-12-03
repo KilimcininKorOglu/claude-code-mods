@@ -1597,7 +1597,7 @@ describe('triage, compact and capture', () => {
   const GRAY = memory('g1', 'The build writes its bundle into the dist folder before the tests run.')
   const WIP = memory('w1', 'wip: try the other parser', { importance: 0.3 })
   const KEEPER = memory('k1', 'The server file holds the idle timer and the socket path.', { anchors: [{ type: 'file', path: 'a.ts' }], persistence: 'permanent' })
-  const TWIN = memory('t1', 'The server file holds the idle timer and the socket.', { anchors: [{ type: 'file', path: 'a.ts' }], kind: 'decision' })
+  const TWIN = memory('t1', 'The server file holds the idle timer and the socket.', { anchors: [{ type: 'file', path: 'a.ts' }, { type: 'command', command: 'make serve' }], kind: 'decision' })
 
   function triageWorld(on: On): World {
     const w = readyWorld(on)
@@ -1646,7 +1646,7 @@ describe('triage, compact and capture', () => {
     expect(bodiesOf(w, '/memory/update').length + bodiesOf(w, '/memory/delete').length + bodiesOf(w, '/candidates/propose').length).toBe(0)
   })
 
-  withSidebar('triage apply deletes what it rated as noise and lets the permanent keeper supersede its twin', async ($, on) => {
+  withSidebar('triage apply deletes what it rated as noise and lets the permanent keeper supersede its twin and take its anchors', async ($, on) => {
     const w = triageWorld(on)
     await $.session.start(START)
     const text = await triaged($, w, 'triage apply')
@@ -1654,7 +1654,9 @@ describe('triage, compact and capture', () => {
       { id: 'w1', force: true },
       { id: 'g1', force: true },
     ])
-    expect(bodiesOf(w, '/memory/update').map(b => ({ id: b.id, patch: b.patch }))).toEqual([{ id: 'k1', patch: { supersedes: ['t1'] } }])
+    // The twin was found through `make serve` too; after the merge the keeper is found there.
+    const anchors = [{ type: 'file', path: 'a.ts' }, { type: 'command', command: 'make serve' }]
+    expect(bodiesOf(w, '/memory/update').map(b => ({ id: b.id, patch: b.patch }))).toEqual([{ id: 'k1', patch: { supersedes: ['t1'], anchors } }])
     expect(bodiesOf(w, '/candidates/propose')).toEqual([])
     expect(text).toContain('applied: 2 deletion(s), 0 patch(es), 1 merge(s), 0 review proposal(s) filed')
   })
