@@ -1,6 +1,6 @@
 import { CONTEXT_POLICIES, KINDS, PERSISTENCES, STATUSES, type Memory, type UpdatePatch, type UpdateResult } from '../hooks/shared/model.ts'
 import { collapseSpace, normalizeTags } from '../hooks/shared/text.ts'
-import { normalizeAnchors } from './anchors.ts'
+import { isCheckable, normalizeAnchors } from './anchors.ts'
 import { conflict, refused } from './errors.ts'
 import { syncEdges } from './graph.ts'
 import { checkOwner, mustRead, storeLabel, type Op } from './op.ts'
@@ -162,12 +162,13 @@ export function statusFields(patch: UpdatePatch): Partial<Memory> {
 }
 
 /**
- * A memory verification made stale comes back active once the patch leaves it no anchor: the
- * anchor it failed on is gone, and hygiene checks no memory without one, so it would stay stale.
- * A status the patch names, and a person's or a review's stale mark, stay.
+ * A memory verification made stale comes back active once the patch leaves it no anchor hygiene
+ * can check (only glob or trigger anchors, or none): the anchor it failed on is gone, and no later
+ * check could find it verified, so it would stay stale. A status the patch names, and a person's or
+ * a review's stale mark, stay.
  */
 export function settled(memory: Memory, patch: UpdatePatch): Memory {
-  const stranded = memory.status === 'stale' && memory.staleReason === 'verification' && memory.anchors.length === 0
+  const stranded = memory.status === 'stale' && memory.staleReason === 'verification' && !memory.anchors.some(isCheckable)
   return stranded && patch.status === undefined ? { ...memory, status: 'active', staleReason: undefined } : memory
 }
 

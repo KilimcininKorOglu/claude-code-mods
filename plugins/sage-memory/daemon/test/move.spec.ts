@@ -47,6 +47,24 @@ test('a memory verification made stale comes back active once a move or an updat
   }
 })
 
+test('a memory verification made stale comes back active once only glob or trigger anchors are left', async () => {
+  const w = world()
+  try {
+    const bash: Anchor = { type: 'trigger', on: 'tool', tools: 'Bash' }
+    const moved = await staleMemory(w, [{ type: 'file', path: 'src/app.ts' }, bash], 'verification')
+    const global = await w.run(op => movedMemory(op, w.op(w.global), { id: moved, patch: { scope: 'global' } }))
+    assert.deepEqual([global.anchors, global.status, global.staleReason], [[bash], 'active', undefined])
+    const updated = await staleMemory(w, [{ type: 'file', path: 'src/app.ts' }], 'verification')
+    const { memory } = await w.run(op => updateMemory(op, { id: updated, patch: { anchors: [{ type: 'glob', pattern: '**/*.ts' }] } }))
+    assert.deepEqual([memory.status, memory.staleReason], ['active', undefined])
+    const held = await staleMemory(w, [{ type: 'file', path: 'src/app.ts' }, bash], 'manual')
+    const kept = await w.run(op => movedMemory(op, w.op(w.global), { id: held, patch: { scope: 'global' } }))
+    assert.deepEqual([kept.status, kept.staleReason], ['stale', 'manual'])
+  } finally {
+    w.close()
+  }
+})
+
 test("a person's stale mark, and a verification mark on a memory that keeps an anchor, stay on a move", async () => {
   const w = world()
   try {
