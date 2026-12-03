@@ -989,6 +989,20 @@ describe('memory tools', () => {
     })
   })
 
+  // The user's rule: a same-text write leaves a person's or a review's stale decision standing, and the model is told so.
+  withSidebar('a remember folded into a memory a person staled tells the model it stays stale; one a failed check staled says nothing', async ($, on) => {
+    const w = readyWorld(on)
+    let staled: Partial<Memory> = { status: 'stale', staleReason: 'manual' }
+    w.routes.set('/memory/remember', () => ({ memory: { ...PNPM, ...staled }, outcome: 'merged', reactivated: false, superseded: [] }))
+    await $.session.start(START)
+    const held = String((await $.tool.call({ tool: TOOL('remember'), text: PNPM.text } as never)).result)
+    expect(held.split('\n')[0]).toBe(`Memory ${PNPM.id} already holds this text and stays stale (marked by a person); the new anchors and tags joined it. Only update with status active makes it active again, and only if it holds again.`)
+    staled = { status: 'stale', staleReason: 'verification' }
+    const checked = String((await $.tool.call({ tool: TOOL('remember'), text: PNPM.text } as never)).result)
+    expect(checked).not.toContain('stays stale')
+    expect(checked.startsWith('{')).toBe(true)
+  })
+
   /** A world whose daemon answers a plain write with memory m1 (PNPM) as related and adds a distinct write as m9. */
   function relatedWorld(on: On): World {
     const w = readyWorld(on)

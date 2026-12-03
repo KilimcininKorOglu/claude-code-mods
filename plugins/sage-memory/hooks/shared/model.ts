@@ -208,6 +208,14 @@ export function firesInSubagent(memory: Pick<Memory, 'anchors'>): boolean {
 }
 
 /**
+ * Whether a memory is stale by a person's or a review's decision, which only an explicit status change
+ * undoes: writing its text again does not make it active, unlike a memory a failed anchor check staled.
+ */
+export function heldStale(memory: Pick<Memory, 'status' | 'staleReason'>): boolean {
+  return memory.status === 'stale' && (memory.staleReason === 'manual' || memory.staleReason === 'review')
+}
+
+/**
  * A memory that is permanent, of importance 0.9 or more, or a rule with a trigger. The consolidator
  * never names it in `supersedes`, the curator never deletes, rewrites, merges away, splits or lowers
  * it, compact never deletes or merges it away, triage never lets it lose a merge or discards it, and

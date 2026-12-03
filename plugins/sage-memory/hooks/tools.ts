@@ -5,7 +5,7 @@
  * code; `register.tsx` makes every call.
  */
 import { openingOf, scopeLabel, wordLine, type Line } from './link'
-import { ANCHOR_TYPES, kindGuide, KINDS, MAX_NOTE_CHARS, MODEL_KINDS, MODEL_SOURCES, PERSISTENCES, SCOPES, sourceTypeOf, STATUSES, TRIGGER_EVENTS, VERIFY_DEPTHS, type Memory, type RememberResult, type SimilarMemory } from './shared/model'
+import { ANCHOR_TYPES, heldStale, kindGuide, KINDS, MAX_NOTE_CHARS, MODEL_KINDS, MODEL_SOURCES, PERSISTENCES, SCOPES, sourceTypeOf, STATUSES, TRIGGER_EVENTS, VERIFY_DEPTHS, type Memory, type RememberResult, type SimilarMemory } from './shared/model'
 
 type Schema = Record<string, unknown>
 
@@ -449,6 +449,17 @@ const MAX_RESULT = 60_000
 export function resultText(value: unknown): string {
   const text = JSON.stringify(value, null, 1) ?? 'null'
   return text.length <= MAX_RESULT ? text : `${text.slice(0, MAX_RESULT)}\n[cut at ${MAX_RESULT} of ${text.length} characters; narrow the request with limit or a filter]`
+}
+
+/**
+ * The sentence the model reads before a remember's answer when its text joined a memory a person or a
+ * review marked stale: the write leaves that decision standing, which the JSON alone does not say.
+ */
+export function keptStaleText(name: string, value: unknown): string | undefined {
+  const result = value as Partial<{ outcome: string; memory: Memory }>
+  if (name !== 'remember' || result.outcome !== 'merged' || result.memory === undefined || !heldStale(result.memory)) return undefined
+  const { id, staleReason } = result.memory
+  return `Memory ${id} already holds this text and stays stale (marked by ${staleReason === 'review' ? 'a review' : 'a person'}); the new anchors and tags joined it. Only update with status active makes it active again, and only if it holds again.`
 }
 
 /** The answer a call gets while the mod is off. */

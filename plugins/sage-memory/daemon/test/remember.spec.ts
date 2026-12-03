@@ -5,6 +5,7 @@ import { after, describe, test } from 'node:test'
 import type { RememberInput, RememberResult } from '../../hooks/shared/model.ts'
 import { recordJudged, recordReminder, recordUse } from '../counters.ts'
 import { remember } from '../remember.ts'
+import { writeMemory } from '../rows.ts'
 import { updateMemory } from '../update.ts'
 import { cleanUp, tempDir } from './support.ts'
 import { world, type World } from './world.ts'
@@ -76,16 +77,30 @@ describe('remember', () => {
   test('a claim with another number is held back, and the first keeps its own', () =>
     heldBack({ text: 'Retry the upload 3 times before failing the job' }, { text: 'Retry the upload 5 times before failing the job' }))
 
-  test('writing a stale memory again makes it active', async () => {
+  test('writing a memory a failed anchor check staled again makes it active', async () => {
     const w = world()
     const { memory } = await w.remember({ text: MIGRATIONS })
-    await w.run(op => updateMemory(op, { id: memory.id, patch: { status: 'stale' } }))
+    await w.run(op => writeMemory(op.store.db, { ...w.read(memory.id), status: 'stale', staleReason: 'verification' }))
     const again = await w.remember({ text: MIGRATIONS })
     assert.equal(again.reactivated, true)
     assert.equal(again.memory.status, 'active')
     assert.equal(again.memory.staleReason, undefined)
     w.close()
   })
+
+  for (const reason of ['manual', 'review'] as const)
+    test(`writing a memory a ${reason} decision staled again keeps it stale and folds the new anchors and tags in`, async () => {
+      const w = world()
+      const { memory } = await w.remember({ text: MIGRATIONS, tags: ['database'] })
+      await w.run(op => updateMemory(op, { id: memory.id, patch: { status: 'stale', staleReason: reason } }))
+      const again = await w.remember({ text: MIGRATIONS, tags: ['pnpm'], anchors: [{ type: 'command', command: 'pnpm migrate' }] })
+      assert.deepEqual([again.outcome, again.memory.id, again.reactivated], ['merged', memory.id, false])
+      assert.deepEqual([again.memory.status, again.memory.staleReason], ['stale', reason])
+      assert.deepEqual([w.read(memory.id).status, w.read(memory.id).staleReason], ['stale', reason], 'the stored record keeps the decision')
+      assert.deepEqual([...again.memory.tags].sort(), ['database', 'pnpm'])
+      assert.ok(again.memory.anchors.some(anchor => anchor.type === 'command' && anchor.command === 'pnpm migrate'), 'the new anchor joined it')
+      w.close()
+    })
 
   test('session memories merge only within their own session', async () => {
     const w = world()

@@ -1,4 +1,4 @@
-import type { Anchor, Audience, ContextPolicy, Kind, Memory, Persistence, RememberInput, RememberResult, Scope, SimilarMemory, Source, Status } from '../hooks/shared/model.ts'
+import { heldStale, type Anchor, type Audience, type ContextPolicy, type Kind, type Memory, type Persistence, type RememberInput, type RememberResult, type Scope, type SimilarMemory, type Source, type Status } from '../hooks/shared/model.ts'
 import { canonicalText, normalizeTags } from '../hooks/shared/text.ts'
 import { distinct, normalizeAnchors, normalizeSources } from './anchors.ts'
 import { refused } from './errors.ts'
@@ -179,7 +179,8 @@ function mergedLists(existing: Memory, draft: Draft): Pick<Memory, 'tags' | 'anc
  * kind, wording and history.
  */
 function merged(op: Op, existing: Memory, draft: Draft): Memory {
-  const reactivated = existing.status === 'stale'
+  // A failed anchor check is undone by the same text; a person's or a review's stale decision is not.
+  const reactivated = existing.status === 'stale' && !heldStale(existing)
   const persistence = mergedPersistence(existing.persistence, draft.persistence)
   // A durable memory that took a state's write keeps no end date, so it is never deleted with the state.
   const expiresAt = takesEndDate({ scope: existing.scope, persistence }) ? (draft.expiresAt ?? existing.expiresAt) : undefined
@@ -288,7 +289,7 @@ export function remember(op: Op, input: RememberInput, semantic?: SemanticQuery)
   return {
     memory,
     outcome: existing ? 'merged' : 'added',
-    reactivated: existing?.status === 'stale',
+    reactivated: existing?.status === 'stale' && memory.status === 'active',
     superseded: supersede(op, memory, draft.supersedes),
   }
 }
