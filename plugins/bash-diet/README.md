@@ -26,7 +26,7 @@ Most of what a Bash command prints is noise to the model: progress bars, a hundr
        [output cut by Claude Code at 10000 characters; the middle is lost: /var/folders/.../bash-diet/3fa9c1b2d4e5.log]
 7. A failed command stays an error with its exit code: the model reads `Exit code 1` and the filtered text as a tool error.
 8. At the session's start, after `/clear` and after a compaction, the model reads one note: a condensed result is complete, the full output sits at the named path, and `BASH_DIET_RAW=1 <command>` returns the exact bytes.
-9. Playwright MCP repeats the code of every browser call in its result, under `### Ran Playwright code`: the code the model wrote for `browser_run_code_unsafe` and `browser_evaluate`, and the code of each click or navigation. The mod takes that section out of every Playwright browser tool's result, always, with no setting. The page, the snapshot link, the console events and any error stay. In 30 days of this machine's transcripts that section was more than half of all Playwright result text, about 950,000 of 1.8 million characters. Setting `PLAYWRIGHT_MCP_CODEGEN` from the mod does not help, because the MCP server starts before the session start runs (measured on 2.1.283).
+9. Playwright MCP repeats the code of every browser call in its result, under `### Ran Playwright code`: the code the model wrote for `browser_run_code_unsafe` and `browser_evaluate`, and the code of each click or navigation. The mod takes that section out of every Playwright browser tool's result, always, with no setting. The page, the snapshot link, the console events and any error stay. In 30 days of this machine's transcripts that section was more than half of all Playwright result text, about 950,000 of 1.8 million characters. Setting `PLAYWRIGHT_MCP_CODEGEN` from the mod does not help, because the MCP server starts before the session start runs. That order was measured.
 10. With the [sidebar](../sidebar) open, the session's saving stands there under "Bash output". Without it, the status line shows it.
 
 ## Filters
@@ -58,7 +58,7 @@ These are all the commands the mod has a filter of its own for. A command marked
 
 ## Measured saving
 
-Measured on Claude Code 2.1.282 with Claude Opus 5.5 and bash-diet 0.1.2. The sample repository holds Go, Rust, Node, Python, Gradle, .NET, Swift, Ruby, PHP and C projects, each with one failing test or build error. A headless session ran the same 35 commands in order: git, builds, tests, linters, package lists, file listings and searches, `docker ps` and `images`, `env`, `ps`, `df`, `du`. It ran three times with the mod and three times without it, and the figures are the medians of the three runs.
+Measured with Claude Opus. The sample repository holds Go, Rust, Node, Python, Gradle, .NET, Swift, Ruby, PHP and C projects, each with one failing test or build error. A headless session ran the same 35 commands in order: git, builds, tests, linters, package lists, file listings and searches, `docker ps` and `images`, `env`, `ps`, `df`, `du`. It ran three times with the mod and three times without it, and the figures are the medians of the three runs.
 
 | | Without the mod | With the mod | Saving |
 |---|---|---|---|
@@ -170,7 +170,7 @@ A file with a mistake still keeps its good rules, and one transcript line names 
     claude plugin marketplace add KilimcininKorOglu/claude-code-mods
     claude plugin install bash-diet@kilimcininkoroglu-mods
 
-Function hooks are early access. Claude Code 2.1.288 and later load them by default, so there is nothing to switch on.
+Function hooks are early access. Claude Code loads them by default, so there is nothing to switch on.
 
 ## After installing
 
@@ -201,7 +201,7 @@ Reach L2: it writes files and runs processes.
 - A backgrounded command (`run_in_background`) is not filtered, because its result is a task id.
 - A command inside `$(...)`, a heredoc or a process substitution, or one whose output is redirected to a file, is not filtered.
 - A chain of several printing commands gets only the generic cleanup (colour codes, carriage-return redraws, repeated lines).
-- `output-flood` 0.3.0 and later measure the filtered result, whichever order the two mods load in. An older `output-flood` loaded after bash-diet measures the output before the filter, and its note names a size the model never read.
+- The current `output-flood` measures the filtered result, whichever order the two mods load in. An older `output-flood` loaded after bash-diet measures the output before the filter, and its note names a size the model never read.
 
 ## Development
 

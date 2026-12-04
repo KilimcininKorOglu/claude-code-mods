@@ -1,32 +1,32 @@
 # bash-diet
 
-Bir Bash komutunun yazdırdığı çıktının büyük kısmı model için gereksizdir: progress bar'lar, yüzlerce başarılı test satırı, iki kez gelen aynı uyarı, renk kodları. Bunların hepsi context'e girer ve sonraki her istekte maliyeti ödenir. Bu mod, her Bash sonucunu model okumadan önce kısaltır. Bilinen komutlar (git, test runner'ları, linter'lar, derleyiciler, package manager'lar, container'lar, dosya listeleme ve arama) kendi filtrelerinden geçer. Diğer bütün komutlar genel bir temizlikten geçer. Bir filtre bir kısmı dışarıda bıraktığında tam çıktı, modelin açabileceği bir dosyada saklanır.
+Bir Bash komutunun çıktısının büyük kısmı model için gereksizdir: progress bar'lar, yüzlerce başarılı test satırı, iki kez gelen aynı uyarı, renk kodları. Bunların hepsi context'e girer. Sonraki her istekte bunların maliyeti ödenir. Bu mod, her Bash sonucunu model okumadan önce kısaltır. Bilinen komutlar kendi filtrelerinden geçer: git, test runner'ları, linter'lar, derleyiciler, package manager'lar, container'lar, dosya listeleme ve arama. Diğer bütün komutlar genel bir temizlikten geçer. Bir filtre çıktının bir kısmını atarsa tam çıktı bir dosyada saklanır. Model bu dosyayı açabilir.
 
 ## Ne yapar
 
 1. Mod Bash tool'unu izler. Komut çalıştıktan sonra çıktıyı modelden önce okur: başarılı bir komutta `stdout` ve `stderr`, başarısız bir çıkışta hata metni. Subagent çağrıları da aynı hook'tan geçer.
-2. Mod komutu bir shell gibi okur. Komutun önündeki değişkenleri ve wrapper'ları (`FOO=1`, `timeout 60`, `nice`, `env`, `sudo`) ayırır. `cd app && cargo test` gibi bir zincirde, çıktı yazdıran tek komut filtrelenir. Bir pipeline şu durumlarda filtrelenir: son aşaması `grep` ya da `rg` ise ya da çıktıyı üreten komuttan sonra yalnız `cat`, `head` ya da `-f` olmadan bir `tail` geliyorsa.
+2. Mod komutu bir shell gibi okur. Komutun önündeki değişkenleri ve wrapper'ları (`FOO=1`, `timeout 60`, `nice`, `env`, `sudo`) ayırır. `cd app && cargo test` gibi bir zincirde, çıktı yazdıran tek komut filtrelenir. Bir pipeline şu durumlarda filtrelenir: son aşaması `grep` ya da `rg` ise ya da çıktıyı üreten komuttan sonra sadece `cat`, `head` ya da `-f` olmadan bir `tail` geliyorsa.
 3. Filtre, çıktıda okumak istediğiniz kısmı tutar ve geri kalanını atar:
    - Başarılı bir test çalıştırması tek bir sayı satırına indirilir. Başarısız bir çalıştırma her hatayı, mesajıyla ve sizin kodunuzun stack frame'leriyle tutar.
    - Bir build her diagnostic'i bir kez tutar: önce error'lar, en sonda sonuç.
    - Bir listeleme, arama ya da tablo, satırları bir sınıra kadar tutar ve sonuna geri kalan satırların sayısını yazar.
    - Progress bar'lar, indirme satırları, spinner'lar ve renk kodları her çıktıdan kaldırılır.
-4. Mod, iki komuta çıktıyı küçülten bir flag ekler: sayı, aralık ya da format verilmemişse `git log -10` ve `pytest --tb=short -q`. Hiçbir aracı JSON gibi daha büyük bir biçime çevirmez, çünkü başarısız bir komutun metni hook'a 10.000 karakterde kesilmiş olarak ulaşır ve bir JSON raporu bu sınırı düz metinden çok daha önce aşar. Model JSON'u kendisi istediğinde (`go test -json`, `jest --json`, `eslint -f json`, `rspec --format json`, `rubocop --format json`, `phpstan analyse --error-format=json`, `ruff check --output-format=json`) filtre bu raporu okur. Flag yalnız permission kontrolü yeni komutu modelin yazdığı komutla aynı şekilde okuduğunda eklenir. Şu durumlarda flag hiç eklenmez: argümanlar zaten bir biçim seçmişse, komut bir pipeline ya da zincirin içindeyse, `sudo` sonrasında geliyorsa ya da bir yönlendirme varsa.
-5. Çıktının %5'inden ya da 40 karakterden az kazandıran filtrelenmiş bir sonuç atılır ve model çıktıyı olduğu gibi okur. Kendi kurallarınız da aynı eşiğe tabidir. Daha küçük bir kazanç, yalnız modelin okuduğu metni değiştirir ve kimseye yararı olmayan bir kısaltmayı sayardı. İki durumda filtrelenmiş sonuç her zaman kullanılır:
+4. Mod, iki komuta çıktıyı küçülten bir flag ekler: `git log -10` ve `pytest --tb=short -q`. Bunu sadece komutta sayı, aralık ya da format yoksa yapar. Mod hiçbir aracı JSON gibi daha büyük bir biçime çevirmez. Nedeni şudur: başarısız bir komutun metni hook'a 10.000 karakterde kesilmiş olarak ulaşır. Bir JSON raporu bu sınırı düz metinden çok daha önce aşar. Model JSON'u kendisi istediğinde (`go test -json`, `jest --json`, `eslint -f json`, `rspec --format json`, `rubocop --format json`, `phpstan analyse --error-format=json`, `ruff check --output-format=json`) filtre bu raporu okur. Flag sadece permission kontrolü yeni komutu modelin yazdığı komutla aynı şekilde okuduğunda eklenir. Şu durumlarda flag hiç eklenmez: argümanlar zaten bir biçim seçmişse, komut bir pipeline ya da zincirin içindeyse, `sudo` sonrasında geliyorsa ya da bir yönlendirme varsa.
+5. Filtrelenmiş sonuç çıktının %5'inden ya da 40 karakterden az kazandırıyorsa atılır. Bu durumda model çıktıyı olduğu gibi okur. Kendi kurallarınız için de aynı sınır geçerlidir. Daha küçük bir kazanç kimseye yaramaz, sadece modelin okuduğu metni değiştirir. İki durumda filtrelenmiş sonuç her zaman kullanılır:
    - Credential değerleri maskelenmiş bir `env` ya da `printenv` listesi. Bunun için tam çıktı dosyası tutulmaz, çünkü bu dosya maskelenmiş değerleri içerirdi. `BASH_DIET_RAW=1 env` değerleri geri verir.
    - Bir flag eklendikten sonraki çıktı, çünkü ham çıktı artık modelin istemediği bir biçimdedir.
 
-   Claude Code, 30.000 karakteri aşan bir çıktıyı bir dosyaya yazar ve modele yalnız 2KB'lık bir önizleme ile dosyanın path'ini verir. Mod bu dosyanın tamamını filtreler. Ancak filtrelenmiş sonuç yalnız önizlemeden kısaysa kullanılır. Kazanç da önizlemeye göre hesaplanır.
+   Claude Code, 30.000 karakteri aşan bir çıktıyı bir dosyaya yazar ve modele sadece 2KB'lık bir önizleme ile dosyanın path'ini verir. Mod bu dosyanın tamamını filtreler. Ancak filtrelenmiş sonuç sadece önizlemeden kısaysa kullanılır. Kazanç da önizlemeye göre hesaplanır.
 6. Bir filtre satırları dışarıda bıraktığında ya da başarısız bir çalıştırma 500 karakter veya daha fazla yazdırdığında tam çıktı saklanır ve sonucun sonuna dosyanın path'i eklenir:
 
        [full output: /var/folders/.../bash-diet/3fa9c1b2d4e5.log]
 
-   Engine sonucu zaten kestiyse dosya engine'in kendi kopyasıdır. Kesmediyse `$TMPDIR/bash-diet/` altındaki bir dosyadır. Bu dizin en fazla 200 dosyayı 30 gün boyunca tutar. Başarısız bir komutun metni hook'a, Claude Code tarafından 10.000 karakterde kesilmiş olarak ulaşır ve metnin ortası hiçbir yere yazılmaz. Bu durumda dosya yalnız hook'a ulaşan kısmı içerir ve satır bunu bildirir:
+   Engine sonucu zaten kestiyse dosya engine'in kendi kopyasıdır. Kesmediyse `$TMPDIR/bash-diet/` altındaki bir dosyadır. Bu dizin en fazla 200 dosyayı 30 gün boyunca tutar. Claude Code, başarısız bir komutun metnini hook'a ulaşmadan önce 10.000 karakterde keser. Metnin ortası hiçbir yere yazılmaz. Bu durumda dosya sadece hook'a ulaşan kısmı içerir. Satır da bunu gösterir:
 
        [output cut by Claude Code at 10000 characters; the middle is lost: /var/folders/.../bash-diet/3fa9c1b2d4e5.log]
 7. Başarısız bir komut, exit code'uyla birlikte hata olarak kalır: model `Exit code 1` değerini ve filtrelenmiş metni bir tool hatası olarak okur.
-8. Session başında, `/clear` sonrasında ve bir compaction'dan sonra model tek bir not okur: kısaltılmış bir sonuç eksiksizdir, tam çıktı belirtilen path'tedir ve `BASH_DIET_RAW=1 <komut>` tam byte'ları geri verir.
-9. Playwright MCP, her browser çağrısının kodunu sonucunda `### Ran Playwright code` başlığı altında tekrarlar: `browser_run_code_unsafe` ve `browser_evaluate` için modelin yazdığı kodu ve her click ya da navigation'ın kodunu. Mod bu bölümü her Playwright browser tool'unun sonucundan her zaman, hiçbir ayar gerektirmeden kaldırır. Sayfa, snapshot bağlantısı, console olayları ve varsa hata korunur. Bu bilgisayarın 30 günlük transcript'lerinde bu bölüm, bütün Playwright sonuç metninin yarısından fazlasıydı: 1,8 milyon karakterin yaklaşık 950.000'i. Modun `PLAYWRIGHT_MCP_CODEGEN` değerini ayarlaması işe yaramaz, çünkü MCP server, session başlangıcı çalışmadan önce başlar (2.1.283 üzerinde ölçüldü).
+8. Session başında, `/clear` sonrasında ve bir compaction'dan sonra model tek bir not okur: kısaltılmış bir sonuç eksiksizdir, tam çıktı yazılan path'tedir ve `BASH_DIET_RAW=1 <komut>` tam byte'ları geri verir.
+9. Playwright MCP, her browser çağrısının kodunu sonucunda `### Ran Playwright code` başlığı altında tekrarlar: `browser_run_code_unsafe` ve `browser_evaluate` için modelin yazdığı kodu ve her click ya da navigation'ın kodunu. Mod bu bölümü her Playwright browser tool'unun sonucundan her zaman, hiçbir ayar gerektirmeden kaldırır. Sayfa, snapshot bağlantısı, console olayları ve varsa hata korunur. Bu bilgisayarın 30 günlük transcript'lerinde bu bölüm, bütün Playwright sonuç metninin yarısından fazlasıydı: 1,8 milyon karakterin yaklaşık 950.000'i. Modun `PLAYWRIGHT_MCP_CODEGEN` değerini ayarlaması işe yaramaz, çünkü MCP server, session başlangıcı çalışmadan önce başlar. Bu sıra ölçüldü.
 10. [sidebar](../sidebar) açıkken session'ın kazancı orada "Bash output" başlığı altında gösterilir. Sidebar kapalıysa kazancı status line gösterir.
 
 ## Filtreler
@@ -58,7 +58,7 @@ Modun kendi filtresinin olduğu bütün komutlar aşağıdadır. `*` ile işaret
 
 ## Ölçülen kazanç
 
-Claude Code 2.1.282, Claude Opus 5.5 ve bash-diet 0.1.2 ile ölçüldü. Örnek repository Go, Rust, Node, Python, Gradle, .NET, Swift, Ruby, PHP ve C projeleri içerir. Her projede bir başarısız test ya da build hatası vardır. Headless bir session aynı 35 komutu sırayla çalıştırdı: git, build'ler, testler, linter'lar, paket listeleri, dosya listeleme ve aramalar, `docker ps` ve `images`, `env`, `ps`, `df`, `du`. Session üç kez modla, üç kez modsuz çalıştırıldı. Değerler üç çalıştırmanın medyanıdır.
+Claude Opus ile ölçüldü. Örnek repository Go, Rust, Node, Python, Gradle, .NET, Swift, Ruby, PHP ve C projeleri içerir. Her projede bir başarısız test ya da build hatası vardır. Headless bir session aynı 35 komutu sırayla çalıştırdı: git, build'ler, testler, linter'lar, paket listeleri, dosya listeleme ve aramalar, `docker ps` ve `images`, `env`, `ps`, `df`, `du`. Session üç kez modla, üç kez modsuz çalıştırıldı. Değerler üç çalıştırmanın medyanıdır.
 
 | | Mod olmadan | Mod ile | Kazanç |
 |---|---|---|---|
@@ -91,9 +91,9 @@ Claude Code 2.1.282, Claude Opus 5.5 ve bash-diet 0.1.2 ile ölçüldü. Örnek 
 | Sistem | `env`, `ps aux`, `df -h`, `du -sh` | 9.560 | 8.927 | %7 |
 | Toplam | 35 komut | 38.277 | 20.653 | %46 |
 
-- En küçük kazançlar `env` (filtre yalnız credential değerlerini maskeler), `php -l`, `make` ve `go vet` komutlarındadır: bu komutların çıktısı zaten birkaç satırdır ve sayılarının büyük kısmı çağrının kendi 100 token'ıdır.
+- En küçük kazançlar `env` (filtre sadece credential değerlerini maskeler), `php -l`, `make` ve `go vet` komutlarındadır: bu komutların çıktısı zaten birkaç satırdır ve sayılarının büyük kısmı çağrının kendi 100 token'ıdır.
 
-Bu session'dan sonra eklenen filtreler, bir deneme projesinde her biri tek bir çalıştırmayla, sonucun karakter sayısı olarak ölçüldü:
+Bu session'dan sonra eklenen filtreler, bir test projesinde her biri tek bir çalıştırmayla, sonucun karakter sayısı olarak ölçüldü:
 
 | Komut | Mod olmadan | Mod ile | Kazanç |
 |---|---|---|---|
@@ -116,7 +116,7 @@ Bu session'dan sonra eklenen filtreler, bir deneme projesinde her biri tek bir �
 Hiçbir filtrenin tanımadığı bir komut için kendi kuralınızı yazabilirsiniz. Kurallar iki dosyada tutulur:
 
 - `~/.claude/bash-diet/filters.json`, bütün projeler için. Bu dosya olduğu gibi çalışır.
-- `<repository>/.bash-diet/filters.json`, tek bir proje için. Bu dosya yalnız `/bash-diet trust` komutundan sonra çalışır. İçeriği değiştiğinde yeniden durur, çünkü clone'lanmış bir repository ile gelen bir dosya modelden çıktı gizleyebilir.
+- `<repository>/.bash-diet/filters.json`, tek bir proje için. Bu dosya sadece `/bash-diet trust` komutundan sonra çalışır. İçeriği değişirse dosya yeniden çalışmaz. Nedeni şudur: clone'lanmış bir repository ile gelen bir dosya modelden çıktı gizleyebilir.
 
 Sizin kuralınız, aynı komut için modun kendi filtresinden önce çalışır. Adımlar bu sırayla çalışır ve her biri isteğe bağlıdır:
 
@@ -141,11 +141,11 @@ Sizin kuralınız, aynı komut için modun kendi filtresinden önce çalışır.
 ```
 
 - `match_command`, değişkenler ve wrapper'lar ayrıldıktan sonra komutun kelimelerine uygulanan bir JavaScript regex'idir. Baştaki `(?i)` büyük/küçük harf farkını yok sayar.
-- `strip_lines_matching` eşleşen satırları atar, `keep_lines_matching` yalnız eşleşen satırları tutar. Bir kural bu ikisinden yalnız birini kullanır.
-- `match_output`, çıktının tamamı `pattern` ile eşleşiyorsa ve `unless` ile eşleşmiyorsa yalnız `message` ile cevap verir.
+- `strip_lines_matching` eşleşen satırları atar, `keep_lines_matching` sadece eşleşen satırları tutar. Bir kural bu ikisinden sadece birini kullanır.
+- `match_output`, çıktının tamamı `pattern` ile eşleşiyorsa ve `unless` ile eşleşmiyorsa sadece `message` ile cevap verir.
 - `head_lines` ve `tail_lines` çıktının iki ucunu tutar ve aralarına bir sayı yazar. Ardından `max_lines` satır sayısını sınırlar.
 
-Hatalı bir dosyanın doğru kuralları yine çalışır ve tek bir transcript satırı her hatayı belirtir. `/bash-diet filters` iki dosyayı, kurallarını ve yerleşik kuralları listeler.
+Hatalı bir dosyanın doğru kuralları yine çalışır. Tek bir transcript satırı her hatayı gösterir. `/bash-diet filters` iki dosyayı, kurallarını ve yerleşik kuralları listeler.
 
 ## Komut
 
@@ -160,22 +160,22 @@ Hatalı bir dosyanın doğru kuralları yine çalışır ve tek bir transcript s
     /bash-diet discover [days] [all]         modelin önceki session'larda okuduğu çıktı, filtreye göre; hiçbir filtrenin okumadığı komutlar
     /bash-diet learn [days] [write]          bir CLI hatası yüzünden başarısız olan komutlar ve ardından çalışan biçimleri
 
-- `gain`, `~/.claude/bash-diet/gain/` içindeki kayıtları okur: her session ve gün için bir dosya, 90 gün boyunca saklanır. Her rapor, ölçülen karakter sayısını öncesi ve sonrası olarak verir. Token değeri, token başına dört karakter kabul edilerek yapılan bir tahmindir. `history` ve `graph` yalnız karakter sayısını verir.
+- `gain`, `~/.claude/bash-diet/gain/` içindeki kayıtları okur: her session ve gün için bir dosya, 90 gün boyunca saklanır. Her rapor, ölçülen karakter sayısını öncesi ve sonrası olarak verir. Token değeri, token başına dört karakter kabul edilerek yapılan bir tahmindir. `history` ve `graph` sadece karakter sayısını verir.
 - `cost`, context'e girmeyen token'ları Kasım 2026 model liste fiyatlarıyla hesaplar: bir kez cache write fiyatıyla ve sonraki her istek için bir kez cache read fiyatıyla. Haiku 5.5, 100.000 token'ı aşan bir prompt'u daha yüksek fiyatla faturalandırır. Mod her isteğin boyutunu bilmez. Bu yüzden bu model için iki tutarı da yazar.
 - `discover` ve `learn`, varsayılan olarak bu projenin son 30 günlük transcript'lerini okur. `discover all` her projenin transcript'lerini okur. Komut hemen cevap verir ve rapor ardından bir transcript satırı olarak gelir.
-- `learn` yalnız şunları sayar: bilinmeyen bir flag, bulunamayan bir komut, eksik bir argüman ya da bir syntax hatası yüzünden başarısız olan tek bir komut ve bunu üç çağrı içinde izleyen, başarılı çalışan benzer bir komut. `learn write` bu çiftleri repository'deki `.claude/rules/cli-corrections.md` dosyasına yazar. Model bu dosyayı sonraki session'larda okur. Credential içerebilecek bir komut hiçbir zaman yazılmaz.
+- `learn` sadece şunları sayar: bilinmeyen bir flag, bulunamayan bir komut, eksik bir argüman ya da bir syntax hatası yüzünden başarısız olan tek bir komut ve bunu üç çağrı içinde izleyen, başarılı çalışan benzer bir komut. `learn write` bu çiftleri repository'deki `.claude/rules/cli-corrections.md` dosyasına yazar. Model bu dosyayı sonraki session'larda okur. Credential içerebilecek bir komut hiçbir zaman yazılmaz.
 
 ## Kurulum
 
     claude plugin marketplace add KilimcininKorOglu/claude-code-mods
     claude plugin install bash-diet@kilimcininkoroglu-mods
 
-Function hook'lar early access aşamasında. Claude Code 2.1.288 ve sonrası onları varsayılan olarak yükler, bu yüzden açmanız gereken bir ayar yoktur.
+Function hook'lar early access aşamasındadır. Claude Code onları varsayılan olarak yükler. Bu yüzden açmanız gereken bir ayar yoktur.
 
 ## Kurulumdan sonra
 
 1. Claude Code'u yeniden başlatın.
-2. Aynı amaçla Bash komutlarını yeniden yazan başka bir araç kullanıyorsanız onu kapatın. Böylece her çıktı yalnız bir kez filtrelenir.
+2. Aynı amaçla Bash komutlarını yeniden yazan başka bir araç kullanıyorsanız onu kapatın. Böylece her çıktı sadece bir kez filtrelenir.
 3. Bir projenin kendi kurallarını kullanmak için `.bash-diet/filters.json` dosyasını yazın ve o projede `/bash-diet trust` komutunu çalıştırın.
 
 ## Nelere erişir
@@ -189,19 +189,19 @@ Claude Code 2.1.325 üzerinde `claude plugin validate` ile doğrulandı:
 Reach L2: dosya yazar ve process çalıştırır.
 
     1. Okur:         her Bash komutunu ve çıktısını; her Playwright MCP browser tool'unun sonucunu; iki filters.json dosyasını; bu session'ın modelini, harcamasını ve id'sini; discover ve learn için ~/.claude/projects altındaki transcript'leri
-    2. Çalıştırır:   modelin kendi Bash komutunu, permission kontrolü izin verdiğinde çıktısını kısaltan bir flag ekleyerek; git rev-parse, mkdir, rm (yalnız kendi dosyalarını) ve cat (transcript'leri okumak için)
+    2. Çalıştırır:   modelin kendi Bash komutunu, permission kontrolü izin verdiğinde çıktısını kısaltan bir flag ekleyerek; git rev-parse, mkdir, rm (sadece kendi dosyalarını) ve cat (transcript'leri okumak için)
     3. Gönderir:     çıktının yerine filtrelenmiş sonucu ve kod tekrarı kaldırılmış her Playwright sonucunu modele; makineden dışarı hiçbir şey çıkmaz
     4. Saklar:       tam çıktıları $TMPDIR/bash-diet altında (200 dosya, 30 gün); kazanç kayıtlarını ~/.claude/bash-diet/gain altında (90 gün); learn write ile .claude/rules/cli-corrections.md dosyasını; $.store içinde açık/kapalı ayarını, exclude'ları ve güvenilen kural dosyalarının hash'lerini
-    5. Düşman girdi: bir komutun çıktısı yalnız regex'lerden ve JSON.parse'tan geçer, hiçbir zaman çalıştırılmaz; bir proje kural dosyası yalnız /bash-diet trust komutundan sonra ve SHA-256 değeri eşleştiği sürece çalışır; credential'a benzer adlara sahip env değerleri maskelenir
+    5. Düşman girdi: bir komutun çıktısı sadece regex'lerden ve JSON.parse'tan geçer, hiçbir zaman çalıştırılmaz; bir proje kural dosyası sadece /bash-diet trust komutundan sonra ve SHA-256 değeri eşleştiği sürece çalışır; credential'a benzer adlara sahip env değerleri maskelenir
 
 ## Sınırlar
 
 - Bir filtre, çıktının bilinen biçimini okur. Çıktı biçimini değiştiren bir araç, filtrenin gerekenden az satır tutmasına neden olabilir. Bu durumda tam çıktı dosyasını ve `BASH_DIET_RAW=1` kullanabilirsiniz.
-- 10.000 karakteri aşan başarısız bir komut çıktısının ortası, mod onu görmeden önce Claude Code tarafından atılır. Mod bu kısmı geri getiremez. Yalnız çıktının kesildiğini bildirir.
+- 10.000 karakteri aşan başarısız bir komut çıktısının ortası, mod onu görmeden önce Claude Code tarafından atılır. Mod bu kısmı geri getiremez. Sadece çıktının kesildiğini gösterir.
 - Arka planda çalıştırılan bir komut (`run_in_background`) filtrelenmez, çünkü onun sonucu bir task id'sidir.
 - `$(...)`, bir heredoc ya da process substitution içindeki bir komut ve çıktısı bir dosyaya yönlendirilen bir komut filtrelenmez.
-- Çıktı yazdıran birden çok komuttan oluşan bir zincir yalnız genel temizlikten geçer (renk kodları, carriage return ile yeniden çizilen satırlar, tekrarlanan satırlar).
-- `output-flood` 0.3.0 ve sonrası, iki mod hangi sırayla yüklenirse yüklensin, filtrelenmiş sonucu ölçer. bash-diet'ten sonra yüklenen eski bir `output-flood` sürümü çıktıyı filtreden önce ölçer ve notunda modelin hiç okumadığı bir boyutu yazar.
+- Çıktı yazdıran birden çok komuttan oluşan bir zincir sadece genel temizlikten geçer (renk kodları, carriage return ile yeniden çizilen satırlar, tekrarlanan satırlar).
+- `output-flood`'un güncel sürümü, iki mod hangi sırayla yüklenirse yüklensin filtrelenmiş sonucu ölçer. bash-diet'ten sonra yüklenen eski bir `output-flood` sürümü ise çıktıyı filtreden önce ölçer. Bu sürüm notunda modelin hiç okumadığı bir boyutu yazar.
 
 ## Geliştirme
 
