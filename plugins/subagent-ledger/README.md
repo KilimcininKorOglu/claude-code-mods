@@ -33,7 +33,7 @@ You fan a task out to five subagents, and afterwards `/cost` gives one total: wh
     claude plugin marketplace add KilimcininKorOglu/claude-code-mods
     claude plugin install subagent-ledger@kilimcininkoroglu-mods
 
-Function hooks are early access. Claude Code 2.1.288 and later load them by default, so there is nothing to switch on.
+Function hooks are early access. Claude Code loads them by default, so there is nothing to switch on.
 
 ## After installing
 
