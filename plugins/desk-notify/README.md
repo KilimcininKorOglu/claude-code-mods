@@ -20,7 +20,7 @@ The notification command returns at once and is killed after 5 seconds, so a hun
 
 The desktop is read once per session: `OS=Windows_NT` means Windows, otherwise `uname -s` names `Darwin` or `Linux`. On any other system the mod says so once and sends nothing. A notification command that fails or is missing is reported once as a transcript line, until a different failure replaces it.
 
-In the live check on 2.1.282, a question the model asked with `AskUserQuestion` ran `osascript` with exit 0 before the question showed up.
+In the live check, a question the model asked with `AskUserQuestion` ran `osascript` with exit 0 before the question showed up.
 
 ## Command
 
@@ -36,7 +36,7 @@ Each event is on by default and its setting is kept across sessions. There is no
     claude plugin marketplace add KilimcininKorOglu/claude-code-mods
     claude plugin install desk-notify@kilimcininkoroglu-mods
 
-Function hooks are early access. Claude Code 2.1.288 and later load them by default, so there is nothing to switch on.
+Function hooks are early access. Claude Code loads them by default, so there is nothing to switch on.
 
 ## After installing
 

@@ -1,16 +1,16 @@
 # desk-notify
 
-Bir session'ı bir pencerede çalışır hâlde bırakıp başka bir pencereye geçtiğinizi düşünün. Bu sırada model size bir soru sorar, plan onayınızı bekler ya da turn'ünü bitirir. Ancak sizi bundan haberdar eden bir şey yoktur. Bu mod bu anlarda bir masaüstü bildirimi gönderir. Böylece hiçbir session siz fark etmeden beklemez.
+Bir session'ı bir pencerede çalışır hâlde bırakıp başka bir pencereye geçtiğinizi düşünün. Bu sırada model size bir soru sorar, plan onayınızı bekler ya da turn'ünü bitirir. Ancak size bunu haber veren bir şey yoktur. Bu mod bu anlarda bir masaüstü bildirimi gönderir. Böylece hiçbir session siz fark etmeden beklemez.
 
 ## Ne yapar
 
-1. Model `AskUserQuestion` çağırdığında, soru cevabınızı beklemeye başlamadan önce `Question awaiting your answer` bildirimi gönderilir.
-2. Model `ExitPlanMode` çağırdığında, plan onayınızı beklemeye başlamadan önce `Plan awaiting your approval` bildirimi gönderilir.
-3. Bir ana loop turn'ü bittiğinde (`Stop`) `Turn finished` bildirimi gönderilir. Bir subagent'ın bitişi `SubagentStop` olayıdır ve bildirim göndermez.
-4. Bir API hatası turn'ü bitirdiğinde (`StopFailure`) hatanın ilk satırıyla birlikte `Turn failed` bildirimi gönderilir. Satır 60 karakterde kesilir ve markdown işaretleri temizlenir. Hata metni yoksa satırın yerine turn'ün son kelimeleri kullanılır.
+1. Model `AskUserQuestion` çağırınca `Question awaiting your answer` bildirimi gönderilir. Bildirim, soru cevabınızı beklemeye başlamadan önce gelir.
+2. Model `ExitPlanMode` çağırınca `Plan awaiting your approval` bildirimi gönderilir. Bildirim, plan onayınızı beklemeye başlamadan önce gelir.
+3. Bir ana loop turn'ü bitince (`Stop`) `Turn finished` bildirimi gönderilir. Bir subagent'ın bitişi `SubagentStop` olayıdır ve bildirim göndermez.
+4. Bir API hatası turn'ü bitirince (`StopFailure`) `Turn failed` bildirimi gönderilir. Bildirimde hatanın ilk satırı bulunur. Satır 60 karakterde kesilir ve markdown işaretleri temizlenir. Hata metni yoksa satırın yerine turn'ün son kelimeleri kullanılır.
 5. Her bildirim `Claude Code` alt başlığını ve proje adını taşır. Proje adı şu sırayla belirlenir: ana repository (git worktree içinde de), yoksa git kökü, o da yoksa session'ın dizini. Ad session başında bir kez okunur. Bu yüzden shell'de çalışan bir `cd` adı değiştirmez.
 
-Bildirim komutu hemen döner ve 5 saniye sonra sonlandırılır. Böylece yanıt vermeyen bir bildirim servisi hiçbir tool çağrısını bekletmez:
+Bildirim komutu hemen döner ve 5 saniye sonra sonlandırılır. Böylece cevap vermeyen bir bildirim servisi hiçbir tool çağrısını bekletmez:
 
 | Masaüstü | Komut |
 |---|---|
@@ -18,9 +18,9 @@ Bildirim komutu hemen döner ve 5 saniye sonra sonlandırılır. Böylece yanıt
 | Linux | `notify-send <başlık> <alt başlık ve gövde>` (alt başlık alanı yoktur) |
 | Windows | bir tıklamayı hiçbir zaman beklemeyen bir PowerShell toast'ı |
 
-Masaüstü türü her session'da bir kez okunur: `OS=Windows_NT` Windows anlamına gelir. Diğer durumlarda `uname -s` çıktısı `Darwin` ya da `Linux` olur. Başka bir sistemde mod bunu bir kez bildirir ve hiçbir bildirim göndermez. Bildirim komutu başarısız olursa ya da bulunamazsa mod bunu transcript'e bir satırla bir kez yazar. Farklı bir hata gelene kadar aynı satır tekrarlanmaz.
+Masaüstü türü her session'da bir kez okunur. `OS=Windows_NT` Windows anlamına gelir. Diğer durumlarda `uname -s` çıktısı `Darwin` ya da `Linux` olur. Başka bir sistemde mod bunu bir kez söyler ve hiçbir bildirim göndermez. Bildirim komutu başarısız olursa ya da bulunamazsa mod bunu transcript'e bir satırla bir kez yazar. Farklı bir hata gelene kadar aynı satır tekrarlanmaz.
 
-2.1.282 üzerindeki canlı denemede model `AskUserQuestion` ile bir soru sordu. Soru ekranda görünmeden önce `osascript` çalıştı ve exit 0 ile bitti.
+Canlı testte model `AskUserQuestion` ile bir soru sordu. Soru ekranda görünmeden önce `osascript` çalıştı ve exit 0 ile bitti.
 
 ## Komut
 
@@ -29,19 +29,19 @@ Masaüstü türü her session'da bir kez okunur: `OS=Windows_NT` Windows anlamı
     /desk-notify plan on | off    onayınızı bekleyen bir plan
     /desk-notify stop on | off    biten ya da başarısız olan bir turn
 
-Her olay varsayılan olarak açıktır ve ayarı session'lar arasında korunur. Tek başına bir `on` ya da `off` komutu yoktur: olaylar tek tek açılır ve kapatılır.
+Her olay varsayılan olarak açıktır. Ayarı session'lar arasında korunur. Tek başına bir `on` ya da `off` komutu yoktur. Olaylar tek tek açılır ve kapatılır.
 
 ## Kurulum
 
     claude plugin marketplace add KilimcininKorOglu/claude-code-mods
     claude plugin install desk-notify@kilimcininkoroglu-mods
 
-Function hook'lar early access aşamasında. Claude Code 2.1.288 ve sonrası onları varsayılan olarak yükler, bu yüzden açmanız gereken bir ayar yoktur.
+Function hook'lar early access aşamasındadır. Claude Code onları varsayılan olarak yükler. Bu yüzden açmanız gereken bir ayar yoktur.
 
 ## Kurulumdan sonra
 
 1. Claude Code'u yeniden başlatın.
-2. macOS'ta bildirim görünmüyorsa Sistem Ayarları → Bildirimler bölümünde `osascript` bildirimlerinin göründüğü uygulamanın ayarlarını kontrol edin. Linux'ta `notify-send` (`libnotify`) paketini yükleyin.
+2. macOS'ta bildirim görünmüyorsa Sistem Ayarları → Bildirimler bölümüne gidin. Orada `osascript` bildirimlerinin göründüğü uygulamanın ayarlarını kontrol edin. Linux'ta `notify-send` (`libnotify`) paketini yükleyin.
 3. Bu bildirimleri zaten gönderen kendi hook'unuz varsa onu kaldırın. Aksi hâlde her olay için iki bildirim gelir.
 
 ## Nelere erişir
@@ -52,13 +52,13 @@ Claude Code 2.1.288 üzerinde `claude plugin validate` ile doğrulandı:
     ❯ ./register.ts calls: $.clock.after (via notifyOn), $.command.register, $.env.get (via readPlatform), $.process.run (via gitOut, readPlatform, send), $.session.cwd (via readProject), $.store.get (via readSettings), $.store.set (via runCommand), $.ui.log
     ❯ ./register.ts env reads: OS
 
-Reach L2: process çalıştırır.
+Reach L2: mod process çalıştırır.
 
     1. Okur:         OS değişkenini, her çağrının tool adını, başarısız bir turn'ün hata metnini ve son asistan mesajını
     2. Çalıştırır:   her session'da bir kez uname -s ve iki git rev-parse çağrısı; her bildirim için bir osascript, notify-send ya da powershell.exe
     3. Gönderir:     sabit bir başlık, proje adı ve başarısız bir turn için hatanın ilk 60 karakterini içeren bir masaüstü bildirimi; modele hiçbir şey göndermez, makineden dışarı hiçbir şey çıkmaz
     4. Saklar:       her olayın açık/kapalı ayarını $.store içinde
-    5. Düşman girdi: proje adı ve hata metni AppleScript string literal'i için escape edilir; PowerShell script'ine yalnız base64 (UTF-16LE) olarak girer ve script -EncodedCommand ile çalışır; notify-send'e tek bir argv öğesi olarak verilir; bu yüzden hiçbiri bir komut çalıştıramaz
+    5. Düşman girdi: proje adı ve hata metni AppleScript string literal'i için escape edilir; PowerShell script'ine sadece base64 (UTF-16LE) olarak girer ve script -EncodedCommand ile çalışır; notify-send'e tek bir argv öğesi olarak verilir; bu yüzden hiçbiri bir komut çalıştıramaz
 
 ## Sınırlar
 
