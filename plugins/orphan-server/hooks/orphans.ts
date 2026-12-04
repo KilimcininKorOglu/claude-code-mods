@@ -235,7 +235,7 @@ export function byAge(orphans: Iterable<Orphan>): Orphan[] {
 type Tone = 'ok' | 'warn' | 'error' | 'dim'
 export type Part = { text: string; kind?: Tone }
 /** A line; `parts` colour pieces of it, and `text` holds the whole line for a sidebar that draws no parts. */
-export type Line = { text: string; kind?: Tone; parts?: Part[] }
+export type Line = { text: string; kind?: Tone; parts?: Part[]; button?: { label: string; command: string; args: string } }
 
 const part = (text: string, kind: Tone | undefined): Part => (kind === undefined ? { text } : { text, kind })
 
@@ -251,22 +251,19 @@ const OLD_AGE = 24 * 60 * MINUTE
  */
 function rowLine(o: Orphan, now: number, current: string): Line {
   const age = now - o.startedAt
-  return partsLine([
+  const line = partsLine([
     part(portsText(o.ports), 'warn'),
     part(` ${labelOf(o.args)} · `, undefined),
     part(durationText(age), age >= OLD_AGE ? 'error' : 'warn'),
     part(' · ', undefined),
     part(sessionText(o.sessionId, current), o.sessionId === current ? undefined : 'dim'),
   ])
+  return { ...line, button: { label: 'stop', command: 'orphan-server', args: `stop ${o.pid}` } }
 }
 
+/** The sidebar section's lines, each with its own stop button (`/orphan-server stop <pid>`). */
 export function sidebarLines(orphans: readonly Orphan[], now: number, current: string): Line[] {
   return byAge(orphans).map(o => rowLine(o, now, current))
-}
-
-/** One stop button per server, run as `/orphan-server stop <pid>`. */
-export function sidebarButtons(orphans: readonly Orphan[]): { label: string; command: string; args: string }[] {
-  return byAge(orphans).map(o => ({ label: `stop ${portsText(o.ports)}`, command: 'orphan-server', args: `stop ${o.pid}` }))
 }
 
 /** The one transcript line while the sidebar is closed. The engine adds the mod name. */

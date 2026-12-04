@@ -73,6 +73,16 @@ describe('orphans', () => {
     expect(isSame(server, undefined)).toBe(false)
   })
 
+  // The sidebar caps a section at 5 buttons, so a list-level button list lost the stop of every server past the fifth.
+  test('every server row carries its own short stop button for its pid, past the section button limit', () => {
+    const servers = Array.from({ length: 7 }, (_, i) => ({ ...server, pid: 4000 + i, ports: [9000 + i], sessionId: 'current', startedAt: STARTED + i }))
+    const rows = sidebarLines(servers, STARTED + 3_600_000, 'current')
+    expect(rows).toHaveLength(7)
+    expect(rows.map(r => r.button?.label)).toEqual(Array(7).fill('stop'))
+    expect(new Set(rows.map(r => r.button?.args))).toEqual(new Set(servers.map(s => `stop ${s.pid}`)))
+    expect(rows.every(r => r.button?.command === 'orphan-server')).toBe(true)
+  })
+
   test('a row turns its age red past a day and keeps this session in the default colour; SIGKILL that fails is red', () => {
     const orphan = { ...server, ports: [8787], sessionId: 'current' }
     const [row] = sidebarLines([orphan], STARTED + 25 * 3_600_000, 'current')

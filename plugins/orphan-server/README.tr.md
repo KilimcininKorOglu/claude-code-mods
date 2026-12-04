@@ -19,7 +19,7 @@ Bu mod, modelin bu repository'de bir Bash çağrısıyla başlattığı ve bir p
    - Parent'ı 1'dir. Yani onu başlatan shell kapandıktan sonra çalışmaya devam etmiştir.
    - Working directory'si session'ın git repository'si ya da onun altındaki bir dizindir.
 3. Her process için bu repository'nin transcript'lerinde onu başlatan Bash çağrısı aranır. Aranan çağrı, process başladığı sırada çalışmakta olan (model çağrıyı yazdıktan sonra, sonucu gelmeden önce) ve komutu process'in argümanlarını içeren çağrıdır. Transcript'lerin sadece bu çağrının bulunabileceği dakikalardaki satırları okunur. Her process sadece bir kez aranır.
-4. Bulunan sunucular tek bir [sidebar](../sidebar) section'ında, en eskisi başta olacak şekilde ve her biri bir stop butonuyla gösterilir. Her satırın renkleri şöyledir:
+4. Bulunan sunucular tek bir [sidebar](../sidebar) section'ında, en eskisi başta olacak şekilde ve her satırın önünde o sunucuya ait bir `[ stop ]` butonu bulunur. Her satırın renkleri şöyledir:
 
    - Port'lar sarıdır.
    - Yaş sarıdır ve bir günü geçince kırmızıya döner.
@@ -28,8 +28,7 @@ Bu mod, modelin bu repository'de bir Bash çağrısıyla başlattığı ve bir p
 
    Örnek bir section:
 
-       :8787 Python -m http.server 8787 · 3h · session 450600b2
-       [ stop :8787 ]
+       [ stop ] :8787 Python -m http.server 8787 · 3h · session 450600b2
 
    Sidebar kapalıyken transcript'e, sunucuları pid'leriyle adlandıran tek bir satır yazılır. Bu satır her sunucu kümesi için bir kez yazılır. Section, sidebar açıldıktan sonraki ilk taramada çizilir.
 5. Buton `/orphan-server stop <pid>` komutunu çalıştırır. Mod önce process'i yeniden okur. Pid artık listelenen sunucuya ait değilse (parent, argümanlar ya da başlama zamanı farklıysa) process'e sinyal gönderilmez. Pid hâlâ aynı sunucuya aitse SIGTERM gönderilir. Sunucu 5 saniye sonra hâlâ çalışıyorsa SIGKILL gönderilir.
@@ -52,7 +51,7 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 ## Kurulumdan sonra
 
 1. Claude Code'u yeniden başlatın.
-2. Section ve stop butonları için [sidebar](../sidebar) modunu yükleyin. Sidebar yüklü değilse mod transcript'e tek bir satır yazar. Bu durumda bir sunucuyu `/orphan-server stop <pid>` komutuyla durdurabilirsiniz.
+2. Section ve stop butonları için [sidebar](../sidebar) modunu yükleyin. Sidebar yüklü değilse mod transcript'e tek bir satır yazar. Bu durumda bir sunucuyu `/orphan-server stop <pid>` komutuyla durdurabilirsiniz. Satır butonundan önceki bir sidebar satırları butonsuz çizer. Orada da komut çalışır.
 
 ## Nelere erişir
 

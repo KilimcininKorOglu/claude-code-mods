@@ -2,7 +2,7 @@ import type {} from '../types/sidebar'
 import type { EngineInterface, Register } from 'claude-code'
 import {
   byAge, callsOf, changedText, configDirOf, cwdsOf, isInside, isSame, listenersOf, listText, logText, matchOf, procsOf,
-  sectionKey, sidebarButtons, sidebarLines, SLACK, stillLine, stoppedLine, timeRegexOf, transcriptDir, type Listener, type Orphan, type Proc,
+  sectionKey, sidebarLines, SLACK, stillLine, stoppedLine, timeRegexOf, transcriptDir, type Listener, type Orphan, type Proc,
 } from './orphans'
 
 const ENABLED_KEY = 'enabled'
@@ -102,7 +102,7 @@ async function toSidebar($: EngineInterface, state: State, orphans: readonly Orp
       return true
     }
     const now = await $.clock.now()
-    return await $.sidebar.set({ consumer: CONSUMER, key: SECTION, title: 'orphan servers', lines: sidebarLines(orphans, now, state.sid), buttons: sidebarButtons(orphans), until: 'session', order: 16 })
+    return await $.sidebar.set({ consumer: CONSUMER, key: SECTION, title: 'orphan servers', lines: sidebarLines(orphans, now, state.sid), until: 'session', order: 16 })
   } catch {
     // The sidebar mod is not installed.
     return false

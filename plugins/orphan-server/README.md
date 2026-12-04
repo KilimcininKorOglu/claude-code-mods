@@ -7,10 +7,9 @@ The model starts a dev server with `(cmd &)`, the session ends, and the server k
 1. At session start, at the end of each main-loop turn, every 60 s in an interactive session and at `/orphan-server`, the mod reads the processes that listen on a TCP port (`lsof -nP -iTCP -sTCP:LISTEN`). The 60 s scan shows a server another session left, or takes down the row of one stopped elsewhere, while this session is idle. A 60 s scan that fails logs its reason once, until a scan passes again.
 2. It keeps only a process whose parent is 1 (it outlived the shell that started it) and whose working directory is the session's git repository or a directory under it.
 3. It reads this repository's transcripts for the Bash call that started each one: a call that ran while the process started (after the model wrote it, before its result) and whose command holds the process's arguments. Only the transcript lines of the minutes that call can sit in are read, and each process is looked up once.
-4. The servers found stand in one [sidebar](../sidebar) section, oldest first, with a stop button each. In each row the ports are yellow, the age yellow and red past one day, and another session's id faint; `this session` stays in the default colour:
+4. The servers found stand in one [sidebar](../sidebar) section, oldest first, each with its own `[ stop ]` button in front of the row. In each row the ports are yellow, the age yellow and red past one day, and another session's id faint; `this session` stays in the default colour:
 
-       :8787 Python -m http.server 8787 · 3h · session 450600b2
-       [ stop :8787 ]
+       [ stop ] :8787 Python -m http.server 8787 · 3h · session 450600b2
 
    While the sidebar is closed, one transcript line names them with their pids, once per set of servers, and the section is drawn at the next scan after the sidebar opens.
 5. The button runs `/orphan-server stop <pid>`. The mod reads the process again first; a pid that no longer belongs to the listed server (another parent, other arguments, another start time) gets no signal. Otherwise it sends SIGTERM, and SIGKILL after 5 seconds if the server still runs. A line says `stopped :8787 ...` with `stopped` green, or says the server `still runs after SIGKILL`, those words red.
@@ -31,7 +30,7 @@ Function hooks are early access. Claude Code loads them by default, so there is 
 ## After installing
 
 1. Restart Claude Code.
-2. Install the [sidebar](../sidebar) mod for the section and its stop buttons. Without it the mod writes one transcript line and `/orphan-server stop <pid>` stops a server.
+2. Install the [sidebar](../sidebar) mod for the section and its stop buttons. Without it the mod writes one transcript line and `/orphan-server stop <pid>` stops a server. A sidebar from before the line button draws the rows without a button, and the command works there too.
 
 ## What it can reach
 
