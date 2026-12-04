@@ -31,7 +31,7 @@ One call does what a live check needs by hand: a temp git repository, tmux, the 
 4. The report holds the pane's final text (the docked sidebar cut off), the transcript condensed (prompts, replies, tool calls and results, command output, mod log lines, and the context hooks added), and what was deleted.
 5. Before deleting, it waits for the probe's claude to exit, because claude writes its transcript as it exits and would bring a deleted directory back. It deletes the temp directory, `<config dir>/projects/<encoded temp path>*` and the `*_inline-*.json` store files written since the probe started (`<config dir>` is `CLAUDE_CONFIG_DIR` when it is set, else `~/.claude`). A probe killed from outside (SIGTERM, SIGHUP) cleans up too.
 
-Measured on Claude Code 2.1.283: a probe of two slash commands took 23 seconds inside a tool call, so the wait on `$.process.run` is not held to the 10-second hook budget.
+Measured: a probe of two slash commands took 23 seconds inside a tool call, so the wait on `$.process.run` is not held to the 10-second hook budget.
 
 What a probe does not test: a mod with a long-lived process of its own (sage-memory's daemon) reuses the running installed process when its protocol is the same, so a probe loads the checkout's hooks but not a daemon change.
 
@@ -56,7 +56,7 @@ claude plugin marketplace add KilimcininKorOglu/claude-code-mods
 claude plugin install probe-runner@kilimcininkoroglu-mods
 ```
 
-Function hooks are early access. Claude Code 2.1.288 and later load them by default, so there is nothing to switch on.
+Function hooks are early access. Claude Code loads them by default, so there is nothing to switch on.
 
 ## After installing
 
