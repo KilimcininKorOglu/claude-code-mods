@@ -16,7 +16,7 @@ You tell the model early on "ask before every push", and after a compaction the 
 3. The notes belong to the session. They are kept in `$.store` under the session's id, so a reloaded module and a resumed session find them again. `/clear` starts a new session, and the notes go with it.
 4. Nothing is sent at a session's start or at a resume, because the conversation there still holds the notes as you pinned them.
 
-Measured on Claude Code 2.1.283 in live sessions with the `sonnet` model: after `/compact` the note reached the model's context, and after `/clear` the model, asked whether a note was pinned, wrote it word for word. A note that asked for one word at the end of every reply was pinned, then `/clear` and a new question followed, 20 times for each text: with the earlier one-line text the model refused the note 4 times, calling it injected; with the current text it followed the note all 20 times.
+Measured in live sessions with the `sonnet` model: after `/compact` the note reached the model's context, and after `/clear` the model, asked whether a note was pinned, wrote it word for word. A note that asked for one word at the end of every reply was pinned, then `/clear` and a new question followed, 20 times for each text: with the earlier one-line text the model refused the note 4 times, calling it injected; with the current text it followed the note all 20 times.
 
 ## Command
 
@@ -32,7 +32,7 @@ While the mod is off, `/pin-note <note>` and `drop` are refused. `on`, `off` and
     claude plugin marketplace add KilimcininKorOglu/claude-code-mods
     claude plugin install pin-note@kilimcininkoroglu-mods
 
-Function hooks are early access. Claude Code 2.1.288 and later load them by default, so there is nothing to switch on.
+Function hooks are early access. Claude Code loads them by default, so there is nothing to switch on.
 
 ## After installing
 
