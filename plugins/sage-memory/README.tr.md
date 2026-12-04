@@ -324,6 +324,22 @@ Tool'ların kuralları şunlardır:
 - Şemasında olmayan bir alan içeren bir tool çağrısı, tool'un alanlarının listesiyle birlikte reddedilir. Böylece yanlış bir çağrı başarılı gibi görünmez.
 - Bu tool'ların hiçbiri onay istemez: her biri sadece modun kendi store'larına yazar. Bir session kaydı, onu yazan session'a aittir.
 
+## memory-optimize skill'i
+
+Mod, `sage-memory:memory-optimize` skill'ini taşır (`skills/memory-optimize/SKILL.md`). Skill'i yalnızca siz başlatırsınız: `/sage-memory:memory-optimize [global | project | all]`. Model onu kendiliğinden açmaz. Argüman verilmezse skill project scope'unda çalışır. `all` önce global, sonra project scope'unda çalışır.
+
+Skill, scope'taki bütün aktif kayıtları okur. Ardından şunları yapar:
+
+- Her session'ın zaten okuduğu bir talimat dosyasını tekrarlayan kaydı siler. Bu dosyalar şunlardır: `~/.claude/CLAUDE.md` ve onun import ettiği dosyalar, `~/.claude/rules/*.md`, projenin `CLAUDE.md` ve `AGENTS.md` dosyaları ve onların import ettiği dosyalar.
+- Bu dosyalardan biriyle çelişen bir kayıt için size soru sorar. Her çelişki için bir soru sorulur.
+- Bir path, tool ya da ayar adı geçen kaydı diskte kontrol eder. Kayıt artık doğru değilse düzeltilir ya da silinir.
+- Import kalıntılarını, tek seferlik örnekleri ve ilerleme notlarını siler.
+- Aynı konudaki kayıtları en fazla 250 karakterlik kayıtlarda birleştirir. Yeni kayıtlar eskilerin yerini alır.
+- Tutulan her kurala, görülmesi gereken anın trigger ya da glob anchor'ını verir.
+- Ayar dosyalarında, artık trigger'lı bir kaydın yerini tuttuğu reminder hook'larını adıyla yazar. Ayar dosyaları değiştirilmez.
+
+Skill değişiklikleri önce bir plan göstermeden uygular, çünkü silinen ya da yeri alınan her kayıt `mcp__sage-memory__recover` ile geri getirilebilir. Sonunda önceki ve sonraki kayıt sayılarını içeren bir rapor verir.
+
 ## Kurulum
 
     claude plugin marketplace add KilimcininKorOglu/claude-code-mods
@@ -338,6 +354,7 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 3. İsteğe bağlı: embedding araması için bir kez `/sage-memory setup` komutunu çalıştırın. Komut `@huggingface/transformers` paketini `npm install` ile `~/.claude/sage-memory/runtime` altına yükler ve modeli indirir: diskte toplam 760 MB, bunun 289 MB'ı model (ölçüldü). Modeli belleğe alan bir process 1,2 GB resident bellek kullandı (bir kez ölçüldü). Setup yapılmazsa arama sadece tam metin aramasıdır. Önceki bir setup'ın modeli `~/.claude/sage-memory/runtime/models/Xenova/` altında kalır. Bir arama cevap verdikten sonra bu model silinebilir.
 4. İsteğe bağlı: bir markdown dosyasındaki notları `/sage-memory import` ile içe aktarın (Komut bölümüne bakın).
 5. Bütün kayıtları silmek için hiçbir session çalışmıyorken `~/.claude/sage-memory` dizinini silin.
+6. Kendi `memory-optimize` skill'iniz varsa (`~/.claude/skills/memory-optimize`), onu kaldırın. Aksi halde model aynı işi yapan iki skill okur.
 
 ## Nelere erişir
 
@@ -352,7 +369,7 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 
 Reach L3: mod uzun süre çalışan yerel bir process başlatır, turn'leri bir modele gönderir ve `/sage-memory setup` sırasında paketleri ve bir modeli indirir.
 
-    1. Okur:         session'ın cevaplarını, prompt'larını, subagent görevlerini ve dosya tool çağrılarını; bir kaydın bağlı olduğu dosyaları; düzenlemelerin hangi fonksiyonlarda yapıldığını bulmak için bir turn'ün düzenlediği dosyaları; içe aktardığınız markdown dosyasını; biten session'ları bulmak için transcript dizinini
+    1. Okur:         session'ın cevaplarını, prompt'larını, subagent görevlerini ve dosya tool çağrılarını; bir kaydın bağlı olduğu dosyaları; düzenlemelerin hangi fonksiyonlarda yapıldığını bulmak için bir turn'ün düzenlediği dosyaları; içe aktardığınız markdown dosyasını; biten session'ları bulmak için transcript dizinini; memory-optimize skill'ini çalıştırdığınızda talimat dosyalarını ve ayar dosyalarındaki hook'ları
     2. Çalıştırır:   node (sürüm kontrolü, launcher, daemon), git rev-parse ve git hash-object, setup sırasında npm install; hepsi argv ile, shell kullanılmadan
     3. Gönderir:     consolidate edilen her turn'ü, curate edilen her dosya grubunu, triage ve compact isteklerini seçtiğiniz modele (varsayılan haiku); setup sırasında npm registry'ye ve Hugging Face'e istekler; daemon sadece ~/.claude/sage-memory içindeki bir Unix socket'i dinler
     4. Saklar:       kayıtları, kayıtların grafiğini, audit log'u ve reminder kaydını ~/.claude/sage-memory altında SQLite'ta; ayarları modun $.store dosyasında

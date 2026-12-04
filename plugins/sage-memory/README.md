@@ -137,6 +137,22 @@ Each file costs one turn, so a project with 20 topic files takes 20 turns. The d
 
 Fifteen tools, `mcp__sage-memory__<name>`: `remember`, `search`, `search_explain`, `for_file`, `for_path`, `graph`, `gather`, `update`, `delete`, `forget`, `recover`, `backfill_recoverable`, `verify`, `hygiene`, `candidates`. `remember`, `search`, `for_file`, `update` and `delete` are listed at once, the rest wait behind ToolSearch. The system prompt's note about the plugin tells the model to look further with `search` and `for_file`, to fix a wrong note with `update` or `delete`, and to save a durable rule, decision, warning or root cause at once with `remember`, without waiting for the turn to end: with scope `project` and an anchor for a fact about the repository, with scope `global` and no anchor for a preference that holds in every project. The note also tells it to pick the scope from the reason behind a rule, not from how strongly you said it. A `remember` close to a live memory answers that memory instead of writing (see Duplicates and contradictions). `update` with `scope` moves a project memory to the global store or back under the same id, and the store it left keeps no copy; a move to `global` drops the path anchors, and a `file_note` or `symbol_note` left without an anchor needs another kind in the same call. A session memory does not move. A tool call with a field its schema does not name is refused with the list of its fields, so a wrong call does not answer as a success. None asks for approval: each writes only to the mod's own stores. A session memory belongs to the session that wrote it.
 
+## The memory-optimize skill
+
+The mod ships the skill `sage-memory:memory-optimize` (`skills/memory-optimize/SKILL.md`). Only you start it, with `/sage-memory:memory-optimize [global | project | all]`; the model does not open it by itself. With no argument it works on the project scope; `all` does global, then project.
+
+The skill reads every active memory of the scope and then:
+
+- deletes a memory that only repeats an instruction file every session already reads: `~/.claude/CLAUDE.md` with the files it imports, `~/.claude/rules/*.md`, and the project's `CLAUDE.md` and `AGENTS.md` with their imports;
+- asks you about a memory that contradicts one of those files, one question per conflict;
+- checks a memory that names a path, tool or setting on disk, and corrects or deletes it;
+- deletes import fragments, one-off samples and progress text;
+- merges the memories of one topic into memories of at most 250 characters, which supersede the old ones;
+- gives each kept rule the trigger or glob anchor of the moment it must be seen;
+- names each reminder hook in the settings files that a triggered memory now replaces, and leaves the settings files unchanged.
+
+It applies the changes without showing a plan first, because every deleted or superseded memory stays recoverable with `mcp__sage-memory__recover`. It ends with a report of the counts before and after.
+
 ## Install
 
     claude plugin marketplace add KilimcininKorOglu/claude-code-mods
@@ -151,6 +167,7 @@ Function hooks are early access. Claude Code loads them by default, so there is 
 3. Optional: run `/sage-memory setup` once for the embedding search. It runs `npm install` of `@huggingface/transformers` into `~/.claude/sage-memory/runtime` and downloads the model: 760 MB on disk together, 289 MB of it the model (measured). A process with the model loaded held 1.2 GB of resident memory (measured once). Without it, search is full text only. The model of an earlier setup stays under `~/.claude/sage-memory/runtime/models/Xenova/` and can be deleted once a search has answered.
 4. Optional: import the notes of a markdown file with `/sage-memory import` (see Command).
 5. To remove every memory, delete `~/.claude/sage-memory` while no session runs.
+6. If you keep a `memory-optimize` skill of your own (`~/.claude/skills/memory-optimize`), remove it. The model would otherwise read two skills that do the same thing.
 
 ## What it can reach
 
@@ -165,7 +182,7 @@ Validated with `claude plugin validate`:
 
 Reach L3, starts a long-lived local process, sends turns to a model, and downloads packages and a model on `/sage-memory setup`.
 
-    1. Reads:    the answers, prompts, subagent tasks and file tool calls of the session; the files a memory is anchored to; the files a turn edited, to name the functions its edits landed in; the markdown file you import; the transcripts directory, to find ended sessions
+    1. Reads:    the answers, prompts, subagent tasks and file tool calls of the session; the files a memory is anchored to; the files a turn edited, to name the functions its edits landed in; the markdown file you import; the transcripts directory, to find ended sessions; when you run the memory-optimize skill, the instruction files and the hooks of the settings files
     2. Runs:     node (the version check, the launcher, the daemon), git rev-parse and git hash-object, npm install on setup; all by argv, no shell
     3. Sends:    each consolidated turn, curated file set, triage and compact request to the model you set (haiku by default); on setup, requests to the npm registry and Hugging Face; the daemon itself listens only on a Unix socket in ~/.claude/sage-memory
     4. Persists: the memories, their graph, audit log and reminder ledger in SQLite under ~/.claude/sage-memory; the settings in the mod's $.store

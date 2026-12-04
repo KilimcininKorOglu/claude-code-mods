@@ -1,0 +1,110 @@
+---
+name: memory-optimize
+description: Consolidate, verify and prune sage-memory notes. Reads every active note of the chosen scope (global = rules for every project, project = the open session's project), merges notes on the same topic, anchors each rule to the moment it is needed (trigger, glob), names reminder hooks a note replaces, fixes notes that the disk disproves, deletes duplicates of CLAUDE.md, import junk and one-off incident logs, and asks only about notes that contradict CLAUDE.md.
+metadata:
+  author: KilimcininKorOglu
+  version: "1.5.0"
+  category: memory
+argument-hint: "[global | project | all]  (default: project)"
+disable-model-invocation: true
+---
+
+Optimize the sage-memory notes of this scope: $ARGUMENTS (empty means `project`; `all` means `global` then `project`).
+
+Apply the changes directly. Do not show a plan for approval first. Every deleted or superseded note stays recoverable with `mcp__sage-memory__recover`, so the store is never at risk. Read every note yourself; do not delegate the reading or the grouping to another agent, because each merge or delete decision needs the full note text.
+
+## 1. Locate the store and count
+
+The stores live in `$CLAUDE_CONFIG_DIR/sage-memory`, or `~/.claude/sage-memory` when `CLAUDE_CONFIG_DIR` is not set; `<stores>` below means that directory.
+
+- Global scope: `<stores>/global.db`, rows with `scope='global'`.
+- Project scope: the directory under `<stores>/` whose `project.json` root equals the session's working directory (or its git root). Find it with:
+  `cd "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/sage-memory" && for f in */project.json; do jq -r --arg d "${f%/project.json}" '"\($d) \(.root // .path)"' "$f"; done`
+  The store file is `<dir>/sage.db`.
+- Count before you change anything and keep the numbers for the report:
+  `sqlite3 -readonly <db> "SELECT scope,status,count(*) FROM memories GROUP BY 1,2;"`
+
+## 2. Read every active note
+
+Prefer `mcp__sage-memory__gather` (statuses `["active"]`, `includeRelations: false`). It persists large pages to a file and can cut the JSON in the middle, so keep the page `limit` near 40 and follow `nextCursor`. If a page file does not parse with `jq`, read the store read-only instead (this depends on the plugin's internal schema, so use it only as the fallback):
+
+```
+sqlite3 -readonly <db> "SELECT id||' {'||coalesce(json_extract(data,'$.sources[0].path'),'session')||'} '||replace(text,char(10),' ') FROM memories WHERE status='active' AND scope='<scope>' ORDER BY created_at,id;" > /tmp/mo-notes.txt
+```
+
+Split the export by source file when it passes about 50 KB, and read each part with the Read tool. Read all parts before you write anything.
+
+## 3. Classify every note
+
+Put each note in exactly one class:
+
+1. **Duplicate of the instruction files.** The rule or fact already stands in an instruction file every session already reads: `~/.claude/CLAUDE.md` and every file it imports with an `@path` line (follow the imports of the imported files too), every `~/.claude/rules/*.md`, and, for project scope, the project's `CLAUDE.md` and `AGENTS.md` with their imports. Read all of them before you classify. Delete it. If the note states an older or weaker version of the rule (for example "say not verified" or "fix only small issues"), delete it as outdated and say so in the reason.
+2. **Contradicts the instruction files.** The note demands the opposite of a CLAUDE.md rule (for example "no command until the user writes devam" against "Keep working"). Keep it and ask with AskUserQuestion: one question per conflict, the note ID and the CLAUDE.md rule named, the recommended option first. Act on the answers in the same run.
+3. **Stale.** It names a path, tool, plugin, version, device or setting. Check the claim on disk (`ls`, `command -v`, `jq` on settings files, `--version`, `gh issue view`, `diskutil list external` and so on). If the subject is gone, delete the note with the measured fact in the reason. If the fact changed, write the current fact into the merged note and record the check date.
+4. **Junk.** Import artifacts (bare headings, old chat questions, fragments of assistant replies), one-off samples or measurements with no lasting use, progress or WIP text, and meta notes about the memory system itself. Delete it.
+5. **Durable and unique.** Keep it as it is, or merge it (next step).
+
+## 4. Merge by topic
+
+- A note holds at most 250 characters, spaces and punctuation included; sage-memory refuses a longer text. Never pack a topic into one long note.
+- Group durable notes that share one topic (one tool, device, service, incident cause or rule area). Remove the repeats inside the group, then write what is left as one or more notes of at most 250 characters with `mcp__sage-memory__remember`, each note one self-contained fact that names its subject (the tool, file or feature) instead of "it". The first note passes every old ID in `supersedes`; sage-memory marks them superseded. `remember` takes no `distinct` field and answers in one of three ways: `Saved as <id>` (a new note); `Added to memory <old>, which is now <new>` (it joined a stored note; check with `sqlite3` that every ID you passed in `supersedes` is now `superseded`, and pass the missing ones with `update` on `<new>`); `Not saved: memory <id> already states this` (nothing was written; call `update` on `<id>` with the new text, anchors and `supersedes`).
+- A note longer than 250 characters that is already in the store is split the same way: its facts become notes of at most 250 characters, and the first passes its ID in `supersedes`.
+- Keep the same scope as the originals. Write the text in English, in plain sentences, with exact paths, commands and numbers. Keep the durable lesson of an incident (cause, fix, how to detect it) and drop the timeline.
+- Write the fact or rule itself. Leave out the day it was written or decided, and who decided or said it (no person's name, no "the user wants", no "Decision:" label), because the record keeps both and every reminder shows them. Keep a date that is part of the fact, such as a deadline or a release day.
+- When two notes disagree, keep the newer verified fact, or measure it now.
+- Use importance 1 only for rules that must surface in every session; 0.7-0.9 for important facts; 0.4-0.6 for niche reference facts.
+- A note that already covers its group well can be rewritten with `mcp__sage-memory__update` (pass `supersedes` for the absorbed IDs) instead of a new note, if its new text stays within 250 characters.
+- Before you write, check that every ID in `supersedes` came from the active list, so no ID is lost or invented.
+
+## 5. Anchor each kept rule to the moment it is needed
+
+A note reaches the model only when something brings it. A `global` note without a trigger goes once per context with the global rules; a `project` note goes only when ranking picks it, once per context. A rule that must hold at a given moment needs an anchor for that moment. For every kept or merged note, ask "when must the model see this?" and set its anchors with `mcp__sage-memory__update` (`anchors` replaces the list, so pass the old anchors too):
+
+| The rule holds | Anchor |
+|---|---|
+| in every reply (language, tone, reporting) | `{type: trigger, on: prompt}` and `{type: trigger, on: tool}` |
+| for every file of a kind (`*_test.go`, migrations) | `{type: glob, pattern: '**/*_test.go'}` |
+| while files of a folder are written, not read | `{type: trigger, on: tool, tools: 'Write\|Edit\|MultiEdit', pattern: 'dir/**'}` |
+| when a tool kind runs (git, deploy) | `{type: trigger, on: tool, tools: 'Bash'}` plus the `command` anchor if one command |
+| after a failed call (root cause first) | `{type: trigger, on: tool_error}` |
+| when one function is edited | `{type: trigger, on: tool, tools: 'Edit\|Write', pattern: '<file>', symbol: '<name>'}` |
+| for every subagent | `{type: trigger, on: subagent}` |
+| once at each context start | `{type: trigger, on: session}` |
+
+- `tools`, `pattern` and `symbol` go only with `on: tool` or `on: tool_error`, and all conditions of one anchor must hold; several anchors on a note are alternatives.
+- A triggered note comes at every match, outside every budget, and leaves the global block. Give a trigger to every rule that must hold at that moment every time; a fact the model looks up stays untriggered.
+- A `global` note already reaches the model in the global block: at each context start, after a compaction and in every subagent. Decide each note's trigger from its content, never from a count: a rule about every reply or every step (the reply language, the user's orders are final, never stop before the work is done) gets `on: prompt` and `on: tool`; a rule about one tool, command or file kind gets only that narrower trigger of the table (an `rg` rule: `on: tool, tools: 'Bash'`; a file-write rule: `tools: 'Write|Edit|MultiEdit'`); a rule about one topic, device or project (CallKit, Ghidra, a server) stays in the global block with no trigger.
+- Write a decision line for every kept note into `/tmp/mo-anchors.txt` before you set anchors: `<id> <trigger kind or global or none> <one-line reason>`. Every kept note has exactly one line; step 8 checks the file.
+- When more than 10 notes would get an `on: tool` trigger, ask with AskUserQuestion before you set them, because each one is sent after every tool call.
+- Also check the anchors already set: a `pattern` that matches no file (`git ls-files` in the project root), a `symbol` no file holds, and a `tools` regex that names no tool are fixed or removed.
+
+## 6. Find hooks the notes replace
+
+Read the `hooks` of `~/.claude/settings.json` and of the project's `.claude/settings.json` and `.claude/settings.local.json`. A hook whose command only prints a reminder text (an `echo` of `additionalContext`, or a script that prints a fixed rule) is replaced by a triggered note: make sure a note states the same rule with the trigger of that hook's event (UserPromptSubmit → `prompt`, PostToolUse → `tool`, PostToolUseFailure → `tool_error`, SubagentStart → `subagent`, SessionStart → `session`, a file matcher → `pattern`). List each such hook in the report with the note that replaces it. Do not edit settings files: removing a hook is the user's call.
+
+## 7. Delete the rest
+
+Call `mcp__sage-memory__delete` with `force: true` and a one-line reason for every note in classes 1-4 that was not superseded. Run independent deletes in parallel batches.
+
+## 8. Verify
+
+- Count again with the same `sqlite3` query and compare it with step 1.
+- List the remaining active IDs with a short text prefix and confirm that every one belongs to the keep set or is a new merged note. Delete or merge any leftover.
+- Check that no active note is longer than 250 characters: `sqlite3 -readonly <db> "SELECT count(*) FROM memories WHERE status='active' AND length(text)>250;"` answers 0.
+- Count the triggered notes: `sqlite3 -readonly <db> "SELECT count(*) FROM memories WHERE status='active' AND data LIKE '%\"type\":\"trigger\"%';"` and compare it with the trigger lines of `/tmp/mo-anchors.txt`; the two numbers are equal.
+- Check that every active note has exactly one line in `/tmp/mo-anchors.txt`; a note without a line was skipped, so decide it now.
+- Check the rules against this run's own work: every rule a note states that the run broke (an unmeasured number, a skipped note, a missing trigger) is fixed in the same pass, not reported as open.
+- Leave the temporary export files under `/tmp`; never remove them with `rm`.
+
+## 9. Report (in the language the instruction files ask for, else the language of the conversation)
+
+Start with the active count before and after. Then list:
+
+- the merged groups (topic and how many notes each absorbed);
+- the delete classes with counts;
+- every stale fact you corrected, with the measurement that disproved it;
+- the conflicts you asked about and the answers applied;
+- the anchors set per trigger kind (event and note count), and the anchors fixed or removed;
+- every reminder hook a note now replaces, with the note ID;
+- anything only the user can do (for example rotating a leaked secret that a note records);
+- that deleted and superseded notes stay recoverable with `mcp__sage-memory__recover`.
