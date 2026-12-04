@@ -33,7 +33,7 @@ The model starts a dev server or a file watcher in the background, moves on, and
 
    A task you or the model stopped writes no such entry; the pane already says `stopped: <task>`. With the sidebar closed nothing is written, because the engine's own task notification already reports the end.
 
-In the live check on 2.1.282 all three subagent paths closed their task: a foreground subagent's `sleep 5` that it waited out, a foreground subagent's `sleep 120` that it left running when it answered, and a background subagent's `sleep 15` that ended after the agent did.
+In the live check all three subagent paths closed their task: a foreground subagent's `sleep 5` that it waited out, a foreground subagent's `sleep 120` that it left running when it answered, and a background subagent's `sleep 15` that ended after the agent did.
 
 In an earlier live check the model started `sleep 900` in the background. The status line showed `1 running · oldest <1m (sleep 900)`. A press on its row in the pane stopped the process, and both the status line and the engine's `1 shell` footer went away.
 
@@ -51,7 +51,7 @@ The command is not `/bg`, because the engine keeps `/bg` for its built-in `/back
     claude plugin marketplace add KilimcininKorOglu/claude-code-mods
     claude plugin install bg-tasks@kilimcininkoroglu-mods
 
-Function hooks are early access. Claude Code 2.1.288 and later load them by default, so there is nothing to switch on.
+Function hooks are early access. Claude Code loads them by default, so there is nothing to switch on.
 
 ## After installing
 
