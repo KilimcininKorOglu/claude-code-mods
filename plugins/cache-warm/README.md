@@ -6,7 +6,7 @@ It follows the behaviour of the cache-tax mod by Karan Bansal (karanb192/claude-
 
 ## What it does
 
-**Keeps the cache warm.** `/cache-warm` arms a six-hour window. Inside it, 50 minutes after the main loop's last model request, the mod sends one tool-less `$.model.fork` over the session's own transcript. The server answers it from the cache, and that refreshes the hour. Every new request pushes the ping later, so a session you are actively using sends no ping at all. The first request of a session, and the first after `/clear` or a compaction, sets the ping as well, so even a tool call that runs past the hour inside the first turn gets its ping in the middle of the turn (measured on 2.1.281: the ping went out while `sleep 110` ran, and the turn ended normally).
+**Keeps the cache warm.** `/cache-warm` arms a six-hour window. Inside it, 50 minutes after the main loop's last model request, the mod sends one tool-less `$.model.fork` over the session's own transcript. The server answers it from the cache, and that refreshes the hour. Every new request pushes the ping later, so a session you are actively using sends no ping at all. The first request of a session, and the first after `/clear` or a compaction, sets the ping as well, so even a tool call that runs past the hour inside the first turn gets its ping in the middle of the turn (measured: the ping went out while `sleep 110` ran, and the turn ended normally).
 
 **Runs with no end under `always`.** `/cache-warm always` is not a window: the ping goes out every 50 minutes for as long as the session lives, and only `/cache-warm off` ends it. The switch is one global key in the mod's own `$.store`, so every later session of every project starts the same loop at its start and after `/clear`.
 
@@ -26,7 +26,7 @@ A message you send to a cold cache is never stopped or delayed. A resumed sessio
 
     /cache-warm:send This message was sent by the cache-warm plugin, not by the person. The session was resumed, and a resumed session can keep its prompt cache warm only after a reply. Do not run a tool or continue a task. Reply with the single word: warm
 
-This is a real turn: it reads the cache, the model answers one word, the pair stays in the conversation, and its end arms the ping again. Nothing is sent when the cache is already gone (your next message pays the same write anyway), in a `-p` run, or when you sent a message within those three seconds. Other mods see it like any other turn: `task-poke` may send its continue prompt after it while tasks are open, and `desk-notify` shows its turn-end notification. Measured on 2.1.283 in a resumed interactive session of 116k tokens: the message went out at the resume, the model answered `warm`, and the next ping forked and read 117k tokens. A resume can break part of the prefix on its own (that session re-wrote 42k of the 116k; another, resumed 40 minutes after its last ping, 4k); the keep-warm turn pays that write at the resume instead of your first message. The three seconds count from the later of the two start hooks, `classic.SessionStart` and `session.start`, because they settle in no fixed order: with every mod of the marketplace loaded, `session.start` settled four seconds after `classic.SessionStart` (measured on 2.1.285), and a wait started by the first alone found a session that had not started and sent nothing.
+This is a real turn: it reads the cache, the model answers one word, the pair stays in the conversation, and its end arms the ping again. Nothing is sent when the cache is already gone (your next message pays the same write anyway), in a `-p` run, or when you sent a message within those three seconds. Other mods see it like any other turn: `task-poke` may send its continue prompt after it while tasks are open, and `desk-notify` shows its turn-end notification. Measured in a resumed interactive session of 116k tokens: the message went out at the resume, the model answered `warm`, and the next ping forked and read 117k tokens. A resume can break part of the prefix on its own (that session re-wrote 42k of the 116k; another, resumed 40 minutes after its last ping, 4k); the keep-warm turn pays that write at the resume instead of your first message. The three seconds count from the later of the two start hooks, `classic.SessionStart` and `session.start`, because they settle in no fixed order: with every mod of the marketplace loaded, `session.start` settled four seconds after `classic.SessionStart` (measured), and a wait started by the first alone found a session that had not started and sent nothing.
 
 ## Commands
 
@@ -109,7 +109,7 @@ On a subscription the dollars are a yardstick, not your bill. How a cache read c
     claude plugin marketplace add KilimcininKorOglu/claude-code-mods
     claude plugin install cache-warm@kilimcininkoroglu-mods
 
-Function hooks are early access. Claude Code 2.1.288 and later load them by default, so there is nothing to switch on.
+Function hooks are early access. Claude Code loads them by default, so there is nothing to switch on.
 
 To load it from a local checkout for one session:
 
