@@ -8,7 +8,7 @@ Some problems do not yield to one more attempt: the same error survives every fi
 2. Every member is asked at the same time:
    - The member that runs on the session's own model forks the session with `$.model.fork`, so it reads the whole conversation from the prompt cache.
    - Every other Claude member gets the conversation as text through `$.model.complete`, at `high` effort. Above 400,000 characters the longest tool outputs are cut first, then the oldest messages are left out. Haiku 4.5, named with `/council members`, reads at most 560,000 characters, because its window is 200k tokens; Haiku 5.5 has 1M, like the other members.
-   - A Gemini member gets the same text through gemini-core, which holds the key, the tier and the thinking level. It needs gemini-core 0.3.0 or later, because each request names its own model.
+   - A Gemini member gets the same text through gemini-core, which holds the key, the tier and the thinking level. Each request names its own model, so it needs a gemini-core that supports that.
 3. The chair forks the session too. It reads the answers under letters (`Member A`, `Member B`), not model names, and writes where the members agree, where they disagree and which side the conversation supports, what they missed, and the next step.
 4. The caller reads the verdict and every answer, each headed with its letter, model and time. A member that failed is named with its reason. When no member answers, the call is refused with each reason, and no chair runs.
 5. A call from a subagent sends no conversation, because a fork and `$.session.messages()` read the main thread. Every member and the chair then get the question alone, as a completion.
@@ -50,11 +50,11 @@ With the sidebar closed, you get one line at the end:
     /council members reset                 the default members
     /council <question>                    runs the council now, also while it is off
 
-`/council <question>` answers `convened: 5 members` at once. When the members and the chair have answered, the mod hands the verdict to the model through `/council:send`, so the model reads it as your message and tells you what it takes from it. A turn that is running meanwhile holds it until the turn ends (measured on 2.1.283).
+`/council <question>` answers `convened: 5 members` at once. When the members and the chair have answered, the mod hands the verdict to the model through `/council:send`, so the model reads it as your message and tells you what it takes from it. A turn that is running meanwhile holds it until the turn ends. That behaviour was measured.
 
 ## Cost
 
-Each run makes one request per member and one for the chair. Measured on Claude Code 2.1.283:
+Each run makes one request per member and one for the chair. Measured:
 
 - A run of the five default members took 25 to 44 seconds; the slowest member sets the pace. Forks took 4 to 11 seconds and read the conversation from the cache (83k tokens in a short session).
 - 400,000 characters of conversation, the default limit, are 163,828 input tokens on Opus 5.5, Sonnet 5 and Fable 5.1, 128,018 on Haiku 4.5 and 120,057 on gemini-3.8-flash.
@@ -68,13 +68,13 @@ The input list prices per million tokens are $8 for Fable 5.2, $2 for Sonnet 5.5
     claude plugin marketplace add KilimcininKorOglu/claude-code-mods
     claude plugin install council@kilimcininkoroglu-mods
 
-Function hooks are early access. Claude Code 2.1.288 and later load them by default, so there is nothing to switch on.
+Function hooks are early access. Claude Code loads them by default, so there is nothing to switch on.
 
 ## After installing
 
 1. Restart Claude Code.
 2. Run `/council on` if the model should call the council by itself. It is off after an install, and `/council <question>` works either way.
-3. For Gemini members, install gemini-core 0.3.0 or later and give it a key (see its README). The council does not depend on it and runs with Claude members alone without it.
+3. For Gemini members, install the current gemini-core and give it a key (see its README). The council does not depend on it and runs with Claude members alone without it.
 
 ## Options
 
@@ -103,8 +103,8 @@ Reach L3: one request per member and one for the chair.
 - Every member answers from what it is sent. A member that does not fork reads the conversation as text, cut at `maxInputChars`, so it can miss what was cut.
 - The chair runs on the session's model and judges answers from its own family too; the letters hide which answer came from which model, not what the answers say.
 - A member or chair answer is capped at 8,192 tokens, thinking included, and a member that has not answered after 5 minutes counts as failed.
-- After a Gemini HTTP 503 the request goes out again at once, without the wait gemini-core names, because `$.clock.sleep` counts against the hook's 10-second budget (measured on 2.1.283). Three quick retries can all hit the same load.
-- Measured on 2.1.283: a plugin tool call ran 333 seconds without a timeout. On 2.1.277 the limit was 60 seconds, so an older Claude Code can cut a slow run short.
+- After a Gemini HTTP 503 the request goes out again at once, without the wait gemini-core names, because `$.clock.sleep` counts against the hook's 10-second budget. That was measured. Three quick retries can all hit the same load.
+- Measured: a plugin tool call ran 333 seconds without a timeout. Older Claude Code builds had a 60-second limit, so an older Claude Code can cut a slow run short.
 
 ## Development
 
