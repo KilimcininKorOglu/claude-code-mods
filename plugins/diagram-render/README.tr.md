@@ -1,18 +1,18 @@
 # diagram-render
 
-Model bir akışı ya da bir mimariyi anlatırken çoğu zaman bir mermaid diyagramı yazar. Terminalde ise yalnız diyagramın kaynak kodu görünür. Bu mod her mermaid bloğunu bilgisayarınızda yüklü `mmdc` ile resme çevirir ve resmi cevabın altına yerleştirir. Blok cevapta metin olarak kalır, resim bloğun altında gösterilir.
+Model bir akışı ya da bir mimariyi anlatırken çoğu zaman bir mermaid diyagramı yazar. Ancak terminalde sadece diyagramın kaynak kodu görünür. Bu mod her mermaid bloğunu bilgisayarınızda yüklü `mmdc` ile resme çevirir. Resmi cevabın altına yerleştirir. Blok cevapta metin olarak kalır, resim bloğun altında görünür.
 
 ## Ne yapar
 
-1. Bir cevap ekrana çizilirken içindeki her kapanmış ` ```mermaid ` bloğu sıraya alınır. Her turn'ün son metni de turn sonunda sıraya alınır. Hâlâ akmakta olan bir bloğun kapanış işareti henüz yoktur, bu yüzden blok sırasını bekler.
-2. Turn bitince sıradaki bloklar arka planda tek tek çizilir: `mmdc -i <hash>.mmd -o <hash>.png -b transparent -t dark -q`, argv ile ve her biri için en fazla 60 saniye. Dosyalar `$TMPDIR/diagram-render` altında durur ve bloğun hash'iyle adlandırılır. Bu sayede bir blok her session'da yalnız bir kez çizilir.
+1. Bir cevap ekrana çizilirken içindeki her kapanmış ` ```mermaid ` bloğu sıraya alınır. Her turn'ün son metni de turn sonunda sıraya alınır. Hâlâ akmakta olan bir bloğun kapanış işareti henüz yoktur. Bu yüzden blok sırasını bekler.
+2. Turn bitince sıradaki bloklar arka planda tek tek çizilir: `mmdc -i <hash>.mmd -o <hash>.png -b transparent -t dark -q`. Komut argv ile çalışır ve her blok için en fazla 60 saniye sürer. Dosyalar `$TMPDIR/diagram-render` altında durur ve bloğun hash'iyle adlandırılır. Bu sayede bir blok her session'da sadece bir kez çizilir.
 3. Resim hazır olunca cevap, altında resimle birlikte yeniden çizilir. Resim en fazla 100 sütun genişliğinde ve 30 satır yüksekliğindedir. Resmin en-boy oranı korunur.
-4. `mmdc`'nin reddettiği bir blok (örneğin syntax hatası olan bir blok) için bir kez `a diagram was not rendered: Error: Parse error ...` log'u yazılır. Blok metin olarak kalır.
-5. PATH'te `mmdc` yoksa mod her session'da bir kez `mmdc is not installed, so mermaid blocks stay text: npm i -g @mermaid-js/mermaid-cli` yazar ve başka hiçbir şey çalıştırmaz.
+4. `mmdc`'nin reddettiği bir blok için (örneğin syntax hatası olan bir blok) bir kez `a diagram was not rendered: Error: Parse error ...` log'u yazılır. Blok metin olarak kalır.
+5. PATH'te `mmdc` yoksa mod her session'da bir kez `mmdc is not installed, so mermaid blocks stay text: npm i -g @mermaid-js/mermaid-cli` yazar. Başka hiçbir şey çalıştırmaz.
 
-Resim yalnız kitty grafik protokolünü destekleyen terminallerde (kitty, Ghostty) görünür. Diğer terminallerde resmin yerinde `mermaid diagram 1` yazısı görünür. Resmi yalnız terminal arayüzü çizer.
+Resim sadece kitty grafik protokolünü destekleyen terminallerde (kitty, Ghostty) görünür. Diğer terminallerde resmin yerinde `mermaid diagram 1` yazısı görünür. Resmi sadece terminal arayüzü çizer.
 
-`mmdc` yüklü değilken yapılan canlı denemede kurulum satırı cevaptan sonra bir kez geldi. PATH'te `mmdc` varken üç düğümlü bir flowchart 1,1 saniyede çizildi. tmux'ta cevabın altında `mermaid diagram 1` göründü ve debug log'da reddedilmiş bir render tree yoktu.
+`mmdc` yüklü değilken yapılan canlı testte kurulum satırı cevaptan sonra bir kez geldi. PATH'te `mmdc` varken üç düğümlü bir flowchart 1,1 saniyede çizildi. tmux'ta cevabın altında `mermaid diagram 1` göründü. Debug log'da reddedilmiş bir render tree yoktu.
 
 ## Komut
 
@@ -24,7 +24,7 @@ Resim yalnız kitty grafik protokolünü destekleyen terminallerde (kitty, Ghost
     claude plugin marketplace add KilimcininKorOglu/claude-code-mods
     claude plugin install diagram-render@kilimcininkoroglu-mods
 
-Function hook'lar early access aşamasında. Claude Code 2.1.288 ve sonrası onları varsayılan olarak yükler, bu yüzden açmanız gereken bir ayar yoktur.
+Function hook'lar early access aşamasındadır. Claude Code onları varsayılan olarak yükler. Bu yüzden açmanız gereken bir ayar yoktur.
 
 ## Kurulumdan sonra
 
@@ -41,13 +41,13 @@ Claude Code 2.1.288 üzerinde `claude plugin validate` ile doğrulandı:
     ❯ ./register.tsx env writes: nothing
     ❯ ./register.tsx env reads: TMPDIR
 
-Reach L2: process çalıştırır ve dosya yazar.
+Reach L2: mod process çalıştırır ve dosya yazar.
 
     1. Okur:         modelin cevaplarının metnini ve çizilen her PNG'nin başlığını
     2. Çalıştırır:   bir kez mmdc --version; her yeni blok için argv ile mmdc
     3. Gönderir:     modele hiçbir şey; makineden dışarı hiçbir şey çıkmaz
     4. Saklar:       bloğun kaynağını ve PNG'sini $TMPDIR/diagram-render altında; açık/kapalı ayarını $.store içinde
-    5. Düşman girdi: blok kaynağı modelden gelir ve mmdc'ye yalnız mmdc'nin parse ettiği bir dosya olarak ulaşır; mermaid bloğu headless bir browser'da çalıştırır, bu yüzden düşmanca bir blok o browser'ın içinde çalışır
+    5. Düşman girdi: blok kaynağı modelden gelir ve mmdc'ye sadece mmdc'nin parse ettiği bir dosya olarak ulaşır; mermaid bloğu headless bir browser'da çalıştırır, bu yüzden düşmanca bir blok o browser'ın içinde çalışır
 
 ## Sınırlar
 
