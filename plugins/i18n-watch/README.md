@@ -64,7 +64,7 @@ In the live check the model added `t('cart.total')` to a file of a project with 
     claude plugin marketplace add KilimcininKorOglu/claude-code-mods
     claude plugin install i18n-watch@kilimcininkoroglu-mods
 
-Function hooks are early access. Claude Code 2.1.288 and later load them by default, so there is nothing to switch on.
+Function hooks are early access. Claude Code loads them by default, so there is nothing to switch on.
 
 ## After installing
 
