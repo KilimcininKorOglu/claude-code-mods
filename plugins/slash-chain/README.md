@@ -18,7 +18,7 @@ You type `/init && /initialize` and expect the second to run too; the engine run
        all 2 command(s) ran
        stopped after /tiny: its turn ended with aborted; not run: /context
 
-5. A prompt or a new chain you type while a chain waits cancels it: `cancelled; not run: /context`. The new chain starts from there. A single command you type (`/cost`) runs beside the waiting chain and does not cancel it, because the mod hooks only the commands whose arguments hold `&& /<name>`. The engine still writes this mod's name in front of every plugin command's output (`task-poke+slash-chain: ...`): it picks the names it writes by a hook's `command` matcher alone, and a chain can start with any command, so this hook cannot name one (measured on 2.1.281 with two probe plugins: a hook with only an `args` matcher that never ran was named, a hook with a `command` matcher was not).
+5. A prompt or a new chain you type while a chain waits cancels it: `cancelled; not run: /context`. The new chain starts from there. A single command you type (`/cost`) runs beside the waiting chain and does not cancel it, because the mod hooks only the commands whose arguments hold `&& /<name>`. The engine still writes this mod's name in front of every plugin command's output (`task-poke+slash-chain: ...`): it picks the names it writes by a hook's `command` matcher alone, and a chain can start with any command, so this hook cannot name one (measured with two probe plugins: a hook with only an `args` matcher that never ran was named, a hook with a `command` matcher was not).
 
 ## When a step fails in words
 
@@ -30,7 +30,7 @@ The mod declares the tool `mcp__slash-chain__fail` (`reason`) at the session's s
 
     stopped after /fail: the model reported it failed: Writing /nonexistent-dir/CLAUDE.md failed: EROFS read-only file system, could not create /nonexistent-dir.; not run: /exit
 
-Measured on 2.1.281: `/fail && /exit`, where `/fail` asked for a write that failed, called the tool, stopped before `/exit`, and the session stayed open; `/ok && /context` did not call it and ran both. A call while no chained step waits on the turn, from a subagent, or without a reason is refused. The last step of a chain and a command outside a chain get no line.
+Measured: `/fail && /exit`, where `/fail` asked for a write that failed, called the tool, stopped before `/exit`, and the session stayed open; `/ok && /context` did not call it and ran both. A call while no chained step waits on the turn, from a subagent, or without a reason is refused. The last step of a chain and a command outside a chain get no line.
 
 ## Command
 
@@ -43,7 +43,7 @@ Measured on 2.1.281: `/fail && /exit`, where `/fail` asked for a write that fail
     claude plugin marketplace add KilimcininKorOglu/claude-code-mods
     claude plugin install slash-chain@kilimcininkoroglu-mods
 
-Function hooks are early access. Claude Code 2.1.288 and later load them by default, so there is nothing to switch on.
+Function hooks are early access. Claude Code loads them by default, so there is nothing to switch on.
 
 ## After installing
 
@@ -69,7 +69,7 @@ Reach L2, it drives Claude: it runs the slash commands you chained.
 - The `fail` tool stands in the tool list of every session, also with no chain, because a tool cannot be taken back once declared.
 - The steps after the first run as a plugin (`origin.kind: 'plugin'`), so a command that answers only the person refuses there. `/disk-janitor delete <path>` is one.
 - A local command succeeds when it does not throw. The engine gives no other error signal, so a command that prints an error and returns counts as done.
-- A skill or prompt command succeeds when its turn ends with `answer` and the model did not call `fail`. A model that says it failed without calling the tool still counts as done: measured on 2.1.281 before the tool, `/fail && /exit`, where `/fail` answered `I could not write CLAUDE.md.`, ran `/exit`, and the session closed. A turn you stop with Esc does stop the chain: `/slow && /exit` stopped with `stopped after /slow: its turn ended with aborted; not run: /exit`, and the session stayed open.
+- A skill or prompt command succeeds when its turn ends with `answer` and the model did not call `fail`. A model that says it failed without calling the tool still counts as done: measured before the tool, `/fail && /exit`, where `/fail` answered `I could not write CLAUDE.md.`, ran `/exit`, and the session closed. A turn you stop with Esc does stop the chain: `/slow && /exit` stopped with `stopped after /slow: its turn ended with aborted; not run: /exit`, and the session stayed open.
 - `/exit` runs as a later step: the engine takes it from a plugin, and the session closes.
 - An unknown first command never reaches the mod: the engine answers `Unknown skill`, and nothing after it runs. An unknown later command stops the chain with the engine's error: `stopped after /x: it failed: $.command.run: no command named /x in this session`.
 - Only `&&` is read. `||`, `;` and `|` stay in the arguments.
