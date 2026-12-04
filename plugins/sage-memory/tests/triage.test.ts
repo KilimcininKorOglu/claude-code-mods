@@ -79,6 +79,10 @@ describe('triage', () => {
     expect(actionOf(memory('a'), gray, { score: 2, reason: '' })).toBe('delete')
     expect(patchOf(memory('a'), 'delete', { score: 2, reason: '' })).toEqual({})
     expect(actionOf(memory('a', { importance: 0.95 }), gray, { score: 1, reason: '' })).toBe('investigate')
+    // A guarded memory rated 2 is marked stale as a review's, so no automatic pass revives it (task 04).
+    const guarded = memory('a', { importance: 0.95, confidence: 0.8 })
+    expect(actionOf(guarded, gray, { score: 2, reason: '' })).toBe('stale')
+    expect(patchOf(guarded, 'stale', { score: 2, reason: '' })).toEqual({ status: 'stale', staleReason: 'review', confidence: 0.4 })
   })
 
   // Stale is for a memory whose anchored source changed, and a stale global memory reaches no session
