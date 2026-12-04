@@ -23,7 +23,7 @@ In the live check a 2980-character prompt was written to the file, the model rea
     claude plugin marketplace add KilimcininKorOglu/claude-code-mods
     claude plugin install prompt-offload@kilimcininkoroglu-mods
 
-Function hooks are early access. Claude Code 2.1.288 and later load them by default, so there is nothing to switch on.
+Function hooks are early access. Claude Code loads them by default, so there is nothing to switch on.
 
 ## After installing
 
