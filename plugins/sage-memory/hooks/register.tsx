@@ -1693,15 +1693,44 @@ async function curatorTargets($: EngineInterface, state: State, written: readonl
  * merge into are deleted. The curator's model already judged their meaning against the ones they
  * replace (and the parts of a split are close to each other by design), so each is written as distinct.
  */
+/**
+ * Writes the parts of a replace step. A refused part takes back the parts this step added, so no half
+ * of a split stands beside the memory it was to replace; a part that joined a stored memory stays.
+ */
+async function writeStepParts($: EngineInterface, state: State, inputs: readonly RememberInput[]): Promise<Memory[]> {
+  const written: Memory[] = []
+  const added: string[] = []
+  try {
+    for (const input of inputs) {
+      const result = await ask<RememberResult>($, state, '/memory/remember', { input: { ...input, distinct: true } })
+      if (result.outcome === 'similar') continue
+      written.push(result.memory)
+      if (result.outcome === 'added') added.push(result.memory.id)
+    }
+  } catch (err) {
+    throw new Error(`${errorText(err)}${await takeBack($, state, added)}`)
+  }
+  return written
+}
+
+/** Deletes the parts a refused step added; the ids it could not delete are named in the step's red line. */
+async function takeBack($: EngineInterface, state: State, ids: readonly string[]): Promise<string> {
+  const left: string[] = []
+  for (const id of ids) {
+    try {
+      await ask($, state, '/memory/delete', { id, force: true, reason: 'curator: another part of the same step was refused' })
+    } catch (err) {
+      left.push(`${id} (${errorText(err)})`)
+    }
+  }
+  return left.length > 0 ? `; parts left behind: ${left.join(', ')}` : ''
+}
+
 async function replaceWith($: EngineInterface, state: State, step: Extract<Step, { kind: 'replace' }>): Promise<void> {
   // Checked before the first write, so a refused part leaves no other part beside the memories it was to replace.
   const long = step.inputs.find(input => input.text.length > MAX_NOTE_CHARS)
   if (long !== undefined) throw new Error(`a text of ${long.text.length} characters; a memory holds at most ${MAX_NOTE_CHARS}`)
-  const written: Memory[] = []
-  for (const input of step.inputs) {
-    const result = await ask<RememberResult>($, state, '/memory/remember', { input: { ...input, distinct: true } })
-    if (result.outcome !== 'similar') written.push(result.memory)
-  }
+  const written = await writeStepParts($, state, step.inputs)
   const replaced = step.replaced.filter(id => !written.some(memory => memory.id === id))
   const reason = `curator: ${step.count} into ${written.map(memory => memory.id).join(', ')}`
   for (const id of replaced) await ask($, state, '/memory/delete', { id, force: true, reason })

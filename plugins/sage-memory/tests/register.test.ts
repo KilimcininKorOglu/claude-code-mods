@@ -1830,7 +1830,33 @@ describe('curator', () => {
     expect(streamOf(w, 'error')).toEqual(['the curator got an answer that is not usable JSON (no JSON object in it)'])
     expect(bodiesOf(w, '/memory/update').length + bodiesOf(w, '/memory/delete').length).toBe(0)
   })
+
+  withSidebar('a split whose second part is refused takes back the part it added and keeps the original', async ($, on) => {
+    const w = await refusedSplit($, on, 'added')
+    expect(bodiesOf(w, '/memory/delete').map(b => b.id)).toEqual(['p1'])
+  })
+
+  withSidebar('a split whose second part is refused leaves a part that joined a stored memory alone', async ($, on) => {
+    const w = await refusedSplit($, on, 'merged')
+    expect(bodiesOf(w, '/memory/delete')).toEqual([])
+  })
 })
+
+/** A curator split of m3 into two parts whose first part the daemon answers with `outcome` and whose second it refuses. */
+async function refusedSplit($: Parameters<TestBody>[0], on: On, outcome: 'added' | 'merged'): Promise<World> {
+  const w = curatorWorld(on)
+  const answers: unknown[] = [{ memory: memory('p1', 'The daemon closes itself after five idle minutes.'), outcome, reactivated: false, superseded: [] }]
+  // The second write finds no answer, which the world sends as a refusal.
+  w.routes.set('/memory/remember', () => answers.shift())
+  const items = [{ text: 'The daemon closes itself after five idle minutes.', type: 'fact' }, { text: 'The daemon socket lives in the store folder.', type: 'fact' }]
+  w.curatorText = JSON.stringify({ operations: [{ action: 'split', targetId: 'm3', items, reason: 'two facts' }] })
+  await curatorTurn($, w)
+  expect(bodiesOf(w, '/memory/remember')).toHaveLength(2)
+  expect(streamOf(w, 'error')).toHaveLength(1)
+  expect(streamOf(w, 'error')[0]).toContain('a curator step was not applied')
+  expect(streamOf(w, 'curator').join(' ')).not.toContain('split')
+  return w
+}
 
 function curatorWorld(on: On): World {
   const w = readyWorld(on)
