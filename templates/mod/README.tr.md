@@ -9,13 +9,13 @@ claude plugin marketplace add KilimcininKorOglu/claude-code-mods
 claude plugin install MOD_NAME@kilimcininkoroglu-mods
 ```
 
-Function hook'lar henüz early access aşamasında. Claude Code 2.1.288 ve üzerinde varsayılan olarak yüklenir, açılacak bir ayar yok.
+Function hook'lar early access aşamasındadır. Claude Code onları varsayılan olarak yükler. Bu yüzden açmanız gereken bir ayar yoktur.
 
 ## Kurulumdan sonra
 
-Claude Code'u yeniden başlat. Kullanıcının elle yapması gereken her adımı buraya yaz: bir key, bir login, bir ayar, kapatılacak başka bir plugin.
+Claude Code'u yeniden başlatın. Kullanıcının elle yapması gereken her adımı buraya yazın: bir key, bir login, bir ayar, kapatılması gereken başka bir plugin.
 
-## Nereye uzanır
+## Nelere erişir
 
 Claude Code VERSION üzerinde doğrulandı:
 
