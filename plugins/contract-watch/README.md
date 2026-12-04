@@ -23,7 +23,7 @@ The model adds a parameter to a function, the edit looks fine, and three callers
    The note and the line are separate channels: the model never reads the line, and you never read the note.
 6. With the [sidebar](../sidebar) open, the finding goes into its stream instead and the transcript stays clean. The first line shows the change (the old parameter count faint, the new one yellow). Under it come the marked callers' names in red, then the same-named ones in faint text after a `same name, may be another type` line, each with its `(file:line)` faint. The entry stays until newer ones push it off the pane. Without the sidebar, the line lands in the transcript as above.
 
-The note lists every caller, not only the ones ripwire proves incompatible: in a live check on Go, ripwire reported `incompatible="0"` while both callers still passed one argument (measured with ripwire on 2.1.278).
+The note lists every caller, not only the ones ripwire proves incompatible: in a live check on Go, ripwire reported `incompatible="0"` while both callers still passed one argument.
 
 7. The mod holds every reported signature open and closes it itself, in both modes. At the next `git commit`, `git push` or `git merge` the model runs, and before that command runs, ripwire measures each open symbol again. A symbol that no caller misses any more closes with a green line, and its sidebar entry is dropped:
 
@@ -55,7 +55,7 @@ In the live check the model read the note after its Edit and said that the two c
     claude plugin marketplace add KilimcininKorOglu/claude-code-mods
     claude plugin install contract-watch@kilimcininkoroglu-mods
 
-Function hooks are early access. Claude Code 2.1.288 and later load them by default, so there is nothing to switch on.
+Function hooks are early access. Claude Code loads them by default, so there is nothing to switch on.
 
 ## After installing
 
