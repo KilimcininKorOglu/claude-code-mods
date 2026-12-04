@@ -2,7 +2,7 @@
 
 Claude Mods for Claude Code. A Claude Mod is a Claude Code plugin whose `hooks/hooks.json` names a TypeScript module. The module exports `register(on, options)`, where `options` holds the plugin's `userConfig` values, and each hook is `on("event", matcher, async ($, e, next) => result)`. `$` is the engine interface, `e` is the event, and `next(e)` runs every hook beneath and then the engine.
 
-Function hooks are early access. Claude Code 2.1.288 and later load them by default, and the API can change between releases.
+Function hooks are early access. Claude Code loads them by default, and the API can change between releases.
 
 Every mod has a page of its own at [cc-mods.keremgok.tr](https://cc-mods.keremgok.tr), in English and in Turkish. The site is built from this repository: a mod's `README.md` is its English page and its `README.tr.md` the Turkish one, so a push to `main` publishes both.
 
@@ -91,7 +91,7 @@ probe-runner and self-command are development tools: they were written to build 
 
 Ten of these mods hold their findings open and share one setting, `/<mod> mode note | deny`: config-parse, env-sync, i18n-watch, lockfile-sync, dep-sentinel, sql-concat-watch, storage-guard, contract-watch, action-pin and doc-drift-watch. In `note` mode, the default, a finding only reaches the model and the transcript. In `deny` mode the mod also stops `git commit`, `git push` and `git merge` while one of its findings stands, and says which. Before it stops a command it measures its own findings again, so a finding the model fixed opens the gate itself. Each mod holds its own gate, so the first one with a finding stops the command and the next speaks at the following attempt. There is no bypass: only the person turns a gate off, with `/<mod> mode note`.
 
-gemini-compact, gemini-advisor, gemini-review and gemini-plan-review depend on gemini-core, which holds their keys, tier, models and thinking levels. `claude plugin install` adds gemini-core with them; `claude plugin update` does not (measured on 2.1.278), so after an update from a version without it, run `claude plugin install gemini-core@kilimcininkoroglu-mods` once, then set the key in gemini-core again, because the old `apiKey` option of the Gemini mod is no longer read.
+gemini-compact, gemini-advisor, gemini-review and gemini-plan-review depend on gemini-core, which holds their keys, tier, models and thinking levels. `claude plugin install` adds gemini-core with them; `claude plugin update` does not, so after an update from a version without it, run `claude plugin install gemini-core@kilimcininkoroglu-mods` once, then set the key in gemini-core again, because the old `apiKey` option of the Gemini mod is no longer read.
 
 ## Layout
 
