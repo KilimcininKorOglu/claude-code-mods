@@ -77,14 +77,29 @@ function partsOf(value: unknown): SidebarPart[] | undefined {
   return parts.length === 0 ? undefined : parts
 }
 
+/** The fields of a line besides its text: the colour, the coloured parts and the button, each only when it reads. */
+function lineExtras(kind: unknown, parts: SidebarPart[] | undefined, button: unknown): Omit<SidebarLine, 'text'> {
+  const press = buttonOf(button)
+  return { ...(isKind(kind) ? { kind } : {}), ...(parts === undefined ? {} : { parts }), ...(press === undefined ? {} : { button: press }) }
+}
+
 function lineOf(value: unknown): SidebarLine | undefined {
   if (typeof value === 'string') return { text: oneLine(value) }
   if (typeof value !== 'object' || value === null) return undefined
-  const { text, kind, parts: raw } = value as { text?: unknown; kind?: unknown; parts?: unknown }
+  const { text, kind, parts: raw, button } = value as { text?: unknown; kind?: unknown; parts?: unknown; button?: unknown }
   if (typeof text !== 'string') return undefined
   const parts = partsOf(raw)
   const line: SidebarLine = { text: parts === undefined ? oneLine(text) : oneLine(parts.map(p => p.text).join('')) }
-  return { ...line, ...(isKind(kind) ? { kind } : {}), ...(parts === undefined ? {} : { parts }) }
+  return { ...line, ...lineExtras(kind, parts, button) }
+}
+
+/** A stream entry is history, so its lines keep no button: nothing it ran could still be there to press. */
+function withoutButtons(lines: SidebarLine[]): SidebarLine[] {
+  return lines.map(line => {
+    const kept = { ...line }
+    delete kept.button
+    return kept
+  })
 }
 
 function buttonOf(value: unknown): SidebarButton | undefined {
@@ -122,7 +137,9 @@ export function readSection(input: SidebarSection): Kept | string {
   if (!isName(input.key)) return 'key must be 1-64 characters of letters, digits, . _ : or -'
   if (typeof input.title !== 'string' || input.title.trim() === '') return 'title must be a non-empty string'
   const all = Array.isArray(input.lines) ? input.lines.length : 0
-  const lines = listOf(input.lines, lineOf, MAX_SECTION_LINES)
+  const until = untilOf(input.until)
+  const read = listOf(input.lines, lineOf, MAX_SECTION_LINES)
+  const lines = until === 'stream' ? withoutButtons(read) : read
   return {
     id: sectionId(input.consumer, input.key),
     consumer: input.consumer,
@@ -130,7 +147,7 @@ export function readSection(input: SidebarSection): Kept | string {
     title: oneLine(input.title),
     lines,
     buttons: listOf(input.buttons, buttonOf, MAX_BUTTONS),
-    until: untilOf(input.until),
+    until,
     order: typeof input.order === 'number' && Number.isFinite(input.order) ? input.order : DEFAULT_ORDER,
     more: Math.max(0, all - lines.length),
   }
@@ -230,8 +247,14 @@ export function wrapped(text: string, columns: number): string[] {
 /** A piece of a drawn row in its own tone. */
 export type RowPart = { text: string; tone?: SidebarKind }
 
-/** One drawn line of a section, with the tone it is drawn in, and its pieces when the line has parts. */
-export type Row = { text: string; tone?: SidebarKind; parts?: RowPart[] }
+/**
+ * One drawn line of a section, with the tone it is drawn in, and its pieces when the line has parts.
+ * A row with a `button` is a whole line the person can press; its text excludes the `[ label ] ` in front.
+ */
+export type Row = { text: string; tone?: SidebarKind; parts?: RowPart[]; button?: SidebarButton }
+
+/** What the pane draws in front of a pressable row. */
+export const buttonPrefix = (button: SidebarButton): string => `[ ${button.label} ] `
 
 type Tone = SidebarKind | undefined
 
@@ -276,8 +299,20 @@ function partRows(line: SidebarLine, rows: readonly string[]): Row[] {
   })
 }
 
+/**
+ * The one row of a pressable line: never wrapped, so the button stays on the row its text starts on,
+ * and cut to what is left of the width after the `[ label ] ` in front.
+ */
+function buttonRow(line: SidebarLine, button: SidebarButton, columns: number): Row {
+  const room = Math.max(8, columns) - buttonPrefix(button).length
+  const text = cut(line.text, Math.max(1, room))
+  const [row] = line.parts === undefined ? [{ text, ...toneOf(line.kind) }] : partRows(line, [text])
+  return { ...(row ?? { text }), button }
+}
+
 /** The rows one line draws. */
 function lineRows(line: SidebarLine, columns: number): Row[] {
+  if (line.button !== undefined) return [buttonRow(line, line.button, columns)]
   const wrap = wrapped(line.text, columns)
   return line.parts === undefined ? wrap.map(text => ({ text, ...toneOf(line.kind) })) : partRows(line, wrap)
 }
@@ -429,7 +464,7 @@ export const SNAPSHOT_COLUMNS = 200
 export function snapshotText(sections: readonly Drawn[]): string {
   if (sections.length === 0) return EMPTY_TEXT
   return sections
-    .map(one => (one.divider === true ? '---' : [one.head, ...one.rows.map(r => `  ${r.text}`), ...one.buttons.map(b => `  [ ${b.label} ]`)].join('\n')))
+    .map(one => (one.divider === true ? '---' : [one.head, ...one.rows.map(r => `  ${r.button === undefined ? '' : buttonPrefix(r.button)}${r.text}`), ...one.buttons.map(b => `  [ ${b.label} ]`)].join('\n')))
     .join('\n\n')
 }
 

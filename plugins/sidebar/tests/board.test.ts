@@ -445,3 +445,45 @@ describe('$.sidebar', () => {
     await expect(bar.set(section({ key: 'a key' }))).rejects.toThrow('key must be')
   })
 })
+
+describe('a line with a button', () => {
+  const STOP = { label: 'stop', command: 'bg-tasks', args: 'stop b1' }
+  const lineWith = (text: string, button: unknown = STOP) => ({ text, button }) as never
+
+  test('keeps a valid button and drops one of another shape, the line staying', () => {
+    const r = kept(section({ lines: [lineWith('one'), lineWith('two', { label: '', command: 'bg-tasks' }), lineWith('three', { label: 'stop', command: 'a b' }), lineWith('four', 'stop'), lineWith('five', null)] }))
+    expect(r.lines).toEqual([{ text: 'one', button: STOP }, { text: 'two' }, { text: 'three' }, { text: 'four' }, { text: 'five' }])
+  })
+
+  test('a button on a line is no section button: more than the section limit all stay', () => {
+    const lines = Array.from({ length: MAX_BUTTONS + 3 }, (_, i) => lineWith(`task ${i}`, { ...STOP, args: `stop b${i}` }))
+    const r = kept(section({ lines }))
+    expect(r.buttons).toEqual([])
+    expect(r.lines.filter(l => l.button !== undefined)).toHaveLength(MAX_BUTTONS + 3)
+  })
+
+  test('a stream entry keeps no button, because what it ran is history', () => {
+    const r = kept(section({ until: 'stream', lines: [lineWith('stopped b1')] }))
+    expect(r.lines).toEqual([{ text: 'stopped b1' }])
+  })
+
+  test('draws one row, never wrapped, cut to the width left after the label in front', () => {
+    const long = 'x'.repeat(100)
+    const [one] = drawn(boardOf(section({ lines: [lineWith(long)] })), [], 40, MAX_BOARD_LINES)
+    expect(one?.rows).toHaveLength(1)
+    // `[ stop ] ` takes 9 columns of the 40, so 31 remain for the text: 30 characters and the cut mark.
+    expect(one?.rows[0]?.text).toBe(`${'x'.repeat(30)}…`)
+    expect(one?.rows[0]?.button).toEqual(STOP)
+  })
+
+  test('a line with parts keeps each part in its tone beside the button', () => {
+    const line = { text: 'old', button: STOP, parts: [{ text: '  5m', kind: 'warn' }, { text: '  sleep 600' }] } as never
+    const [one] = drawn(boardOf(section({ lines: [line] })), [], 80, MAX_BOARD_LINES)
+    expect(one?.rows[0]).toEqual({ text: '  5m  sleep 600', parts: [{ text: '  5m', tone: 'warn' }, { text: '  sleep 600' }], button: STOP })
+  })
+
+  test('a snapshot writes the button in front of its line, and a line without one as before', () => {
+    const board = boardOf(section({ lines: [lineWith('  5m  sleep 600'), { text: 'plain' }] }))
+    expect(snapshotText(drawn(board, [], SNAPSHOT_COLUMNS, MAX_BOARD_LINES))).toBe('edit-loop: the 5th edit\n  [ stop ]   5m  sleep 600\n  plain')
+  })
+})

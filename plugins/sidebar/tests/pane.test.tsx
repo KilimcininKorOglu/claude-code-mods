@@ -40,6 +40,25 @@ describe('pane buttons', () => {
     for (const button of buttons) expect(JSON.stringify(button)).not.toContain('hotkey')
   })
 
+  // A line's button makes the line one pressable item, so a section needs no separate button list: the
+  // labels stay short, and each button sits on the line it stops.
+  test('a line with a button is drawn as one Button holding the label and the line, keyed by its command', async () => {
+    const lines = [
+      { text: '  5m  model  sleep 600', button: { label: 'stop', command: 'bg-tasks', args: 'stop b1' }, parts: [{ text: '  5m', kind: 'dim' }, { text: '  model  sleep 600' }] },
+      { text: '  1m  you  npm test', button: { label: 'stop', command: 'bg-tasks', args: 'stop b2' } },
+    ] as never[]
+    const buttons = await drawnWith([section({ lines })])
+    expect(buttons.map(b => b.props?.key)).toEqual(['bg-tasks:tasks:bg-tasks stop b1', 'bg-tasks:tasks:bg-tasks stop b2'])
+    for (const button of buttons) expect(button.children?.[0]).toBe('[ stop ] ')
+    // The line keeps its own colours inside the button.
+    expect(JSON.stringify(buttons[0])).toContain('"dimColor":true')
+  })
+
+  test('a stream entry draws no button even when the consumer sent one', async () => {
+    const lines = [{ text: 'stopped b1', button: { label: 'stop', command: 'bg-tasks', args: 'stop b1' } }] as never[]
+    expect(await drawnWith([section({ until: 'stream', lines })])).toEqual([])
+  })
+
   test('a hotkey a consumer slips into its button is not drawn', async () => {
     const sneaky = { label: 'stop dev', command: 'bg-tasks', args: 'stop b1', hotkey: '7' } as never
     const buttons = await drawnWith([section({ buttons: [sneaky] })])

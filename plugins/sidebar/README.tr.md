@@ -28,6 +28,8 @@ Bir düzine mod sorunlarını transcript satırı ve status line olarak yazdığ
    - Komutun ilk cevap satırı pane'in altında gri renkte görünür. Çalışmayan bir komut orada `/<command> did not run: <error>` gösterir ve `did not run` kırmızı renkte çizilir.
    - Button'u sunan mod bu komutu kendisi karşılar.
    - Etiket, işaretçi üstüne geldiğinde kırmızıya döner. Böylece button'a basınca neyin çalışacağını basmadan önce görürsünüz.
+   - Bir button ya section'a (`buttons`, satırların altında çizilir) ya da tek bir satıra (`line.button`) bağlıdır. Button'lu satır basılabilen tek bir öğedir ve `[ stop ] <satır>` olarak çizilir. Böylece etiket kısa kalır ve her button, üzerinde işlem yaptığı satırın yanında durur.
+   - Button'lu satır wrap edilmez, tek satıra kesilir. Stream kaydı button çizmez.
 7. Üç ömür vardır: `session` mod onu değiştirene ya da temizleyene kadar üstte kalır, `stream` alttaki log'a eklenir, `turn` turn bittiğinde kaldırılır.
    - Kapatılıp yeniden yüklenen (`/reload-plugins`) bir plugin kendi section'ını artık temizleyemez. Bu yüzden sidebar, her turn'ün başında plugin'i kapalı olan bir modun kalıcı section'larını kaldırır. Plugin'in kapalı sayılması için bu adın her `enabledPlugins` key'i false olmalıdır ve session'daki hiçbir komut bu plugin'den gelmemelidir.
    - `--plugin-dir` ile yüklenen bir plugin'in section'ları kalır, çünkü kendi komutu listededir. Adı hiçbir key'de geçmeyen bir consumer'ın section'ları da kalır.
@@ -40,7 +42,7 @@ Bir düzine mod sorunlarını transcript satırı ve status line olarak yazdığ
    - `/sidebar log`, dosyanın path'ini ve temizlenenler de dahil en yeni 10 kaydını yazar.
 9. Model pane'i `mcp__sidebar__read` tool'u ile okur.
    - Tool, session başından itibaren ToolSearch ile yüklenmesi gerekmeden listelenir. Tool'un açıklaması, sidebar'da görünen bir şeyden söz ettiğinizde modelden tool'u çağırmasını ister. Böylece pane'in içeriğini prompt'a yapıştırmanız gerekmez.
-   - Tool pane'in içeriğini düz metin olarak döndürür: her section'ın başlığı ve altında girintili satırları, kalıcı section'lar ile stream arasındaki çizgi `---` olarak, bir button `[ label ]` olarak. Renkler korunmaz.
+   - Tool pane'in içeriğini düz metin olarak döndürür: her section'ın başlığı ve altında girintili satırları, kalıcı section'lar ile stream arasındaki çizgi `---` olarak, section button'u `[ label ]`, satırın button'u satırının önünde (`[ label ] metin`). Renkler korunmaz.
    - `/sidebar snapshot` aynı metni komutun cevabı olarak verir ve model bu metni de okur. Kapalı bir sidebar hiçbir şey tutmadığını söyler.
    - Canlı bir session'da ölçüldü: sidebar'da ne yazdığı sorulan model tool'u hemen çağırdı ve ctx satırını kelimesi kelimesine aktardı.
 
@@ -77,6 +79,12 @@ Bir satır `parts` içerdiğinde tek bir kelimeyi renklendirebilir: `{ text: 'mo
 - Part'ların birleştirilmiş metinleri, pane'in çizdiği ve wrap ettiği satırdır. Bir part, wrap edilen bir satırda da rengini korur.
 - Satırın tamamını `text` içinde de tutun, çünkü eski bir sidebar sadece `text` değerini çizer.
 
+Bir satır `button` taşıdığında tek bir button'a sahip olur: `{ text: '  5m  npm test', button: { label: 'stop', command: 'my-mod', args: 'stop b1' } }`.
+
+- Pane satırın önüne `[ stop ] ` çizer, satır renklerini korur ve satırın herhangi bir yerine basmak `/my-mod stop b1` komutunu çalıştırır.
+- Her satırın kendi işlemi olduğunda kullanın, örneğin çalışan her görev için ayrı bir stop button'u.
+- Bu alandan önceki bir sidebar alanı okumaz ve satırı button'suz çizer. Bu durumda da kullanılabilir kalması gereken bir mod, aynı işlemi çalıştıran kendi yolunu da tutar.
+
 Contract, `types/index.d.ts` dosyasıdır: `SidebarSection`, `SidebarLine`, `SidebarPart`, `SidebarKind`, `SidebarButton`, `SidebarUntil` ve `Sidebar`. `/plugin-types` bu dosyayı etkin her plugin için `.claude/types/claude-code-plugins/` altına kopyalar. Böylece `$.sidebar`, modunuzda elle hiçbir şey kopyalamadan type'lanır. Bu contract'a göre geliştirme yapmak için `claude --plugin-dir <modunuz> --plugin-dir <sidebar path'i>` kullanın.
 
 Bir `claude plugin test` dosyasında test engine'i `engine.create` çalıştırmaz. Bu yüzden noun'u inline bir plugin ile stub'layın ve çağrılarını test world'ünde cevaplayın:
@@ -94,7 +102,7 @@ const SIDEBAR: Plugin = {
 
 Her section için sınırlar:
 
-- 50 satır ve 5 button. Dışarıda kalan satırlar pane'de sayı olarak gösterilir.
+- 50 satır ve 5 section button'u (satırın button'u yalnızca 50 satır sınırına sayılır). Dışarıda kalan satırlar pane'de sayı olarak gösterilir.
 - Pane, surface'in body'sine verdiği kadar satır çizer, en fazla 200 satır.
 - Stream, satırlar bunların kaçını gösterirse göstersin, her consumer için en yeni 20 kaydı ve toplam 100 kaydı tutar. Stream'in çizdiği satırlar, stream'e yazan consumer'lar arasında paylaşılır.
 - Pane'in genişliğinden uzun bir satır en fazla 4 satıra wrap edilir (Sınırlar bölümüne bakın). Bir satır en fazla 16 part içerebilir.

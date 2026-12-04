@@ -1,7 +1,7 @@
 import type {} from '../types/index'
 import type { EngineInterface, Register } from 'claude-code'
 import type { Sidebar, SidebarSection } from '../types/index.d'
-import { clearLineOf, drawn, snapshotText, SNAPSHOT_COLUMNS, dropConsumers, dropTurn, offConsumers, appendLog, isLogOf, logFileAt, logLineOf, projectOf, pushed, readLive, readLog, readSection, scrolledTo, sectionId, tailText, type Board, type Drawn, type Kept, type Logged, type Row, EMPTY_TEXT, LOG_RESTORE, MAX_BOARD_LINES } from './board'
+import { buttonPrefix, clearLineOf, drawn, snapshotText, SNAPSHOT_COLUMNS, dropConsumers, dropTurn, offConsumers, appendLog, isLogOf, logFileAt, logLineOf, projectOf, pushed, readLive, readLog, readSection, scrolledTo, sectionId, tailText, type Board, type Drawn, type Kept, type Logged, type Row, EMPTY_TEXT, LOG_RESTORE, MAX_BOARD_LINES } from './board'
 
 type Elements = ReturnType<EngineInterface['ui']['resolve']>
 
@@ -285,22 +285,45 @@ function toneColor(tone: Row['tone']): string | undefined {
   return { ok: 'green', warn: 'yellow', error: 'red', info: 'blue' }[tone as 'ok' | 'warn' | 'error' | 'info']
 }
 
+/** A row's text, in its coloured pieces when it has parts. */
+function rowBody(els: Elements, id: string, row: Row, i: number) {
+  const { Text } = els
+  if (row.parts === undefined) return row.text
+  return row.parts.map((part, j) => (
+    <Text key={`${id}:${i}:${j}`} color={toneColor(part.tone)} dimColor={part.tone === 'dim'}>
+      {part.text}
+    </Text>
+  ))
+}
+
+/**
+ * One line of a section. A line with a button is one pressable item: `[ label ]` in front, the line's own
+ * colours after it, and a press anywhere on it runs the command. Its key names the command, not the row's
+ * text, because a text that changes (an age) cannot address the button on a redraw.
+ */
+function rowTree(els: Elements, one: Drawn, row: Row, i: number, press: (command: string, args?: string) => void) {
+  const { Button, Text } = els
+  const text = (
+    <Text key={`${one.id}:${i}`} color={toneColor(row.tone)} dimColor={row.tone === 'dim'}>
+      {rowBody(els, one.id, row, i)}
+    </Text>
+  )
+  const { button } = row
+  if (button === undefined) return text
+  return (
+    <Button key={`${one.id}:${button.command} ${button.args ?? ''}`} plain hover={{ color: 'red' }} onPress={() => press(button.command, button.args)}>
+      {buttonPrefix(button)}
+      {text}
+    </Button>
+  )
+}
+
 function sectionTree(els: Elements, one: Drawn, press: (command: string, args?: string) => void) {
   const { Box, Button, Text } = els
   return (
     <Box key={one.id} flexDirection="column" marginBottom={1}>
       <Text bold>{one.head}</Text>
-      {one.rows.map((row, i) => (
-        <Text key={`${one.id}:${i}`} color={toneColor(row.tone)} dimColor={row.tone === 'dim'}>
-          {row.parts === undefined
-            ? row.text
-            : row.parts.map((part, j) => (
-                <Text key={`${one.id}:${i}:${j}`} color={toneColor(part.tone)} dimColor={part.tone === 'dim'}>
-                  {part.text}
-                </Text>
-              ))}
-        </Text>
-      ))}
+      {one.rows.map((row, i) => rowTree(els, one, row, i, press))}
       {one.buttons.map((b, i) => (
         // The label turns red under the pointer, because a button's own colour cannot be set. No hotkey:
         // the pane draws other mods' buttons, and a number in front of each one reads as a list index.
