@@ -48,7 +48,7 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 
 ## Nelere erişir
 
-Claude Code 2.1.325 üzerinde `claude plugin validate` ile doğrulandı:
+`claude plugin validate` ile doğrulandı:
 
     ❯ ./register.tsx hooks: session.start, command.run{command=prompt-deck}, prompt.submit, ui.render{component=AbovePrompt} (default matcher key: plugin)
     ❯ ./register.tsx calls: $.clock.after (via sendPrompt), $.clock.now (via countUse), $.command.register, $.command.run (via sendPrompt), $.process.run (via resolveRoot), $.prompt.submit (via submitPrompt), $.session.cwd (via resolveRoot), $.store.get (via countUse, loadDeck), $.store.set (via saveCounts, savePins, setEnabled), $.ui.invalidate, $.ui.log (via sendPrompt, submitPrompt), $.ui.resolve
