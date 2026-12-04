@@ -21,6 +21,19 @@ Her model değişikliği [sidebar](../sidebar) içindeki `plan-split` section'ı
 
     plan-split: plan mode: the main loop runs on claude-fable-5-1[1m]
 
+## planla tetikleyicisi
+
+Mod açıkken, `planla` kelimesiyle başlayan bir prompt, model onu okumadan plan moduna girer. Bu yüzden modelin `EnterPlanMode` çağırmasına güvenmeniz gerekmez. Plan modu her zamanki gibi biter: plan, `ExitPlanMode` aşamasında onayınıza sunulur ve orada kabul eder, reddeder ya da değiştirirsiniz. Mod bu aşamaya dokunmaz.
+
+- **Eşleşir**: `planla`, `Planla: ...`, `PLANLA ...`. Baştaki boşluk atlanır. Daha uzun bir kelime (`planlama`, `planlaş`) ya da metnin ilerisinde geçen bir `planla` eşleşmez.
+- **Hangi prompt'lar**: yazdığınız prompt ve `/prompt-deck:send` mesajı. Argümanında ne yazarsa yazsın başka hiçbir slash komutu plan modunu başlatmaz.
+- **Yalnızca yeni turn**: bir turn sürerken gelen mesaj plan modunu başlatmaz.
+- **Plan modundaysa**: hiçbir şey olmaz. Mod ikinci kez girmez.
+- **Not**: prompt, modele plan modunun açık olduğunu ve hiçbir şeyi değiştirmemesi gerektiğini söyleyen bir satır taşır. Motorun kendi plan modu notu düz bir prompt'ta modele bir istek geç ulaşır. Bu satır olmasa ilk istek korumasız çalışırdı.
+- **Başarısız giriş prompt'u durdurur**: `EnterPlanMode` reddedilirse, hata verirse ya da 10 saniye içinde cevap vermezse prompt düşürülür ve nedenini söyleyen bir satır yazılır (`plan mode could not be entered: <neden>`). Model bir planlama isteğini plan modunun dışında cevaplamaz.
+
+Turn'ün ilk isteği zaten plan modelinde çalışır, çünkü giriş başarılı olur olmaz mod kendi modunu `plan` yapar.
+
 ## Modeller
 
 Bir ayar, Claude Code'un bir alias'ı (`fable`, `opus`, `sonnet`, `haiku`) ya da bir model id'sidir (`claude-fable-5-2`). Alias, Claude Code'un okuduğu şekilde okunur:
@@ -68,15 +81,15 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 `claude plugin validate` ile doğrulandı:
 
     ❯ ./register.ts hooks: session.start, command.run{command=plan-split}, prompt.submit, classic.UserPromptSubmit, classic.PostToolUse, tool.call{tool=/"^(EnterPlanMode|ExitPlanMode)$"/}, turn.step
-    ❯ ./register.ts calls: $.command.register, $.env.get (via aliasEnv), $.sidebar.clear (via dropSection), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via setModel, switchTo), $.ui.log (via toPerson)
+    ❯ ./register.ts calls: $.clock.sleep (via enterPlanMode), $.command.register, $.env.get (via aliasEnv), $.sidebar.clear (via dropSection), $.sidebar.set (via toPerson), $.state.get (via enterPlanMode), $.store.get (via readSettings), $.store.set (via setModel, switchTo), $.tool.call (via enterPlanMode), $.ui.log (via planTrigger, toPerson)
 
-Reach L2: mod Claude'un kendi isteklerinin modelini değiştirir.
+Reach L2: mod Claude'un kendi isteklerinin modelini değiştirir ve plan moduna girer.
 
-    1. Okur:         her prompt'un ve tool çağrısının permission mode'unu, EnterPlanMode ve ExitPlanMode sonucunu, ana loop'un her isteğinin modelini ve dört ANTHROPIC_DEFAULT_*_MODEL değişkenini
-    2. Çalıştırır:   hiçbir şey
-    3. Gönderir:     kendisi hiçbir şey göndermez; ana loop'un her isteğinin hangi modele gideceğini Claude Code'un kendi API bağlantısı üzerinden belirler
+    1. Okur:         her prompt'un metnini ve komutunu, her prompt'un ve tool çağrısının permission mode'unu ve motorun kendi modunu, EnterPlanMode ve ExitPlanMode sonucunu, ana loop'un her isteğinin modelini ve dört ANTHROPIC_DEFAULT_*_MODEL değişkenini
+    2. Çalıştırır:   bir prompt planla ile başladığında tek bir EnterPlanMode çağrısı; process çalıştırmaz
+    3. Gönderir:     kendisi hiçbir şey göndermez; ana loop'un her isteğinin hangi modele gideceğini Claude Code'un kendi API bağlantısı üzerinden belirler ve planla ile başlayan bir prompt'a sabit tek bir bağlam satırı ekler
     4. Saklar:       açık/kapalı ayarını ve iki model ayarını $.store içinde
-    5. Düşman girdi: bir model ayarı bir alias ya da model id'si olmalıdır (harf, rakam, `.`, `-`, `[`, `]`); başka her metin reddedilir
+    5. Düşman girdi: bir model ayarı bir alias ya da model id'si olmalıdır (harf, rakam, `.`, `-`, `[`, `]`); başka her metin reddedilir. Bir prompt plan modunu yalnızca ilk kelimesi `planla` ise ve bir turn başlatıyorsa başlatır; mesaj komutu dışındaki hiçbir slash komutunun metni ve ilk kelimeden sonraki hiçbir prompt metni plan modunu başlatmaz
 
 ## Sınırlar
 
@@ -84,6 +97,8 @@ Reach L2: mod Claude'un kendi isteklerinin modelini değiştirir.
 - Bir taraf için seçilen model, hesabınızın kullanabildiği bir model olmalıdır. API'nin reddettiği bir model, o isteğin başarısız olmasına neden olur.
 - Context window'u konuşmadan küçük olan bir plan modeli isteğin başarısız olmasına neden olur. Session 1M window ile çalışıyorsa iki tarafta da `[1m]` son ekini koruyun.
 - Turn sırasında basılan Shift+Tab sadece bir sonraki tool çağrısından sonra geçerli olur, çünkü bundan önce modu söyleyen bir hook yoktur.
+- planla tetikleyicisi yalnızca mod açıkken ve yalnızca bir turn başlatan prompt'un başında çalışır.
+- Tetikleyici `EnterPlanMode` için en fazla 10 saniye bekler; daha yavaş bir cevap başarısız giriş sayılır.
 - [effort-auto](../effort-auto) aynı isteklerin effort değerini değiştirir. İki mod birlikte çalışır. Effort, plan-split hangi modeli seçtiyse o modele uygulanır.
 
 ## Geliştirme

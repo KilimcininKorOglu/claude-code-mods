@@ -42,6 +42,27 @@ export function routeFor(mode: string | undefined, route: Route): string | undef
   return resolved(mode === 'plan' ? route.plan : route.code, route.env)
 }
 
+/** The slash command whose argument is a message the person wrote; it is how a deck sends a prompt. */
+export const MESSAGE_COMMAND = 'prompt-deck:send'
+
+/** The note the model reads beside a prompt that started plan mode, because the engine's own note comes a request later. */
+export const PLAN_NOTE = 'plan-split entered plan mode for this prompt because it starts with "planla". Plan mode is on: do not edit files or run any command that changes the system, only read and research, then write the plan.'
+
+/** A prompt that starts with the word `planla`; a longer word such as `planlama` or `planlaş` does not match. */
+const PLAN_WORD = /^\s*planla(?![\p{L}\p{N}_])/iu
+
+/**
+ * The text a trigger reads: the prompt as typed, or the argument of the message command. Any other slash
+ * command carries none, so what it holds never starts plan mode.
+ */
+export function planTriggerText(text: string, command: { name: string; args: string } | undefined): string | undefined {
+  if (command === undefined) return text
+  return command.name === MESSAGE_COMMAND ? command.args : undefined
+}
+
+/** Whether a text starts with the word `planla`, any case, after leading space. */
+export const startsWithPlanla = (text: string): boolean => PLAN_WORD.test(text)
+
 /** The permission mode a classic hook input carries for the main loop; a subagent's input names none. */
 export function mainLoopMode(input: { permission_mode?: string; agent_id?: string }): string | undefined {
   return input.agent_id === undefined ? input.permission_mode : undefined

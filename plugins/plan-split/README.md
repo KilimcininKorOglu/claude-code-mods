@@ -21,6 +21,19 @@ Each change of model shows in the [sidebar](../sidebar) section `plan-split` (`p
 
     plan-split: plan mode: the main loop runs on claude-fable-5-1[1m]
 
+## The planla trigger
+
+While the mod is on, a prompt that starts with the word `planla` enters plan mode before the model reads it, so you do not rely on the model to call `EnterPlanMode`. Plan mode then ends the usual way: the plan goes to you for approval at `ExitPlanMode`, and you accept, reject or edit it there. The mod does not touch that step.
+
+- **Matches**: `planla`, `Planla: ...`, `PLANLA ...`, after leading space. A longer word (`planlama`, `planlaş`) or a `planla` later in the text does not match.
+- **Which prompts**: a prompt you type, and the message of `/prompt-deck:send`. No other slash command starts plan mode, whatever its argument says.
+- **Only a new turn**: a message that arrives while a turn runs does not start plan mode.
+- **Already in plan mode**: nothing happens; the mod does not enter again.
+- **The note**: the prompt carries one line that tells the model plan mode is on and it must not change anything. The engine's own plan-mode note reaches the model one request later on a plain prompt, so without this line the first request would run unguarded.
+- **A failed entry stops the prompt**: if `EnterPlanMode` is refused, answers with an error, or does not answer within 10 seconds, the prompt is dropped and one line says why (`plan mode could not be entered: <reason>`). The model never answers a planning request outside plan mode.
+
+The first request of the turn already runs on the plan model, because the mod moves its mode to `plan` as soon as the entry succeeds.
+
 ## Models
 
 A setting is a Claude Code alias (`fable`, `opus`, `sonnet`, `haiku`) or a model id (`claude-fable-5-2`). An alias reads the same way Claude Code reads it: with `ANTHROPIC_DEFAULT_FABLE_MODEL` (and the `OPUS`, `SONNET`, `HAIKU` variables) set, the alias stands for that id, `[1m]` suffix included; without the variable, the alias goes to the engine as written and answers on the newest model of that family (measured: `sonnet` answered as `claude-sonnet-5-5`). So an alias follows new model releases, and a model id stays fixed.
@@ -57,15 +70,15 @@ Function hooks are early access. Claude Code loads them by default, so there is 
 Validated with `claude plugin validate`:
 
     ❯ ./register.ts hooks: session.start, command.run{command=plan-split}, prompt.submit, classic.UserPromptSubmit, classic.PostToolUse, tool.call{tool=/"^(EnterPlanMode|ExitPlanMode)$"/}, turn.step
-    ❯ ./register.ts calls: $.command.register, $.env.get (via aliasEnv), $.sidebar.clear (via dropSection), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via setModel, switchTo), $.ui.log (via toPerson)
+    ❯ ./register.ts calls: $.clock.sleep (via enterPlanMode), $.command.register, $.env.get (via aliasEnv), $.sidebar.clear (via dropSection), $.sidebar.set (via toPerson), $.state.get (via enterPlanMode), $.store.get (via readSettings), $.store.set (via setModel, switchTo), $.tool.call (via enterPlanMode), $.ui.log (via planTrigger, toPerson)
 
-Reach L2: it changes the model of Claude's own requests.
+Reach L2: it changes the model of Claude's own requests and enters plan mode.
 
-    1. Reads:    the permission mode of each prompt and tool call, the result of EnterPlanMode and ExitPlanMode, the model of each main-loop request, and the four ANTHROPIC_DEFAULT_*_MODEL variables
-    2. Runs:     nothing
-    3. Sends:    nothing of its own; it names the model each main-loop request goes to, through Claude Code's own API connection
+    1. Reads:    the text and command of each prompt, the permission mode of each prompt and tool call and the engine's own mode, the result of EnterPlanMode and ExitPlanMode, the model of each main-loop request, and the four ANTHROPIC_DEFAULT_*_MODEL variables
+    2. Runs:     one EnterPlanMode call when a prompt starts with planla; no process
+    3. Sends:    nothing of its own; it names the model each main-loop request goes to, through Claude Code's own API connection, and adds one fixed line of context to a planla prompt
     4. Persists: in $.store, the on/off setting and the two model settings
-    5. Hostile input: a model setting must be an alias or a model id (letters, digits, `.`, `-`, `[`, `]`); any other text is refused
+    5. Hostile input: a model setting must be an alias or a model id (letters, digits, `.`, `-`, `[`, `]`); any other text is refused. A prompt starts plan mode only when its own first word is `planla` and it starts a turn; the text of any slash command other than the message command, and any prompt text after the first word, never does
 
 ## Limits
 
@@ -73,6 +86,8 @@ Reach L2: it changes the model of Claude's own requests.
 - The model named for a side must be one your account can use. A model the API refuses fails that request as any wrong model would.
 - A plan model with a smaller context window than the conversation fails the request. Keep the `[1m]` suffix on both sides when the session runs with a 1M window.
 - Shift+Tab during a turn applies only after the next tool call, because no hook reports the mode before that.
+- The planla trigger works only while the mod is on, and only at the start of a prompt that starts a turn.
+- The trigger waits at most 10 seconds for `EnterPlanMode`; a slower answer counts as a failed entry.
 - [effort-auto](../effort-auto) changes the effort of the same requests; both work together, and the effort applies to whichever model plan-split names.
 
 ## Development

@@ -1,7 +1,7 @@
 import { describe, expect, mock, test, tier, type Engine, type Plugin, type TestBody } from 'claude-code/testing'
 import type { CommandRunInput, On } from 'claude-code'
 
-import { mainLoopMode, parseModel, resolved, routeFor, sectionLines, storedModel, type Route } from '../hooks/split'
+import { PLAN_NOTE, mainLoopMode, parseModel, planTriggerText, resolved, routeFor, sectionLines, startsWithPlanla, storedModel, type Route } from '../hooks/split'
 
 tier('user')
 
@@ -18,11 +18,29 @@ const ENV = { ANTHROPIC_DEFAULT_FABLE_MODEL: 'claude-fable-5-1[1m]', ANTHROPIC_D
  * `sent` holds the model each request went out with, `logs` the transcript lines, `store` the store every
  * window shares, which a test writes as another window; `toolFails` makes the next plan-mode tool fail.
  */
-type World = { sent: string[]; logs: string[]; store: Map<string, unknown>; toolFails: boolean }
+type World = {
+  sent: string[]
+  logs: string[]
+  store: Map<string, unknown>
+  toolFails: boolean
+  /** The tools called, in order. */
+  calls: string[]
+  /** What each prompt that reached the engine carried: its text and the context blocks beside it. */
+  submits: { text: string; context?: readonly string[] }[]
+  /** The permission mode the engine reports, as `$.state.get` reads it. */
+  engineMode: string
+  /** `deny` answers a tool call with a refusal; `hang` never answers it. */
+  toolBehavior: 'answer' | 'deny' | 'hang'
+  clock: ReturnType<typeof mock.clock>
+}
 
 function world(on: On, store: Record<string, unknown> = { enabled: true }): World {
-  const w: World = { sent: [], logs: [], store: new Map(Object.entries(store)), toolFails: false }
+  const w: World = {
+    sent: [], logs: [], store: new Map(Object.entries(store)), toolFails: false, calls: [], submits: [],
+    engineMode: 'default', toolBehavior: 'answer', clock: mock.clock(on, { now: 0 }),
+  }
   mock.env(on, ENV)
+  on('state.get', () => ({ value: { value: w.engineMode, version: 1 } }) as never)
   on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
   on('store.set', (_, e) => {
     w.store.set(e.key, e.value)
@@ -31,8 +49,16 @@ function world(on: On, store: Record<string, unknown> = { enabled: true }): Worl
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
-  on('prompt.submit', (_, e) => ({ text: e.text }))
-  on('tool.call', () => (w.toolFails ? { result: 'The user rejected the plan', isError: true } : { result: 'ok' }) as never)
+  on('prompt.submit', (_, e) => {
+    w.submits.push({ text: e.text, context: e.context })
+    return { text: e.text }
+  })
+  on('tool.call', (_, e) => {
+    w.calls.push(String(e.tool))
+    if (w.toolBehavior === 'hang') return new Promise<never>(() => undefined)
+    if (w.toolBehavior === 'deny') return { deny: 'refused by the test world' } as never
+    return (w.toolFails ? { result: 'The user rejected the plan', isError: true } : { result: 'ok' }) as never
+  })
   on('turn.step', async function* (_, e) {
     w.sent.push(e.model)
     return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: null, usage: { ...USAGE, model: e.model } }
@@ -195,5 +221,142 @@ describe('plan-split', () => {
     expect(w.logs).toEqual([])
     await $.command.run(run('off'))
     expect(cleared).toEqual(['models'])
+  })
+})
+
+describe('the planla trigger (a prompt that starts with the word planla enters plan mode)', () => {
+  const ENTER = ['EnterPlanMode']
+  const submit = ($: Engine, text: string, extra: Record<string, unknown> = {}) =>
+    $.prompt.submit({ text, wait: false, origin: { kind: 'composer' }, ...extra } as never)
+
+  test('start of a prompt, any case, with or without a colon, enters plan mode once and hands the model the note', async ($, on) => {
+    const w = world(on)
+    await started($)
+    for (const text of ['planla: README.md başlığı ekle', 'Planla bunu', '  PLANLA', 'planla']) await submit($, text)
+    expect(w.calls).toEqual([...ENTER, ...ENTER, ...ENTER, ...ENTER])
+    expect(w.submits.map(s => s.context)).toEqual([[PLAN_NOTE], [PLAN_NOTE], [PLAN_NOTE], [PLAN_NOTE]])
+    await step($)
+    expect(w.sent).toEqual(['claude-fable-5-1[1m]'])
+  })
+
+  test('a note the prompt already carried stays, and the plan note comes after it', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await submit($, 'planla x', { context: ['kept'] })
+    expect(w.submits[0]?.context).toEqual(['kept', PLAN_NOTE])
+  })
+
+  test('a word that only begins like planla, or a planla inside the prompt, enters nothing and adds no note', async ($, on) => {
+    const w = world(on)
+    await started($)
+    const texts = ['bunu planla', 'planlama yap', 'planlaş', 'planla_x', 'planla2', '', ' ', `x${'planla '.repeat(5000)}`]
+    for (const text of texts) await submit($, text)
+    expect(w.calls).toEqual([])
+    expect(w.submits.map(s => s.context)).toEqual(texts.map(() => undefined))
+    await step($)
+    expect(w.sent).toEqual(['claude-opus-5-5'])
+  })
+
+  test('a very long prompt that starts with planla still enters plan mode once', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await submit($, `planla ${'a'.repeat(200_000)}`)
+    expect(w.calls).toEqual(ENTER)
+  })
+
+  test('only the message command carries a prompt: /prompt-deck:send plans, every other command does not', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await submit($, '/prompt-deck:send planla x', { command: { name: 'prompt-deck:send', args: 'planla x' } })
+    await submit($, '/council planla x', { command: { name: 'council', args: 'planla x' } })
+    await submit($, '/prompt-deck:send bunu planla', { command: { name: 'prompt-deck:send', args: 'bunu planla' } })
+    expect(w.calls).toEqual(ENTER)
+  })
+
+  test('plan-split off: a planla prompt enters nothing, and the store stays off', async ($, on) => {
+    const w = world(on, {})
+    await started($)
+    await submit($, 'planla x')
+    expect(w.calls).toEqual([])
+    expect(w.submits.map(s => s.context)).toEqual([undefined])
+    expect(w.store.get('enabled')).toBe(undefined)
+  })
+
+  test('a message delivered into a running turn enters nothing', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await submit($, 'planla x', { turnId: 'turn-1' })
+    expect(w.calls).toEqual([])
+    expect(w.submits.map(s => s.context)).toEqual([undefined])
+  })
+
+  test('plan mode on already: no second entry and no note', async ($, on) => {
+    const w = world(on)
+    w.engineMode = 'plan'
+    await started($)
+    await submit($, 'planla x')
+    expect(w.calls).toEqual([])
+    expect(w.submits.map(s => s.context)).toEqual([undefined])
+  })
+
+  test('a switch another window turned on applies at the next planla prompt', async ($, on) => {
+    const w = world(on, {})
+    await started($)
+    await submit($, 'planla x')
+    w.store.set('enabled', true)
+    await submit($, 'planla x')
+    expect(w.calls).toEqual(ENTER)
+  })
+
+  /** A failed entry stops the prompt, writes one line, and leaves the mode unknown. */
+  async function expectStopped($: Engine, w: World, reason: string): Promise<void> {
+    const r = await submit($, 'planla x')
+    expect(r).toEqual({ drop: `plan mode could not be entered: ${reason}` })
+    expect(w.logs).toEqual([`plan mode could not be entered: ${reason}`])
+    expect(w.submits).toEqual([])
+    await step($)
+    expect(w.sent).toEqual(['claude-opus-5-5'])
+  }
+
+  test('an error result on entry stops the prompt', async ($, on) => {
+    const w = world(on)
+    w.toolFails = true
+    await started($)
+    await expectStopped($, w, 'the tool answered with an error')
+  })
+
+  test('a refusal on entry stops the prompt', async ($, on) => {
+    const w = world(on)
+    w.toolBehavior = 'deny'
+    await started($)
+    await expectStopped($, w, 'refused by the test world')
+  })
+
+  test('an entry nobody answers fails after ten seconds and stops the prompt', async ($, on) => {
+    const w = world(on)
+    w.toolBehavior = 'hang'
+    await started($)
+    const pending = submit($, 'planla x')
+    await w.clock.advance(10_000)
+    expect(await pending).toEqual({ drop: 'plan mode could not be entered: no answer within 10 s' })
+    expect(w.logs).toEqual(['plan mode could not be entered: no answer within 10 s'])
+    expect(w.submits).toEqual([])
+  })
+})
+
+describe('the planla trigger text', () => {
+  test('starts with the word planla: any case, after leading space, before a colon or the end', () => {
+    for (const text of ['planla', 'Planla: x', ' \t\nPLANLA x', 'planla,x', 'planla.']) expect(startsWithPlanla(text)).toBe(true)
+  })
+
+  test('a longer word, a word inside the text and an empty text do not start with it', () => {
+    for (const text of ['', 'planlama', 'planlaş', 'planlaçok', 'planla_', 'planla1', 'a planla', 'plan la']) expect(startsWithPlanla(text)).toBe(false)
+  })
+
+  test('a plain prompt reads as typed, the message command reads its argument, any other command reads none', () => {
+    expect(planTriggerText('planla x', undefined)).toBe('planla x')
+    expect(planTriggerText('/prompt-deck:send planla x', { name: 'prompt-deck:send', args: 'planla x' })).toBe('planla x')
+    expect(planTriggerText('/council planla x', { name: 'council', args: 'planla x' })).toBe(undefined)
+    expect(planTriggerText('/prompt-deck:sendx planla x', { name: 'prompt-deck:sendx', args: 'planla x' })).toBe(undefined)
   })
 })

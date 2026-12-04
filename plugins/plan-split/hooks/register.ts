@@ -1,6 +1,21 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register } from 'claude-code'
-import { DEFAULT_CODE, DEFAULT_PLAN, mainLoopMode, parseModel, resolved, routeFor, sectionLines, storedModel, switchText, type Line, type Route } from './split'
+import {
+  DEFAULT_CODE,
+  DEFAULT_PLAN,
+  PLAN_NOTE,
+  mainLoopMode,
+  parseModel,
+  planTriggerText,
+  resolved,
+  routeFor,
+  sectionLines,
+  startsWithPlanla,
+  storedModel,
+  switchText,
+  type Line,
+  type Route,
+} from './split'
 
 const ENABLED_KEY = 'enabled'
 const PLAN_KEY = 'plan'
@@ -15,7 +30,15 @@ const SECTION = { consumer: 'plan-split', key: 'models' }
  * main loop's permission mode as the last classic hook or plan-mode tool call told it, the model the
  * last routed main-loop request went to, and whether the sidebar holds the section now.
  */
-type State = { enabled: boolean; route: Route; mode?: string; model?: string; inSidebar: boolean }
+type State = { enabled: boolean; route: Route; mode?: string; model?: string; inSidebar: boolean; entered: boolean }
+
+/** How long the trigger waits for EnterPlanMode before it counts the entry as failed. */
+const ENTER_TIMEOUT_MS = 10_000
+
+type Entry = { kind: 'already' } | { kind: 'entered' } | { kind: 'failed'; reason: string }
+
+/** The prompt input the trigger reads. */
+type Submit = { text: string; command?: { name: string; args: string }; turnId?: string; context?: readonly string[] }
 
 /** The section, standing in the sidebar while the pane is open, else `log` as one transcript line. */
 async function toPerson($: EngineInterface, state: State, lines: Line[], log: string | undefined): Promise<void> {
@@ -104,8 +127,48 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
   return text === '' ? statusText(state) : USAGE
 }
 
+/** Whether a prompt is one the trigger acts on: plan-split is on, the prompt starts a turn and starts with `planla`. */
+function startsTrigger(state: State, e: Submit): boolean {
+  if (!state.enabled || e.turnId !== undefined) return false
+  const text = planTriggerText(e.text, e.command)
+  return text !== undefined && startsWithPlanla(text)
+}
+
+/** Enters plan mode through the engine, unless it is on already. A refusal, an error, a throw or no answer in time is a failure. */
+async function enterPlanMode($: EngineInterface): Promise<Entry> {
+  try {
+    if ((await $.state.get({ plugin: 'engine', key: 'mode' })).value === 'plan') return { kind: 'already' }
+    const timer = $.clock.sleep(ENTER_TIMEOUT_MS).then(() => 'timeout' as const)
+    const r = await Promise.race([$.tool.call({ tool: 'EnterPlanMode' } as never), timer])
+    if (r === 'timeout') return { kind: 'failed', reason: `no answer within ${ENTER_TIMEOUT_MS / 1000} s` }
+    if (r.deny !== undefined) return { kind: 'failed', reason: r.deny }
+    return r.isError === true ? { kind: 'failed', reason: 'the tool answered with an error' } : { kind: 'entered' }
+  } catch (err) {
+    return { kind: 'failed', reason: String(err) }
+  }
+}
+
+/**
+ * A prompt that starts with `planla` enters plan mode before the model reads it. The engine's own plan-mode
+ * note reaches the model one request late on a plain prompt, so the prompt carries PLAN_NOTE beside it. A
+ * failed entry stops the prompt, so the model never answers a planning request outside plan mode.
+ */
+async function planTrigger($: EngineInterface, state: State, e: Submit): Promise<'pass' | { drop: string } | 'noted'> {
+  if (!startsTrigger(state, e)) return 'pass'
+  const entry = await enterPlanMode($)
+  if (entry.kind === 'already') return 'pass'
+  if (entry.kind === 'failed') {
+    const text = `plan mode could not be entered: ${entry.reason}`
+    $.ui.log(text)
+    return { drop: text }
+  }
+  state.mode = 'plan'
+  state.entered = true
+  return 'noted'
+}
+
 export const register: Register = on => {
-  const state: State = { enabled: false, route: { plan: DEFAULT_PLAN, code: DEFAULT_CODE, env: {} }, inSidebar: false }
+  const state: State = { enabled: false, route: { plan: DEFAULT_PLAN, code: DEFAULT_CODE, env: {} }, inSidebar: false, entered: false }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
@@ -125,17 +188,24 @@ export const register: Register = on => {
   // at each model request, does not read the store.
   on('prompt.submit', async ($, e, next) => {
     await readSettings($, state)
-    return next(e)
+    const trigger = await planTrigger($, state, e)
+    if (trigger === 'pass') return next(e)
+    if (typeof trigger === 'object') return trigger
+    return next({ ...e, context: [...(e.context ?? []), PLAN_NOTE] })
   })
 
   // The permission mode reaches a function hook only through the classic hooks: a prompt's carries the mode
   // its turn starts in, a tool's the mode after it, so a Shift+Tab between two tool calls applies at the next.
+  // The prompt hook of a `planla` prompt entered plan mode itself, and its classic event can carry the mode
+  // from before that entry, so that one event keeps `plan`.
   on('classic.UserPromptSubmit', async (_, e, next) => {
-    state.mode = mainLoopMode(e) ?? state.mode
+    state.mode = state.entered ? 'plan' : (mainLoopMode(e) ?? state.mode)
+    state.entered = false
     return next(e)
   })
   on('classic.PostToolUse', async (_, e, next) => {
     state.mode = mainLoopMode(e) ?? state.mode
+    state.entered = false
     return next(e)
   })
 
