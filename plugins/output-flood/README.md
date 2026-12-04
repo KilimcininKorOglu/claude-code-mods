@@ -37,7 +37,7 @@ Function hooks are early access. Claude Code loads them by default, so there is 
 
 ## What it can reach
 
-Validated with `claude plugin validate` on Claude Code 2.1.283:
+Validated with `claude plugin validate`:
 
     ❯ ./register.ts hooks: session.start, command.run{command=output-flood}, classic.PostToolBatch
     ❯ ./register.ts calls: $.command.register, $.sidebar.set (via toPerson), $.store.get (via readLimit, readSettings), $.store.set (via runCommand, setLimit), $.ui.log (via toPerson)
