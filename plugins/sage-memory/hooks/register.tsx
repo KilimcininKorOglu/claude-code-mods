@@ -609,12 +609,17 @@ async function readCommand($: EngineInterface, state: State, word: string, rest:
 
 // ── Writing ────────────────────────────────────────────────────────────
 
+/** A settled write's text; the --distinct hint follows only a write that did not become its own memory. */
+function distinctHinted(settled: Settled): string {
+  return settled.outcome === 'added' ? settledText(settled) : `${settledText(settled)}\n(to write it beside them anyway: remember --distinct <text>)`
+}
+
 async function rememberCommand($: EngineInterface, state: State, rest: string): Promise<string> {
   const flags = flagsOf(wordsOf(rest))
   if (flags.errors.length > 0 || flags.text === '') return [...flags.errors, flags.text === '' ? 'expects remember [flags] <text>' : ''].filter(line => line !== '').join('\n')
   const input = rememberInputOf(flags, await $.session.id())
   const result = await ask<RememberResult>($, state, '/memory/remember', { input })
-  if (result.outcome === 'similar') return `${settledText(await settleRule($, state, input, result.similar, 'author'))}\n(to write it beside them anyway: remember --distinct <text>)`
+  if (result.outcome === 'similar') return distinctHinted(await settleRule($, state, input, result.similar, 'author'))
   return `${result.outcome === 'added' ? 'added' : 'merged into'} ${detailText(result.memory)}`
 }
 

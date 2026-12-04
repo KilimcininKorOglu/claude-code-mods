@@ -1255,7 +1255,8 @@ describe('memory tools', () => {
     await $.session.start(START)
     const r = await $.tool.call({ tool: TOOL('remember'), text: WHOLE } as never)
     expect(String(r.result)).toBe(`Saved as m9: ${WHOLE}`)
-    expect(String((await $.command.run(run(`remember ${WHOLE}`))).text)).toBe(`Saved as m9: ${WHOLE}\n(to write it beside them anyway: remember --distinct <text>)`)
+    // A text written as its own memory already stands beside the others, so no --distinct hint follows it.
+    expect(String((await $.command.run(run(`remember ${WHOLE}`))).text)).toBe(`Saved as m9: ${WHOLE}`)
     expect((await $.command.run(run('import /notes/MEMORY.md'))).text).toBe('imported 1 of 1 bullet(s) from /notes/MEMORY.md: 1 added, 0 added to a memory, 0 already there, 0 stated by a memory, 0 not judged, 0 refused')
     const distinct = bodiesOf(w, '/memory/remember').map(body => body.input as { text: string; distinct?: boolean }).filter(input => input.distinct === true)
     expect(distinct.map(input => input.text)).toEqual([WHOLE, WHOLE, WHOLE])
