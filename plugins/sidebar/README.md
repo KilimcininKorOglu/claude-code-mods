@@ -12,11 +12,11 @@ When a dozen mods each write their findings as transcript lines and status lines
 6. A button runs a slash command: pressing `[ stop ]` of `{ label: 'stop', command: 'bg-tasks', args: 'stop b1' }` runs `/bg-tasks stop b1` as the person would, and the command's first answer line shows at the foot of the pane, faint. A command that did not run shows `/<command> did not run: <error>` there, with `did not run` in red. The mod that offers the button serves that command itself. The label turns red under the pointer, so what a press would run is plain before the press.
 7. The three lifetimes: `session` stands at the top until the mod replaces or clears it, `stream` joins the log under it, `turn` goes when the turn ends. A plugin turned off and then reloaded (`/reload-plugins`) cannot clear its own section any more, so at each turn's start the sidebar drops the standing sections of a mod whose plugin is off: every `enabledPlugins` key of its name is false, and no command of the session comes from it. A plugin loaded with `--plugin-dir` keeps its sections, because its own command is listed, and so does a consumer no key names. The stream keeps the entries such a plugin wrote.
 8. Every stream entry is also written to this project's own log file, `~/.claude/sidebar/<project>-<YYYY-MM-DD>.log`, one JSON object per line. When the pane opens, the newest 10 entries of that project's logs come back into the stream, each with the day and time it was first written, so a session started tomorrow still shows what yesterday found. A restored entry is not written to the log again. The day is the day of the write, so a session that runs past midnight writes the new day's file. Every write reads the file again first, so two sessions of one project on one day keep each other's lines; a file that is there and cannot be read is not written over. A `clear` that takes stream entries down writes one line of its own to the log (`{"at", "cleared": {consumer, key}}`): the entries stay in the file as history, and the restore leaves out every entry of that key written before the line, also when the line sits in a newer day's file. A closed finding therefore does not come back beside its own closing line. `/sidebar log` prints the file's path and its newest 10 entries, the cleared ones among them.
-9. The model reads the pane through the tool `mcp__sidebar__read`, listed from the session's start without ToolSearch. Its description tells the model to call it when you refer to what the sidebar shows, so you do not paste the pane into the prompt. It answers the pane's content as plain text: each section's heading, its rows indented, the line between the standing sections and the stream as `---`, a button as `[ label ]`; colours do not survive. `/sidebar snapshot` gives the same text as the command's answer, which the model also reads. A closed sidebar answers that it holds nothing. Measured on Claude Code 2.1.288 in a live session: asked what the sidebar showed, the model called the tool at once and quoted the ctx line word for word.
+9. The model reads the pane through the tool `mcp__sidebar__read`, listed from the session's start without ToolSearch. Its description tells the model to call it when you refer to what the sidebar shows, so you do not paste the pane into the prompt. It answers the pane's content as plain text: each section's heading, its rows indented, the line between the standing sections and the stream as `---`, a button as `[ label ]`; colours do not survive. `/sidebar snapshot` gives the same text as the command's answer, which the model also reads. A closed sidebar answers that it holds nothing. Measured in a live session: asked what the sidebar showed, the model called the tool at once and quoted the ctx line word for word.
 
 ## The API other mods use
 
-Do **not** declare `"dependencies": ["sidebar"]` in `plugin.json`. A declared dependency is a hard one: the engine does not load your mod at all when the person has no sidebar installed (measured on 2.1.278). Call the API behind a guard instead, and your mod works with or without this one:
+Do **not** declare `"dependencies": ["sidebar"]` in `plugin.json`. A declared dependency is a hard one: the engine does not load your mod at all when the person has no sidebar installed (measured). Call the API behind a guard instead, and your mod works with or without this one:
 
 ```ts
 /** The finding the person reads: the sidebar while it is open, else the mod's own transcript line. */
@@ -41,7 +41,7 @@ async function toPerson($: EngineInterface, findings: readonly string[], line: s
 
 `set` answers `true` when the section was kept and drawn, and `false` when the sidebar is closed, so one `if (taken) return` covers both the closed and the missing case. `clear({ consumer, key })` removes your standing section of that key and every stream entry of it, and keeps a later session from taking those entries back from the log; `isOpen()` answers whether the pane is up.
 
-A line colours one word when it carries `parts`: `{ text: 'model opus-5-5', parts: [{ text: 'model ' }, { text: 'opus-5-5', kind: 'error' }] }`. Each part takes its own `kind`, a part without one takes the line's, and the parts' texts joined are the line the pane draws and wraps; a part keeps its colour across a wrapped row. Keep the whole line in `text` as well, because a sidebar older than 0.11.0 draws `text` alone.
+A line colours one word when it carries `parts`: `{ text: 'model opus-5-5', parts: [{ text: 'model ' }, { text: 'opus-5-5', kind: 'error' }] }`. Each part takes its own `kind`, a part without one takes the line's, and the parts' texts joined are the line the pane draws and wraps; a part keeps its colour across a wrapped row. Keep the whole line in `text` as well, because an older sidebar draws `text` alone.
 
 `types/index.d.ts` is the contract: `SidebarSection`, `SidebarLine`, `SidebarPart`, `SidebarKind`, `SidebarButton`, `SidebarUntil` and `Sidebar`. `/plugin-types` copies it into `.claude/types/claude-code-plugins/` for every enabled plugin, so `$.sidebar` is typed in your mod with nothing copied by hand. Develop against it with `claude --plugin-dir <your mod> --plugin-dir <path to sidebar>`.
 
@@ -73,7 +73,7 @@ Limits per section: 50 lines and 5 buttons; the lines left out are counted in th
     claude plugin marketplace add KilimcininKorOglu/claude-code-mods
     claude plugin install sidebar@kilimcininkoroglu-mods
 
-Function hooks are early access. Claude Code 2.1.288 and later load them by default, so there is nothing to switch on.
+Function hooks are early access. Claude Code loads them by default, so there is nothing to switch on.
 
 ## After installing
 
@@ -100,7 +100,7 @@ Reach L2, it writes a file.
 
 ## Limits
 
-- The log directory was `~/.claude/stream` up to 0.7.0 and is `~/.claude/sidebar` from 0.8.0, so every mod's own directory carries the mod's name. Nothing is migrated: the old files stay on disk unread. Move them yourself to keep the restore of older days: `mv ~/.claude/stream/* ~/.claude/sidebar/`.
+- The log directory was `~/.claude/stream` and is now `~/.claude/sidebar`, so every mod's own directory carries the mod's name. Nothing is migrated: the old files stay on disk unread. Move them yourself to keep the restore of older days: `mv ~/.claude/stream/* ~/.claude/sidebar/`.
 
 - The pane is placed beside the transcript only under the fullscreen layout; otherwise it opens above the prompt.
 - A session that opens the sidebar from the stored choice opens it as the plugin, not as the person: the engine leaves such a pane undrawn below 144 terminal columns, 110 once the person opened that pane themselves. `/sidebar` in that session places it at any width.
