@@ -68,7 +68,7 @@ Function hooks are early access. Claude Code loads them by default, so there is 
 
 ## What it can reach
 
-Validated with `claude plugin validate` on Claude Code 2.1.284:
+Validated with `claude plugin validate`:
 
     ❯ ./register.ts hooks: session.start, command.run{command=effort-auto}, prompt.submit, turn.step, agent.spawn, turn.complete
     ❯ ./register.ts calls: $.command.register, $.model.complete (via rate), $.sidebar.clear (via dropLine), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via setLevels, switchTo), $.ui.log (via rate, toPerson)
