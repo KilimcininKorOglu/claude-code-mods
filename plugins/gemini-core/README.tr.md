@@ -122,7 +122,7 @@ Bir hook'un süre sınırı 10 saniyedir. `$.clock.sleep` bu süreden düşer, `
 
 ## Nelere erişir
 
-Claude Code 2.1.325 üzerinde `claude plugin validate` ile doğrulandı:
+`claude plugin validate` ile doğrulandı:
 
     ❯ types ./types/index.d.ts declares on $: $.gemini
     ❯ ./register.ts hooks: engine.create, session.start, command.run{command=gemini-core}, ui.render{component=Pane} (default matcher key: plugin), ui.close
