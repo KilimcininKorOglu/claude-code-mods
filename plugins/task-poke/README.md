@@ -5,7 +5,7 @@ The model writes a task list of eight steps, finishes three, and ends its turn w
 It reads both task formats:
 
 - `TodoWrite`: each call replaces the whole list.
-- `TaskCreate`, `TaskUpdate` and `TaskList` (default since Claude Code 2.1.142): `TaskCreate` adds a task, and the id comes from its tool result (`{ task: { id } }`). `TaskUpdate` patches a task by `taskId` (the raw `id` and `task_id` keys are also read). `status: "deleted"` removes a task. A `TaskList` result carries the whole list, so it replaces what the replay held, and the rows after it apply on top.
+- `TaskCreate`, `TaskUpdate` and `TaskList` (the default in Claude Code): `TaskCreate` adds a task, and the id comes from its tool result (`{ task: { id } }`). `TaskUpdate` patches a task by `taskId` (the raw `id` and `task_id` keys are also read). `status: "deleted"` removes a task. A `TaskList` result carries the whole list, so it replaces what the replay held, and the rows after it apply on top.
 
 A later `TodoWrite` replaces any state built from the Task tools.
 
@@ -13,7 +13,7 @@ A later `TodoWrite` replaces any state built from the Task tools.
 
 The poke runs the mod's own markdown command `/task-poke:send <prompt>`, whose body is its arguments alone. The transcript shows that command line, and the model reads the poke as it is written, as it reads a typed slash command. A `$.prompt.submit` text would reach it inside a `The task-poke plugin sent a message:` frame. The command runs from a timer once the turn ended, because the engine refuses `$.command.run` inside the `turn.complete` hook the turn waits on. When the engine refuses the command, one red entry says so and the poke goes out as a plugin prompt, with that frame.
 
-In the live check on 2.1.282 a turn that left one of two tasks pending got three pokes as `/task-poke:send The task list still has unfinished tasks. ...`, the model answered each with words, and the mod stopped after the third.
+In the live check a turn that left one of two tasks pending got three pokes as `/task-poke:send The task list still has unfinished tasks. ...`, the model answered each with words, and the mod stopped after the third.
 
 ## The count and the transcript window
 
@@ -77,7 +77,7 @@ The count goes back to zero at the first turn that moved something, so a model w
     claude plugin marketplace add KilimcininKorOglu/claude-code-mods
     claude plugin install task-poke@kilimcininkoroglu-mods
 
-Function hooks are early access. Claude Code 2.1.288 and later load them by default, so there is nothing to switch on.
+Function hooks are early access. Claude Code loads them by default, so there is nothing to switch on.
 
 Load it from a local checkout for one session:
 
