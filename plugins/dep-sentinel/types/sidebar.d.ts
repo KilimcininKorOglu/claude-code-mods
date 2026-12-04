@@ -15,8 +15,13 @@ export type SidebarPart = { text: string; kind?: SidebarKind }
  * One line of a section; `kind` colours it. `parts`, when given, colour pieces of the line instead, and
  * their texts joined are the line the pane draws. `text` still holds the whole line, because a sidebar
  * older than 0.11.0 draws `text` alone.
+ *
+ * `button`, when given, makes the line one pressable item: the pane draws `[ <label> ]` in front of
+ * the line, the line keeps its colours, and pressing any part of it runs the button's command. The
+ * line is cut to one row, and a stream entry draws no button. A sidebar older than the field draws the
+ * line without it, so a mod that must stay usable there sends the same action another way too.
  */
-export type SidebarLine = { text: string; kind?: SidebarKind; parts?: readonly SidebarPart[] }
+export type SidebarLine = { text: string; kind?: SidebarKind; parts?: readonly SidebarPart[]; button?: SidebarButton }
 
 /** A button under a section: pressing it runs the slash command `/<command> <args>`. */
 export type SidebarButton = { label: string; command: string; args?: string }
