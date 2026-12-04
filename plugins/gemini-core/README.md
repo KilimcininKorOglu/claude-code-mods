@@ -8,11 +8,11 @@ Several mods ask Gemini. When each keeps its own key, tier and model, a new key 
 2. When a mod asks Gemini, `$.gemini.request` builds the `generateContent` request from the mod's body: the key in the `x-goog-api-key` header, never in the URL, the mod's model, and its thinking level in `generationConfig.thinkingConfig.thinkingLevel`. Without a level the body is sent as it is, so the model uses its own default. A mod may name another model for one request (`model`); the mod's thinking level still applies to it.
 3. The mod sends the request with its own `$.http.fetch`, and `$.gemini.read` reads the answer: the text and the token counts, Gemini's error message, or a wait before the same request goes again after an HTTP 503 (1 s, 2 s, 3 s, at most four attempts, no attempt once the mod's deadline has passed). After an HTTP 429 or a key error it answers the same request with the next key, which the mod sends at once.
 
-A method on a plugin's noun must answer within 10 seconds (measured on 2.1.278: a 14-second fetch inside one was refused with `did not answer within 10000ms`). A Gemini request can take longer, so the request is sent by the mod and not inside `$.gemini`.
+A method on a plugin's noun must answer within 10 seconds (measured: a 14-second fetch inside one was refused with `did not answer within 10000ms`). A Gemini request can take longer, so the request is sent by the mod and not inside `$.gemini`.
 
 ## Thinking levels
 
-`minimal`, `low`, `medium` and `high`. Which levels a model takes differs per model, and the mod keeps no table of them: an unsupported level is Gemini's HTTP 400, which the mod that asked shows. Measured on 2.1.278:
+`minimal`, `low`, `medium` and `high`. Which levels a model takes differs per model, and the mod keeps no table of them: an unsupported level is Gemini's HTTP 400, which the mod that asked shows. Measured:
 
 | Model | minimal | low | medium | high |
 |---|---|---|---|---|
@@ -37,7 +37,7 @@ A mod that enrolls with `ownModels` names the model of each request itself, as `
 
 ## Model list
 
-The list comes from Google's `models.list` (`GET /v1beta/models`, the key in the `x-goog-api-key` header), asked the first time a command needs it and kept in memory for the session, again with `models refresh`. When a key fails, the next key is asked. It keeps the models that take `generateContent` and whose id starts with `gemini-`, and leaves out ids with `tts` or `image`, which answer with speech or pictures. On the checked key Google listed 58 models and 21 stayed (measured on 2.1.278). The filter reads names only, so a new model of another kind whose name does not say so stays in the list; Gemini's own error then reaches the mod that asks.
+The list comes from Google's `models.list` (`GET /v1beta/models`, the key in the `x-goog-api-key` header), asked the first time a command needs it and kept in memory for the session, again with `models refresh`. When a key fails, the next key is asked. It keeps the models that take `generateContent` and whose id starts with `gemini-`, and leaves out ids with `tts` or `image`, which answer with speech or pictures. On the checked key Google listed 58 models and 21 stayed (measured). The filter reads names only, so a new model of another kind whose name does not say so stays in the list; Gemini's own error then reaches the mod that asks.
 
 `/gemini-core model <mod>` opens a pane with a `Select` of the list, the mod's current model selected; Enter sets the pick, shows it in a toast and closes the pane, and Esc closes it with no change. In the terminal the Select draws a scrolling list of ten rows. A surface without a `Select` (mobile) shows the list and the command that sets one. An id given with the command is refused when the list lacks it, with the three closest ids:
 
@@ -52,7 +52,7 @@ The `apiKey` option and `GEMINI_API_KEY` take a comma-separated list; the option
 - The next request starts at the key the last one succeeded or moved on with, so a key whose daily quota is used up is not asked first every time. This place is kept in memory and starts over when the module reloads.
 - An HTTP 503 is the model's load, the same for every key, so it stays on the same key and waits as above.
 
-In a live check on 2.1.278 with an invalid key first and a working key second, the first review got HTTP 400 in 0.4 s and HTTP 200 from the second key; the next review asked the second key only.
+In a live check with an invalid key first and a working key second, the first review got HTTP 400 in 0.4 s and HTTP 200 from the second key; the next review asked the second key only.
 
 Google applies the rate limits per project, not per key ("Rate limits are applied per project, not per API key", Gemini API rate limits), so two keys of one project share one quota. Keys of several projects used to add up free quota go against the Google APIs Terms of Service: "You agree to, and will not attempt to circumvent, such limitations documented with each API." A second key is for a key that stops working, or a paid key beside a free one. All keys share the one tier setting.
 
@@ -65,7 +65,7 @@ The Gemini mods send the conversation, tool outputs and diffs. The Gemini API Ad
     claude plugin marketplace add KilimcininKorOglu/claude-code-mods
     claude plugin install gemini-core@kilimcininkoroglu-mods
 
-A Gemini mod lists `gemini-core` in its `dependencies`, so installing one installs this one. Function hooks are early access. Claude Code 2.1.288 and later load them by default, so there is nothing to switch on.
+A Gemini mod lists `gemini-core` in its `dependencies`, so installing one installs this one. Function hooks are early access. Claude Code loads them by default, so there is nothing to switch on.
 
 ## After installing
 
@@ -81,7 +81,7 @@ A Gemini mod lists `gemini-core` in its `dependencies`, so installing one instal
 4. Turn on each Gemini mod you want: `/gemini-review on`, `/gemini-plan-review on`, `/gemini-advisor on`, `/gemini-compact on`. Each is off after an install and sends nothing to Gemini until then; `on` is refused while this mod has no key.
 5. Check that each mod's model answers on your key. A free key can have no quota for a model: the free key of the live checks answered HTTP 200 for `gemini-4-hydrogen`, the default of gemini-review, gemini-plan-review, gemini-advisor and council, and HTTP 429 for `gemini-4-argon`, `gemini-4-carbon` and `gemini-4-neon` (measured). Pick another model with `/gemini-core models` and `/gemini-core model <mod>`.
 
-After an update from a Gemini mod that kept its own settings (gemini-review and gemini-advisor 0.1.x, gemini-compact 0.2.x): `claude plugin update` does not add gemini-core, so run `claude plugin install gemini-core@kilimcininkoroglu-mods` once. The mod's old `apiKey`, `tier` and `model` options and its stored `free`, `paid` and `model` settings are not read, so do steps 1 to 5 again.
+After an update from an older version of a Gemini mod that kept its own settings, `claude plugin update` does not add gemini-core, so run `claude plugin install gemini-core@kilimcininkoroglu-mods` once. The mod's old `apiKey`, `tier` and `model` options and its stored `free`, `paid` and `model` settings are not read, so do steps 1 to 5 again.
 
 ## Options
 
@@ -110,7 +110,7 @@ for (let attempt = 1; ; attempt++) {
 
 `request` takes `model` to send one request to another model than the mod's. A mod that always does so enrolls with `ownModels: true`: `$.gemini.enroll({ consumer: 'my-mod', defaultModel, ownModels: true })`.
 
-A hook's budget is 10 seconds, and `$.clock.sleep` counts against it while the wait of `$.http.fetch` does not (measured on 2.1.283). A mod that asks several models at once in one hook can resend after `retryInMs` without the wait, because the waits of parallel requests add up.
+A hook's budget is 10 seconds, and `$.clock.sleep` counts against it while the wait of `$.http.fetch` does not (measured). A mod that asks several models at once in one hook can resend after `retryInMs` without the wait, because the waits of parallel requests add up.
 
 ## What it can reach
 
@@ -134,8 +134,8 @@ Reach L3, reaches the network: `/gemini-core models` and a model change ask Goog
 
 - The key reaches every plugin that calls `$.gemini.request`.
 - Settings kept by the Gemini mods before they used gemini-core (their `tier` and `model`) are not read.
-- The test engine of 2.1.278 runs no `engine.create`, so the tests build `$.gemini` on a store in memory, and the mods' tests answer `gemini.*` themselves.
-- Plugin nouns are early access; the 10-second limit and the rest were measured on 2.1.278.
+- The test engine runs no `engine.create`, so the tests build `$.gemini` on a store in memory, and the mods' tests answer `gemini.*` themselves.
+- Plugin nouns are early access; the 10-second limit and the rest were measured.
 
 ## Development
 
