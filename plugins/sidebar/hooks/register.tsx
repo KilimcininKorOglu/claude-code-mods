@@ -285,7 +285,7 @@ function toneColor(tone: Row['tone']): string | undefined {
   return { ok: 'green', warn: 'yellow', error: 'red', info: 'blue' }[tone as 'ok' | 'warn' | 'error' | 'info']
 }
 
-function sectionTree(els: Elements, one: Drawn, press: (command: string, args?: string) => void, first: number) {
+function sectionTree(els: Elements, one: Drawn, press: (command: string, args?: string) => void) {
   const { Box, Button, Text } = els
   return (
     <Box key={one.id} flexDirection="column" marginBottom={1}>
@@ -302,8 +302,9 @@ function sectionTree(els: Elements, one: Drawn, press: (command: string, args?: 
         </Text>
       ))}
       {one.buttons.map((b, i) => (
-        // The label turns red under the pointer, because a button's own colour cannot be set.
-        <Button key={`${one.id}:b${i}`} plain hover={{ color: 'red' }} {...(first + i < 9 ? { hotkey: String(first + i + 1) } : {})} label={`[ ${b.label} ]`} onPress={() => press(b.command, b.args)} />
+        // The label turns red under the pointer, because a button's own colour cannot be set. No hotkey:
+        // the pane draws other mods' buttons, and a number in front of each one reads as a list index.
+        <Button key={`${one.id}:b${i}`} plain hover={{ color: 'red' }} label={`[ ${b.label} ]`} onPress={() => press(b.command, b.args)} />
       ))}
     </Box>
   )
@@ -322,10 +323,9 @@ function answerTree(els: Elements, answer: Answer) {
   )
 }
 
-function paneTree(els: Elements, state: State, columns: number, rows: number, press: (command: string, args?: string) => void) {
+export function paneTree(els: Elements, state: State, columns: number, rows: number, press: (command: string, args?: string) => void) {
   const { Box, Text } = els
   const sections = drawn(state.board, state.stream, columns, rows, state.skip)
-  let buttons = 0
   return (
     <Box flexDirection="column">
       {sections.length === 0 ? <Text dimColor>{EMPTY_TEXT}</Text> : null}
@@ -337,9 +337,7 @@ function paneTree(els: Elements, state: State, columns: number, rows: number, pr
             </Box>
           )
         }
-        const first = buttons
-        buttons += one.buttons.length
-        return sectionTree(els, one, press, first)
+        return sectionTree(els, one, press)
       })}
       {state.message === undefined ? null : answerTree(els, state.message)}
     </Box>
