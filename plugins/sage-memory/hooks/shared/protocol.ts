@@ -21,6 +21,8 @@
  * 9: `trigger` anchors and `/remind/trigger`; an older daemon refuses the anchor and has no such route.
  * 10: the cross-project scope and store label are `global`, not `user`, also in the `global` field
  *    of the answers that cover both stores; an older daemon refuses the scope.
+ * 11: the `file` and `symbol` scopes are gone and schema 4 turns their rows into project ones; an
+ *    older daemon would read and write a scope this one refuses.
  */
 export const PROTOCOL = 11
 
