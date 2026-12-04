@@ -6,8 +6,8 @@ The model writes code, commits it, and nobody reads the diff before it lands: a 
 
 1. The mod hooks the Bash tool. A command with a `git commit` in it (the `commit` skill included) is reviewed before it runs; any other command runs untouched.
 2. It reads the command without a shell: `cd <dir>` and `git -C <dir>` set the directory, `git add` before the commit in the same command says what gets staged, and `commit -a`, `add -u` and `add -A` say that every tracked or untracked change goes in. Paths given to the commit itself (`git commit -m x -- a.ts`) mean git records those paths from the working tree and nothing else, and the review reads just those. A commit message in a heredoc or in quotes is not read as a command. `git commit --help`, `-h` and `--dry-run` record nothing and are not reviewed.
-   A command that runs anything else before the commit (`echo x >> f && git commit -am ...`) is stopped before it runs, and the model reads that it must commit in a Bash call of its own. The review reads the change before the command runs, so what those steps change would not be in it: such a commit went through with an empty diff and no review (measured on 2.1.278). Commands after the commit (`&& git push`) are allowed.
-3. It collects the change with git, run by argv in the Bash tool's directory (`$.session.cwd()` follows a Bash `cd`, measured on 2.1.278): the index, a path the command stages from the working tree (the index still holds its older content until `git add` runs), and each new file whole, at most 200 of them. Each git call has 20 seconds. When the change is empty, the commit runs with no review and no line.
+   A command that runs anything else before the commit (`echo x >> f && git commit -am ...`) is stopped before it runs, and the model reads that it must commit in a Bash call of its own. The review reads the change before the command runs, so what those steps change would not be in it: such a commit went through with an empty diff and no review (measured). Commands after the commit (`&& git push`) are allowed.
+3. It collects the change with git, run by argv in the Bash tool's directory (`$.session.cwd()` follows a Bash `cd`, measured): the index, a path the command stages from the working tree (the index still holds its older content until `git add` runs), and each new file whole, at most 200 of them. Each git call has 20 seconds. When the change is empty, the commit runs with no review and no line.
 4. It sends the diff and the conversation in one `generateContent` request with a schema: a list of findings, each `blocker` or `minor`, with a file, a line and a message. The diff always goes whole. When the conversation is over `maxInputChars` (2,000,000 characters by default), its longest tool outputs are cut to one common length, each keeping its head and tail. gemini-core builds the request with the key, the model and the thinking level it holds for `gemini-review`, and reads the answer.
 5. `blocker` means a bug the change introduces, data loss, a security hole, a secret or credential in the diff, or a change that contradicts what you asked for. Everything else is `minor`.
 6. The verdict:
@@ -17,7 +17,7 @@ The model writes code, commits it, and nobody reads the diff before it lands: a 
 7. When the review cannot answer (no key, an HTTP error, a malformed answer or one cut at the output limit, a git error, a diff over 1,500,000 characters), the commit runs, a transcript line says why, and the model reads the reason.
 8. Gemini answers HTTP 503 ("high demand") now and then, often after 10 seconds or more. gemini-core then has the mod ask again after 1 s, 2 s and 3 s, at most four attempts in all, and no attempt starts whose wait would end past 60 s. A hook's 10-second budget counts its `$.clock` waits but not its requests, so the waits stay short. After a 429 or a key error, gemini-core hands over the request with its next key, when it holds one.
 
-In a live check on 2.1.278 with `gemini-3.8-flash`, a commit of a file with `sk_live_...` was stopped with `sub/pay.ts:1: Hardcoded live Stripe secret key committed in source code`, a `git add pay.ts sub.ts && git commit` after the fix ran, a `GEMINI_REVIEW_SKIP=1` commit ran unreviewed, and an invalid key let the commit run with `Gemini HTTP 400: API key not valid`. Of eight reviews in that session, four got an answer (one after two 503s, 42.5 seconds in all) and four got only 503 answers and let the commit run.
+In a live check with `gemini-3.8-flash`, a commit of a file with `sk_live_...` was stopped with `sub/pay.ts:1: Hardcoded live Stripe secret key committed in source code`, a `git add pay.ts sub.ts && git commit` after the fix ran, a `GEMINI_REVIEW_SKIP=1` commit ran unreviewed, and an invalid key let the commit run with `Gemini HTTP 400: API key not valid`. Of eight reviews in that session, four got an answer (one after two 503s, 42.5 seconds in all) and four got only 503 answers and let the commit run.
 
 ## What it shows
 
@@ -57,7 +57,7 @@ Every review sends the diff and the conversation: your prompts, the commands the
     claude plugin marketplace add KilimcininKorOglu/claude-code-mods
     claude plugin install gemini-review@kilimcininkoroglu-mods
 
-It depends on `gemini-core`, which `claude plugin install` adds. Function hooks are early access. Claude Code 2.1.288 and later load them by default, so there is nothing to switch on.
+It depends on `gemini-core`, which `claude plugin install` adds. Function hooks are early access. Claude Code loads them by default, so there is nothing to switch on.
 
 ## After installing
 
@@ -66,7 +66,11 @@ It depends on `gemini-core`, which `claude plugin install` adds. Function hooks 
 3. Run `/gemini-review`. The first line reads `on · <model> · thinking ... · <tier> tier · key set`.
 4. When a commit runs with `commit ran without a review: Gemini HTTP 429`, the model has no quota on your key. Pick another with `/gemini-core model review`.
 
-After an update from 0.1.x: `claude plugin update` does not add gemini-core (measured on 2.1.278), so run `claude plugin install gemini-core@kilimcininkoroglu-mods` once. Version 0.2.0 moved the key, tier and model to gemini-core; the `apiKey`, `tier` and `model` options and the settings `/gemini-review free|paid|model` stored before are no longer read, so set them again in gemini-core. Version 0.3.0 made the review off by default: after an update from an earlier version it is off unless you ran `/gemini-review on` before, so run `/gemini-review on` once.
+After an update from an older version:
+
+- `claude plugin update` does not add gemini-core (measured), so run `claude plugin install gemini-core@kilimcininkoroglu-mods` once.
+- Older versions kept the key, tier and model in this mod. The `apiKey`, `tier` and `model` options and the settings `/gemini-review free|paid|model` stored before are no longer read, so set them again in gemini-core.
+- Older versions had the review on by default. After the update it is off unless you ran `/gemini-review on` before, so run `/gemini-review on` once.
 
 ## Options
 
