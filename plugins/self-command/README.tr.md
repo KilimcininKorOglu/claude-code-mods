@@ -2,11 +2,13 @@
 
 Mod geliştirme aracıdır. Model kendi session'ında bir slash command çalıştırır ve komutun çıktısını bir sonraki prompt olarak okur. Örnek: bir plugin güncellemesinden sonra `/reload-plugins`.
 
-> **Bu mod günlük kullanım için değil, geliştirme için yazıldı.** Amacı bu repository'nin modlarını geliştirmek ve test etmektir: model bir modu günceller, `/reload-plugins` komutunu kendisi çalıştırır ve sonucu aynı turn zincirinde kontrol eder. Mod, modele session'daki her slash command'ı (aşağıda listelenen yedi komut hariç) sizin izinlerinizle verir. Bu yüzden modele ulaşan bir prompt injection, veri silen ya da dışarı veri gönderen bir komutu çalıştırabilir. Modu yalnız mod geliştirdiğiniz kendi bilgisayarınıza yükleyin. Geliştirme yapmadığınız zamanlarda modu kapatın: `claude plugin disable self-command@kilimcininkoroglu-mods`.
+> **Bu mod günlük kullanım için değil, geliştirme için yazıldı.** Amacı bu repository'nin modlarını geliştirmek ve test etmektir: model bir modu günceller, `/reload-plugins` komutunu kendisi çalıştırır ve sonucu aynı turn zincirinde kontrol eder.
+>
+> Mod, modele session'daki her slash command'ı (aşağıda listelenen yedi komut hariç) sizin izinlerinizle verir. Bu yüzden modele ulaşan bir prompt injection, veri silen ya da dışarı veri gönderen bir komutu çalıştırabilir. Modu sadece mod geliştirdiğiniz kendi bilgisayarınıza yükleyin. Geliştirme yapmadığınız zamanlarda modu kapatın: `claude plugin disable self-command@kilimcininkoroglu-mods`.
 
 ## Ne yapar
 
-- Model `mcp__self-command__run` tool'unu `command` (slash olmadan komut adı) ve `args` ile çağırır. Baştaki slash atılır. `args` verilmezse, argümanlarıyla birlikte yazılmış bir ad (`sage-memory triage`) ilk boşluktan bölünür. Tool tool listesinin başında yer alır, ToolSearch ile yüklenmesi gerekmez.
+- Model `mcp__self-command__run` tool'unu `command` (slash olmadan komut adı) ve `args` ile çağırır. Baştaki slash atılır. `args` verilmezse, argümanlarıyla birlikte yazılmış bir ad (`sage-memory triage`) ilk boşluktan bölünür. Tool, tool listesinin başında yer alır ve ToolSearch ile yüklenmesi gerekmez.
 - Tipik çağrılar: `claude plugin update` sonrasında `reload-plugins`, `sage-memory triage` ya da modelin işe devam etmek için çıktısını okuması gereken bir modun kendi komutu.
 - Model komutun çıktısını bir sonraki prompt olarak okur:
 
@@ -14,15 +16,23 @@ Mod geliştirme aracıdır. Model kendi session'ında bir slash command çalış
       Reloaded: 58 plugins · 8 skills · 6 agents · 0 hooks · 1 plugin MCP server · 6 plugin LSP servers
 
   Başarısız olan bir komutta bu metnin yerine `did not run:` ve engine'in hata mesajı gelir.
-- Şu komutlar hemen reddedilir: session'ın komut listesinde olmayan bir ad (alias'lar dahil) ve session'ı temizleyen, bitiren ya da değiştiren `/clear`, `/exit`, `/quit`, `/logout`, `/login`, `/resume` ve `/rewind`.
+- Şu komutlar hemen reddedilir:
+  - session'ın komut listesinde olmayan bir ad (alias'lar dahil),
+  - session'ı temizleyen, bitiren ya da değiştiren `/clear`, `/exit`, `/quit`, `/logout`, `/login`, `/resume` ve `/rewind`.
 
 ## Nasıl çalışır
 
-1. Engine bir plugin'in komutunu yalnız session boştayken çalıştırır. Turn'ün beklediği bir hook'tan gelen komut reddedilir. Bu yüzden tool komutu sıraya alır ve hemen cevap verir: `queued: /reload-plugins runs once this turn ends ... do not report its outcome before that output arrives`. Tool açıklaması, modelden tool'u bir turn'ün son adımı olarak çağırmasını ister.
+1. Engine bir plugin'in komutunu sadece session boştayken çalıştırır. Turn'ün beklediği bir hook'tan gelen komut reddedilir. Bu yüzden tool komutu sıraya alır ve hemen cevap verir: `queued: /reload-plugins runs once this turn ends ... do not report its outcome before that output arrives`. Tool açıklaması, modelden tool'u bir turn'ün son adımı olarak çağırmasını ister.
 2. Engine bir timer'ı onu kuran hook'a bağlar ve bir `tool.call` hook'unun kurduğu timer'dan gelen komutu reddeder. Bu yüzden timer'ı main loop'un `turn.complete` hook'u kurar. Bu `$.clock.after(0)` timer'ı sıradaki komutları sırayla `$.command.run` ile çalıştırır. Bir subagent'ın `turn.complete` olayı hiçbir komut çalıştırmaz.
-3. Mod çıktıyı kendi markdown komutu `/self-command:send` ile geri verir. Bu komutun gövdesi yalnız argümanlarından oluşur. Bu sayede model metni bir plugin mesajı çerçevesinde değil, normal bir prompt olarak okur. Gönderim reddedilirse çıktı, tek bir log satırıyla birlikte plugin prompt'u olarak gönderilir. Rapor hiçbir zaman slash ile başlamaz, çünkü engine slash ile başlayan bir plugin prompt'unu reddeder.
+3. Mod çıktıyı kendi markdown komutu `/self-command:send` ile geri verir. Bu komutun gövdesi sadece argümanlarından oluşur. Bu sayede model metni bir plugin mesajı çerçevesinde değil, normal bir prompt olarak okur. Gönderim reddedilirse çıktı, tek bir log satırıyla birlikte plugin prompt'u olarak gönderilir. Rapor hiçbir zaman slash ile başlamaz, çünkü engine slash ile başlayan bir plugin prompt'unu reddeder.
 
-Sonnet 5 ile canlı ölçüldü. `/reload-plugins` turn bittikten sonra çalıştı. Modun kendi dosyaları değişmediği için mod, reload sırasında state'ini korudu. Çıktı modele bir sonraki prompt olarak ulaştı. Modun kendi dosyalarını değiştiren bir reload ise bekleyen timer'ı iptal eder ve rapor gelmez.
+Sonnet 5 ile canlı ölçüldü:
+
+- `/reload-plugins` turn bittikten sonra çalıştı.
+- Modun kendi dosyaları değişmediği için mod, reload sırasında state'ini korudu.
+- Çıktı modele bir sonraki prompt olarak ulaştı.
+
+Modun kendi dosyalarını değiştiren bir reload ise bekleyen timer'ı iptal eder ve rapor gelmez.
 
 ## Kurulum
 
@@ -31,7 +41,7 @@ claude plugin marketplace add KilimcininKorOglu/claude-code-mods
 claude plugin install self-command@kilimcininkoroglu-mods
 ```
 
-Claude Code function hook'ları varsayılan olarak yükler, bu yüzden açmanız gereken bir ayar yoktur.
+Function hook'lar early access aşamasındadır. Claude Code onları varsayılan olarak yükler. Bu yüzden açmanız gereken bir ayar yoktur.
 
 ## Kurulumdan sonra
 
@@ -45,7 +55,7 @@ Claude Code function hook'ları varsayılan olarak yükler, bu yüzden açmanız
     ❯ ./register.ts hooks: turn.complete, session.start, tool.describe{tool=/"^mcp__self-command__run$"/}, tool.call{tool=/"^mcp__self-command__run$"/}
     ❯ ./register.ts calls: $.clock.after (via runQueued), $.command.list, $.command.run (via runAndReport, send), $.prompt.submit (via send), $.tool.register, $.ui.log (via send)
 
-Reach L2: Claude'u yönlendirir.
+Reach L2: mod, Claude'un kendi session'ında slash command çalıştırır.
 
 ## Threat model
 
