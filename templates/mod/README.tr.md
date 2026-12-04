@@ -17,7 +17,7 @@ Claude Code'u yeniden başlatın. Kullanıcının elle yapması gereken her adı
 
 ## Nelere erişir
 
-Claude Code VERSION üzerinde doğrulandı:
+`claude plugin validate` ile doğrulandı:
 
     ❯ ./register.ts hooks: EVENTS
     ❯ ./register.ts calls: CALLS

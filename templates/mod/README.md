@@ -17,7 +17,7 @@ Restart Claude Code. List here every step a user must take by hand: a key, a log
 
 ## What it can reach
 
-Validated on Claude Code VERSION:
+Validated with `claude plugin validate`:
 
     ❯ ./register.ts hooks: EVENTS
     ❯ ./register.ts calls: CALLS
