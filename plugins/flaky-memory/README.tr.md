@@ -12,11 +12,11 @@ Başarısız bir çalıştırmanın Bash sonucundan sonra model şu notu okur:
 
     flaky-memory: go:TestFlip failed 2 of 3 runs in the last 7 days and both passed and failed on the same code once. It may be flaky rather than broken by this change: run it again before you change code for it.
 
-Aynı anda size tek bir satır gösterilir. Bu sayede modele ne söylendiğini görürsünüz. Satır talimat içermez, yalnız bulguyu içerir:
+Aynı anda size tek bir satır gösterilir. Bu sayede modele ne söylendiğini görürsünüz. Satırda talimat yoktur, sadece sorun vardır:
 
     flaky-memory: go:TestFlip failed 2 of 3 runs in the last 7 days and both passed and failed on the same code once
 
-[sidebar](../sidebar) açıksa bu satır transcript yerine sidebar'ın stream'ine yazılır ve transcript temiz kalır. Sidebar'da `failed 2 of 3` kırmızı, açıklama soluk renktedir. Zaman penceresi o testin aynı tree üzerindeki bir geçişini ve bir başarısızlığını artık içermiyorsa kayıt kaldırılır. Yerine bu durumu bildiren yeni bir kayıt yazılır ve `is no longer flaky` yeşil renktedir:
+[sidebar](../sidebar) açıksa bu satır transcript yerine sidebar'ın stream'ine yazılır ve transcript temiz kalır. Sidebar'da `failed 2 of 3` kırmızı, açıklama gri renktedir. Zaman penceresinde o testin aynı tree üzerinde bir geçişi ve bir başarısızlığı artık yoksa kayıt kaldırılır. Yerine bu durumu gösteren yeni bir kayıt yazılır. Bu kayıtta `is no longer flaky` yeşil renktedir:
 
     flaky-memory: no longer flaky
     go:TestFlip is no longer flaky: nothing in the last 7 days has it passing and failing on the same code
@@ -42,9 +42,9 @@ Bir Bash komutu şunlardan birini içeriyorsa test komutu sayılır: `go test`, 
 | Maven surefire | `name(Class)  Time elapsed … <<< FAILURE!` | yok |
 | Gradle | `Class > test FAILED` | yok |
 
-Geçen hiçbir testi listelemeyen bir çalıştırma 0 ile biterse, aynı komutun son başarısız çalıştırmasında başarısız olan testler geçmiş sayılır. Bu sayede `-v` olmadan `go test ./...`, PHPUnit, rspec, Maven ve Gradle de desteklenir: başarısızlıkları okunur ve 0 ile biten bir sonraki çalıştırma bu testleri geçmiş sayar.
+Geçen hiçbir testi listelemeyen bir çalıştırma 0 ile biterse, aynı komutun son başarısız çalıştırmasında başarısız olan testler geçmiş sayılır. Bu sayede `-v` olmadan `go test ./...`, PHPUnit, rspec, Maven ve Gradle de desteklenir. Bu runner'larda başarısızlıklar okunur ve 0 ile biten bir sonraki çalıştırma bu testleri geçmiş sayar.
 
-Yalnız zaman penceresi içinde başarısız olmuş testler saklanır. Bu yüzden binlerce geçen testten oluşan bir test takımı için hiçbir şey saklanmaz. Her test için son 7 günden en fazla 50 çalıştırma tutulur.
+Sadece zaman penceresi içinde başarısız olmuş testler saklanır. Bu yüzden binlerce geçen testten oluşan bir test takımı için hiçbir şey saklanmaz. Her test için son 7 günden en fazla 50 çalıştırma tutulur.
 
 ## Komut
 
@@ -60,7 +60,7 @@ Mod bir repository'yi git common dizininden tanır. Bu yüzden aynı repository'
     claude plugin marketplace add KilimcininKorOglu/claude-code-mods
     claude plugin install flaky-memory@kilimcininkoroglu-mods
 
-Function hook'lar early access aşamasında. Claude Code 2.1.288 ve sonrası onları varsayılan olarak yükler, bu yüzden açmanız gereken bir ayar yoktur.
+Function hook'lar early access aşamasındadır. Claude Code onları varsayılan olarak yükler. Bu yüzden açmanız gereken bir ayar yoktur.
 
 ## Kurulumdan sonra
 
@@ -74,19 +74,19 @@ Claude Code 2.1.283 üzerinde `claude plugin validate` ile doğrulandı:
     ❯ ./register.ts hooks: session.start, command.run{command=flaky-memory}, tool.call{tool=Bash}
     ❯ ./register.ts calls: $.clock.now (via learn, runCommand), $.command.register, $.process.run (via git), $.session.cwd, $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.delete (via forget), $.store.get (via isEnabled, loadHistory), $.store.set (via forget, learn, runCommand), $.ui.log
 
-Reach L2: git çalıştırır.
+Reach L2: mod git çalıştırır.
 
     1. Okur:         her Bash test komutunun çıktısını; git ile working tree'yi
     2. Çalıştırır:   her test komutundan önce argv ile salt okunur git rev-parse, git diff HEAD ve git ls-files --others
     3. Gönderir:     kararsız bir testin başarısız çalıştırmasından sonra modele bir not ve size bir satır; makineden dışarı hiçbir şey çıkmaz
     4. Saklar:       her repository için $.store içinde: başarısız her testin son 7 gündeki çalıştırmalarını (zaman, parmak izi, geçti mi) ve her komutun son çalıştırmasında başarısız olan testleri
-    5. Düşman girdi: test çıktısı güvenilmeyen bir metindir; sabit satır desenleriyle karşılaştırılır; test adı yalnız saklanır ve geri yazılır, hiçbir zaman çalıştırılmaz
+    5. Düşman girdi: test çıktısı güvenilmeyen bir metindir; sabit satır desenleriyle karşılaştırılır; test adı sadece saklanır ve geri yazılır, hiçbir zaman çalıştırılmaz
 
 ## Sınırlar
 
 - Bir git repository'si dışında hiçbir şey kaydedilmez.
 - 4 MiB'ı aşan bir diff için parmak izi alınmaz ve o çalıştırma kaydedilmez.
-- Parmak izine untracked dosyaların yalnız adları girer, içerikleri girmez. Untracked bir dosyanın içindeki değişiklik parmak izini değiştirmez.
+- Parmak izine untracked dosyaların sadece adları girer, içerikleri girmez. Untracked bir dosyanın içindeki değişiklik parmak izini değiştirmez.
 - Tree dışındaki durum (bir veritabanı, bir cache, `/tmp` altındaki bir dosya) parmak izine girmez. Bu duruma bağlı bir test kararsız görünebilir.
 - Yarıda kesilen ya da arka plana gönderilen bir çalıştırma kaydedilmez, çünkü çıktısı eksiktir.
 - Id'lerdeki runner ön ekleri (`go:`, `pytest:`, `js:`, `cargo:`, `phpunit:`, `deno:`, `dotnet:`, `rspec:`, `maven:`, `gradle:`) iki runner'ın test adlarını birbirinden ayırır. go id'si paket adını içermez. Bu yüzden aynı test adına sahip iki paket tek bir id'yi paylaşır.
