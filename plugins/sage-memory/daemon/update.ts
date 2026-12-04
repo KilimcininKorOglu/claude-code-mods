@@ -185,6 +185,13 @@ export function relationFields(patch: UpdatePatch): Partial<Memory> {
   return fields
 }
 
+/** New `supersedes` ids join the stored ones, so a memory superseded earlier keeps its link to this successor. */
+function supersedesOf(existing: Memory, patch: UpdatePatch): Partial<Memory> {
+  if (patch.supersedes === undefined) return {}
+  const ids = [...new Set([...(existing.supersedes ?? []), ...patch.supersedes.map(id => id.trim())])]
+  return ids.length > 0 ? { supersedes: ids } : {}
+}
+
 /** Deletes through a patch, which then takes force and nothing else. */
 function deleteByPatch(op: Op, existing: Memory, patch: UpdatePatch, sessionId: string | undefined): UpdateResult {
   const other = Object.entries(patch).find(([key, value]) => value !== undefined && key !== 'status' && key !== 'force')
@@ -217,6 +224,7 @@ export function updateMemory(op: Op, request: UpdateRequest): UpdateResult {
       expiresAt: patchedExpiresAt(existing, patch),
       ...statusFields(patch),
       ...relationFields(patch),
+      ...supersedesOf(existing, patch),
       revision: existing.revision + 1,
       updatedAt: op.now,
     },

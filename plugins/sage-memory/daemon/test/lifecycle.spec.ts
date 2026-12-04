@@ -90,6 +90,17 @@ describe('update', () => {
     w.close()
   })
 
+  test('a second supersedes patch adds to the stored list, so the first one keeps its link', async () => {
+    const w = world()
+    const [a, b, c] = await three(w)
+    await w.run(op => updateMemory(op, { id: b, patch: { supersedes: [a] } }))
+    const { superseded } = await w.run(op => updateMemory(op, { id: b, patch: { supersedes: [c] } }))
+    assert.deepEqual(superseded, [c], 'only the new id is superseded again')
+    assert.deepEqual(w.read(b).supersedes, [a, c])
+    assert.deepEqual([w.read(a).status, w.read(a).supersededBy], ['superseded', b])
+    w.close()
+  })
+
   test("another session's session memory is refused to a session, and the person may change it", async () => {
     const w = world()
     const { memory } = await w.remember({ text: DEPLOYS, scope: 'session', ownerSessionId: 's1' })
