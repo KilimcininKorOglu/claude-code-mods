@@ -122,7 +122,7 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 
 ## Nelere erişir
 
-Claude Code 2.1.325 üzerinde `claude plugin validate` ile doğrulandı:
+`claude plugin validate` ile doğrulandı:
 
     ❯ types ./types/index.d.ts declares on $: $.sidebar
     ❯ ./register.tsx hooks: engine.create, session.start, tool.describe{tool=/"^mcp__sidebar__read$"/}, tool.call{tool=/"^mcp__sidebar__read$"/}, command.run{command=sidebar}, ui.render{component=Pane} (default matcher key: plugin), ui.scroll{component=Pane, requestId=sidebar}, ui.close, turn.start, turn.complete
