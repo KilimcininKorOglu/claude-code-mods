@@ -2211,7 +2211,8 @@ async function scheduleDaily($: EngineInterface, state: State): Promise<void> {
 async function proposeCompact($: EngineInterface, state: State): Promise<string> {
   // A failed proposal must not leave an older plan for `compact apply` to write.
   state.compactPlan = undefined
-  const memories = (await allMemories($, state)).filter(memory => memory.scope !== 'global').slice(0, COMPACT_MAX)
+  // Session memories stay out: they belong to their own session, and one kept in a merge would supersede project memories with a note that expires.
+  const memories = (await allMemories($, state)).filter(memory => memory.scope === 'project').slice(0, COMPACT_MAX)
   if (memories.length === 0) return 'no active or stale project memory to compact'
   const { r, problem } = await jsonAnswer($, { model: await jobModel($), system: compactSystem(memories), prompt: compactPrompt(memories.length), maxTokens: COMPACT_TOKENS, timeoutMs: COMPACT_MS })
   if (!r.isAnswered) return `the model gave no answer (${r.reason}${apiErrorDetail(r)}); nothing was proposed`

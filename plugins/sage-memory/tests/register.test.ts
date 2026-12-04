@@ -2038,6 +2038,20 @@ describe('triage, compact and capture', () => {
     expect(applied).toContain('failed: delete w1: w1 changed since the proposal')
   })
 
+  withSidebar('compact shows the model project memories only, never a session memory of any session', async ($, on) => {
+    const w = triageWorld(on)
+    const note = memory('s1', 'Deploys go out from the hotfix branch this week.', { scope: 'session', ownerSessionId: 'other-session' })
+    w.routes.set('/memory/list', { memories: [GRAY, note], nextCursor: null, total: 2, statusCounts: {} })
+    w.modelText = JSON.stringify({ operations: [] })
+    await $.session.start(START)
+    expect(String((await $.command.run(run('compact'))).text)).toContain('compact proposal over 1 memories')
+    expect(w.asked[0]?.system).toContain(GRAY.text)
+    expect(w.asked[0]?.system).not.toContain(note.text)
+    w.routes.set('/memory/list', { memories: [note], nextCursor: null, total: 1, statusCounts: {} })
+    w.asked = []
+    expect(String((await $.command.run(run('compact'))).text)).toBe('no active or stale project memory to compact')
+    expect(w.asked).toEqual([])
+  })
   withSidebar('a compact answer cut inside its JSON is asked once more with twice the budget, and the second answer is proposed', async ($, on) => {
     const w = triageWorld(on)
     w.replies = ['{"operations":[{"action":"rewrite","targets":["g1"],"newText":"The build writes']
