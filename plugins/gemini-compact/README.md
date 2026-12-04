@@ -26,7 +26,7 @@ Pick summary mode to save the most Claude usage. Pick prune mode when the exact 
 
 In both modes gemini-core builds the request with the key, the model and the thinking level it holds for `gemini-compact`, and reads the answer. After an HTTP 503 ("high demand") the mod asks again after 1 s, 2 s and 3 s, at most four attempts in all, and no attempt starts whose wait would end past 60 s. After a 429 or a key error, gemini-core hands over the request with its next key, when it holds one.
 
-In a live check on 2.1.277, `/compact` took 2.6 seconds with `gemini-3.5-flash-lite`, Claude sent no compaction request, and after it the model named a word and a file that appeared only in the summarized part.
+In a live check, `/compact` took 2.6 seconds with `gemini-3.5-flash-lite`, Claude sent no compaction request, and after it the model named a word and a file that appeared only in the summarized part.
 
 ## Prune mode
 
@@ -36,11 +36,11 @@ In a live check on 2.1.277, `/compact` took 2.6 seconds with `gemini-3.5-flash-l
 4. The mod checks the answer (every id exactly once, no other id) and rebuilds the conversation:
    - `keep`: the call and its output stay.
    - `truncate`: the call stays, and the output keeps its first 300 characters and one line that says it was cut. An output at most 120 characters longer than that stays whole.
-   - `drop`: the call and its output go. A note on the nearest assistant message names the removed calls, for example `[gemini-compact removed 1 earlier tool call(s) and their output after a compaction; they ran: Bash(ls -la /usr/bin)]`. Without the note, the model read a reply whose work was gone and said it had never done that work (measured on 2.1.277).
+   - `drop`: the call and its output go. A note on the nearest assistant message names the removed calls, for example `[gemini-compact removed 1 earlier tool call(s) and their output after a compaction; they ran: Bash(ls -la /usr/bin)]`. Without the note, the model read a reply whose work was gone and said it had never done that work (measured).
    - A message the answer does not touch goes back as the engine's own message.
 5. When the result is less than 25% smaller, or anything fails (no key, an HTTP error, an answer that breaks the schema), the engine's built-in summary runs and one line says why.
 
-In a live check on 2.1.277, `/compact` took 1.1 seconds with `gemini-3.5-flash-lite`. Gemini dropped an `ls` listing and kept the `cat` output of a file the user was about to edit, and the conversation became 93% smaller.
+In a live check, `/compact` took 1.1 seconds with `gemini-3.5-flash-lite`. Gemini dropped an `ls` listing and kept the `cat` output of a file the user was about to edit, and the conversation became 93% smaller.
 
 ## What it shows
 
@@ -81,7 +81,7 @@ Google AI Studio shows the free tier limits per model; the documentation does no
     claude plugin marketplace add KilimcininKorOglu/claude-code-mods
     claude plugin install gemini-compact@kilimcininkoroglu-mods
 
-It depends on `gemini-core`, which `claude plugin install` adds. Function hooks are early access. Claude Code 2.1.288 and later load them by default, so there is nothing to switch on.
+It depends on `gemini-core`, which `claude plugin install` adds. Function hooks are early access. Claude Code loads them by default, so there is nothing to switch on.
 
 To load it from a local checkout for one session, put gemini-core beside it:
 
@@ -94,7 +94,11 @@ To load it from a local checkout for one session, put gemini-core beside it:
 3. Run `/gemini-compact`. The first line reads `on · summary · <model> · thinking ... · automatic at 60% · <tier> tier · key set`.
 4. Run `/compact` once. The transcript line should start with `gemini-compact: summary:`. A line that starts with `built-in summary:` names why Gemini was not used.
 
-After an update from 0.2.x: `claude plugin update` does not add gemini-core (measured on 2.1.278), so run `claude plugin install gemini-core@kilimcininkoroglu-mods` once. Version 0.3.0 moved the key, tier and model to gemini-core; the `apiKey`, `tier` and `model` options and the settings `/gemini-compact free|paid|model` stored before are no longer read, so set them again in gemini-core. The `mode` and `at` settings stay. Version 0.4.0 made the mod off by default: after an update from an earlier version it is off unless you ran `/gemini-compact on` before, so run `/gemini-compact on` once.
+After an update from an older version:
+
+- `claude plugin update` does not add gemini-core (measured), so run `claude plugin install gemini-core@kilimcininkoroglu-mods` once.
+- Older versions kept the key, tier and model in this mod. The `apiKey`, `tier` and `model` options and the settings `/gemini-compact free|paid|model` stored before are no longer read, so set them again in gemini-core. The `mode` and `at` settings stay.
+- Older versions had the mod on by default. After the update it is off unless you ran `/gemini-compact on` before, so run `/gemini-compact on` once.
 
 ## Options
 
