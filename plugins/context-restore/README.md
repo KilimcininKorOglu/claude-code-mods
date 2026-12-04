@@ -4,7 +4,7 @@ You fix a skill, a command or a rules file in the middle of a session, call it a
 
 ## What it does
 
-Measured on Claude Code 2.1.280:
+Measured on Claude Code:
 
 - The engine loads each skill and command once and hands that copy out at every call, even after the file changed on disk. A typed `/name` sends the old text, and a Skill tool call answers `Skill /<name> is already loaded above; instructions unchanged.`
 - A skill that compaction cut is sent whole again by the engine itself when it is called again, typed or through the Skill tool. The mod does nothing in that case.
@@ -19,7 +19,7 @@ So the mod does three things:
    - A file with another placeholder (`$1`, `${...}`, `` !`...` ``) cannot be compared, because the engine filled it in. If the file was written after the session started, the same note follows.
    - A skill or command that is not called again is not sent again.
 2. It records every rules file the `instructions` attachment carries (each starts with `Contents of <path> (`, and a path with `/rules/` in it counts), plus the global `CLAUDE.md` and every file it links with `@`: each file under `~/.claude`, or under `CLAUDE_CONFIG_DIR` when it is set. Only a markdown file with no `..` in its path counts, because the text of a file in the attachment can hold a line that looks like such a header. A project's `CLAUDE.md` and the files it links do not count. With each prompt you send, a rules file whose text changed since the session read it reaches the model as a note only the model reads: the file, and its current text, which replaces the earlier one. A file written again with the same text sends nothing, and each change is sent once.
-3. It records every file the main loop's Read tool read, with its last write time. A subagent's reads live in its own context, so they are not recorded. At each call of a skill, the files of that skill's directory that the model read and that were written since reach the model as one line at the end of the call's text, naming them and asking the model to read them again; their text is not sent. The line comes at every call until the model reads the file again. Measured on Claude Code 2.1.282 with a skill whose text asks to read its `sub/a.md` at every call: the model read the changed file again both with the line and without it, so the line matters for a skill that does not ask for a fresh read at every call.
+3. It records every file the main loop's Read tool read, with its last write time. A subagent's reads live in its own context, so they are not recorded. At each call of a skill, the files of that skill's directory that the model read and that were written since reach the model as one line at the end of the call's text, naming them and asking the model to read them again; their text is not sent. The line comes at every call until the model reads the file again. Measured with a skill whose text asks to read its `sub/a.md` at every call: the model read the changed file again both with the line and without it, so the line matters for a skill that does not ask for a fresh read at every call.
 
 You see one line per event in the [sidebar](../sidebar) stream, or in the transcript while the sidebar is closed. The first part is faint and the file names are in the default colour; for a file the model has to read again the names are yellow:
 
@@ -39,7 +39,7 @@ You see one line per event in the [sidebar](../sidebar) stream, or in the transc
     claude plugin marketplace add KilimcininKorOglu/claude-code-mods
     claude plugin install context-restore@kilimcininkoroglu-mods
 
-Function hooks are early access. Claude Code 2.1.288 and later load them by default, so there is nothing to switch on.
+Function hooks are early access. Claude Code loads them by default, so there is nothing to switch on.
 
 ## After installing
 

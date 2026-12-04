@@ -1,27 +1,27 @@
 # context-restore
 
-Session'ın ortasında bir skill'i, bir komutu ya da bir rules dosyasını düzeltirsiniz ve yeniden çağırırsınız. Ancak model hâlâ eski metne göre davranır. Claude Code bu dosyaları bir kez yükler ve session'ın geri kalanında hep bu ilk kopyayı kullanır. Bu mod, böyle bir dosyanın diskte değiştiğini fark eder ve modelin güncel metni almasını sağlar.
+Session'ın ortasında bir skill'i, bir komutu ya da bir rules dosyasını düzeltirsiniz ve yeniden çağırırsınız. Ancak model hâlâ eski metne göre davranır. Claude Code bu dosyaları bir kez yükler. Session'ın geri kalanında hep bu ilk kopyayı kullanır. Bu mod, böyle bir dosyanın diskte değiştiğini fark eder. Ardından modelin güncel metni almasını sağlar.
 
 ## Ne yapar
 
-Claude Code 2.1.280 üzerinde ölçüldü:
+Claude Code'da ölçülen davranış şudur:
 
 - Engine her skill'i ve komutu bir kez yükler. Dosya diskte değişse bile her çağrıda bu kopyayı kullanır. Elle yazılan bir `/ad` eski metni gönderir. Skill tool çağrısı da `Skill /<name> is already loaded above; instructions unchanged.` cevabını döndürür.
-- Compaction'ın kestiği bir skill'i engine, skill yeniden çağrıldığında (elle yazılarak ya da Skill tool'uyla) kendisi baştan gönderir. Mod bu durumda bir şey yapmaz.
-- İki prompt arasında değişen bir rules dosyası ya da global `~/.claude/CLAUDE.md` dosyası, bir compaction olana kadar modele ulaşmaz.
+- Compaction bir skill'i kestiyse, skill yeniden çağrıldığında engine onu kendisi baştan gönderir. Skill elle yazılarak ya da Skill tool'uyla çağrılabilir. Mod bu durumda bir şey yapmaz.
+- İki prompt arasında değişen bir rules dosyası modele bir compaction olana kadar ulaşmaz. Global `~/.claude/CLAUDE.md` dosyası için de durum aynıdır.
 - Bir skill'in diğer dosyaları (`subcommands/*.md`, `references/*.md`) engine'in kopyasına hiç girmez. Model bu dosyaları Read tool'uyla okur. Session'da daha önce okunan kopya, dosya değiştikten sonra da context'te kalır.
 
 Bu yüzden mod üç iş yapar:
 
-1. Bir skill ya da komut her çağrıldığında (`/ad` olarak yazıldığında, Skill tool'uyla çağrıldığında ya da bir subagent'a önceden yüklendiğinde) mod, metnin geldiği dosyayı okur. Bir skill dizinini ilk satırında bildirir (`Base directory for this skill: <dizin>`). Bu yüzden skill'in dosyası `<dizin>/SKILL.md` dosyasıdır. Bir komutun dosyası aranır: `<plugin>:<ad>` için plugin'in `commands/<ad>.md` dosyası, diğer durumlarda projenin ya da sizin `commands/<ad>.md` dosyanız. Yerleşik bir komutun dosyası yoktur.
+1. Bir skill ya da komut her çağrıldığında mod, metnin geldiği dosyayı okur. Çağrı `/ad` olarak yazılmış, Skill tool'uyla yapılmış ya da bir subagent'a önceden yüklenmiş olabilir. Bir skill dizinini ilk satırında söyler (`Base directory for this skill: <dizin>`). Bu yüzden skill'in dosyası `<dizin>/SKILL.md` dosyasıdır. Bir komutun dosyası aranır. `<plugin>:<ad>` için plugin'in `commands/<ad>.md` dosyasına bakılır. Diğer durumlarda projenin ya da sizin `commands/<ad>.md` dosyanıza bakılır. Yerleşik bir komutun dosyası yoktur.
    - Placeholder içermeyen bir dosya engine'in metniyle karşılaştırılır. Metinler farklıysa dosyanın metni engine'in kopyasının yerine geçer. Engine'in metnin arkasına eklediği argümanlar (`ARGUMENTS: ...`) yerinde kalır. Bu durumda model, Skill tool çağrısında da yeni metni alır.
-   - Tek placeholder'ı `$ARGUMENTS` olan bir dosya kalıp olarak karşılaştırılır: diğer bütün kısımlar kelimesi kelimesine karşılaştırılır, her `$ARGUMENTS` ise herhangi bir metinle eşleşir. Engine'in metni kalıba uymazsa engine'in doldurduğu metin yerinde kalır ve arkasından dosyanın güncel metni gelir. Yanında, bu metnin yukarıdaki talimatların yerine geçtiğini ve yukarıdaki argümanların hâlâ geçerli olduğunu bildiren bir not bulunur.
+   - Tek placeholder'ı `$ARGUMENTS` olan bir dosya kalıp olarak karşılaştırılır. Diğer bütün kısımlar kelimesi kelimesine karşılaştırılır. Her `$ARGUMENTS` ise herhangi bir metinle eşleşir. Engine'in metni kalıba uymazsa engine'in doldurduğu metin yerinde kalır. Arkasından dosyanın güncel metni gelir. Yanında bir not bulunur. Not, bu metnin yukarıdaki talimatların yerine geçtiğini söyler. Yukarıdaki argümanların hâlâ geçerli olduğunu da söyler.
    - Başka bir placeholder (`$1`, `${...}`, `` !`...` ``) içeren dosya karşılaştırılamaz, çünkü engine bu placeholder'ları doldurmuştur. Dosya session başladıktan sonra yazıldıysa aynı not metnin arkasından gelir.
    - Yeniden çağrılmayan bir skill ya da komut yeniden gönderilmez.
-2. Mod, `instructions` attachment'ının içerdiği her rules dosyasını kaydeder. Her dosya `Contents of <path> (` ile başlar ve path'inde `/rules/` geçen dosyalar sayılır. Global `CLAUDE.md` dosyası ve bu dosyanın `@` ile bağladığı her dosya da kaydedilir: `~/.claude` altındaki ya da `CLAUDE_CONFIG_DIR` tanımlıysa onun altındaki her dosya. Yalnız path'inde `..` geçmeyen markdown dosyaları sayılır, çünkü attachment'taki bir dosyanın metni böyle bir başlığa benzeyen bir satır içerebilir. Projenin `CLAUDE.md` dosyası ve bu dosyanın bağladığı dosyalar sayılmaz. Gönderdiğiniz her prompt ile birlikte, session okuduğundan beri metni değişen bir rules dosyası modele, yalnız modelin okuduğu bir not olarak gönderilir: dosyanın adı ve eski metnin yerine geçen güncel metin. Aynı metinle yeniden kaydedilen bir dosya için hiçbir şey gönderilmez. Her değişiklik yalnız bir kez gönderilir.
-3. Mod, ana loop'un Read tool'uyla okuduğu her dosyayı son yazılma zamanıyla kaydeder. Subagent'ların okudukları kendi context'lerinde kalır, bu yüzden kaydedilmez. Bir skill her çağrıldığında, o skill'in dizininden modelin okuduğu ve o zamandan beri yeniden yazılan dosyalar, çağrının metninin sonunda tek bir satırla modele bildirilir. Satır dosyaların adlarını verir ve modelden onları yeniden okumasını ister. Dosyaların metni gönderilmez. Satır, model dosyayı yeniden okuyana kadar her çağrıda gelir. Claude Code 2.1.282 üzerinde, metni her çağrıda `sub/a.md` dosyasının okunmasını isteyen bir skill ile ölçüldü: model değişen dosyayı hem satır varken hem de satır yokken yeniden okudu. Bu yüzden bu satır, her çağrıda dosyanın yeniden okunmasını istemeyen bir skill için önemlidir.
+2. Mod, `instructions` attachment'ının içerdiği her rules dosyasını kaydeder. Her dosya `Contents of <path> (` ile başlar. Path'inde `/rules/` geçen dosyalar sayılır. Global `CLAUDE.md` dosyası ve bu dosyanın `@` ile bağladığı her dosya da kaydedilir. Bunlar `~/.claude` altındaki dosyalardır. `CLAUDE_CONFIG_DIR` tanımlıysa onun altındaki dosyalardır. Sadece path'inde `..` geçmeyen markdown dosyaları sayılır. Bunun nedeni, attachment'taki bir dosyanın metninin böyle bir başlığa benzeyen bir satır içerebilmesidir. Projenin `CLAUDE.md` dosyası ve bu dosyanın bağladığı dosyalar sayılmaz. Session bir rules dosyasını okuduktan sonra dosyanın metni değişmiş olabilir. Bu durumda dosya, gönderdiğiniz her prompt ile birlikte modele bir not olarak gönderilir. Bu notu sadece model okur. Not dosyanın adını ve eski metnin yerine geçen güncel metni içerir. Aynı metinle yeniden kaydedilen bir dosya için hiçbir şey gönderilmez. Her değişiklik sadece bir kez gönderilir.
+3. Mod, ana loop'un Read tool'uyla okuduğu her dosyayı son yazılma zamanıyla kaydeder. Subagent'ların okudukları kendi context'lerinde kalır, bu yüzden kaydedilmez. Bir skill her çağrıldığında, o skill'in dizinindeki bazı dosyalar modele gösterilir. Bunlar modelin okuduğu ve o zamandan beri yeniden yazılan dosyalardır. Bu dosyalar çağrının metninin sonunda tek bir satırla gösterilir. Satır dosyaların adlarını verir ve modelden onları yeniden okumasını ister. Dosyaların metni gönderilmez. Satır, model dosyayı yeniden okuyana kadar her çağrıda gelir. Bu davranış bir skill ile ölçüldü. Skill'in metni her çağrıda `sub/a.md` dosyasının okunmasını istiyordu. Model değişen dosyayı hem satır varken hem de satır yokken yeniden okudu. Bu yüzden bu satır, her çağrıda dosyanın yeniden okunmasını istemeyen bir skill için önemlidir.
 
-Her olay için [sidebar](../sidebar) stream'inde, sidebar kapalıysa transcript'te tek bir satır görürsünüz. Baştaki kısım soluk, dosya adları varsayılan renktedir. Modelin yeniden okuması gereken dosyaların adları sarı renktedir:
+Her olay için [sidebar](../sidebar) stream'inde tek bir satır görürsünüz. Sidebar kapalıysa satır transcript'e yazılır. Baştaki kısım gri, dosya adları varsayılan renktedir. Modelin yeniden okuması gereken dosyaların adları sarı renktedir:
 
     context-restore: changed on disk, the call got the current text: commit
     context-restore: changed on disk, the new text went to the model: context7.md
@@ -39,7 +39,7 @@ Her olay için [sidebar](../sidebar) stream'inde, sidebar kapalıysa transcript'
     claude plugin marketplace add KilimcininKorOglu/claude-code-mods
     claude plugin install context-restore@kilimcininkoroglu-mods
 
-Function hook'lar early access aşamasında. Claude Code 2.1.288 ve sonrası onları varsayılan olarak yükler, bu yüzden açmanız gereken bir ayar yoktur.
+Function hook'lar early access aşamasındadır. Claude Code onları varsayılan olarak yükler. Bu yüzden açmanız gereken bir ayar yoktur.
 
 ## Kurulumdan sonra
 
@@ -54,7 +54,7 @@ Claude Code 2.1.283 üzerinde `claude plugin validate` ile doğrulandı:
     ❯ ./register.ts calls: $.clock.now, $.command.register, $.env.get, $.fs.exists (via commandFileOf, mtimeOf, pluginDirs), $.fs.read (via changedRules, pluginDirs, readBody, recordRules), $.fs.stat (via mtimeOf), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via setEnabled), $.ui.log
     ❯ ./register.ts env reads: CLAUDE_CONFIG_DIR, HOME
 
-Reach L1: dosya okur.
+Reach L1: mod dosya okur.
 
     1. Okur:         session'ın çağırdığı her skill'in ve komutun dosyasını ve son yazılma zamanını; session'ın okuduğu rules dosyalarını, global CLAUDE.md'yi ve onun bağladığı dosyaları, son yazılma zamanlarıyla; modelin Read tool'uyla okuduğu her dosyanın son yazılma zamanını; bir plugin'in komut dosyasını bulmak için host'un installed_plugins.json dosyasını
     2. Çalıştırır:   hiçbir şey
@@ -64,15 +64,15 @@ Reach L1: dosya okur.
 
 ## Sınırlar
 
-- `$ARGUMENTS` dışında placeholder içeren bir dosyanın değişip değişmediği, son yazılma zamanı session'ın başlangıç zamanıyla karşılaştırılarak belirlenir. `/reload-plugins` değişmemiş bir modülü başlangıç zamanıyla birlikte korur. Bu yüzden session ortasında güncellenip reload edilen bir plugin, böyle bir dosyanın her çağrısında değişmiş görünür.
+- `$ARGUMENTS` dışında placeholder içeren bir dosyanın değişip değişmediğine son yazılma zamanına bakılarak karar verilir. Bu zaman session'ın başlangıç zamanıyla karşılaştırılır. `/reload-plugins` değişmemiş bir modülü başlangıç zamanıyla birlikte korur. Bu yüzden session ortasında güncellenip reload edilen bir plugin, böyle bir dosyanın her çağrısında değişmiş görünür.
 - `$ARGUMENTS` kalıbı gevşek eşleşir. `Old $ARGUMENTS` metninden `$ARGUMENTS` metnine değişen bir dosya, engine'in her metnine uyar. Bu yüzden bu değişiklik fark edilmez.
-- Placeholder içeren bir dosyanın güncel metni, engine'in metninden sonra ve placeholder'lar doldurulmadan gönderilir.
-- Dosyası, modun baktığı iki yerde de olmayan bir komut (bir `--plugin-dir` plugin'i ya da `commands/` altındaki bir alt dizinde bulunan bir komut) engine'in metnini korur.
-- Değişen bir rules dosyası modele, yazıldığı anda değil, bir sonraki prompt'unuzla ulaşır. Değişiklik ile bir sonraki prompt arasında bir compaction olursa engine dosyayı zaten gönderir.
-- `/reload-plugins`, engine'in instruction dosyalarını yeni metinleriyle yeniden göndermesine neden olur. Yeniden yüklenen modül de bu metni başlangıç metni olarak alır. Bu yüzden bir düzenlemeden sonra reload yapıldıysa mod hiçbir şey göndermez, çünkü engine metni zaten göndermiştir. Mod, arada reload ya da yeniden başlatma olmayan bir düzenleme için işe yarar.
-- Projenin CLAUDE.md dosyası izlenmez. Yalnız global CLAUDE.md ve bu dosyanın `~/.claude` altında bağladığı dosyalar izlenir. Global CLAUDE.md'nin `~/.claude` dışından ya da session başladıktan sonra bağladığı bir dosya izlenmez.
+- Placeholder içeren bir dosyanın güncel metni, engine'in metninden sonra gönderilir. Placeholder'lar doldurulmaz.
+- Bazı komutların dosyası, modun baktığı iki yerde de yoktur. Örnekler bir `--plugin-dir` plugin'i ya da `commands/` altındaki bir alt dizinde bulunan bir komuttur. Bu komutlar engine'in metnini korur.
+- Değişen bir rules dosyası modele yazıldığı anda değil, bir sonraki prompt'unuzla ulaşır. Değişiklik ile bir sonraki prompt arasında bir compaction olursa engine dosyayı zaten gönderir.
+- `/reload-plugins` engine'in instruction dosyalarını yeni metinleriyle yeniden göndermesine neden olur. Yeniden yüklenen modül de bu metni başlangıç metni olarak alır. Bu yüzden bir düzenlemeden sonra reload yapıldıysa mod hiçbir şey göndermez, çünkü engine metni zaten göndermiştir. Mod, arada reload ya da yeniden başlatma olmayan bir düzenleme için işe yarar.
+- Projenin CLAUDE.md dosyası izlenmez. Sadece global CLAUDE.md ve bu dosyanın `~/.claude` altında bağladığı dosyalar izlenir. Global CLAUDE.md'nin `~/.claude` dışından bağladığı bir dosya izlenmez. Session başladıktan sonra bağladığı bir dosya da izlenmez.
 - Global CLAUDE.md her değişiklikte modele tamamıyla gönderilir. 21 KB'lık bir dosya için bu yaklaşık 5k token'dır.
-- Modelin okuduğu ve sonra değişen bir skill dosyası, yalnız skill'in bir sonraki çağrısında bildirilir, iki çağrı arasında bildirilmez. `skill.prompt`, skill'i hangi loop'un çağırdığını bildirmez. Bu yüzden bir subagent'a önceden yüklenen bir skill, yalnız ana loop'un okuduğu bir dosya için de bu satırı alabilir.
+- Modelin okuduğu ve sonra değişen bir skill dosyası sadece skill'in bir sonraki çağrısında gösterilir. İki çağrı arasında gösterilmez. `skill.prompt`, skill'i hangi loop'un çağırdığını söylemez. Bu yüzden bir subagent'a önceden yüklenen bir skill, sadece ana loop'un okuduğu bir dosya için de bu satırı alabilir.
 
 ## Geliştirme
 
