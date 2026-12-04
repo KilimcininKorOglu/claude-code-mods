@@ -67,7 +67,7 @@ The note comes with the next tool result of the main loop, or with the next prom
     claude plugin marketplace add KilimcininKorOglu/claude-code-mods
     claude plugin install limit-watch@kilimcininkoroglu-mods
 
-Function hooks are early access. Claude Code 2.1.288 and later load them by default, so there is nothing to switch on.
+Function hooks are early access. Claude Code loads them by default, so there is nothing to switch on.
 
 Load it from a local checkout for one session:
 
