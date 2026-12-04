@@ -24,7 +24,7 @@ The line is display only. The stored message does not change, and nothing reache
 
 - **Your message.** `prompt.submit` records the clock and the text of the prompt. The next new `UserMessage` row with the same text takes that time. A prompt another hook dropped is never drawn, so its time reaches no row.
 - **A reply block.** A new `AssistantMessage` block first drawn while a turn runs (between `turn.start` and `turn.complete`) takes the time of that draw. In a live check the draw came within 0.1 seconds of the timestamp the transcript stores for the block.
-- **A resumed session.** At startup, resume and fork, `classic.SessionStart` reads the session transcript and maps the `uuid` of every user and assistant row to its `timestamp`. The engine's `requestId` for these rows is the same `uuid` (measured on 2.1.277). The rows drawn before the read are drawn again with `$.ui.invalidate`. A transcript over 4 MiB is not read, because `$.fs.read` refuses a file over 4 MiB and has no ranged read; the mod checks the size with `$.fs.stat` first and writes one line to the debug log. The rows of that session keep no time, also when a turn redraws them (a resize redraws every row), and new messages get their time as usual. A block of that session first drawn during a turn, as a fullscreen scroll draws it, still takes the turn's time: no prop and no `$.session.messages()` row ties a block to its turn.
+- **A resumed session.** At startup, resume and fork, `classic.SessionStart` reads the session transcript and maps the `uuid` of every user and assistant row to its `timestamp`. The engine's `requestId` for these rows is the same `uuid` (measured). The rows drawn before the read are drawn again with `$.ui.invalidate`. A transcript over 4 MiB is not read, because `$.fs.read` refuses a file over 4 MiB and has no ranged read; the mod checks the size with `$.fs.stat` first and writes one line to the debug log. The rows of that session keep no time, also when a turn redraws them (a resize redraws every row), and new messages get their time as usual. A block of that session first drawn during a turn, as a fullscreen scroll draws it, still takes the turn's time: no prop and no `$.session.messages()` row ties a block to its turn.
 
 `/clear` forgets the known times, because the cleared messages leave the screen.
 
@@ -33,7 +33,7 @@ The line is display only. The stored message does not change, and nothing reache
     claude plugin marketplace add KilimcininKorOglu/claude-code-mods
     claude plugin install prompt-time@kilimcininkoroglu-mods
 
-Function hooks are early access. Claude Code 2.1.288 and later load them by default, so there is nothing to switch on.
+Function hooks are early access. Claude Code loads them by default, so there is nothing to switch on.
 
 Load it from a local checkout for one session:
 
@@ -63,8 +63,8 @@ Reach L1, reads the transcript.
 - A resumed session whose transcript is over 4 MiB shows no time under its earlier messages. A transcript row holds its timestamp, but `$.fs.read` refuses the whole file, and `$.session.messages()` answers no timestamp. Of the transcripts checked in `~/.claude/projects`, 78 were over 4 MiB.
 - A mod loaded in the middle of a session shows no time under the messages that were already on the screen, because it reads the transcript only at session start.
 - A user row takes the prompt's time by matching text. The engine draws a new prompt twice, first as `placeholder` and then under its stored id, so every new row with the prompt's text takes the time until the next prompt. A notification row with a different text does not.
-- A reply block takes its time when it is first drawn during a turn. The engine can draw the last block of a turn for the first time a few milliseconds after `turn.complete` (seen on 2.1.277), so the first new block whose text equals the turn's final text takes the time the turn ended. Any other block first drawn after its turn has ended shows no time until the session is resumed.
-- A thinking block shows no time. Claude Code 2.1.277 has no `ui.render` site for thinking, only for the text blocks of a reply (`AssistantMessage`).
+- A reply block takes its time when it is first drawn during a turn. The engine can draw the last block of a turn for the first time a few milliseconds after `turn.complete` (seen in a live session), so the first new block whose text equals the turn's final text takes the time the turn ended. Any other block first drawn after its turn has ended shows no time until the session is resumed.
+- A thinking block shows no time. Claude Code has no `ui.render` site for thinking, only for the text blocks of a reply (`AssistantMessage`).
 - The time is the local time of the machine that runs Claude Code.
 - The test engine of `claude plugin test` cannot raise `classic.SessionStart`. The transcript read is covered by unit tests of `indexTranscript` and by a live resume check.
 
