@@ -42,6 +42,8 @@ Review each entry and return a JSON object with an "operations" array. Each oper
 4. Preserve factual accuracy. Don't change the meaning of entries unless they're wrong.
 5. Handle every entry. Every entry must appear in at least one operation (keep, rewrite, merge, or delete).
 6. Prefer quality over quantity. 10 excellent entries > 30 mediocre ones.
+7. Leave out of a "newText" the day the fact was learned or decided ("as of today", "decided on 18.11.2026"): the entry records when it was written. Keep a date that is part of the fact: a deadline, an expiry, or the day something started or was released.
+8. Write the fact or the rule itself, never who wanted, preferred or said it: no "the user wants", "the user prefers", and no person's name, unless the name is part of the fact itself (a commit author, an owner).
 
 ### Response Format
 
