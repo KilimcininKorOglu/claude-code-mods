@@ -1,9 +1,9 @@
-import { nextEpoch } from './contexts.ts'
+import { loopAudience, nextEpoch, setLoopAudience } from './contexts.ts'
 import type { Embeddings } from './embeddings.ts'
 import { opFor, placesOf } from './places.ts'
 import { TRIGGER_EVENTS, type TriggerEvent } from '../hooks/shared/model.ts'
 import { refused } from './errors.ts'
-import { globalRules, rankForPrompt, rankForSubagent, rankForTools, rankForTrigger, type Readers } from './remind.ts'
+import { audienceAgain, globalRules, rankForPrompt, rankForSubagent, rankForTools, rankForTrigger, type Readers } from './remind.ts'
 import { flag, optionalCount, optionalString, optionalText, requiredString, stringList, type Body } from './request.ts'
 import type { Route, Routes } from './routes.ts'
 import { transaction, type Stores } from './stores.ts'
@@ -81,6 +81,22 @@ export function remindRoutes(stores: Stores, embeddings: Embeddings): Routes {
       const loop = optionalString(body, 'loop')
       const context = sessionId === undefined || loop === undefined ? undefined : { project: opFor(places, places.project), sessionId, loop }
       return globalRules(opFor(places, places.global), context)
+    }),
+    '/remind/audience': post(body => {
+      const places = placesOf(stores, body)
+      const sessionId = requiredString(body, 'sessionId')
+      const loop = requiredString(body, 'loop')
+      const project = opFor(places, places.project)
+      const readers = { project, global: opFor(places, places.global), nested: places.nested().map(store => opFor(places, store)), sessionId, loop }
+      return audienceAgain(readers, loopAudience(project.store.db, sessionId, loop), optionalCount(body, 'limit', 100) ?? 20)
+    }),
+    '/context/audience': post(async body => {
+      const places = placesOf(stores, body)
+      const sessionId = requiredString(body, 'sessionId')
+      const loop = requiredString(body, 'loop')
+      const audience = { role: requiredString(body, 'role'), mode: optionalString(body, 'mode') }
+      await transaction(places.project, () => setLoopAudience(opFor(places, places.project), sessionId, loop, audience))
+      return { recorded: true }
     }),
     '/context/new': post(async body => {
       const places = placesOf(stores, body)

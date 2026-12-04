@@ -1,6 +1,6 @@
 import type { Anchor, Memory, Ranked, Ranking, Rejection, SearchHit, Status, SubagentRanking, TriggerEvent } from '../hooks/shared/model.ts'
 import { textKey } from '../hooks/shared/text.ts'
-import { remindedAt, remindedIn } from './contexts.ts'
+import { remindedAt, remindedIn, type LoopAudience } from './contexts.ts'
 import { searchHybrid, searchWithCosines } from './hybrid.ts'
 import { log, messageOf } from './log.ts'
 import type { Op } from './op.ts'
@@ -554,6 +554,22 @@ export type SubagentRequest ={ role?: string; mode?: string; task: string; audie
  * takes no place), then the memories its task's text finds. A new subagent's context holds
  * nothing yet, so no earlier reminder is left out.
  */
+/**
+ * The memories written for a subagent loop's role and mode that its current context lacks: after a
+ * compaction all of them again, else none the loop was already reminded of. A loop with no recorded
+ * role gets none, because its audience is unknown.
+ */
+export function audienceAgain(readers: Readers, audience: LoopAudience | undefined, limit: number): Memory[] {
+  if (audience === undefined) return []
+  const held = remindedIn(readers.project.store.db, readers.sessionId, readers.loop)
+  return allOps(readers)
+    .flatMap(op => memoriesForAudience(op, audience, readers.sessionId, limit + held.size))
+    .filter(memory => !held.has(memory.id))
+    .sort(byImportance)
+    .slice(0, limit)
+    .map(memory => asSeen(readers, memory))
+}
+
 export function rankForSubagent(readers: Readers, request: SubagentRequest): SubagentRanking {
   const context = { role: request.role, mode: request.mode }
   const audience = allOps(readers)

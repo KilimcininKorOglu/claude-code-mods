@@ -43,7 +43,7 @@ const ANCHORS: Schema = {
 
 const AUDIENCE: Schema = {
   ...object({
-    roles: texts('Subagent types that get the memory when they start, such as Explore for a rule only a search agent needs; it then stays out of search and reminders.'),
+    roles: texts('Subagent types that get the memory when they start and again after a compaction, such as Explore for a rule only a search agent needs; it then stays out of search and reminders.'),
     modes: texts('Permission modes the memory is for, such as plan for a rule that holds only while planning.'),
   }),
   description: 'Who the memory is for; leave it out for every reader.',

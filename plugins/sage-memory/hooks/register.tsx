@@ -255,7 +255,10 @@ type State = {
  * ids a tool reminder picked, marked at the pick so a parallel call does not pick them again, and
  * whether the user's global rules went to it.
  */
-type Loop = { visible: string; reminded: Memory[]; claimed: Set<string>; global: boolean; held: Set<string>; globSent: Set<string>; globPending: Set<string>; guardDenied: Set<string> }
+type Loop = { visible: string; reminded: Memory[]; claimed: Set<string>; global: boolean; held: Set<string>; globSent: Set<string>; globPending: Set<string>; guardDenied: Set<string>; role?: LoopRole }
+
+/** The role and mode a subagent was spawned with, held on its loop until the daemon has recorded them. */
+type LoopRole = { role: string; mode?: string }
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
@@ -1124,17 +1127,43 @@ async function globalRules($: EngineInterface, state: State, loopKey: string, at
 }
 
 /**
- * The global rules a subagent's context lost to a compaction, with its next tool of any kind, in the
- * spawn block's set and frame. The daemon answers from what it recorded for the agent's loop: a fresh
- * subagent's spawn block is recorded there, so it gets none; a compaction opened a new epoch, so it
- * gets them all again.
+ * The global rules and the memories written for its role that a subagent's context lost to a
+ * compaction, with its next tool of any kind, in the spawn block's set and frame. The daemon answers
+ * from what it recorded for the agent's loop: a fresh subagent's spawn block is recorded there, so it
+ * gets none; a compaction opened a new epoch, so it gets them all again. A failed role memory read
+ * still lets the global rules through but leaves the loop unmarked, so its next tool asks again; the
+ * daemon then holds back the rules already sent.
  */
 async function subagentRules($: EngineInterface, state: State, agentId: string): Promise<string | undefined> {
   const loop = loopOf(state, agentId)
+  await guarded($, 'recording the subagent role', () => sendRole($, state, agentId))
   if (loop.global || !(await isReady(state))) return undefined
-  const rules = await ask<Memory[]>($, state, '/remind/global', { sessionId: await $.session.id(), loop: agentId }, REMIND_MS)
-  loop.global = true
-  return deliver($, state, agentId, 'global', subagentReminder(rules, [], []))
+  const body = { sessionId: await $.session.id(), loop: agentId }
+  const rules = await ask<Memory[]>($, state, '/remind/global', body, REMIND_MS)
+  const audience = (await $.store.get('remindSubagent')) === false
+    ? []
+    : await guarded($, 'the role memories after a compaction', () => ask<Memory[]>($, state, '/remind/audience', body, REMIND_MS))
+  // A role still held is unknown to the daemon, so its memories are still to come.
+  loop.global = audience !== undefined && loop.role === undefined
+  const block = subagentReminder(rules, audience ?? [], [])
+  if (block.sent.length === 0) return undefined
+  await recordSpawn($, state, agentId, block)
+  return block.text
+}
+
+/** Records the role and mode a subagent was spawned with, so its audience memories come again after a compaction. */
+async function recordRole($: EngineInterface, state: State, agentId: string, e: Spawn): Promise<void> {
+  if (e.subagentType.trim() === '') return
+  loopOf(state, agentId).role = { role: e.subagentType, mode: e.permissionMode }
+  await sendRole($, state, agentId)
+}
+
+/** Sends a loop's held role to the daemon; one the daemon could not take yet stays held for the agent's next tool. */
+async function sendRole($: EngineInterface, state: State, agentId: string): Promise<void> {
+  const loop = loopOf(state, agentId)
+  if (loop.role === undefined || !(await isReady(state))) return
+  await ask($, state, '/context/audience', { sessionId: await $.session.id(), loop: agentId, ...loop.role })
+  loop.role = undefined
 }
 
 /** A tool call as the reminder reads it: its name, its input, and its result as the model reads it. */
@@ -1227,9 +1256,14 @@ async function countUse($: EngineInterface, state: State, loopKey: string, sourc
   await ask($, state, '/memory/used', { sessionId: await $.session.id(), source, ids: used.map(memory => memory.id) })
 }
 
-/** Starts a loop's context over after a compaction: the daemon opens a new epoch, and the loop forgets what it showed. */
+/**
+ * Starts a loop's context over after a compaction: the daemon opens a new epoch, and the loop forgets
+ * what it showed. A role the daemon has not taken yet stays held, since the new context needs it most.
+ */
 async function newContext($: EngineInterface, state: State, loopKey: string): Promise<void> {
+  const role = state.loops.get(loopKey)?.role
   state.loops.delete(loopKey)
+  if (role !== undefined) loopOf(state, loopKey).role = role
   if (await isReady(state)) await ask($, state, '/context/new', { sessionId: await $.session.id(), loop: loopKey })
 }
 
@@ -2489,10 +2523,12 @@ export const register: Register = on => {
     const block = await guarded($, 'the reminder for the subagent', () => forSubagent($, state, e))
     const rules = await guarded($, 'the subagent rules', () => spawnTriggers($, state))
     const text = joined(block?.text, rules)
-    if (text === undefined) return next(e)
-    const r = await next({ ...e, prompt: spawnPrompt(text, e.prompt) })
+    const r = await next(text === undefined ? e : { ...e, prompt: spawnPrompt(text, e.prompt) })
     const agentId = r.agentId
-    if (agentId !== undefined && block !== undefined) await guarded($, 'recording the subagent reminder', () => recordSpawn($, state, agentId, block))
+    if (agentId === undefined) return r
+    if (block !== undefined) await guarded($, 'recording the subagent reminder', () => recordSpawn($, state, agentId, block))
+    // Whatever the block held: a memory for the role written later still has to come after a compaction.
+    await guarded($, 'recording the subagent role', () => recordRole($, state, agentId, e))
     return r
   })
 

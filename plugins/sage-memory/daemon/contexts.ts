@@ -60,6 +60,28 @@ export function markReminded(op: Op, reminder: { sessionId: string; loop: string
   for (const id of new Set(reminder.ids)) sql(op.store.db, MARK).run(reminder.sessionId, reminder.loop, epoch, id, reminder.trigger, op.now)
 }
 
+/** A loop's role and mode, kept apart from its epoch, which only a new context moves. */
+const SET_AUDIENCE = `
+  INSERT INTO contexts (session_id, loop_id, epoch, updated_at, role, mode) VALUES (?, ?, 0, ?, ?, ?)
+  ON CONFLICT (session_id, loop_id) DO UPDATE SET role = excluded.role, mode = excluded.mode`
+
+const AUDIENCE = 'SELECT role, mode FROM contexts WHERE session_id = ? AND loop_id = ?'
+
+/** The role a subagent loop was spawned as, and its permission mode when it had one. */
+export type LoopAudience = { role: string; mode?: string }
+
+/** Records the role and mode a subagent loop was spawned with. */
+export function setLoopAudience(op: Op, sessionId: string, loop: string, audience: LoopAudience): void {
+  sql(op.store.db, SET_AUDIENCE).run(sessionId, loop, op.now, audience.role, audience.mode ?? null)
+}
+
+/** The role and mode a loop was spawned with; none for the main loop or a loop spawned before roles were kept. */
+export function loopAudience(db: DatabaseSync, sessionId: string, loop: string): LoopAudience | undefined {
+  const row = sql(db, AUDIENCE).get(sessionId, loop) as { role: string | null; mode: string | null } | undefined
+  if (row?.role == null) return undefined
+  return row.mode === null ? { role: row.role } : { role: row.role, mode: row.mode }
+}
+
 const RECORDED = 'SELECT session_id AS id FROM reminders UNION SELECT session_id FROM contexts'
 
 /** Every session the store keeps reminder records of. */

@@ -23,8 +23,11 @@
  *    of the answers that cover both stores; an older daemon refuses the scope.
  * 11: the `file` and `symbol` scopes are gone and schema 4 turns their rows into project ones; an
  *    older daemon would read and write a scope this one refuses.
+ * 12: `/context/audience` keeps the role and mode a subagent loop was spawned with, and
+ *    `/remind/audience` answers that loop's audience memories its context lacks; an older daemon has
+ *    no such routes.
  */
-export const PROTOCOL = 11
+export const PROTOCOL = 12
 
 /** What `GET /hello` answers without a token: enough to tell that a daemon runs, and which build. */
 export type Hello = {

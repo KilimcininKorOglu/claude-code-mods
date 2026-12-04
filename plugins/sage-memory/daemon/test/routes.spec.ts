@@ -287,6 +287,53 @@ describe('read and reminder routes', () => {
       assert.equal((await ids(ask)).length, 2, 'a context that started over gets every rule again')
     }))
 
+  test('a subagent loop gets the memories written for its recorded role once per context, and a loop with no role gets none', () =>
+    withDaemon(async d => {
+      const role = await d.remember(d.alpha, { text: 'An Explore agent lists every file it read', audience: { roles: ['Explore'] } })
+      const plan = await d.remember(d.alpha, { text: 'An agent in plan mode writes no file', audience: { modes: ['plan'] }, scope: 'global' })
+      await d.remember(d.alpha, { text: 'A review agent cites the line it questions', audience: { roles: ['review'] } })
+      const ask = { project: d.alpha, sessionId: 's1', loop: 'agent-1' }
+      const ids = async (body: object) => (await d.value<Memory[]>('/remind/audience', body)).map(memory => memory.id).sort()
+      assert.deepEqual(await ids(ask), [], 'a loop spawned before roles were kept has no known audience')
+      assert.deepEqual(await d.value('/context/audience', { ...ask, role: 'Explore', mode: 'plan' }), { recorded: true })
+      assert.deepEqual(await ids(ask), [role.id, plan.id].sort())
+      assert.ok(!(await d.value<Memory[]>('/remind/global', ask)).some(memory => memory.id === plan.id), 'a global memory for an audience is no global rule, so no block holds it twice')
+      assert.deepEqual(await ids({ ...ask, sessionId: 's2' }), [], 'the same loop name in another session has no role')
+      await d.value('/memory/reminded', { ...ask, ids: [role.id, plan.id], trigger: 'subagent' })
+      assert.deepEqual(await ids(ask), [], 'what the context holds is not sent twice')
+      await d.value('/context/new', ask)
+      assert.deepEqual(await ids(ask), [role.id, plan.id].sort(), 'a compacted context gets them all again')
+      await d.value('/memory/reminded', { ...ask, ids: [role.id, plan.id], trigger: 'subagent' })
+      await d.value('/context/audience', { ...ask, role: 'Explore', mode: 'plan' })
+      assert.deepEqual(await ids(ask), [], 'recording the role again does not start the context over')
+      assert.deepEqual(await ids({ ...ask, loop: 'agent-2' }), [], 'another loop has no role')
+      const refused = await d.ask('/context/audience', { ...ask, loop: 'agent-3', role: '  ' })
+      assert.equal(refused.status, 400)
+      assert.equal((await d.ask('/context/audience', { ...ask, loop: 'agent-3', role: 'Explore', mode: 7 })).status, 400)
+      assert.deepEqual(await ids({ ...ask, loop: 'agent-3' }), [], 'a refused role records nothing')
+      assert.equal((await d.ask('/context/audience', { project: d.alpha, sessionId: 's1', role: 'Explore' })).status, 400, 'no loop')
+      assert.equal((await d.ask('/remind/audience', { project: d.alpha, sessionId: 's1' })).status, 400, 'no loop')
+      await d.value('/context/new', ask)
+      assert.deepEqual(await ids(ask), [role.id, plan.id].sort(), 'the refusals left the recorded role as it was')
+    }))
+
+  test('a role memory the spawn block had no room for comes with the loop next ask, within the limit', () =>
+    withDaemon(async d => {
+      // In the user's store, so the order across the two stores comes from importance alone.
+      const first = await d.remember(d.alpha, { text: 'An Explore agent lists every file it read', audience: { roles: ['Explore'] }, importance: 0.9, scope: 'global' })
+      const shown = await d.remember(d.alpha, { text: 'An Explore agent names the line of each finding', audience: { roles: ['Explore'] }, importance: 0.8 })
+      const second = await d.remember(d.alpha, { text: 'An Explore agent never edits a file', audience: { roles: ['Explore'] }, importance: 0.5 })
+      const ask = { project: d.alpha, sessionId: 's1', loop: 'agent-1' }
+      await d.value('/context/audience', { ...ask, role: 'Explore' })
+      // A more important memory of the same store already in the context does not use up the limit.
+      await d.value('/memory/reminded', { ...ask, ids: [first.id, shown.id], trigger: 'subagent' })
+      const ids = async (limit: number) => (await d.value<Memory[]>('/remind/audience', { ...ask, limit })).map(memory => memory.id)
+      assert.deepEqual(await ids(1), [second.id])
+      await d.value('/context/new', ask)
+      assert.deepEqual(await ids(1), [first.id], 'the more important one first')
+      assert.equal((await d.ask('/remind/audience', { ...ask, limit: 101 })).status, 400, 'a limit past 100 is refused')
+    }))
+
   test('what a context was reminded of is held back until the context starts over', () =>
     withDaemon(async d => {
       mkdirSync(join(d.alpha.root, 'src'), { recursive: true })

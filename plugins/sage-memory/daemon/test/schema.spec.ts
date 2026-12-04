@@ -87,6 +87,8 @@ describe('schema', () => {
       for (const name of ['audit_log', 'candidates', 'contexts', 'edges', 'memories', 'memories_fts', 'reminders', 'sentence_vectors', 'vectors']) {
         assert.ok(tables.includes(name), `${name} exists`)
       }
+      const contextColumns = db.prepare('PRAGMA table_info(contexts)').all().map(row => String(row.name))
+      assert.ok(contextColumns.includes('role') && contextColumns.includes('mode'), 'a loop keeps the role and mode it was spawned with')
     } finally {
       db.close()
     }
@@ -201,6 +203,26 @@ describe('schema', () => {
       assert.equal(versionOf(again), String(SCHEMA_VERSION))
     } finally {
       again.close()
+    }
+  })
+
+  test('a schema 4 store without the loop audience columns gets them, keeps its context rows and its version, and a second open changes nothing', () => {
+    const file = join(tempDir(), 'v4.db')
+    const db = openDatabase(file)
+    db.exec('ALTER TABLE contexts DROP COLUMN role; ALTER TABLE contexts DROP COLUMN mode')
+    db.prepare("INSERT INTO contexts (session_id, loop_id, epoch, updated_at) VALUES ('s1', 'agent-1', 3, '2026-12-01T00:00:00.000Z')").run()
+    db.close()
+    const columns = (opened: DatabaseSync): string[] => opened.prepare('PRAGMA table_info(contexts)').all().map(row => String(row.name))
+    for (const round of [1, 2]) {
+      const again = openDatabase(file)
+      try {
+        assert.ok(columns(again).includes('role') && columns(again).includes('mode'), `round ${round}: both columns exist`)
+        const row = again.prepare("SELECT epoch, role, mode FROM contexts WHERE session_id = 's1' AND loop_id = 'agent-1'").get()
+        assert.deepEqual({ epoch: row?.epoch, role: row?.role, mode: row?.mode }, { epoch: 3, role: null, mode: null }, `round ${round}: the row keeps its epoch`)
+        assert.equal(versionOf(again), String(SCHEMA_VERSION), 'the version stays, so an older daemon still opens the store')
+      } finally {
+        again.close()
+      }
     }
   })
 

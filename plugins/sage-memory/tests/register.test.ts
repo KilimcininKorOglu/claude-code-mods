@@ -415,6 +415,22 @@ function globalRoute(w: World, rules: () => Memory[]): (body: Record<string, unk
   }
 }
 
+/**
+ * Answers as the daemon's audience route does: nothing for a loop whose role was never recorded,
+ * else the memories its current context was not reminded of. `failing` answers no value that many times first.
+ */
+function audienceRoute(w: World, memories: Memory[], failing = 0): (body: Record<string, unknown>) => Memory[] | undefined {
+  const unsent = globalRoute(w, () => memories)
+  let left = failing
+  return body => {
+    if (left > 0) {
+      left -= 1
+      return undefined
+    }
+    return w.fetches.some(f => f.url === '/context/audience' && f.body.loop === body.loop) ? unsent(body) : []
+  }
+}
+
 /** The texts of the stream entries one key wrote, in order. */
 const streamOf = (w: World, key: string): string[] => (w.byKey.get(key) ?? []).map(line => line.text)
 
@@ -717,6 +733,88 @@ describe('memory reminders', () => {
     expect(after).not.toContain('<memory id="t4"')
     const next = contextOf(await $.tool.call({ tool: 'Bash', command: 'ls -a', agentId: 'agent-7' } as never)).join('\n')
     expect(next).not.toContain('<memory id="g1"')
+  })
+
+  // A memory written for a subagent type stays out of search and reminders, so the spawn block is its
+  // only way in; a compaction of that subagent's context must not drop it for the rest of its run.
+  withSidebar('a compacted subagent gets the memories written for its role again with its next tool, once, recorded as its own', async ($, on) => {
+    const w = readyWorld(on)
+    const ROLE = memory('a1', 'An Explore agent lists every file it read.', { audience: { roles: ['Explore'] } })
+    w.routes.set('/remind/global', globalRoute(w, () => []))
+    w.routes.set('/remind/subagent', { audience: [ROLE], task: [] })
+    w.routes.set('/remind/audience', audienceRoute(w, [ROLE]))
+    w.routes.set('/context/audience', { recorded: true })
+    await $.session.start(START)
+    await $.agent.spawn({ tool_use_id: 't1', prompt: 'Find the idle timeout.', description: 'find', subagentType: 'Explore', permissionMode: 'plan' } as never)
+    expect(w.spawned[0]).toContain('<memory id="a1"')
+    expect(bodiesOf(w, '/context/audience')).toEqual([expect.objectContaining({ loop: 'agent-7', role: 'Explore', mode: 'plan' })])
+    const fresh = contextOf(await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'agent-7' } as never)).join('\n')
+    expect(fresh).not.toContain('<memory id="a1"')
+    await $.session.compact({ agentId: 'agent-7', messages: [{ role: 'user', text: 'The summary of the work so far.', toolUses: [] }] } as never)
+    const after = contextOf(await $.tool.call({ tool: 'Bash', command: 'pwd', agentId: 'agent-7' } as never)).join('\n')
+    expect(after.match(/<memory id="a1"/g)).toHaveLength(1)
+    expect(bodiesOf(w, '/memory/reminded').filter(b => (b.ids as string[]).includes('a1')).map(b => b.trigger)).toEqual(['subagent', 'subagent'])
+    const next = contextOf(await $.tool.call({ tool: 'Bash', command: 'ls -a', agentId: 'agent-7' } as never)).join('\n')
+    expect(next).not.toContain('<memory id="a1"')
+  })
+
+  withSidebar('a failed read of the role memories after a compaction lets the global rules through and is tried again at the next tool; with the setting off none is asked for', async ($, on) => {
+    const w = readyWorld(on)
+    const ROLE = memory('a1', 'An Explore agent lists every file it read.', { audience: { roles: ['Explore'] } })
+    const RULE = memory('g1', 'All text the user reads is in Turkish.', { scope: 'global' })
+    // Written after the spawn, so the spawn block stays empty.
+    w.routes.set('/remind/global', globalRoute(w, () => (w.fetches.some(f => f.url === '/context/new') ? [RULE] : [])))
+    w.routes.set('/remind/subagent', { audience: [], task: [] })
+    w.routes.set('/remind/audience', audienceRoute(w, [ROLE], 1))
+    w.routes.set('/context/audience', { recorded: true })
+    await $.session.start(START)
+    // An empty spawn block still records the role: a memory for it may be written later.
+    await $.agent.spawn({ tool_use_id: 't1', prompt: 'Find the idle timeout.', description: 'find', subagentType: 'Explore' } as never)
+    expect(w.spawned[0]).not.toContain('<memory')
+    expect(bodiesOf(w, '/context/audience')).toEqual([expect.objectContaining({ loop: 'agent-7', role: 'Explore' })])
+    await $.session.compact({ agentId: 'agent-7', messages: [{ role: 'user', text: 'The summary of the work so far.', toolUses: [] }] } as never)
+    const failed = contextOf(await $.tool.call({ tool: 'Bash', command: 'pwd', agentId: 'agent-7' } as never)).join('\n')
+    expect(failed).not.toContain('<memory id="a1"')
+    expect(failed.match(/<memory id="g1"/g)).toHaveLength(1)
+    const retried = contextOf(await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'agent-7' } as never)).join('\n')
+    expect(retried.match(/<memory id="a1"/g)).toHaveLength(1)
+    expect(retried).not.toContain('<memory id="g1"')
+    w.store.set('remindSubagent', false)
+    await $.session.compact({ agentId: 'agent-7', messages: [{ role: 'user', text: 'The summary of the work so far.', toolUses: [] }] } as never)
+    const asked = bodiesOf(w, '/remind/audience').length
+    const off = contextOf(await $.tool.call({ tool: 'Bash', command: 'ls -a', agentId: 'agent-7' } as never)).join('\n')
+    expect(off).not.toContain('<memory id="a1"')
+    expect(bodiesOf(w, '/remind/audience')).toHaveLength(asked)
+  })
+
+  withSidebar('a role the daemon refused is kept through a compaction and sent again, and its refusal holds back no global rule', async ($, on) => {
+    const w = readyWorld(on)
+    const ROLE = memory('a1', 'An Explore agent lists every file it read.', { audience: { roles: ['Explore'] } })
+    const RULE = memory('g1', 'All text the user reads is in Turkish.', { scope: 'global' })
+    const recorded = new Set<string>()
+    let refusals = 2
+    w.routes.set('/context/audience', (body: Record<string, unknown>) => {
+      if (refusals > 0) {
+        refusals -= 1
+        return undefined
+      }
+      recorded.add(String(body.loop))
+      return { recorded: true }
+    })
+    const unsent = globalRoute(w, () => [ROLE])
+    w.routes.set('/remind/audience', (body: Record<string, unknown>) => (recorded.has(String(body.loop)) ? unsent(body) : []))
+    w.routes.set('/remind/global', globalRoute(w, () => [RULE]))
+    w.routes.set('/remind/subagent', { audience: [], task: [] })
+    await $.session.start(START)
+    await $.agent.spawn({ tool_use_id: 't1', prompt: 'Find the idle timeout.', description: 'find', subagentType: 'Explore' } as never)
+    await $.session.compact({ agentId: 'agent-7', messages: [{ role: 'user', text: 'The summary of the work so far.', toolUses: [] }] } as never)
+    const refused = contextOf(await $.tool.call({ tool: 'Bash', command: 'pwd', agentId: 'agent-7' } as never)).join('\n')
+    expect(refused.match(/<memory id="g1"/g)).toHaveLength(1)
+    expect(refused).not.toContain('<memory id="a1"')
+    const taken = contextOf(await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'agent-7' } as never)).join('\n')
+    expect(taken.match(/<memory id="a1"/g)).toHaveLength(1)
+    expect(taken).not.toContain('<memory id="g1"')
+    expect(bodiesOf(w, '/context/audience').map(b => b.role)).toEqual(['Explore', 'Explore', 'Explore'])
   })
 
   withSidebar('an edit a file or symbol trigger names is denied once with its rules when the context lacks them', async ($, on) => {

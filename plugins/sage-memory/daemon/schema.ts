@@ -243,6 +243,17 @@ function datePartsBack(db: DatabaseSync): void {
   }
 }
 
+/**
+ * The role and mode each subagent loop was spawned with, so its audience memories come again after
+ * a compaction. Added in place with no version raise: a window not yet reloaded may still start a
+ * daemon of the older release, which opens the store and leaves the two columns alone.
+ */
+function addLoopAudience(db: DatabaseSync): void {
+  const columns = new Set((db.prepare('PRAGMA table_info(contexts)').all() as Array<{ name: string }>).map(column => column.name))
+  if (!columns.has('role')) db.exec('ALTER TABLE contexts ADD COLUMN role TEXT')
+  if (!columns.has('mode')) db.exec('ALTER TABLE contexts ADD COLUMN mode TEXT')
+}
+
 function inTransaction(db: DatabaseSync, work: () => void): void {
   db.exec('BEGIN IMMEDIATE')
   try {
@@ -272,5 +283,6 @@ export function migrate(db: DatabaseSync): void {
   inTransaction(db, () => {
     db.exec(RETIRE_KINDS + SENTENCE_VECTORS)
     datePartsBack(db)
+    addLoopAudience(db)
   })
 }
