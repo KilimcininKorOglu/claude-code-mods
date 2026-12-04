@@ -16,7 +16,7 @@ You start a long task, walk away, and come back an hour later to find the sessio
 
 6. Some questions are never picked: one whose first option is not marked, one where a second option is marked too, and one that takes several answers (`multiSelect`). Those wait for you, and one yellow entry tells you so.
 
-In the live check on 2.1.282, a question left open got `Mavi (Önerilen)` after 1 minute and after 5 minutes, and the model carried on with it.
+In the live check, a question left open got `Mavi (Önerilen)` after 1 minute and after 5 minutes, and the model carried on with it.
 
 ## Command
 
@@ -29,7 +29,7 @@ In the live check on 2.1.282, a question left open got `Mavi (Önerilen)` after 
     claude plugin marketplace add KilimcininKorOglu/claude-code-mods
     claude plugin install ask-autopick@kilimcininkoroglu-mods
 
-Function hooks are early access. Claude Code 2.1.288 and later load them by default, so there is nothing to switch on.
+Function hooks are early access. Claude Code loads them by default, so there is nothing to switch on.
 
 ## After installing
 
