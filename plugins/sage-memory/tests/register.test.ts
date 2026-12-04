@@ -2271,10 +2271,21 @@ describe('commands', () => {
     w.routes.set('/memory/forget', { removed: ['a'], skippedPermanent: [] })
     await $.session.start(START)
     // Each of these once dropped its flag and deleted every memory that matched the bare query, with force.
-    expect((await $.command.run(run('forget cargo --unused'))).text).toBe('unknown flag --unused')
+    expect((await $.command.run(run('forget cargo --unused'))).text).toBe('unknown flag --unused (a text that holds it goes after --)')
     expect((await $.command.run(run('forget pnpm --scope projct'))).text).toBe('--scope must be one of: project, global, session')
     expect((await $.command.run(run('forget pnpm --kind fact'))).text).toBe('forget takes no flag but --scope')
     expect(bodiesOf(w, '/memory/forget').length).toBe(0)
+  })
+
+  withSidebar('a lone -- ends the flags, so a memory text can hold a --word; a mistyped flag is still refused', async ($, on) => {
+    const w = readyWorld(on)
+    w.routes.set('/memory/remember', { memory: PNPM, outcome: 'added' })
+    await $.session.start(START)
+    expect((await $.command.run(run('remember --scop global use pnpm'))).text).toBe('unknown flag --scop (a text that holds it goes after --)')
+    expect((await $.command.run(run('remember --scope global --'))).text).toBe('expects remember [flags] [--] <text>')
+    expect(bodiesOf(w, '/memory/remember').length).toBe(0)
+    await $.command.run(run('remember --scope global -- use pnpm install --frozen-lockfile --scope project'))
+    expect(bodiesOf(w, '/memory/remember')[0]).toMatchObject({ input: { text: 'use pnpm install --frozen-lockfile --scope project', scope: 'global' } })
   })
 
   withSidebar('import writes each bullet of one section as a memory, trusted enough for a reminder', async ($, on) => {

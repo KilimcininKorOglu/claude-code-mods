@@ -105,7 +105,7 @@ Under it, the stream shows each reminder faint, with only the word `reminded` in
     /sage-memory setup                    install the embedding runtime and model, and embed every memory
     /sage-memory pane                     the memory manager
     /sage-memory show <id> | search <query> | file <path> | graph <id|query> | audit [n] | stats
-    /sage-memory remember [flags] <text>  write a memory; `--scope session` belongs to this session
+    /sage-memory remember [flags] [--] <text>  write a memory; `--scope session` belongs to this session; a text that holds a `--word` goes after a lone `--`
     /sage-memory update <id> [flags] [text]  `--scope project|global` moves the memory to that store
     /sage-memory delete <id> | forget <query> | recover <id>
     /sage-memory audience remember --role <type> <text> | clear <id> | transfer <from> <to>

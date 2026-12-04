@@ -165,7 +165,7 @@ const USAGE = [
   'expects one of:',
   '  (nothing) the state · on · off · setup',
   '  show <id> · search <query> · file <path> · graph <id|query> · audit [n] · stats',
-  '  remember [flags] <text> · update <id> [flags] [text] · delete <id> · forget <query> · recover <id>',
+  '  remember [flags] [--] <text> · update <id> [flags] [text] · delete <id> · forget <query> · recover <id>',
   '  audience remember --role <type> <text> | clear <id> | transfer <from> <to>',
   '  hygiene · verify [id] · candidates [list|accept|reject|resolve] · triage [apply] · compact [apply]',
   '  import <path> [--section <heading>] [--kind <kind>] [--scope project|global] [--policy <p>] [--tag <t>] [--importance <n>] [--confidence <n>]',
@@ -616,7 +616,7 @@ function distinctHinted(settled: Settled): string {
 
 async function rememberCommand($: EngineInterface, state: State, rest: string): Promise<string> {
   const flags = flagsOf(wordsOf(rest))
-  if (flags.errors.length > 0 || flags.text === '') return [...flags.errors, flags.text === '' ? 'expects remember [flags] <text>' : ''].filter(line => line !== '').join('\n')
+  if (flags.errors.length > 0 || flags.text === '') return [...flags.errors, flags.text === '' ? 'expects remember [flags] [--] <text>' : ''].filter(line => line !== '').join('\n')
   const input = rememberInputOf(flags, await $.session.id())
   const result = await ask<RememberResult>($, state, '/memory/remember', { input })
   if (result.outcome === 'similar') return distinctHinted(await settleRule($, state, input, result.similar, 'author'))

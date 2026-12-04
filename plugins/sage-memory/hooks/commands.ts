@@ -121,12 +121,16 @@ const FLAG_READERS: Record<string, (flags: Flags, value: string) => void> = {
 
 const FLAG_ALIASES: Record<string, string> = { tags: 'tag', file: 'anchor', dir: 'directory', roles: 'role', modes: 'mode', 'context-policy': 'policy' }
 
-/** Reads `--flag value` pairs; every other word is text. */
+/** Reads `--flag value` pairs; every other word is text, and a lone `--` makes every word after it text, so a text can hold `--word`. */
 export function flagsOf(words: readonly string[]): Flags {
   const flags: Flags = { text: '', errors: [] }
   const text: string[] = []
   for (let i = 0; i < words.length; i += 1) {
     const word = words[i] ?? ''
+    if (word === '--') {
+      text.push(...words.slice(i + 1))
+      break
+    }
     if (!word.startsWith('--')) {
       text.push(word)
       continue
@@ -138,7 +142,7 @@ export function flagsOf(words: readonly string[]): Flags {
     }
     const reader = FLAG_READERS[FLAG_ALIASES[name] ?? name]
     const value = words[i + 1]
-    if (reader === undefined) flags.errors.push(`unknown flag ${word}`)
+    if (reader === undefined) flags.errors.push(`unknown flag ${word} (a text that holds it goes after --)`)
     else if (value === undefined || value.startsWith('--')) flags.errors.push(`${word} needs a value`)
     else {
       reader(flags, value)

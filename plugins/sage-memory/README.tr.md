@@ -117,7 +117,7 @@ Bu satırların altındaki stream, her reminder'ı soluk renkte gösterir. Yaln�
     /sage-memory setup                    embedding runtime'ını ve modelini yükler, her kaydı embed eder
     /sage-memory pane                     memory yöneticisi
     /sage-memory show <id> | search <sorgu> | file <path> | graph <id|sorgu> | audit [n] | stats
-    /sage-memory remember [flag'ler] <metin>  bir kayıt yazar; `--scope session` bu session'a aittir
+    /sage-memory remember [flag'ler] [--] <metin>  bir kayıt yazar; `--scope session` bu session'a aittir; `--kelime` içeren bir metin tek başına yazılan `--` işaretinden sonra gelir
     /sage-memory update <id> [flag'ler] [metin]  `--scope project|global` kaydı o store'a taşır
     /sage-memory delete <id> | forget <sorgu> | recover <id>
     /sage-memory audience remember --role <tip> <metin> | clear <id> | transfer <eski> <yeni>
