@@ -7,8 +7,8 @@ export const RULE_TOKENS = 2048
  * Whether a new memory adds anything to the stored memories on its subject. A rule already stored is
  * never written a second time in other words: the job model reads the new text beside every related
  * memory the daemon answered and replies SAME (nothing is written), ADD (the new information joins the
- * memory it belongs to, when both fit in one memory), NEWPART (only what no stored memory covers is
- * written) or NEW (the text is written as it is). A cosine cannot make this call: a case of a stored
+ * memory it belongs to, when both fit in one memory), NEWPART (A adds what no stored memory can take;
+ * `writtenText` decides how much of A is written) or NEW (the text is written as it is). A cosine cannot make this call: a case of a stored
  * rule measured 0.60 to 0.70 of it, and two opposite preferences 0.96.
  *
  * Measured with haiku on two real writes and six controls, all related memories in one prompt: a new
@@ -29,6 +29,21 @@ export function rulePrompt(related: readonly SimilarMemory[], text: string): str
 }
 
 export type RuleVerdict = { kind: 'same'; id: string } | { kind: 'add'; id: string; text: string } | { kind: 'newpart'; text: string } | { kind: 'new' }
+
+/**
+ * Who wrote a text the rule question settles: an `author` (the model's remember tool, the person's
+ * remember command, an imported file) or a `job` that generated it (the consolidator, Bash capture).
+ */
+export type Writer = 'author' | 'job'
+
+/**
+ * The text a write the rule question did not fold into a stored memory is saved as. An author's text
+ * is kept whole, since the new part alone can drop a condition that the stored memories state only
+ * for their own case; a job's text is cut to the new part, since a job writes what it found.
+ */
+export function writtenText(verdict: RuleVerdict, text: string, writer: Writer): string {
+  return verdict.kind === 'newpart' && writer === 'job' ? verdict.text : text
+}
 
 /** A text the verdict carries, without the quotes a model may put around it. */
 function carried(text: string): string {

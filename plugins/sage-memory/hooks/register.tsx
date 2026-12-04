@@ -154,7 +154,7 @@ import { REDATE_MS, REDATE_SYSTEM, REDATE_TOKENS, redatedOf, redatePrompt } from
 import { writeDays } from './shared/days'
 import { attributionsOf } from './shared/attribution'
 import { namesOf } from './shared/names'
-import { missingAnchors, RULE_SYSTEM, RULE_TOKENS, rulePrompt, ruleVerdictOf, settledLine, settledText, type RuleVerdict, type Settled } from './rule'
+import { missingAnchors, RULE_SYSTEM, RULE_TOKENS, rulePrompt, ruleVerdictOf, settledLine, settledText, writtenText, type RuleVerdict, type Settled, type Writer } from './rule'
 import { MAX_NOTE_CHARS, type AuditEntry, type Candidate, type ClosePair, type FileMemories, type GraphEdge, type HygieneRun, type Memory, type MemoryPage, type StoreStats, type Ranked, type Ranking, type Rejection, type RememberInput, type RememberResult, type RemapReport, type SimilarMemory, type SubagentRanking, type TriggerEvent, type VerifyReport } from './shared/model'
 import { layoutOf, MAX_SOCKET_BYTES, utf8Bytes, type Layout } from './shared/layout'
 import type { EmbedStatus, ProjectRef, SetupJob, Status } from './shared/protocol'
@@ -614,7 +614,7 @@ async function rememberCommand($: EngineInterface, state: State, rest: string): 
   if (flags.errors.length > 0 || flags.text === '') return [...flags.errors, flags.text === '' ? 'expects remember [flags] <text>' : ''].filter(line => line !== '').join('\n')
   const input = rememberInputOf(flags, await $.session.id())
   const result = await ask<RememberResult>($, state, '/memory/remember', { input })
-  if (result.outcome === 'similar') return `${settledText(await settleRule($, state, input, result.similar))}\n(to write it beside them anyway: remember --distinct <text>)`
+  if (result.outcome === 'similar') return `${settledText(await settleRule($, state, input, result.similar, 'author'))}\n(to write it beside them anyway: remember --distinct <text>)`
   return `${result.outcome === 'added' ? 'added' : 'merged into'} ${detailText(result.memory)}`
 }
 
@@ -737,7 +737,7 @@ async function importOne($: EngineInterface, state: State, input: RememberInput,
     }
     const r = await ask<RememberResult>($, state, '/memory/remember', { input })
     if (r.outcome === 'added') tally.added += 1
-    else if (r.outcome === 'similar') tallySettled(tally, input.text, await settleRule($, state, input, r.similar))
+    else if (r.outcome === 'similar') tallySettled(tally, input.text, await settleRule($, state, input, r.similar, 'author'))
     else tally.exact += 1
   } catch (err) {
     tally.refused.push(`${input.text.slice(0, 60)}: ${errorText(err)}`)
@@ -1338,7 +1338,7 @@ function relatedOf(value: unknown): SimilarMemory[] | undefined {
 
 /** The model's remember that the daemon answered with related memories, settled by the rule question. */
 async function settledTool($: EngineInterface, state: State, input: RememberInput, related: readonly SimilarMemory[]): Promise<{ result: string; isError?: true }> {
-  const settled = await settleRule($, state, input, related)
+  const settled = await settleRule($, state, input, related, 'author')
   if (settled.outcome === 'added') {
     state.counts.added += 1
     await show($, state)
@@ -1410,9 +1410,10 @@ async function extended($: EngineInterface, state: State, input: RememberInput, 
 /**
  * A write the daemon answered with related memories, settled by the rule question (`hooks/rule.ts`):
  * a text they already cover is not written; new information joins the memory it belongs to when both
- * fit in one memory; otherwise only what no memory covers is written, or the text as it is.
+ * fit in one memory; otherwise the text is written on its own, an author's whole and a job's cut to
+ * what no memory covers (`writtenText`).
  */
-async function settleRule($: EngineInterface, state: State, input: RememberInput, related: readonly SimilarMemory[]): Promise<Settled> {
+async function settleRule($: EngineInterface, state: State, input: RememberInput, related: readonly SimilarMemory[], writer: Writer): Promise<Settled> {
   const verdict = await ruleVerdict($, input.text, related)
   if (verdict === undefined) return { outcome: 'unjudged' }
   if (verdict.kind === 'same') {
@@ -1423,7 +1424,7 @@ async function settleRule($: EngineInterface, state: State, input: RememberInput
     const joined = await joinedTo($, state, input, related, verdict)
     if (joined?.outcome === 'extended') return { ...joined, memory: (await anchorsKept($, state, joined.memory.id, input)) ?? joined.memory }
   }
-  return writtenAlone($, state, input, verdict.kind === 'newpart' ? verdict.text : input.text)
+  return writtenAlone($, state, input, writtenText(verdict, input.text, writer))
 }
 
 /**
@@ -1469,7 +1470,7 @@ async function writtenAlone($: EngineInterface, state: State, input: RememberInp
 
 /** What the consolidator did with a write the daemon answered with related memories. */
 async function settleSimilar($: EngineInterface, state: State, input: RememberInput, related: readonly SimilarMemory[]): Promise<void> {
-  const settled = await settleRule($, state, input, related)
+  const settled = await settleRule($, state, input, related, 'job')
   if (settled.outcome === 'unjudged') return toStream($, 'error', { text: `the consolidator's memory was not written: the job model gave no verdict on ${related.map(memory => memory.id).join(', ')}`, kind: 'error' })
   if (settled.outcome === 'added') return countAdded($, state, settled.memory)
   const line = settledLine(settled)
@@ -2250,7 +2251,7 @@ async function captureOutcome($: EngineInterface, state: State, command: string,
   state.captured.set(key, await $.clock.now())
   const written = await ask<RememberResult>($, state, '/memory/remember', { input })
   if (written.outcome !== 'similar') return
-  const line = settledLine(await settleRule($, state, input, written.similar))
+  const line = settledLine(await settleRule($, state, input, written.similar, 'job'))
   if (line !== undefined) await toStream($, 'capture', line)
 }
 

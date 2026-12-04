@@ -1244,22 +1244,27 @@ describe('memory tools', () => {
     expect(bodiesOf(w, '/memory/remember').map(body => body.input)).toMatchObject([{ text: NEW }, { text: NEW, distinct: true }])
   })
 
-  // The user's rule: when the rule cannot take it, the new information is written as a memory of its own.
-  withSidebar('only the part no stored memory covers is written, and a text on another subject is written as it is', async ($, on) => {
+  // The user's rule: a text an author wrote (the model's tool, the person's command, an imported file) is
+  // written whole when no stored memory can take it, since the new part alone drops its conditions.
+  withSidebar('an author text that only partly adds to the stored memories is written whole, from the tool, the command and an import', async ($, on) => {
     const w = relatedWorld(on)
-    w.rule = () => 'NEWPART: Run pnpm install --frozen-lockfile in CI.'
+    const PART = 'NEWPART: CI installs from a frozen lockfile.'
+    const WHOLE = 'Only on the release branch, CI installs from a frozen lockfile.'
+    w.rule = () => PART
+    w.files.set('/notes/MEMORY.md', `# Notes\n\n- ${WHOLE}\n`)
     await $.session.start(START)
-    const r = await $.tool.call({ tool: TOOL('remember'), text: 'Install with pnpm, never npm; CI runs pnpm install --frozen-lockfile.' } as never)
-    expect(String(r.result)).toBe('Saved as m9: Run pnpm install --frozen-lockfile in CI.')
+    const r = await $.tool.call({ tool: TOOL('remember'), text: WHOLE } as never)
+    expect(String(r.result)).toBe(`Saved as m9: ${WHOLE}`)
+    expect(String((await $.command.run(run(`remember ${WHOLE}`))).text)).toBe(`Saved as m9: ${WHOLE}\n(to write it beside them anyway: remember --distinct <text>)`)
+    expect((await $.command.run(run('import /notes/MEMORY.md'))).text).toBe('imported 1 of 1 bullet(s) from /notes/MEMORY.md: 1 added, 0 added to a memory, 0 already there, 0 stated by a memory, 0 not judged, 0 refused')
+    const distinct = bodiesOf(w, '/memory/remember').map(body => body.input as { text: string; distinct?: boolean }).filter(input => input.distinct === true)
+    expect(distinct.map(input => input.text)).toEqual([WHOLE, WHOLE, WHOLE])
     w.rule = () => 'NEW'
     await $.tool.call({ tool: TOOL('remember'), text: 'The release workflow tags with vX.Y.Z.' } as never)
-    expect(bodiesOf(w, '/memory/remember').map(body => body.input)).toMatchObject([
-      { text: 'Install with pnpm, never npm; CI runs pnpm install --frozen-lockfile.' },
-      { text: 'Run pnpm install --frozen-lockfile in CI.', distinct: true },
+    expect(bodiesOf(w, '/memory/remember').map(body => body.input).slice(-2)).toMatchObject([
       { text: 'The release workflow tags with vX.Y.Z.' },
       { text: 'The release workflow tags with vX.Y.Z.', distinct: true },
     ])
-    expect(w.lines.filter(line => line.startsWith('daemon ready')).at(-1)).toMatch(/added 2 · /)
   })
 
   withSidebar('a remember with no verdict writes nothing and fails, and the tool takes no distinct to step around the check', async ($, on) => {
@@ -1462,6 +1467,16 @@ describe('consolidator', () => {
     await settled(w)
     expect(bodiesOf(w, '/memory/remember').slice(1).map(body => body.input)).toMatchObject([{ text: OTHER }, { text: OTHER, distinct: true }])
     expect(streamOf(w, 'consolidator').at(-1)).toBe(`added (project): ${OTHER}`)
+  })
+
+  // The user's rule: a job writes what it found, so only the part no stored memory covers is written.
+  withSidebar('a consolidator memory that only partly adds to the stored memories writes only the new part', async ($, on) => {
+    const WHOLE = `${DAEMON.text} A request that lands while it closes gets a 503.`
+    const PART = 'A request that lands while the daemon closes gets a 503.'
+    const w = heldWorld(on, WHOLE)
+    w.rule = () => `NEWPART: ${PART}`
+    await consolidate($, w)
+    expect(bodiesOf(w, '/memory/remember').map(body => body.input)).toMatchObject([{ text: WHOLE }, { text: PART, distinct: true }])
   })
 
   // The user's report: a consolidator memory was lost because it named a replaced entry that was gone by the write.
@@ -2193,6 +2208,25 @@ describe('triage, compact and capture', () => {
     const inputs = bodiesOf(w, '/memory/remember').map(b => b.input as Record<string, unknown>)
     expect(inputs).toHaveLength(1)
     expect(inputs[0]).toMatchObject({ kind: 'error_pattern', anchors: [{ type: 'command', command: 'npm test' }] })
+  })
+
+  // The user's rule: capture writes text it generated, so only the part no stored memory covers is written.
+  withSidebar('a captured failure that only partly adds to the stored memories writes only the new part', async ($, on) => {
+    const w = triageWorld(on)
+    const PART = 'npm test fails when the cache is on.'
+    w.routes.set('/memory/remember', (body: Record<string, unknown>) => {
+      const input = body.input as { text: string; distinct?: boolean }
+      return input.distinct === true ? { memory: memory('m9', input.text), outcome: 'added' } : { outcome: 'similar', similar: [{ id: 'm1', kind: 'error_pattern', text: 'npm test fails.', cosine: 0.8 }] }
+    })
+    w.routes.set('/memory/get', { ...memory('m1', 'npm test fails.'), revision: 1 })
+    w.rule = () => `NEWPART: ${PART}`
+    await $.session.start(START)
+    w.toolFails = true
+    await $.command.run(run('capture errors on'))
+    await $.tool.call({ tool: 'Bash', command: 'npm test' } as never)
+    const inputs = bodiesOf(w, '/memory/remember').map(b => b.input as { text: string; distinct?: boolean })
+    expect(inputs[0]?.text).toStartWith('Error pattern from Bash: ')
+    expect(inputs.slice(1)).toMatchObject([{ text: PART, distinct: true }])
   })
 })
 
