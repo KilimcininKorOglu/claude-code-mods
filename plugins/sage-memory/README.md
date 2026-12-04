@@ -142,13 +142,13 @@ Fifteen tools, `mcp__sage-memory__<name>`: `remember`, `search`, `search_explain
     claude plugin marketplace add KilimcininKorOglu/claude-code-mods
     claude plugin install sage-memory@kilimcininkoroglu-mods
 
-Function hooks are early access. Claude Code 2.1.288 and later load them by default, so there is nothing to switch on.
+Function hooks are early access. Claude Code loads them by default, so there is nothing to switch on.
 
 ## After installing
 
 1. Restart Claude Code.
 2. Have Node.js 22.18 or later as `node` on the `PATH`. An older Node shows `daemon failed: needs Node.js 22.18 or later ...` and the mod does nothing else.
-3. Optional: run `/sage-memory setup` once for the embedding search. It runs `npm install` of `@huggingface/transformers` 4.3.0 into `~/.claude/sage-memory/runtime` and downloads the model: 760 MB on disk together, 289 MB of it the model (measured). A process with the model loaded held 1.2 GB of resident memory (measured once). Without it, search is full text only. The model of an earlier setup stays under `~/.claude/sage-memory/runtime/models/Xenova/` and can be deleted once a search has answered.
+3. Optional: run `/sage-memory setup` once for the embedding search. It runs `npm install` of `@huggingface/transformers` into `~/.claude/sage-memory/runtime` and downloads the model: 760 MB on disk together, 289 MB of it the model (measured). A process with the model loaded held 1.2 GB of resident memory (measured once). Without it, search is full text only. The model of an earlier setup stays under `~/.claude/sage-memory/runtime/models/Xenova/` and can be deleted once a search has answered.
 4. Optional: import the notes of a markdown file with `/sage-memory import` (see Command).
 5. To remove every memory, delete `~/.claude/sage-memory` while no session runs.
 
@@ -173,11 +173,11 @@ Reach L3, starts a long-lived local process, sends turns to a model, and downloa
 
 ## Measured
 
-**Where a tool reminder goes.** On Claude Code 2.1.283 (Sonnet 5), with the memory written before a `/clear` and the prompt reminder off, 10 runs each: attached after the whole tool batch, the model called the memory a suspicious instruction or a prompt injection 4 times; attached to the file tool's own result, once. It used the memory's facts as often either way (4 of 5 in the scenario where the memory held). Version 0.2.0 moved the reminder to the result.
+**Where a tool reminder goes.** On Sonnet 5, with the memory written before a `/clear` and the prompt reminder off, 10 runs each: attached after the whole tool batch, the model called the memory a suspicious instruction or a prompt injection 4 times; attached to the file tool's own result, once. It used the memory's facts as often either way (4 of 5 in the scenario where the memory held). So the mod attaches the reminder to the result.
 
-On Claude Code 2.1.283, macOS, Node 24.18: a daemon request over the socket took 3 to 9 ms (`/status` 7.0 ms, `/memory/remember` 9.3 ms, `/remind/prompt` 2.9 to 3.7 ms, `/remind/tools` 3.5 ms); setup embedded 24 memories in 19 s after the install. One daemon served every probe session in a row.
+**Daemon speed.** On macOS, a daemon request over the socket took 3 to 9 ms (`/status` 7.0 ms, `/memory/remember` 9.3 ms, `/remind/prompt` 2.9 to 3.7 ms, `/remind/tools` 3.5 ms); setup embedded 24 memories in 19 s after the install. One daemon served every probe session in a row.
 
-**What the consolidator keeps.** On 17 labeled turns of real sessions, each sent to haiku 10 times: with SAGE's prompt, every run of the 7 turns that held nothing durable (a report of the turn's work, a plan, a status line) wrote at least one memory (0 of 70 runs clean), and 99 of 100 runs of the 10 turns that held a durable fact kept it. With the candidate labels of 0.2.1, 62 of 70 runs stayed clean and 97 of 100 kept the fact. A consolidation took 2,482 input and 438 output tokens on average, about $0.005 at haiku prices. On two of these turns, a work report and a plan, Opus 5.5 wrote nothing in 10 of 10 runs with SAGE's prompt, at $0.005 to $0.012 a call.
+**What the consolidator keeps.** On 17 labeled turns of real sessions, each sent to haiku 10 times: with SAGE's prompt, every run of the 7 turns that held nothing durable (a report of the turn's work, a plan, a status line) wrote at least one memory (0 of 70 runs clean), and 99 of 100 runs of the 10 turns that held a durable fact kept it. With the candidate labels, 62 of 70 runs stayed clean and 97 of 100 kept the fact. A consolidation took 2,482 input and 438 output tokens on average, about $0.005 at haiku prices. On two of these turns, a work report and a plan, Opus 5.5 wrote nothing in 10 of 10 runs with SAGE's prompt, at $0.005 to $0.012 a call.
 
 **Replacing and dating.** On 9 hand-written turns, each sent to haiku 10 times, the consolidator before and after it could replace an entry and date a state: a turn that changed an existing entry named it in `supersedes` in 10 of 10 runs (0 before); a turn about a state saved it `short_lived` with an end date in 10 of 10 (0 before). Report, plan and status turns stayed clean in 30 of 30 runs, and turns with a constraint, a bug cause, a preference or a decision kept it in 40 of 40, both as before.
 
