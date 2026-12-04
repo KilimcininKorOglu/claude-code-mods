@@ -79,7 +79,7 @@ const SIDEBAR: Plugin = {
 const withSidebar = (name: string, body: TestBody) => test(name, { plugins: [SIDEBAR] }, body)
 
 /** The sections the sidebar took, and the clears it saw; `open` says whether it takes them at all. */
-type Line = { text: string; kind?: string; parts?: { text: string; kind?: string }[] }
+type Line = { text: string; kind?: string; parts?: { text: string; kind?: string }[]; button?: { label: string; command: string; args: string } }
 type Bar = { open: boolean; sections: { title: string; lines: Line[]; buttons: string[] }[]; clears: number }
 
 function seatSidebar(on: On, bar: Bar): void {
@@ -204,8 +204,12 @@ describe('bg-tasks', () => {
     await background($, 'npm run dev')
     expect(bar.sections.at(-1)).toEqual({
       title: '1 running',
-      lines: [{ text: '   <1m  model  npm run dev', parts: [{ text: '   <1m', kind: 'dim' }, { text: '  ' }, { text: 'model', kind: 'dim' }, { text: '  npm run dev' }] }],
-      buttons: ['stop b1'],
+      lines: [{
+        text: '   <1m  model  npm run dev',
+        parts: [{ text: '   <1m', kind: 'dim' }, { text: '  ' }, { text: 'model', kind: 'dim' }, { text: '  npm run dev' }],
+        button: { label: 'stop', command: 'bg-tasks', args: 'stop b1' },
+      }],
+      buttons: [],
     })
     // Past an hour the age turns yellow, so a runaway task stands out.
     await w.clock.advance(61 * MINUTE)
@@ -213,6 +217,19 @@ describe('bg-tasks', () => {
     expect(w.statuses.at(-1)).toBe(undefined)
     await $.tool.call({ tool: 'TaskStop', task_id: 'b1' } as never)
     expect(bar.clears).toBe(1)
+  })
+
+  // The sidebar caps a section at 5 buttons, so a list-level button list lost the stop of every task past the fifth.
+  withSidebar('every running task has its own short stop button on its line, past the section button limit', async ($, on) => {
+    const bar: Bar = { open: true, sections: [], clears: 0 }
+    seatSidebar(on, bar)
+    world(on)
+    await started($)
+    for (let i = 1; i <= 7; i++) await background($, `sleep ${i}00`)
+    const section = bar.sections.at(-1)
+    expect(section?.lines).toHaveLength(7)
+    expect(section?.lines.map(l => l.button)).toEqual(Array.from({ length: 7 }, (_, i) => ({ label: 'stop', command: 'bg-tasks', args: `stop b${i + 1}` })))
+    expect(section?.buttons).toEqual([])
   })
 
   withSidebar('a task that ends by itself writes an entry into the stream, named by how it ended', async ($, on) => {

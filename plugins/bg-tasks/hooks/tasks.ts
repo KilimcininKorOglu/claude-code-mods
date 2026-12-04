@@ -86,17 +86,12 @@ function rowLine(task: Task, now: number): Line {
     { text: task.byUser ? 'you  ' : 'model', kind: 'dim' },
     { text: `  ${task.label}` },
   ]
-  return { text: parts.map(p => p.text).join(''), parts }
+  return { text: parts.map(p => p.text).join(''), parts, button: { label: 'stop', command: 'bg-tasks', args: `stop ${task.id}` } }
 }
 
-/** The sidebar section's lines: the same rows the pane draws. */
+/** The sidebar section's lines: the same rows the pane draws, each with its own stop button (`/bg-tasks stop <id>`). */
 export function sidebarLines(tasks: readonly Task[], now: number): Line[] {
   return byAge(tasks).map(t => rowLine(t, now))
-}
-
-/** The sidebar section's buttons: one stop per task, run as `/bg-tasks stop <id>`. */
-export function sidebarButtons(tasks: readonly Task[]): { label: string; command: string; args: string }[] {
-  return byAge(tasks).map(t => ({ label: `stop ${t.label}`, command: 'bg-tasks', args: `stop ${t.id}` }))
 }
 
 type Kind = 'ok' | 'warn' | 'error' | 'dim'
@@ -105,7 +100,7 @@ type Kind = 'ok' | 'warn' | 'error' | 'dim'
 type Part = { text: string; kind?: Kind }
 
 /** A sidebar line made of parts; `text` holds the whole line for a sidebar that draws no parts. */
-export type Line = { text: string; kind?: Kind; parts?: Part[] }
+export type Line = { text: string; kind?: Kind; parts?: Part[]; button?: { label: string; command: string; args: string } }
 
 /**
  * How an ended task is named and coloured: `completed` finished in green, `killed` in yellow, and

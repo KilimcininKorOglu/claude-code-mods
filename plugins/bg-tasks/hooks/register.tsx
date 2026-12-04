@@ -1,6 +1,6 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
-import { byAge, doneLine, doneTitle, endedTasks, endingWith, hasAgentTask, labelOf, listText, rowText, sectionKey, sidebarButtons, sidebarLines, statusText, type Task } from './tasks'
+import { byAge, doneLine, doneTitle, endedTasks, endingWith, hasAgentTask, labelOf, listText, rowText, sectionKey, sidebarLines, statusText, type Task } from './tasks'
 
 type Elements = ReturnType<EngineInterface['ui']['resolve']>
 
@@ -47,7 +47,6 @@ async function toSidebar($: EngineInterface, tasks: Task[], now: number): Promis
       key: 'tasks',
       title: `${tasks.length} running`,
       lines: sidebarLines(tasks, now),
-      buttons: sidebarButtons(tasks),
       until: 'session',
       // Below every order-20 section (cache-warm, memory-save), which sorts by consumer name.
       order: 21,
