@@ -76,11 +76,22 @@ describe('triage', () => {
     expect(ratingOf('I think it is fine')).toBe(undefined)
     expect(ratingOf('4 | useful')).toEqual({ score: 4, reason: 'useful' })
     const gray = { total: 45, band: 'gray' as const }
-    expect(actionOf(memory('a'), gray, { score: 3, reason: '' })).toBe('stale')
     expect(actionOf(memory('a'), gray, { score: 2, reason: '' })).toBe('delete')
     expect(patchOf(memory('a'), 'delete', { score: 2, reason: '' })).toEqual({})
     expect(actionOf(memory('a', { importance: 0.95 }), gray, { score: 1, reason: '' })).toBe('investigate')
-    expect(patchOf(memory('a'), 'stale', { score: 3, reason: '' })).toEqual({ status: 'stale', staleReason: 'review', confidence: 0.4 })
+  })
+
+  // Stale is for a memory whose anchored source changed, and a stale global memory reaches no session
+  // (GLOBAL_RULES selects active only): a weak rating of 3 keeps the memory active and only lowers its confidence.
+  test('a rating of 3 never marks a memory stale, it only lowers its confidence', () => {
+    const gray = { total: 45, band: 'gray' as const }
+    for (const scope of ['project', 'global'] as const) {
+      const rated = memory('a', { scope, confidence: 0.8 })
+      const patch = patchOf(rated, actionOf(rated, gray, { score: 3, reason: '' }), { score: 3, reason: '' })
+      expect(patch).toEqual({ confidence: 0.4 })
+    }
+    const low = memory('b', { confidence: 0.3 })
+    expect(patchOf(low, actionOf(low, gray, { score: 3, reason: '' }), { score: 3, reason: '' })).toEqual({})
   })
 
   test('pairs come from shared anchors or three shared tags, each once', () => {

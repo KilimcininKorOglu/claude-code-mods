@@ -147,19 +147,20 @@ export function ratingOf(raw: string): Rating | undefined {
   return { score: Number(found[1]) as Rating['score'], reason: reason.slice(0, 200) }
 }
 
-export type Action = 'keep' | 'keep_llm_override' | 'stale' | 'delete' | 'investigate'
+export type Action = 'keep' | 'keep_llm_override' | 'doubt' | 'stale' | 'delete' | 'investigate'
 
 /**
  * SAGE's table from the rating and the score to an action, with its archive turned into a deletion, as
- * the user chose. A memory of importance ≥ 0.9 never reaches it in a triage run, because preFilter's
- * first keep rule holds it back unrated; the guard only keeps this table from deleting one if that
- * rule ever changes.
+ * the user chose. A rating of 3 never marks a memory stale: stale is for a memory whose anchored source
+ * changed, and a stale global memory reaches no session, so a weak 3 only lowers its confidence. A
+ * memory of importance ≥ 0.9 never reaches the table in a triage run, because preFilter's first keep
+ * rule holds it back unrated; the guard only keeps this table from deleting one if that rule ever changes.
  */
 export function actionOf(m: Memory, score: Score, rating: Rating): Action {
   const guarded = m.importance >= 0.9
   if (rating.score === 5) return 'keep'
   if (rating.score === 4) return score.total >= 40 ? 'keep' : 'keep_llm_override'
-  if (rating.score === 3) return score.total >= 50 ? 'keep' : 'stale'
+  if (rating.score === 3) return score.total >= 50 ? 'keep' : 'doubt'
   if (rating.score === 2) return guarded ? 'stale' : 'delete'
   return guarded ? 'investigate' : 'delete'
 }
@@ -434,6 +435,7 @@ function stalePatch(m: Memory, confidence: number | undefined): UpdatePatch {
 /** The patch an action applies; a stale one is marked as a review's, so no automatic pass revives it; a deletion patches nothing. */
 export function patchOf(m: Memory, action: Action, rating: Rating): UpdatePatch {
   if (action === 'keep' || action === 'keep_llm_override') return keepPatch(m, action, rating)
+  if (action === 'doubt') return m.confidence > 0.4 ? { confidence: 0.4 } : {}
   if (action === 'stale') return stalePatch(m, 0.4)
   return action === 'investigate' ? stalePatch(m, undefined) : {}
 }
