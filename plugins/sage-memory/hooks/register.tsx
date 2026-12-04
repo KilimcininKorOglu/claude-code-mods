@@ -641,8 +641,11 @@ async function deleteCommand($: EngineInterface, state: State, rest: string): Pr
   return `deleted ${id}; /sage-memory recover ${id} brings it back`
 }
 
+/** A forget deletes with force, so a flag it cannot read or does not use refuses it rather than widening the deletion. */
 async function forgetCommand($: EngineInterface, state: State, rest: string): Promise<string> {
   const flags = flagsOf(wordsOf(rest))
+  if (flags.errors.length > 0) return flags.errors.join('\n')
+  if (Object.keys(flags).some(key => key !== 'text' && key !== 'errors' && key !== 'scope')) return 'forget takes no flag but --scope'
   if (flags.text.length < 3) return 'expects forget <query of at least 3 characters> [--scope project|global|session]'
   const result = await ask<{ removed: string[]; skippedPermanent: string[] }>($, state, '/memory/forget', { query: flags.text, scope: flags.scope, force: true })
   return `forgot ${result.removed.length} memory(ies)${result.skippedPermanent.length > 0 ? `, kept ${result.skippedPermanent.length} permanent` : ''}`

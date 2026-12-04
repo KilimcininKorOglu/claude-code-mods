@@ -2266,6 +2266,17 @@ describe('commands', () => {
     expect(String((await $.command.run(run('recover m1'))).text)).toMatch(/^recovered m1/)
   })
 
+  withSidebar('a forget with a flag it cannot read or does not use deletes nothing', async ($, on) => {
+    const w = readyWorld(on)
+    w.routes.set('/memory/forget', { removed: ['a'], skippedPermanent: [] })
+    await $.session.start(START)
+    // Each of these once dropped its flag and deleted every memory that matched the bare query, with force.
+    expect((await $.command.run(run('forget cargo --unused'))).text).toBe('unknown flag --unused')
+    expect((await $.command.run(run('forget pnpm --scope projct'))).text).toBe('--scope must be one of: project, global, session')
+    expect((await $.command.run(run('forget pnpm --kind fact'))).text).toBe('forget takes no flag but --scope')
+    expect(bodiesOf(w, '/memory/forget').length).toBe(0)
+  })
+
   withSidebar('import writes each bullet of one section as a memory, trusted enough for a reminder', async ($, on) => {
     const w = readyWorld(on)
     w.routes.set('/memory/remember', { memory: PNPM, outcome: 'added' })
