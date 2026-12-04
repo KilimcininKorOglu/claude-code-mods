@@ -5,7 +5,7 @@ In plan mode the model writes a plan and you approve it. A plan that leaves out 
 ## What it does
 
 1. The mod hooks the ExitPlanMode tool. A `tool.call` hook runs before the permission prompt, so a plan sent back never opens the approval dialog.
-2. It reads the plan file from disk, which is the text the dialog shows. The file is the call's `planFilePath`, else the one the engine's plan mode note names (`## Plan File Info: ... create your plan at /.../x.md`). The call's own `plan` field is used only when no path is known, because on 2.1.278 the first call after a new plan file carried neither `plan` nor `planFilePath`, and a later call carried the plan as it was before the model's last edit (measured).
+2. It reads the plan file from disk, which is the text the dialog shows. The file is the call's `planFilePath`, else the one the engine's plan mode note names (`## Plan File Info: ... create your plan at /.../x.md`). The call's own `plan` field is used only when no path is known, because the first call after a new plan file carried neither `plan` nor `planFilePath`, and a later call carried the plan as it was before the model's last edit (measured).
 3. It sends the plan and the conversation in one `generateContent` request with a schema: a list of findings, each `blocker` or `minor`, with a message. The plan always goes whole. When the conversation is over `maxInputChars` (2,000,000 characters by default), its longest tool outputs are cut to one common length, each keeping its head and tail. gemini-core builds the request with the key, the model and the thinking level it holds for `gemini-plan-review`, and reads the answer.
 4. `blocker` means a step the goal needs that the plan leaves out, an assumption the conversation or the code shown in it contradicts, a goal with no way to check that it was reached, or a decision against what you asked for. Everything else is `minor`.
 5. The verdict:
@@ -16,7 +16,7 @@ In plan mode the model writes a plan and you approve it. A plan that leaves out 
 7. When the review cannot answer (no key, an HTTP error, a malformed answer or one cut at the output limit, an unreadable plan file, a conversation over the limit even without tool output), the plan reaches you, a transcript line says why, and the model reads the reason.
 8. After a 503, gemini-core has the mod ask again after 1 s, 2 s and 3 s, at most four attempts in all, and no attempt starts whose wait would end past 50 s. After a 429 or a key error, gemini-core hands over the request with its next key, when it holds one.
 
-In a live check on 2.1.278 with `gemini-3.5-flash`, the request was a `--json` flag with a unit test and the plan was `1. Add a --json flag to /task-poke. 2. Done.`. Round 1 sent it back with `The plan does not include the requested unit test for the --json flag`. The model added the test step, and the second call opened the approval dialog. With `gemini-3.8-flash` on a free key, the same review got only 503 answers and the plan reached the dialog with the reason.
+In a live check with `gemini-3.5-flash`, the request was a `--json` flag with a unit test and the plan was `1. Add a --json flag to /task-poke. 2. Done.`. Round 1 sent it back with `The plan does not include the requested unit test for the --json flag`. The model added the test step, and the second call opened the approval dialog. With `gemini-3.8-flash` on a free key, the same review got only 503 answers and the plan reached the dialog with the reason.
 
 ## What it shows
 
@@ -52,7 +52,7 @@ Every review sends the plan and the conversation: your prompts, the commands the
     claude plugin marketplace add KilimcininKorOglu/claude-code-mods
     claude plugin install gemini-plan-review@kilimcininkoroglu-mods
 
-It depends on `gemini-core`, which `claude plugin install` adds. Function hooks are early access. Claude Code 2.1.288 and later load them by default, so there is nothing to switch on.
+It depends on `gemini-core`, which `claude plugin install` adds. Function hooks are early access. Claude Code loads them by default, so there is nothing to switch on.
 
 ## After installing
 
@@ -87,7 +87,7 @@ Reach L3, reaches the network.
 ## Limits
 
 - A review is a model's opinion. It can miss a problem, and it can report one the plan already solves.
-- Each `$.http.fetch` ends after 30 seconds without a complete answer (measured on 2.1.278). A slow model then lets the plan through without a review.
+- Each `$.http.fetch` ends after 30 seconds without a complete answer (measured). A slow model then lets the plan through without a review.
 - A subagent's ExitPlanMode is not reviewed, because it does not open your approval dialog.
 - The plan mode note's wording is the engine's. When a build changes it, the first call after a new plan file carries no path, and that plan reaches you with `the call carries no plan text`.
 - Every review sends the whole conversation, so a long session makes each review larger and slower. `$.session.messages()` answers the newest 4096 messages.
