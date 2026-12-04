@@ -2,7 +2,7 @@ import { describe, expect, test, tier } from 'claude-code/testing'
 import { planOf } from '../hooks/compact'
 import { additionsOf, anchorsOf, CONSOLIDATOR_SYSTEM } from '../hooks/consolidate'
 import { attributionsOf } from '../hooks/shared/attribution'
-import { stepsOf, tallyLine } from '../hooks/curate'
+import { CURATOR_SYSTEM, stepsOf, tallyLine } from '../hooks/curate'
 import type { Memory } from '../hooks/shared/model'
 
 tier('user')
@@ -24,6 +24,15 @@ describe('curate', () => {
     ])
     // SAGE's supersede still reaches the curator's answers; it deletes too, and an archive does.
     expect(steps([{ action: 'supersede', targetId: 'b' }, { action: 'recalibrate', targetId: 'a', status: 'archived' }]).map(s => (s.kind === 'delete' ? s.id : s.kind))).toEqual(['b', 'a'])
+  })
+
+  // A merge of two bug root causes must be able to stay one: the prompt offers every kind a memory is written with.
+  test('the curator may name every kind a memory is written with, and a merge keeps the kind it names', () => {
+    const merge = CURATOR_SYSTEM.split('\n').find(line => line.startsWith('- merge:')) ?? ''
+    const kinds = ['fact', 'decision', 'convention', 'preference', 'warning', 'anti_pattern', 'workflow', 'bug_root_cause', 'file_note', 'symbol_note', 'command_note', 'tool_outcome', 'error_pattern', 'role_operational', 'security_signal', 'fleet_convention']
+    expect(kinds.filter(kind => !merge.includes(kind))).toEqual([])
+    expect(merge).not.toContain('memory_review')
+    expect(steps([{ action: 'merge', targetIds: ['a', 'b'], text: 'One cause.', type: 'bug_root_cause' }])).toMatchObject([{ kind: 'replace', inputs: [{ kind: 'bug_root_cause' }] }])
   })
 
   // Task: a merge or split keeps the scope, persistence, source, audience and end date of what it replaces.

@@ -8,7 +8,7 @@
  */
 import { anchorsOf, confidenceOf, importanceOf, keptKind, kindOf, operationsOf } from './consolidate'
 import { faint, listed, partsLine, type Line } from './link'
-import { heldStale, isProtected, MAX_NOTE_CHARS, PERSISTENCES, type Anchor, type Memory, type RememberInput, type UpdatePatch } from './shared/model'
+import { heldStale, isProtected, MAX_NOTE_CHARS, MODEL_KINDS, PERSISTENCES, type Anchor, type Memory, type RememberInput, type UpdatePatch } from './shared/model'
 
 /** 2.1.288 enforces this timeout on a timer-launched call; 30 s cut the curator's answer as aborted. */
 export const CURATE_MS = 180_000
@@ -33,8 +33,8 @@ Operation formats:
 - update: { "action": "update", "targetId": "<id>", "text": "<the same memory with the current value, in English>", "reason": "<what changed>" }
 - delete: { "action": "delete", "targetId": "<id>", "reason": "<why it no longer holds>" }
 - contradict: { "action": "contradict", "targetId": "<id of the wrong one>", "contradictsWith": "<id of a candidate that holds>", "reason": "<why>" }
-- merge: { "action": "merge", "targetIds": ["<id1>", "<id2>"], "text": "<one crisp sentence, in English>", "type": "<fact|decision|convention|preference|warning|anti_pattern|workflow|file_note|symbol_note>", "priority": "<critical|high|medium|low>", "confidence": 0.9, "tags": ["tag"], "anchors": [{"type":"file","path":"path"}], "reason": "<why>" }
-- split: { "action": "split", "targetId": "<id>", "items": [{"text":"<atomic rule, in English>","type":"<type>","priority":"<p>","confidence":0.85,"tags":["t"],"anchors":[{"type":"file","path":"p"}]}], "reason": "<why>" }
+- merge: { "action": "merge", "targetIds": ["<id1>", "<id2>"], "text": "<one crisp sentence, in English>", "type": "<${MODEL_KINDS.join('|')}>", "priority": "<critical|high|medium|low>", "confidence": 0.9, "tags": ["tag"], "anchors": [{"type":"file","path":"path"}], "reason": "<why>" }
+- split: { "action": "split", "targetId": "<id>", "items": [{"text":"<atomic rule, in English>","type":"<a type as in merge>","priority":"<p>","confidence":0.85,"tags":["t"],"anchors":[{"type":"file","path":"p"}]}], "reason": "<why>" }
 - recalibrate: { "action": "recalibrate", "targetId": "<id>", "importance": 0.8, "confidence": 0.95, "freshness": 1.0, "status": "<active|stale>", "reason": "<why>" }
 - link: { "action": "link", "targetId": "<id>", "relatedTo": "<id of another candidate>", "reason": "<why>" }
 - unlink: { "action": "unlink", "targetId": "<id>", "relatedTo": "<id it is linked to>", "reason": "<why>" }
