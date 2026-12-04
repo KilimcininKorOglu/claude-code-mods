@@ -31,11 +31,11 @@ In the live check a JSON file broken with a trailing comma got the note (`Proper
     claude plugin marketplace add KilimcininKorOglu/claude-code-mods
     claude plugin install config-parse@kilimcininkoroglu-mods
 
-Function hooks are early access. Claude Code 2.1.288 and later load them by default, so there is nothing to switch on.
+Function hooks are early access. Claude Code loads them by default, so there is nothing to switch on.
 
 ## After installing
 
-1. Install `python3` with PyYAML for the YAML check (`python3 -m pip install pyyaml`). TOML only needs python 3.11 or newer. Without them those two kinds are skipped; JSON and `.env` still work.
+1. Install `python3` with PyYAML for the YAML check (`python3 -m pip install pyyaml`). TOML only needs a python3 whose standard library has `tomllib`. Without them those two kinds are skipped; JSON and `.env` still work.
 2. Restart Claude Code.
 
 ## What it can reach
