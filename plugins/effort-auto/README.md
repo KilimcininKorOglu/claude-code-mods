@@ -4,11 +4,11 @@ One effort setting never fits a whole session: `max` wastes minutes and tokens o
 
 ## What it does
 
-1. Each prompt you type while the session is idle goes to haiku first, at its lowest effort, with one question: how much reasoning does this request need? Haiku answers one word: `low`, `medium`, `high`, `xhigh` or `max`. It reads the first 4,000 characters of the prompt. Measured on 2.1.284: an answer in about 0.6 seconds.
-2. A prompt that asks for a level by the level's own word gets that level instead of a rating, whatever language the rest of it is in: "bunu max ile çöz", "use high effort", "effort: low". Only the five level words name a level. A prompt that calls the work hard or easy, asks to think carefully, or says "yüksek effort" or "maximum effort" is rated. Haiku answers `named` and the level, and the mod keeps that answer only when the prompt holds the level's word, because haiku also answered `named` for prompts that only called the work hard. Measured on 2.1.284, three runs per prompt: eight prompts that name a level got it 24 of 24 times; eight that call the work hard or easy, or use a level word in another sense ("a medium sized image", "the max value of the counter"), were rated 24 of 24 times. Haiku answered `named` for "yüksek effort" and "maximum effort" 6 of 6 times, and the word check read those answers as ratings.
+1. Each prompt you type while the session is idle goes to haiku first, at its lowest effort, with one question: how much reasoning does this request need? Haiku answers one word: `low`, `medium`, `high`, `xhigh` or `max`. It reads the first 4,000 characters of the prompt. Measured: an answer in about 0.6 seconds.
+2. A prompt that asks for a level by the level's own word gets that level instead of a rating, whatever language the rest of it is in: "bunu max ile çöz", "use high effort", "effort: low". Only the five level words name a level. A prompt that calls the work hard or easy, asks to think carefully, or says "yüksek effort" or "maximum effort" is rated. Haiku answers `named` and the level, and the mod keeps that answer only when the prompt holds the level's word, because haiku also answered `named` for prompts that only called the work hard. Measured with three runs per prompt: eight prompts that name a level got it 24 of 24 times; eight that call the work hard or easy, or use a level word in another sense ("a medium sized image", "the max value of the counter"), were rated 24 of 24 times. Haiku answered `named` for "yüksek effort" and "maximum effort" 6 of 6 times, and the word check read those answers as ratings.
 3. `/effort-auto levels low medium max` limits the levels a rated turn runs at. A rating outside them moves to the nearest allowed level, the higher of two equally near ones: with `low medium max`, a `high` rating runs at `medium` and an `xhigh` rating at `max`. A level the prompt names runs even when it is not allowed. Haiku still rates on the whole scale and is not told the allowed levels: told only `low` and `medium`, it answered `named max` for "the max value of the counter overflows at high load; find why" 3 of 3 times, while with the whole scale it rated the same prompt 6 of 6 times. `/effort-auto levels all` lifts the limit, which is the default.
 4. Every model request of the main loop in that turn goes out at that level, whether it is below or above the session's own effort.
-5. A subagent a rated turn starts runs at the turn's level for its whole run, also when it goes on in the background after the turn ended, and so does a subagent it starts. Measured on 2.1.284: when only the main loop's requests were changed, a subagent's requests still carried the session's effort. A subagent whose first request carries an effort other than the session's has an effort of its own in its definition, and keeps it.
+5. A subagent a rated turn starts runs at the turn's level for its whole run, also when it goes on in the background after the turn ended, and so does a subagent it starts. Measured: when only the main loop's requests were changed, a subagent's requests still carried the session's effort. A subagent whose first request carries an effort other than the session's has an effort of its own in its definition, and keeps it.
 6. Nothing is written to the session's settings. When the turn ends, the next one starts from the session's effort again, unless its own prompt gets rated.
 7. A task notification, a plugin's prompt, or a prompt you type over a running turn is not rated, so its turn and its subagents run at the session's effort.
 8. If haiku does not answer within 8 seconds, or answers something that is not a level, the turn runs at the session's effort and one line says so.
@@ -30,17 +30,17 @@ In the live check on Sonnet 5.5 with `levels low medium` and the session at `low
 
 An effort change can rewrite the whole prompt cache, and rewriting a long conversation costs more than the turn gains. So the mod changes the effort only on the models that keep the cache across an effort change: Opus 5.5, Sonnet 5.5, Fable 5.1, Fable 5.2 and Haiku 5.5. On every other model it changes nothing, and once the session's first request names such a model, no prompt is rated at all. A subagent's request is checked by its own model the same way. In a live check on Sonnet 5, every request went out at the session's effort, a subagent's too.
 
-Measured on Claude Code 2.1.283, with the same conversation and an effort change from one turn to the next:
+Measured with the same conversation and an effort change from one turn to the next:
 
     Opus 5.5   high → low, low → max    cache read 58,408 each time, as at the same effort
     Sonnet 5   high → low, low → max    cache read 0, the whole conversation of about 73,700 tokens written again
 
-Measured on Claude Code 2.1.284 the same way, a medium turn first as the control:
+Measured the same way, a medium turn first as the control:
 
     Sonnet 5.5  medium → high, high → low   cache read 58,417 each time and about 5,500 written, as at the same effort
     Sonnet 5    medium → high               cache read 0, about 73,700 tokens written again
 
-Measured on Claude Code 2.1.325 with headless turns of one conversation, two low turns first as the control:
+Measured with headless turns of one conversation, two low turns first as the control:
 
     Fable 5.2   low → high, high → low   cache read 35,127 to 35,155 and 14 written each time, as at the same effort
     Haiku 5.5   low → high, high → low   cache read 34,522 to 34,598 and 63 written each time, as at the same effort
@@ -60,7 +60,7 @@ In the live check a greeting was rated `low` and a design question `max`. The `m
     claude plugin marketplace add KilimcininKorOglu/claude-code-mods
     claude plugin install effort-auto@kilimcininkoroglu-mods
 
-Function hooks are early access. Claude Code 2.1.288 and later load them by default, so there is nothing to switch on.
+Function hooks are early access. Claude Code loads them by default, so there is nothing to switch on.
 
 ## After installing
 
@@ -83,7 +83,7 @@ Reach L3: one model request per prompt.
 
 ## Limits
 
-- The rating costs one haiku request per prompt and delays the turn by about 0.6 seconds. Measured on 2.1.284 through the mod's own call, nine calls: 0.59 to 0.92 seconds; a short prompt took 378 input tokens and 4 output tokens, and a 6,000-character prompt of one-letter words, cut at 4,000 characters, 2,382 input tokens; no cache was read or written. At Haiku 4.5's $1 per million input tokens and $5 per million output tokens, that is about $0.0004 for a short prompt, so about $0.40 for 1,000 short prompts, and about $0.0024 for that cut prompt. On a Claude subscription the request counts toward your usage limits instead.
+- The rating costs one haiku request per prompt and delays the turn by about 0.6 seconds. Measured through the mod's own call, nine calls: 0.59 to 0.92 seconds; a short prompt took 378 input tokens and 4 output tokens, and a 6,000-character prompt of one-letter words, cut at 4,000 characters, 2,382 input tokens; no cache was read or written. At Haiku 4.5's $1 per million input tokens and $5 per million output tokens, that is about $0.0004 for a short prompt, so about $0.40 for 1,000 short prompts, and about $0.0024 for that cut prompt. On a Claude subscription the request counts toward your usage limits instead.
 - Haiku judges from the prompt alone, not from the conversation, so a short follow-up such as "go on" is rated `low` even in the middle of hard work.
 - A level named by another word ("yüksek", "maximum", "extra high") is rated like any other prompt, and a rating outside the allowed levels moves into them.
 - The word check cannot tell a level word used in another sense from a named level; haiku makes that call. With the whole scale it rated two such prompts 6 of 6 times.
