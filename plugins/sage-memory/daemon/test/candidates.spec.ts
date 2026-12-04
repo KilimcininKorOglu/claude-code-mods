@@ -26,6 +26,33 @@ describe('proposals', () => {
     w.close()
   })
 
+  test('a review takes the scope of the memory it reviews, whatever scope the caller sent', async () => {
+    const w = world()
+    const rule = (await w.remember({ text: 'Release notes list breaking changes first', scope: 'global' }, w.global)).memory
+    const fact = (await w.remember({ text: FACT })).memory
+    const ask = (id: string, scope: ProposeInput['scope']): ProposeInput => ({ text: 'Nobody touched this memory for 90 days', targetMemoryId: id, reviewReason: 'freshness_low', scope })
+    const ofRule = await w.run(op => propose(op, ask(rule.id, 'project')), w.global)
+    const ofFact = await w.run(op => propose(op, ask(fact.id, 'global')))
+    assert.deepEqual([ofRule.scope, ofFact.scope], ['global', 'project'])
+    w.close()
+  })
+
+  test('a review of a target that holds a pending review under another scope label answers with that review', async () => {
+    const w = world()
+    const rule = (await w.remember({ text: 'Release notes list breaking changes first', scope: 'global' }, w.global)).memory
+    const text = 'Nobody touched this memory for 90 days'
+    // An earlier release labelled every review project, also in the global store.
+    const old = await w.run(op => {
+      const first = propose(op, { text, targetMemoryId: rule.id, reviewReason: 'freshness_low' })
+      op.store.db.prepare("UPDATE candidates SET data = json_set(data, '$.scope', 'project') WHERE id = ?").run(first.id)
+      return first
+    }, w.global)
+    const again = await w.run(op => propose(op, { text, targetMemoryId: rule.id, reviewReason: 'freshness_low' }), w.global)
+    assert.equal(again.id, old.id)
+    assert.equal((await w.run(op => listCandidates(op, false), w.global)).length, 1)
+    w.close()
+  })
+
   test('a proposal takes anchors, so a file note can be proposed', async () => {
     const w = world()
     const candidate = await w.run(op => propose(op, { text: 'The router mounts every page under /app', kind: 'file_note', anchors: [{ type: 'file', path: 'src/app.ts' }] }))

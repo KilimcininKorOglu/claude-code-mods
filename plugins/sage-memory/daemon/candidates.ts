@@ -21,10 +21,11 @@ const PENDING_SAME = `
   WHERE status = 'pending' AND canonical_text = ? AND target_memory_id IS ?
   ORDER BY created_at DESC`
 
-function checkTarget(op: Op, input: ProposeInput): void {
-  if (input.targetMemoryId === undefined) return
+function checkTarget(op: Op, input: ProposeInput): Memory | undefined {
+  if (input.targetMemoryId === undefined) return undefined
   const target = readMemory(op.store.db, input.targetMemoryId)
   if (!target || target.status === 'deleted') throw refused(`${input.targetMemoryId} is not a live memory in the ${storeLabel(op.store)} store`)
+  return target
 }
 
 /**
@@ -52,8 +53,7 @@ function checkedProposal(input: ProposeInput): string {
   return checkRemember(input)
 }
 
-function newCandidate(op: Op, input: ProposeInput, text: string): Candidate {
-  const scope = input.scope ?? 'project'
+function newCandidate(op: Op, input: ProposeInput, text: string, scope: Candidate['scope']): Candidate {
   const candidate: Candidate = {
     id: `candidate_${ulid()}`,
     status: 'pending',
@@ -78,16 +78,18 @@ function newCandidate(op: Op, input: ProposeInput, text: string): Candidate {
 
 /**
  * Opens a candidate under the rules `remember` writes by. A pending candidate of the same text,
- * scope and target is answered instead of a second one.
+ * scope and target is answered instead of a second one. A review takes the scope of the memory it
+ * reviews, whatever the caller sent, so its label names the store it lives in; its target alone
+ * decides the store, so an earlier review of the same target matches whatever scope it was given.
  */
 export function propose(op: Op, input: ProposeInput): Candidate {
   rejectSecrets(input)
   const text = checkedProposal(input)
-  checkTarget(op, input)
-  const scope = input.scope ?? 'project'
-  const same = selectCandidates(op.store.db, PENDING_SAME, canonicalText(text), input.targetMemoryId ?? null).find(candidate => candidate.scope === scope)
+  const target = checkTarget(op, input)
+  const scope = target?.scope ?? input.scope ?? 'project'
+  const same = selectCandidates(op.store.db, PENDING_SAME, canonicalText(text), input.targetMemoryId ?? null).find(candidate => target !== undefined || candidate.scope === scope)
   if (same) return same
-  const candidate = newCandidate(op, input, text)
+  const candidate = newCandidate(op, input, text, scope)
   writeCandidate(op.store.db, candidate)
   audit(op.store, op.now, 'memory.candidate_created', { memoryId: candidate.targetMemoryId, detail: { candidateId: candidate.id } })
   return candidate

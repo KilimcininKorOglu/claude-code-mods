@@ -473,12 +473,14 @@ export function proposalsToFile(proposals: readonly Proposal[], candidates: read
   })
 }
 
-/** The candidate a proposal files: the first 80 characters of the memory, a review of it. */
+/**
+ * The candidate a proposal files: the first 80 characters of the memory, a review of it. It names
+ * no scope: the daemon gives a review the scope of the memory it reviews.
+ */
 export function proposalInput(p: Proposal): Record<string, unknown> {
   return {
     text: p.memory.text.slice(0, PREVIEW),
     kind: 'memory_review',
-    scope: 'project',
     importance: 0.5,
     confidence: 0.9,
     tags: ['triage'],
