@@ -1778,6 +1778,7 @@ describe('curator', () => {
     const OLD = memory('m3', 'The daemon closes itself ten minutes after its last request.', { anchors: [{ type: 'file', path: 'daemon/server.ts' }] })
     const KEPT = memory('m4', 'The server file holds the idle timer and the socket.', { anchors: [{ type: 'file', path: 'daemon/server.ts' }], persistence: 'permanent' })
     w.routes.set('/memory/for-path', [OLD, KEPT])
+    w.routes.set('/memory/get', storedFrom([OLD, KEPT]))
     w.routes.set('/candidates/list', [])
     w.routes.set('/memory/remember', { memory: DAEMON, outcome: 'added' })
     w.routes.set('/memory/update', { memory: DAEMON, superseded: [] })
@@ -1831,6 +1832,19 @@ describe('curator', () => {
     expect(bodiesOf(w, '/memory/update').length + bodiesOf(w, '/memory/delete').length).toBe(0)
   })
 
+  withSidebar('a memory another writer changed while the curator read it is left alone; an unchanged one is acted on', async ($, on) => {
+    const w = curatorWorld(on)
+    const changed = memory('m3', 'The daemon closes itself ten minutes after its last request.', { anchors: [{ type: 'file', path: 'daemon/server.ts' }] })
+    const sibling = memory('m5', 'The daemon writes its pid into the server file.', { anchors: [{ type: 'file', path: 'daemon/server.ts' }] })
+    w.routes.set('/memory/for-path', [changed, sibling])
+    // Someone edited m3 while the model read it, so the store now holds its next revision.
+    w.routes.set('/memory/get', storedFrom([{ ...changed, text: 'The daemon closes itself five minutes after its last request.', revision: 2 }, sibling]))
+    w.curatorText = JSON.stringify({ operations: [{ action: 'delete', targetId: 'm3', reason: 'old' }, { action: 'delete', targetId: 'm5', reason: 'old' }] })
+    await curatorTurn($, w)
+    expect(bodiesOf(w, '/memory/delete').map(b => b.id)).toEqual(['m5'])
+    expect(streamOf(w, 'error')).toEqual([])
+  })
+
   withSidebar('a split whose second part is refused takes back the part it added and keeps the original', async ($, on) => {
     const w = await refusedSplit($, on, 'added')
     expect(bodiesOf(w, '/memory/delete').map(b => b.id)).toEqual(['p1'])
@@ -1858,10 +1872,17 @@ async function refusedSplit($: Parameters<TestBody>[0], on: On, outcome: 'added'
   return w
 }
 
+/** A `/memory/get` route that answers each id with its record in `stored`. */
+function storedFrom(stored: readonly Memory[]): (body: Record<string, unknown>) => Memory | undefined {
+  return body => stored.find(memory => memory.id === body.id)
+}
+
 function curatorWorld(on: On): World {
   const w = readyWorld(on)
+  const shown = [memory('m3', 'The daemon closes itself ten minutes after its last request.', { anchors: [{ type: 'file', path: 'daemon/server.ts' }] })]
   w.routes.set('/memory/stats', { project: { total: 1, byStatus: { active: 1 }, byKind: {}, edges: 0 }, global: { total: 0, byStatus: {}, byKind: {}, edges: 0 } })
-  w.routes.set('/memory/for-path', [memory('m3', 'The daemon closes itself ten minutes after its last request.', { anchors: [{ type: 'file', path: 'daemon/server.ts' }] })])
+  w.routes.set('/memory/for-path', shown)
+  w.routes.set('/memory/get', storedFrom(shown))
   w.routes.set('/candidates/list', [])
   w.routes.set('/memory/delete', { deleted: true })
   w.modelText = '{"candidates":[]}'

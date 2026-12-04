@@ -1756,6 +1756,20 @@ async function curatorAnswer($: EngineInterface, prompt: string): Promise<string
   return undefined
 }
 
+/**
+ * The curator's targets as stored once its answer came, without the ones another writer changed or
+ * removed while the model read them: a step on such a memory would act on a text it no longer has.
+ * The usage counters leave the revision alone, so a reminder in the meantime keeps a memory here.
+ */
+async function unchangedTargets($: EngineInterface, state: State, targets: readonly Memory[]): Promise<Memory[]> {
+  const current: Memory[] = []
+  for (const shown of targets) {
+    const stored = await ask<Memory | null>($, state, '/memory/get', { id: shown.id })
+    if (stored !== null && stored !== undefined && stored.revision === shown.revision) current.push(stored)
+  }
+  return current
+}
+
 /** Audits the memories about the files a turn wrote, and applies what the model decided about the ids it was shown. */
 async function curate($: EngineInterface, state: State, answer: string, written: readonly string[]): Promise<void> {
   if (written.length === 0 || !(await isReady(state)) || (await $.store.get('curate')) === false) return
@@ -1765,7 +1779,7 @@ async function curate($: EngineInterface, state: State, answer: string, written:
   const text = await curatorAnswer($, curatorPrompt(written.map(path => relativeTo(state.project?.root ?? '', path)), answer, targets))
   if (text === undefined) return
   const tally = emptyTally()
-  for (const step of stepsOf(text, targets, { sessionId: await $.session.id(), root: state.project?.root ?? '' })) await applyStep($, state, step, tally)
+  for (const step of stepsOf(text, await unchangedTargets($, state, targets), { sessionId: await $.session.id(), root: state.project?.root ?? '' })) await applyStep($, state, step, tally)
   const line = tallyLine(tally)
   if (line !== undefined) await toStream($, 'curator', line)
 }
