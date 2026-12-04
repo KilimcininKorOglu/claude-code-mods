@@ -14,7 +14,7 @@ Uzun bir işi başlatıp bilgisayarın başından ayrıldığınızı düşünü
 
        ask-autopick: no answer in 10 min, picked the recommended option: Renk? → Mavi (Önerilen)
 
-6. Üç tür soruda hiçbir seçenek seçilmez: ilk seçeneği işaretsiz olan sorular, ikinci bir seçeneği de işaretli olan sorular ve birden çok cevap alan (`multiSelect`) sorular. Bu sorular sizi beklemeye devam eder. Durumu bildiren sarı bir kayıt yazılır.
+6. Üç tür soruda hiçbir seçenek seçilmez: ilk seçeneği işaretsiz olan sorular, ikinci bir seçeneği de işaretli olan sorular ve birden çok cevap alan (`multiSelect`) sorular. Bu sorular sizi beklemeye devam eder. Durumu gösteren sarı bir kayıt yazılır.
 
 Canlı testte açık bırakılan bir soru hem 1. hem de 5. dakikada `Mavi (Önerilen)` cevabını aldı. Model işe bu cevapla devam etti.
 
