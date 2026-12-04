@@ -132,7 +132,7 @@ function inputOf(raw: Op, writer: Writer, heritage: Heritage): RememberInput | u
   return {
     text: raw.text.trim(),
     scope: heritage.scope,
-    kind: keptKind(kindOf(raw.type), anchors),
+    kind: keptKind(kindOf(raw.type), anchors, heritage.audience),
     importance: importanceOf(raw.priority),
     confidence: typeof raw.confidence === 'number' ? confidenceOf(raw.confidence) : 0.85,
     tags: Array.isArray(raw.tags) ? raw.tags.filter((tag): tag is string => typeof tag === 'string').slice(0, 3) : undefined,

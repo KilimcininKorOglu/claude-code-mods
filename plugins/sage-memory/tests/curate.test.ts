@@ -35,6 +35,17 @@ describe('curate', () => {
     expect(steps([{ action: 'merge', targetIds: ['a', 'b'], text: 'One cause.', type: 'bug_root_cause' }])).toMatchObject([{ kind: 'replace', inputs: [{ kind: 'bug_root_cause' }] }])
   })
 
+  // The daemon refuses a role_operational memory without audience.roles (daemon/rules.ts), so a job that
+  // names the kind where no role is known writes a fact; with the roles of what it replaces, the kind stays.
+  test('a role note is written as a fact unless the roles it is for are known', () => {
+    const consolidated = additionsOf(JSON.stringify({ candidates: [{ is: 'keep', memory: { text: 'Explore agents read only.', kind: 'role_operational', anchors: [] } }] }), { sessionId: 's1', root: '/repo', existing: [], now: 0 })
+    expect(consolidated.map(input => input.kind)).toEqual(['fact'])
+    expect(steps([{ action: 'merge', targetIds: ['a', 'b'], text: 'Explore agents read only.', type: 'role_operational' }])).toMatchObject([{ kind: 'replace', inputs: [{ kind: 'fact' }] }])
+    const roled = [{ ...memory('r1'), audience: { roles: ['Explore'] } }, { ...memory('r2'), audience: { roles: ['Explore'] } }]
+    const merged = stepsOf(JSON.stringify({ operations: [{ action: 'merge', targetIds: ['r1', 'r2'], text: 'Explore agents read only.', type: 'role_operational' }] }), roled, { sessionId: 's1', root: '/repo' })
+    expect(merged).toMatchObject([{ kind: 'replace', inputs: [{ kind: 'role_operational', audience: { roles: ['Explore'] } }] }])
+  })
+
   // Task: a merge or split keeps the scope, persistence, source, audience and end date of what it replaces.
   test('a merge or split keeps the store, lifetime, end date, audience, sources and rule anchors of what it replaces', () => {
     const user = { type: 'user' as const, sessionId: 'old' }

@@ -7,7 +7,7 @@
  * digests were most of what triage found as noise. Pure code; `register.tsx` makes every call.
  */
 import { openingOf, scopeLabel, wordLine, type Line } from './link'
-import { ANCHOR_TYPES, isProtected, KIND_MEANINGS, MAX_NOTE_CHARS, MODEL_KINDS, oneOf, PATH_ANCHOR_TYPES, sourceTypeOf, STATE_DAYS, STRUCTURAL_KINDS, type Anchor, type AnchorType, type Kind, type Memory, type RememberInput } from './shared/model'
+import { ANCHOR_TYPES, isProtected, KIND_MEANINGS, MAX_NOTE_CHARS, MODEL_KINDS, oneOf, PATH_ANCHOR_TYPES, sourceTypeOf, STATE_DAYS, STRUCTURAL_KINDS, type Anchor, type AnchorType, type Audience, type Kind, type Memory, type RememberInput } from './shared/model'
 
 /** The model the LLM jobs use until the person names another with `/sage-memory model`. */
 export const DEFAULT_MODEL = 'haiku'
@@ -448,9 +448,11 @@ export function keptOf(text: string): Op[] {
 /**
  * The kind a memory is written as: a file, symbol or command note left without an anchor becomes a fact,
  * because the daemon refuses such a note whole, and the model named one with no anchor, or only anchors
- * `anchorsOf` dropped (a path outside the project), in measured runs.
+ * `anchorsOf` dropped (a path outside the project), in measured runs. A role note without the roles it
+ * is for becomes a fact for the same reason: a job model never names an audience.
  */
-export function keptKind(kind: Kind, anchors: readonly Anchor[]): Kind {
+export function keptKind(kind: Kind, anchors: readonly Anchor[], audience?: Audience): Kind {
+  if (kind === 'role_operational' && (audience?.roles ?? []).length === 0) return 'fact'
   return anchors.length === 0 && STRUCTURAL_KINDS.includes(kind) ? 'fact' : kind
 }
 
