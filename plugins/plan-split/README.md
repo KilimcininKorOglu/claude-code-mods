@@ -23,11 +23,11 @@ Each change of model shows in the [sidebar](../sidebar) section `plan-split` (`p
 
 ## Models
 
-A setting is a Claude Code alias (`fable`, `opus`, `sonnet`, `haiku`) or a model id (`claude-fable-5-2`). An alias reads the same way Claude Code reads it: with `ANTHROPIC_DEFAULT_FABLE_MODEL` (and the `OPUS`, `SONNET`, `HAIKU` variables) set, the alias stands for that id, `[1m]` suffix included; without the variable, the alias goes to the engine as written and answers on the newest model of that family (measured on 2.1.322: `sonnet` answered as `claude-sonnet-5-5`). So an alias follows new model releases, and a model id stays fixed.
+A setting is a Claude Code alias (`fable`, `opus`, `sonnet`, `haiku`) or a model id (`claude-fable-5-2`). An alias reads the same way Claude Code reads it: with `ANTHROPIC_DEFAULT_FABLE_MODEL` (and the `OPUS`, `SONNET`, `HAIKU` variables) set, the alias stands for that id, `[1m]` suffix included; without the variable, the alias goes to the engine as written and answers on the newest model of that family (measured: `sonnet` answered as `claude-sonnet-5-5`). So an alias follows new model releases, and a model id stays fixed.
 
 ## Cost of a switch
 
-A model reads only its own prompt cache. Measured on 2.1.322: the first request after a switch wrote the whole conversation to the new model's cache (about 94,000 tokens, none read), and the request after it read the cache normally. Switching back to a model that ran earlier in the session read that model's old cache, when it was still warm. So each plan-to-code switch costs one full cache write on the code model, and a long plan conversation makes that write larger.
+A model reads only its own prompt cache. Measured: the first request after a switch wrote the whole conversation to the new model's cache (about 94,000 tokens, none read), and the request after it read the cache normally. Switching back to a model that ran earlier in the session read that model's old cache, when it was still warm. So each plan-to-code switch costs one full cache write on the code model, and a long plan conversation makes that write larger.
 
 ## Command
 
@@ -44,7 +44,7 @@ The settings live in the store every window shares and are read at each prompt, 
     claude plugin marketplace add KilimcininKorOglu/claude-code-mods
     claude plugin install plan-split@kilimcininkoroglu-mods
 
-Function hooks are early access. Claude Code 2.1.288 and later load them by default, so there is nothing to switch on.
+Function hooks are early access. Claude Code loads them by default, so there is nothing to switch on.
 
 ## After installing
 

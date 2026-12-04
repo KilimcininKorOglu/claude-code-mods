@@ -9,7 +9,7 @@ Planı daha derin düşünen bir modelle, kodu başka bir modelle yazabilirsiniz
 - **Plan modu** (`plan`): ana loop'un her isteği plan modeline gider.
 - **Diğer bütün modlar** (`default`, `acceptEdits`, `auto`, `dontAsk`, `bypassPermissions`): ana loop'un her isteği kod modeline gider.
 - **Mod bilinmiyorsa**: istek session'ın modelinde kalır. Session modunu ilk prompt'la öğrenir.
-- **Subagent'lar** kendi modellerinde kalır. Mod yalnız ana loop'un isteklerini değiştirir.
+- **Subagent'lar** kendi modellerinde kalır. Mod sadece ana loop'un isteklerini değiştirir.
 
 Permission mode bilgisi moda üç kaynaktan gelir:
 
@@ -23,16 +23,27 @@ Her model değişikliği [sidebar](../sidebar) içindeki `plan-split` section'ı
 
 ## Modeller
 
-Bir ayar, Claude Code'un bir alias'ı (`fable`, `opus`, `sonnet`, `haiku`) ya da bir model id'sidir (`claude-fable-5-2`). Alias, Claude Code'un okuduğu şekilde okunur. `ANTHROPIC_DEFAULT_FABLE_MODEL` (ve `OPUS`, `SONNET`, `HAIKU` değişkenleri) tanımlıysa alias bu değişkendeki id'ye karşılık gelir, `[1m]` son eki de dahil. Değişken tanımlı değilse alias engine'e yazıldığı gibi gönderilir ve o ailenin en yeni modeli cevap verir (2.1.322 üzerinde ölçüldü: `sonnet`, `claude-sonnet-5-5` olarak cevap verdi). Bu yüzden alias yeni model sürümlerini takip eder, model id'si ise sabit kalır.
+Bir ayar, Claude Code'un bir alias'ı (`fable`, `opus`, `sonnet`, `haiku`) ya da bir model id'sidir (`claude-fable-5-2`). Alias, Claude Code'un okuduğu şekilde okunur:
+
+- `ANTHROPIC_DEFAULT_FABLE_MODEL` (ve `OPUS`, `SONNET`, `HAIKU` değişkenleri) tanımlıysa alias bu değişkendeki id'ye karşılık gelir, `[1m]` son eki de dahil.
+- Değişken tanımlı değilse alias engine'e yazıldığı gibi gönderilir ve o ailenin en yeni modeli cevap verir. Ölçüldü: `sonnet`, `claude-sonnet-5-5` olarak cevap verdi.
+
+Bu yüzden alias yeni model sürümlerini takip eder, model id'si ise sabit kalır.
 
 ## Bir geçişin maliyeti
 
-Her model yalnız kendi prompt cache'ini okur. 2.1.322 üzerinde ölçüldü: bir geçişten sonraki ilk istek bütün konuşmayı yeni modelin cache'ine yazdı (yaklaşık 94.000 token, cache'ten okuma yok). Sonraki istek cache'i normal şekilde okudu. Session'da daha önce kullanılmış bir modele geri dönüldüğünde, cache hâlâ geçerliyse o modelin eski cache'i okundu. Bu yüzden plandan koda her geçiş, kod modelinde bir tam cache yazımına mal olur. Plan konuşması uzadıkça bu yazım da büyür.
+Her model sadece kendi prompt cache'ini okur. Ölçüldü:
+
+- Bir geçişten sonraki ilk istek bütün konuşmayı yeni modelin cache'ine yazdı (yaklaşık 94.000 token, cache'ten okuma yok).
+- Sonraki istek cache'i normal şekilde okudu.
+- Session'da daha önce kullanılmış bir modele geri dönüldüğünde, cache hâlâ geçerliyse o modelin eski cache'i okundu.
+
+Bu yüzden plandan koda her geçiş, kod modelinde bir tam cache yazımına mal olur. Plan konuşması uzadıkça bu yazım da büyür.
 
 ## Komut
 
     /plan-split               durum: açık ya da kapalı, iki model ve ana loop'un şu anki modu
-    /plan-split on            sonraki istekten itibaren istekleri moda göre yönlendirir
+    /plan-split on            sonraki istekten itibaren istekleri moda göre ilgili modele gönderir
     /plan-split off           her istek yeniden session'ın modelinde kalır
     /plan-split plan <model>  plan modunun modeli, varsayılan fable
     /plan-split code <model>  diğer bütün modların modeli, varsayılan opus
@@ -44,7 +55,7 @@ Ayarlar bütün pencerelerin ortak kullandığı store'da tutulur ve her prompt'
     claude plugin marketplace add KilimcininKorOglu/claude-code-mods
     claude plugin install plan-split@kilimcininkoroglu-mods
 
-Function hook'lar early access aşamasında. Claude Code 2.1.288 ve sonrası onları varsayılan olarak yükler, bu yüzden açmanız gereken bir ayar yoktur.
+Function hook'lar early access aşamasındadır. Claude Code onları varsayılan olarak yükler. Bu yüzden açmanız gereken bir ayar yoktur.
 
 ## Kurulumdan sonra
 
@@ -59,7 +70,7 @@ Claude Code 2.1.322 üzerinde `claude plugin validate` ile doğrulandı:
     ❯ ./register.ts hooks: session.start, command.run{command=plan-split}, prompt.submit, classic.UserPromptSubmit, classic.PostToolUse, tool.call{tool=/"^(EnterPlanMode|ExitPlanMode)$"/}, turn.step
     ❯ ./register.ts calls: $.command.register, $.env.get (via aliasEnv), $.sidebar.clear (via dropSection), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via setModel, switchTo), $.ui.log (via toPerson)
 
-Reach L2: Claude'un kendi isteklerinin modelini değiştirir.
+Reach L2: mod Claude'un kendi isteklerinin modelini değiştirir.
 
     1. Okur:         her prompt'un ve tool çağrısının permission mode'unu, EnterPlanMode ve ExitPlanMode sonucunu, ana loop'un her isteğinin modelini ve dört ANTHROPIC_DEFAULT_*_MODEL değişkenini
     2. Çalıştırır:   hiçbir şey
@@ -72,7 +83,7 @@ Reach L2: Claude'un kendi isteklerinin modelini değiştirir.
 - Her geçiş bütün konuşmayı yeni modelin cache'ine bir kez yazar ("Bir geçişin maliyeti" bölümüne bakın).
 - Bir taraf için seçilen model, hesabınızın kullanabildiği bir model olmalıdır. API'nin reddettiği bir model, o isteğin başarısız olmasına neden olur.
 - Context window'u konuşmadan küçük olan bir plan modeli isteğin başarısız olmasına neden olur. Session 1M window ile çalışıyorsa iki tarafta da `[1m]` son ekini koruyun.
-- Turn sırasında basılan Shift+Tab yalnız bir sonraki tool çağrısından sonra geçerli olur, çünkü bundan önce modu bildiren bir hook yoktur.
+- Turn sırasında basılan Shift+Tab sadece bir sonraki tool çağrısından sonra geçerli olur, çünkü bundan önce modu söyleyen bir hook yoktur.
 - [effort-auto](../effort-auto) aynı isteklerin effort değerini değiştirir. İki mod birlikte çalışır. Effort, plan-split hangi modeli seçtiyse o modele uygulanır.
 
 ## Geliştirme
