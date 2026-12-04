@@ -1,5 +1,8 @@
 import type { EngineInterface, Register } from 'claude-code'
-import { INPUT_SCHEMA, queuedText, reportText, requestOf, TOOL_DESCRIPTION, TOOL_NAME, type Request } from './commands'
+import { INPUT_SCHEMA, isOwnSwitch, queuedText, reportText, requestOf, TOOL_DESCRIPTION, TOOL_NAME, type Request } from './commands'
+
+/** The command the mod is running now, so the PreModelSwitch hook knows a switch is its own. */
+type State = { running?: Request }
 
 const messageOf = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
@@ -14,11 +17,16 @@ async function send($: EngineInterface, report: string): Promise<void> {
 }
 
 /** Runs one command and hands its outcome to the model. */
-async function runAndReport($: EngineInterface, request: Request): Promise<void> {
-  const outcome = await $.command.run(request).then(
-    r => ({ text: r.text }),
-    (err: unknown) => ({ error: messageOf(err) }),
-  )
+async function runAndReport($: EngineInterface, state: State, request: Request): Promise<void> {
+  state.running = request
+  const outcome = await $.command.run(request)
+    .then(
+      r => ({ text: r.text }),
+      (err: unknown) => ({ error: messageOf(err) }),
+    )
+    .finally(() => {
+      state.running = undefined
+    })
   await send($, reportText(request, outcome))
 }
 
@@ -27,21 +35,30 @@ async function runAndReport($: EngineInterface, request: Request): Promise<void>
  * timer to the hook that set it and refuses a command from one a tool.call hook set ("run it from a later
  * event (turn.complete)"), so the tool only queues.
  */
-function runQueued($: EngineInterface, queue: Request[]): void {
+function runQueued($: EngineInterface, state: State, queue: Request[]): void {
   if (queue.length === 0) return
   const requests = queue.splice(0)
   $.clock.after(0, async () => {
-    for (const request of requests) await runAndReport($, request)
+    for (const request of requests) await runAndReport($, state, request)
   })
 }
 
 export const register: Register = on => {
   const queue: Request[] = []
+  const state: State = {}
 
   on('turn.complete', async ($, e, next) => {
     const r = await next(e)
-    if (e.agentId === undefined) runQueued($, queue)
+    if (e.agentId === undefined) runQueued($, state, queue)
     return r
+  })
+
+  // A /model run from a timer stops at a "Switch model?" screen nobody answers, and every queued command
+  // waits behind it. Allow only the switch this mod's own run asked for, and keep a deny from beneath.
+  on('classic.PreModelSwitch', async (_, e, next) => {
+    const r = await next(e)
+    if (r.permissionDecision === 'deny' || !isOwnSwitch(state.running, e)) return r
+    return { ...r, permissionDecision: 'allow' }
   })
 
   on('session.start', async ($, e, next) => {

@@ -14,13 +14,15 @@ For mod development: lets the model run a slash command in its own session, such
       Reloaded: 58 plugins · 8 skills · 6 agents · 0 hooks · 1 plugin MCP server · 6 plugin LSP servers
 
   A command that fails reports `did not run:` with the engine's error instead.
-- Refused at once: a name the session does not list (an alias too), and `/clear`, `/exit`, `/quit`, `/logout`, `/login`, `/resume` and `/rewind`, which clear, end or swap the session.
+- Refused at once: a name the session does not list (an alias too), and `/clear`, `/exit`, `/quit`, `/logout`, `/login`, `/resume` and `/rewind`, which clear, end or swap the session. `/model` without a model name is refused too, because it opens a picker that waits for a person.
+- `/model <name>` switches the model without the "Switch model?" screen, which nobody is there to answer. The switch is saved as your default for new sessions, as when you type it.
 
 ## How it works
 
 1. The engine runs a plugin's command only once the session is idle, and refuses one from a hook the turn waits on. So the tool queues the command and answers at once: `queued: /reload-plugins runs once this turn ends ... do not report its outcome before that output arrives`. The tool text tells the model to call it as the last step of a turn.
 2. The engine ties a timer to the hook that set it, and refuses a command from a timer a `tool.call` hook set. So the main loop's `turn.complete` hook sets a `$.clock.after(0)` timer, which runs the queued commands in order with `$.command.run`. A subagent's `turn.complete` runs nothing.
 3. The mod hands the output back through its own markdown command `/self-command:send`, whose body is its arguments alone, so the model reads the text as a prompt and not inside a plugin-message frame. A refused send goes out as a plugin prompt with one log line. The report never starts with a slash, because the engine refuses a plugin prompt that does.
+4. A `/model` run stops at a "Switch model?" screen, and every queued command waits behind it. A `classic.PreModelSwitch` hook answers `allow` for the switch this mod's own run asked for: the run is in progress, the source is `command` and the requested model equals the queued argument. A switch you start yourself is never touched, and a deny from a hook beneath stands.
 
 Measured live with Sonnet 5: `/reload-plugins` ran after the turn, this mod kept its state through the reload because its own files had not changed, and the output reached the model as the next prompt. A reload that changes this mod's own files drops the pending timer, and no report follows.
 
@@ -42,7 +44,7 @@ Claude Code loads function hooks by default, so there is nothing to switch on.
 
 Validated with `claude plugin validate`:
 
-    ❯ ./register.ts hooks: turn.complete, session.start, tool.describe{tool=/"^mcp__self-command__run$"/}, tool.call{tool=/"^mcp__self-command__run$"/}
+    ❯ ./register.ts hooks: turn.complete, classic.PreModelSwitch, session.start, tool.describe{tool=/"^mcp__self-command__run$"/}, tool.call{tool=/"^mcp__self-command__run$"/}
     ❯ ./register.ts calls: $.clock.after (via runQueued), $.command.list, $.command.run (via runAndReport, send), $.prompt.submit (via send), $.tool.register, $.ui.log (via send)
 
 Reach L2, drives Claude.
@@ -52,7 +54,7 @@ Reach L2, drives Claude.
 ```
 Threat model for self-command (reach L2)
 1. Reads:         the session's command list.
-2. Runs:          any slash command the model names, except the seven that clear, end or swap the session, with your permissions.
+2. Runs:          any slash command the model names, except the seven that clear, end or swap the session, with your permissions; it passes the confirmation screen of its own /model switch.
 3. Sends:         nothing over the network itself; a command it runs may.
 4. Persists:      nothing.
 5. Hostile input: a prompt injection that reaches the model can run any allowed command, such as a plugin's own command that deletes or sends data. Keep it on a development machine, and off when you do not develop mods.

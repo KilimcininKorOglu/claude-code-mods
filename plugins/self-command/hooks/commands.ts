@@ -31,7 +31,20 @@ export function requestOf(input: Record<string, unknown>, known: readonly string
   if (BLOCKED.has(name)) return `/${name} clears, ends or swaps the session, so it is not run for the model`
   if (!known.includes(name)) return `/${name} is not a command of this session`
   const args = typeof input.args === 'string' ? input.args.trim() : rest.join(' ')
+  // A bare /model opens a picker that waits for a person, so the queue would stall behind it.
+  if (name === 'model' && args === '') return '/model needs a model name in args: without one it opens a picker that waits for a person'
   return { command: name, args }
+}
+
+/** The fields of a PreModelSwitch event this mod reads. */
+export type ModelSwitch = { source: string; requested_model: string | null }
+
+/**
+ * Whether a model switch is the one this mod's own /model run asked for, so its "Switch model?" screen,
+ * which nobody is there to answer, can be passed. A switch the person starts is never matched.
+ */
+export function isOwnSwitch(running: Request | undefined, e: ModelSwitch): boolean {
+  return running?.command === 'model' && e.source === 'command' && e.requested_model === running.args
 }
 
 const shown = (r: Request): string => (r.args === '' ? `/${r.command}` : `/${r.command} ${r.args}`)

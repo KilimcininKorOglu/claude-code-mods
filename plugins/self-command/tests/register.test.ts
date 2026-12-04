@@ -1,11 +1,11 @@
 import { describe, expect, mock, test, tier, type MockClock } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
-import { requestOf } from '../hooks/commands'
+import { isOwnSwitch, requestOf } from '../hooks/commands'
 
 tier('user')
 
-const KNOWN = ['reload-plugins', 'sage-memory', 'clear']
+const KNOWN = ['reload-plugins', 'sage-memory', 'clear', 'model']
 
 /** `ran` holds each command the engine ran with its arguments; `failing` names a command the engine refuses. */
 type World = { clock: MockClock; ran: string[]; tools: string[]; submitted: string[]; failing?: string; sendFails?: true }
@@ -48,6 +48,31 @@ describe('requests', () => {
     expect(requestOf({ command: 'clear' }, KNOWN)).toBe('/clear clears, ends or swaps the session, so it is not run for the model')
     expect(requestOf({ command: 'reset' }, KNOWN)).toBe('/reset is not a command of this session')
     expect(requestOf({}, KNOWN)).toBe('command is required: the command name without its slash')
+  })
+
+  test('/model without a model name is refused, because it opens a picker nobody answers', () => {
+    const refusal = '/model needs a model name in args: without one it opens a picker that waits for a person'
+    expect(requestOf({ command: 'model' }, KNOWN)).toBe(refusal)
+    expect(requestOf({ command: 'model', args: '  ' }, KNOWN)).toBe(refusal)
+    expect(requestOf({ command: 'model opusplan' }, KNOWN)).toEqual({ command: 'model', args: 'opusplan' })
+  })
+})
+
+describe('model switch', () => {
+  const own = { command: 'model', args: 'opusplan' }
+  const switchTo = (requested_model: string | null, source = 'command') => ({ source, requested_model })
+
+  test('the switch the mod own /model run asked for is its own', () => {
+    expect(isOwnSwitch(own, switchTo('opusplan'))).toBe(true)
+  })
+
+  test('a switch the person starts, from the picker, to another model or with nothing running is not', () => {
+    expect(isOwnSwitch(undefined, switchTo('opusplan'))).toBe(false)
+    expect(isOwnSwitch({ command: 'sage-memory', args: 'opusplan' }, switchTo('opusplan'))).toBe(false)
+    expect(isOwnSwitch(own, switchTo('opusplan', 'picker'))).toBe(false)
+    expect(isOwnSwitch(own, switchTo('opusplan', 'sdk'))).toBe(false)
+    expect(isOwnSwitch(own, switchTo('sonnet'))).toBe(false)
+    expect(isOwnSwitch(own, switchTo(null))).toBe(false)
   })
 })
 
