@@ -3,7 +3,8 @@
  * those files, and the memories pending candidates name, against what the turn changed. The prompt
  * is SAGE's with one change the user chose: a memory the turn made wrong is rewritten when the new
  * value is known, else deleted, never kept as superseded or archived. Only the ids it was shown are
- * touched, and a protected memory (permanent, or importance 0.9 or more) is never rewritten or deleted.
+ * touched, and a protected memory (permanent, importance 0.9 or more, or a trigger rule) is never
+ * rewritten or deleted.
  * Pure code; `register.tsx` makes every call.
  */
 import { anchorsOf, confidenceOf, importanceOf, keptKind, kindOf, operationsOf } from './consolidate'

@@ -1,8 +1,8 @@
 /**
  * `/sage-memory compact`: a model reviews the active and stale project memories and proposes to
  * keep, rewrite, merge or delete each; `/sage-memory compact apply` writes the last proposal. The
- * prompt is SAGE's. Only the ids the model was shown are touched, a protected memory (permanent, or
- * importance 0.9 or more) is never deleted or merged away, a merge supersedes the others with the first, a delete is a tombstone,
+ * prompt is SAGE's. Only the ids the model was shown are touched, a protected memory (permanent,
+ * importance 0.9 or more, or a trigger rule) is never deleted or merged away, a merge supersedes the others with the first, a delete is a tombstone,
  * and the counts are of memories. Pure code; `register.tsx` asks the model and applies the plan.
  */
 import { operationsOf } from './consolidate'
