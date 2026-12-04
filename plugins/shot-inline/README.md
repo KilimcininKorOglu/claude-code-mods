@@ -15,9 +15,9 @@ The model takes a screenshot or reads a picture, draws a conclusion from it, and
 
 iTerm2 has an inline image protocol of its own, and the engine does not use it, so iTerm2 takes the block-cell path as well. The protocol is chosen inside the engine's `Image` element, so no mod can change it. Only the terminal surface draws a picture.
 
-The finer sextant (2 by 3) and octant (2 by 4) characters cannot be used: they lie beyond the Basic Multilingual Plane, and `Raster` refuses them (measured on 2.1.283: `cell 42 holds code point 118089, beyond the Basic Multilingual Plane; the engine drew its own`).
+The finer sextant (2 by 3) and octant (2 by 4) characters cannot be used: they lie beyond the Basic Multilingual Plane, and `Raster` refuses them (measured: `cell 42 holds code point 118089, beyond the Basic Multilingual Plane; the engine drew its own`).
 
-In the live check a `Read` of a PNG and of a JPG each drew under its row, the JPG through a `sips` copy, with no tree refused in the debug log. In tmux, which has no kitty protocol, the same `Read` drew 24 rows of half-block cells in 23 foreground and 18 background colours. On 2.1.283 a 320 by 200 test picture drew as 40 by 13 quadrant cells in tmux, with no tree refused.
+In the live check a `Read` of a PNG and of a JPG each drew under its row, the JPG through a `sips` copy, with no tree refused in the debug log. In tmux, which has no kitty protocol, the same `Read` drew 24 rows of half-block cells in 23 foreground and 18 background colours. A 320 by 200 test picture drew as 40 by 13 quadrant cells in tmux, with no tree refused.
 
 ## Command
 
@@ -30,7 +30,7 @@ In the live check a `Read` of a PNG and of a JPG each drew under its row, the JP
     claude plugin marketplace add KilimcininKorOglu/claude-code-mods
     claude plugin install shot-inline@kilimcininkoroglu-mods
 
-Function hooks are early access. Claude Code 2.1.288 and later load them by default, so there is nothing to switch on.
+Function hooks are early access. Claude Code loads them by default, so there is nothing to switch on.
 
 ## After installing
 
