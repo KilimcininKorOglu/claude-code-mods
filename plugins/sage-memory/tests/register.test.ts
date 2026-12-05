@@ -2554,6 +2554,21 @@ describe('the write day in a memory text', () => {
     expect(w.asked[1]?.prompt).toContain('250')
     expect(bodiesOf(w, '/memory/redate')).toEqual([expect.objectContaining({ id: 'm8', text: CLEAN })])
   })
+
+  withSidebar('a rewrite that keeps the write day only inside a path is accepted, not read as still holding it', async ($, on) => {
+    const w = readyWorld(on)
+    const OLD_MIXED = memory('m9', 'Chose on 2026-11-16: dumps in /srv/backups/2026-11-16-cutover.', { revision: 3, createdAt: '2026-11-16T07:30:00.000Z' })
+    const KEPT_PATH = 'Dumps in /srv/backups/2026-11-16-cutover.'
+    let handed = false
+    w.routes.set('/memory/dated', () => (handed ? [] : ((handed = true), [OLD_MIXED])))
+    w.routes.set('/memory/redate', { memory: { ...OLD_MIXED, text: KEPT_PATH } })
+    w.routes.set('/memory/redate-failed', { recorded: true })
+    w.redate = () => JSON.stringify({ text: KEPT_PATH })
+    await $.session.start(START)
+    await settled(w)
+    expect(bodiesOf(w, '/memory/redate')).toEqual([expect.objectContaining({ id: 'm9', text: KEPT_PATH })])
+    expect(bodiesOf(w, '/memory/redate-failed')).toEqual([])
+  })
 })
 
 describe('the 250-character limit', () => {

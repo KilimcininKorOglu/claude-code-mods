@@ -151,7 +151,7 @@ import { addedBy, callOf, keptStaleText, resultText, editLine, OFF_TEXT, toolNam
 import { emptyPane, listBody, PAGE_SIZE, PANE_ID, paneTree, patchFor, refilter, turnPage, type CandidateAction, type Handlers, type PaneAction, type PaneState } from './pane'
 import { notesOf, problemOf, SHORTEN_MS, SHORTEN_SYSTEM, SHORTEN_TOKENS, shortenPrompt } from './shorten'
 import { REDATE_MS, REDATE_SYSTEM, REDATE_TOKENS, redatedOf, redatePrompt } from './redate'
-import { writeDays } from './shared/days'
+import { holdsDay, writeDays } from './shared/days'
 import { attributionsOf } from './shared/attribution'
 import { namesOf } from './shared/names'
 import { missingAnchors, RULE_SYSTEM, RULE_TOKENS, rulePrompt, ruleVerdictOf, settledLine, settledText, writtenText, type RuleVerdict, type Settled, type Writer } from './rule'
@@ -2146,7 +2146,7 @@ function shortenLine(tally: { replaced: number; failed: number }): string {
 function redateRetry(text: string | undefined, days: readonly string[]): string | undefined {
   if (text === undefined) return 'the answer was not {"text":"..."} JSON'
   if (text.length > MAX_NOTE_CHARS) return `the text is ${text.length} characters; rewrite it to hold the same fact in at most ${MAX_NOTE_CHARS}`
-  if (days.find(day => text.toLowerCase().includes(day)) !== undefined) return `the text still holds ${days.join(', ')}`
+  if (days.find(day => holdsDay(text, day)) !== undefined) return `the text still holds ${days.join(', ')}`
   return undefined
 }
 

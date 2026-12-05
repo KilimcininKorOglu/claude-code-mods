@@ -4,7 +4,30 @@
  * fields, so the text must not repeat them. Time zones move the day by one, so a date a day before
  * or after counts too; every other date is part of the fact. Shared by the daemon,
  * which enforces the rewrite, and the hooks, which name the days to the job model.
+ *
+ * A date counts only where it stands as its own token. A date inside a path, a slug or another
+ * identifier (`/root/backups/2026-11-15-cutover`, `release-2026-11-15`) is part of that name, which
+ * the fact needs, so it is never a write day; a timestamp's date (`2026-11-15T13:10`) is left alone too.
  */
+
+// Mirrors tokensOf in names.ts. A file in hooks/shared cannot import a sibling: the daemon runs it
+// through Node, which needs the `.ts` suffix the plugin validator rejects (TS5097), so the tokenizer
+// is copied here and kept in sync with names.ts.
+const TOKEN = /[\p{L}\p{N}_][\p{L}\p{N}_./-]*/gu
+const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]+/u
+const TRAILING = /[./-]+$/
+
+/** Every token of a text, lower case, a trailing `.`, `/` or `-` cut off; the same rule as tokensOf in names.ts. */
+function tokensOf(text: string): string[] {
+  const tokens: string[] = []
+  for (const run of text.normalize('NFKC').split(CJK)) {
+    for (const match of run.matchAll(TOKEN)) {
+      const token = match[0].replace(TRAILING, '').toLowerCase()
+      if (token !== '') tokens.push(token)
+    }
+  }
+  return tokens
+}
 
 const DAY_MS = 86_400_000
 
@@ -28,13 +51,20 @@ function recordDays(memory: RecordDates): number[] {
     .filter(day => !Number.isNaN(day))
 }
 
-/** The dates of `text` within a day of a date the record keeps, as the text writes them, lower case. */
+/** Whether `text` holds `day` as its own token, so a date that only sits inside a path, slug or other identifier does not count as held. */
+export function holdsDay(text: string, day: string): boolean {
+  return tokensOf(text).includes(day)
+}
+
+/** The dates of `text` within a day of a date the record keeps, as the text writes them, lower case; a date embedded in a longer identifier is part of the fact and is left out. */
 export function writeDays(memory: RecordDates): string[] {
   const kept = recordDays(memory)
+  const tokens = new Set(tokensOf(memory.text))
   const found = new Set<string>()
   for (const match of memory.text.matchAll(DATE)) {
     const day = dayOf(match)
-    if (day !== undefined && kept.some(at => Math.abs(day - at) <= DAY_MS)) found.add(match[0].toLowerCase())
+    const written = match[0].toLowerCase()
+    if (day !== undefined && tokens.has(written) && kept.some(at => Math.abs(day - at) <= DAY_MS)) found.add(written)
   }
   return [...found]
 }

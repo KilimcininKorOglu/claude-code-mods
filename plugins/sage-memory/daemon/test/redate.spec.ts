@@ -28,6 +28,11 @@ describe('write days', () => {
     assert.deepEqual(writeDays({ createdAt: CREATED, text: 'A day that does not exist: 2026-02-31.' }), [])
   })
 
+  test('a date inside a path or slug is part of the fact, never a write day; a standalone date beside one still counts', () => {
+    assert.deepEqual(writeDays({ createdAt: CREATED, text: 'Final dumps are in /srv/backups/2026-11-16-cutover and /srv/backups/2026-11-16-compose.' }), [])
+    assert.deepEqual(writeDays({ createdAt: CREATED, text: 'Chose on 2026-11-16: dumps in /srv/backups/2026-11-16-cutover.' }), ['2026-11-16'])
+  })
+
   test('a date the record keeps in any of its date fields is a record day, not only the creation day', () => {
     const memory = {
       createdAt: '2026-10-01T09:00:00.000Z', updatedAt: '2026-11-17T10:00:00.000Z', lastVerifiedAt: '2026-10-20T10:00:00.000Z',
@@ -122,6 +127,14 @@ describe('taking the write day out of a memory', () => {
     for (let i = 0; i < MAX_REDATE_TRIES; i++) await w.run(op => redateFailed(op, { id: withDay.id, reason: 'no answer', version: '1.0.0' }))
     assert.deepEqual(await w.run(op => datedMemories(op, 10, '1.0.0')), [])
     assert.deepEqual(await w.run(op => datedMemories(op, 10, '1.0.1').map(memory => memory.id)), [withDay.id])
+    w.close()
+  })
+
+  test('a memory whose only date sits inside a path is not handed to the job', async () => {
+    const w = world()
+    const path = await dated(w, 'Final dumps of the cutover are in /srv/backups/2026-11-16-cutover (mode 700).')
+    assert.deepEqual(await w.run(op => datedMemories(op, 10, '1.0.0')), [])
+    assert.equal(w.read(path.id).text, path.text)
     w.close()
   })
 })
