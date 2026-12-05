@@ -2142,15 +2142,23 @@ function shortenLine(tally: { replaced: number; failed: number }): string {
  * The job model's text of a memory without its write days; a refused answer is asked once more
  * with what was wrong, and the daemon checks the answer again. Throws when no answer passes.
  */
+/** What to tell the job model to fix in its redate answer, or undefined when the answer passes. */
+function redateRetry(text: string | undefined, days: readonly string[]): string | undefined {
+  if (text === undefined) return 'the answer was not {"text":"..."} JSON'
+  if (text.length > MAX_NOTE_CHARS) return `the text is ${text.length} characters; rewrite it to hold the same fact in at most ${MAX_NOTE_CHARS}`
+  if (days.find(day => text.toLowerCase().includes(day)) !== undefined) return `the text still holds ${days.join(', ')}`
+  return undefined
+}
+
 async function redated($: EngineInterface, memory: Memory): Promise<string> {
   const days = writeDays(memory)
   const phrases = attributionsOf(memory.text)
   let problem: string | undefined
   for (let attempt = 0; attempt < 2; attempt++) {
     const r = await completeWithRetry($, { model: await jobModel($), system: REDATE_SYSTEM, prompt: redatePrompt(memory.text, days, phrases, problem), maxTokens: REDATE_TOKENS, timeoutMs: REDATE_MS })
-    if (!r.isAnswered) throw new Error(`the job model gave no text (${r.reason}${apiErrorDetail(r)})`)
+    if (!r.isAnswered) throw Object.assign(new Error(`the job model gave no text (${r.reason}${apiErrorDetail(r)})`), { transient: true })
     const text = redatedOf(r.text)
-    problem = text === undefined ? 'the answer was not {"text":"..."} JSON' : days.find(day => text.toLowerCase().includes(day)) === undefined ? undefined : `the text still holds ${days.join(', ')}`
+    problem = redateRetry(text, days)
     if (problem === undefined && text !== undefined) return text
   }
   throw new Error(`the job model's text was refused twice: ${problem ?? ''}`)
@@ -2162,6 +2170,8 @@ async function redateOne($: EngineInterface, state: State, memory: Memory): Prom
     await ask($, state, '/memory/redate', { id: memory.id, revision: memory.revision, text: await redated($, memory) })
     return true
   } catch (err) {
+    // A rate limit or empty reply is transient: do not spend one of the memory's per-version tries on it.
+    if ((err as { transient?: boolean }).transient === true) return false
     try {
       await ask($, state, '/memory/redate-failed', { id: memory.id, reason: errorText(err) })
     } catch (recordError) {
@@ -2172,7 +2182,8 @@ async function redateOne($: EngineInterface, state: State, memory: Memory): Prom
 }
 
 function redateLine(tally: { rewritten: number; failed: number }): string {
-  return `took the record day and who decided out of ${tally.rewritten} memories${tally.failed > 0 ? `, ${tally.failed} failed` : ''}`
+  const seen = tally.rewritten + tally.failed
+  return `took the record day and who decided out of ${seen} memories${tally.failed > 0 ? `, ${tally.failed} failed` : ''}`
 }
 
 /** Rewrites every live memory of both stores whose text holds its write day, as the shorten job does. */

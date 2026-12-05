@@ -2533,6 +2533,27 @@ describe('the write day in a memory text', () => {
     expect(bodiesOf(w, '/memory/redate')).toEqual([])
     expect(String(bodiesOf(w, '/memory/redate-failed')[0]?.reason)).toContain('refused twice')
   })
+
+  withSidebar('a rate-limited answer is not recorded as a failure, so it is retried under the next version', async ($, on) => {
+    const w = datedWorld(on)
+    w.redate = () => undefined
+    await $.session.start(START)
+    await settled(w)
+    expect(bodiesOf(w, '/memory/redate')).toEqual([])
+    expect(bodiesOf(w, '/memory/redate-failed')).toEqual([])
+    expect(streamOf(w, 'redate').at(-1)).toBe('took the record day and who decided out of 1 memories, 1 failed; done')
+  })
+
+  withSidebar('an answer over 250 characters is asked again to shorten, then written', async ($, on) => {
+    const w = datedWorld(on)
+    let n = 0
+    w.redate = () => (n++ === 0 ? JSON.stringify({ text: 'A'.repeat(260) }) : JSON.stringify({ text: CLEAN }))
+    await $.session.start(START)
+    await settled(w)
+    expect(w.asked).toHaveLength(2)
+    expect(w.asked[1]?.prompt).toContain('250')
+    expect(bodiesOf(w, '/memory/redate')).toEqual([expect.objectContaining({ id: 'm8', text: CLEAN })])
+  })
 })
 
 describe('the 250-character limit', () => {
