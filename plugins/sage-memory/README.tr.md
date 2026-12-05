@@ -307,7 +307,7 @@ Her dosya bir turn sürer. Bu yüzden 20 topic dosyası olan bir proje 20 turn s
 
 ## Modelin çağırabildiği tool'lar
 
-On beş tool vardır, `mcp__sage-memory__<ad>`: `remember`, `search`, `search_explain`, `for_file`, `for_path`, `graph`, `gather`, `update`, `delete`, `forget`, `recover`, `backfill_recoverable`, `verify`, `hygiene`, `candidates`. `remember`, `search`, `for_file`, `update` ve `delete` hemen listelenir. Diğerleri ToolSearch ile yüklenene kadar bekler.
+On altı tool vardır, `mcp__sage-memory__<ad>`: `remember`, `search`, `search_explain`, `for_file`, `for_path`, `graph`, `close_pairs`, `gather`, `update`, `delete`, `forget`, `recover`, `backfill_recoverable`, `verify`, `hygiene`, `candidates`. `remember`, `search`, `for_file`, `update` ve `delete` hemen listelenir. Diğerleri ToolSearch ile yüklenene kadar bekler.
 
 System prompt'taki plugin notu modelden şunları ister:
 
@@ -335,7 +335,7 @@ Skill, scope'taki bütün aktif kayıtları okur. Ardından şunları yapar:
 - global scope'ta, tek bir projeye ait olan ya da her proje için bir kural değil de öğrenilmiş bir bilgi olan bir kaydı işaretler ve size sorar: silmek, projeye taşımak ya da bırakmak.
 - Bir path, tool ya da ayar adı geçen kaydı diskte kontrol eder. Kayıt artık doğru değilse düzeltilir ya da silinir.
 - Import kalıntılarını, tek seferlik örnekleri ve ilerleme notlarını siler.
-- Aynı konudaki kayıtları en fazla 250 karakterlik kayıtlarda birleştirir. Yeni kayıtlar eskilerin yerini alır.
+- Aynı konudaki kayıtları, ayrı bilgileri taşıyan en az sayıda 250 karakterlik kayda indirger ve okumanın kaçırdığı örtüşmeleri yakalamak için `close_pairs` kullanır. Yeni kayıtlar eskilerin yerini alır.
 - Tutulan her kurala, görülmesi gereken anın trigger ya da glob anchor'ını verir.
 - Ayar dosyalarında, artık trigger'lı bir kaydın yerini tuttuğu reminder hook'larını adıyla yazar. Ayar dosyaları değiştirilmez.
 
