@@ -431,7 +431,11 @@ export const register: Register = on => {
     state.docked = true
     // The body's own rows are the stream's room; the button's answer takes the last one.
     const rows = (e.props.scroll.bodyRows || MAX_BOARD_LINES) - (state.message === undefined ? 0 : 1)
-    return paneTree($.ui.resolve(e), state, e.props.bodyColumns, rows, (command, args) => void pressButton($, state, command, args))
+    return paneTree($.ui.resolve(e), state, e.props.bodyColumns, rows, (command, args) => {
+      // Temporary diagnostic: a press reaching this closure logs here, so a click that shows no line means the press never arrived.
+      $.ui.log(`press diag: ${command}`)
+      void pressButton($, state, command, args)
+    })
   })
 
   on('ui.scroll', { component: 'Pane', requestId: PANE_ID }, async ($, e) => scrollStream($, state, e.by))
