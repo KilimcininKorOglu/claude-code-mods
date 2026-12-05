@@ -18,6 +18,7 @@ import { memoryRoutes, type Route, type RouteInput, type Routes } from './routes
 import { createSetup, type Setup } from './setup.ts'
 import { createStores, type Stores } from './stores.ts'
 import { upkeepRoutes } from './upkeep-routes.ts'
+import { createWebUi, type WebUi } from './web-server.ts'
 
 export type ServerOptions = {
   dir: string
@@ -48,6 +49,8 @@ type State = {
   setup: Setup
   hygiene: Hygiene
   server: Server
+  /** The browser UI listener, opened on demand by /webui/start and closed with the daemon. */
+  web?: WebUi
   /** The inode of the socket this daemon listens on, so it removes that socket file and no other. */
   ino: number | undefined
   inflight: number
@@ -70,6 +73,12 @@ function statusOf(state: State): Status {
   return { pid, version, protocol, uptimeMs: Date.now() - Date.parse(startedAt), stores: state.stores.names(), embedding: state.embeddings.state() }
 }
 
+/** Opens the browser UI listener; the hook opens http://127.0.0.1:<port> at the port it answers. */
+function startWebUi(state: State): Promise<{ port: number }> {
+  if (state.web === undefined) throw new RequestError(500, 'the web ui is not set up')
+  return state.web.start()
+}
+
 function routesOf(state: State): Routes {
   const shutdown = ({ res }: RouteInput): { pid: number } => {
     res.once('close', () => void close(state, 'shutdown'))
@@ -79,6 +88,7 @@ function routesOf(state: State): Routes {
     '/hello': { method: 'GET', auth: false, handle: () => state.hello },
     '/status': { method: 'POST', auth: true, handle: () => statusOf(state) },
     '/shutdown': { method: 'POST', auth: true, handle: shutdown },
+    '/webui/start': { method: 'POST', auth: true, handle: () => startWebUi(state) },
     ...memoryRoutes(state.stores, state.embeddings),
     ...readRoutes(state.stores, state.embeddings),
     ...remindRoutes(state.stores, state.embeddings),
@@ -166,6 +176,7 @@ async function shutDown(state: State, reason: string): Promise<void> {
   const cut = setTimeout(() => state.server.closeAllConnections(), DRAIN_MS)
   await drained
   clearTimeout(cut)
+  await state.web?.close()
   await state.hygiene.stop()
   await state.setup.stop()
   await state.embeddings.close()
@@ -240,6 +251,19 @@ function newState(layout: Layout, options: ServerOptions): State {
 async function serve(layout: Layout, options: ServerOptions): Promise<Started> {
   const state = newState(layout, options)
   const routes = routesOf(state)
+  state.web = createWebUi({
+    dir: layout.dir,
+    routes,
+    onActive: () => {
+      state.inflight++
+      clearTimeout(state.idle)
+    },
+    onDone: () => {
+      state.inflight--
+      if (state.inflight === 0 && !state.closing) armIdle(state)
+    },
+    isClosing: () => state.closing !== undefined,
+  })
   state.server.on('request', (req: IncomingMessage, res: ServerResponse) => onRequest(state, routes, req, res))
   try {
     await takeSocket(state)

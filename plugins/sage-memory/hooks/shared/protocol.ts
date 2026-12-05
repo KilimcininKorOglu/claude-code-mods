@@ -26,8 +26,10 @@
  * 12: `/context/audience` keeps the role and mode a subagent loop was spawned with, and
  *    `/remind/audience` answers that loop's audience memories its context lacks; an older daemon has
  *    no such routes.
+ * 13: `/webui/start` opens the browser UI listener on 127.0.0.1 and answers its port and a one-time
+ *    code; an older daemon has no such route.
  */
-export const PROTOCOL = 12
+export const PROTOCOL = 13
 
 /** What `GET /hello` answers without a token: enough to tell that a daemon runs, and which build. */
 export type Hello = {
