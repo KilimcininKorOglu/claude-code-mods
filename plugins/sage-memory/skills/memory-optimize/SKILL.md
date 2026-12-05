@@ -1,9 +1,9 @@
 ---
 name: memory-optimize
-description: Consolidate, verify and prune sage-memory notes. Reads every active note of the chosen scope (global = rules for every project, project = the open session's project), merges notes on the same topic, anchors each rule to the moment it is needed (trigger, glob), names reminder hooks a note replaces, fixes notes that the disk disproves, deletes duplicates of CLAUDE.md, import junk and one-off incident logs, and asks only about notes that contradict CLAUDE.md.
+description: Consolidate, verify and prune sage-memory notes. Reads every active note of the chosen scope (global = rules for every project, project = the open session's project), merges notes on the same topic, anchors each rule to the moment it is needed (trigger, glob), names reminder hooks a note replaces, fixes notes that the disk disproves, deletes duplicates of CLAUDE.md, import junk and one-off incident logs, and asks about notes that contradict CLAUDE.md and, on the global scope, global notes that belong to one project or are a learned fact rather than a rule for every project.
 metadata:
   author: KilimcininKorOglu
-  version: "1.5.0"
+  version: "1.6.0"
   category: memory
 argument-hint: "[global | project | all]  (default: project)"
 disable-model-invocation: true
@@ -43,16 +43,17 @@ Put each note in exactly one class:
 3. **Stale.** It names a path, tool, plugin, version, device or setting. Check the claim on disk (`ls`, `command -v`, `jq` on settings files, `--version`, `gh issue view`, `diskutil list external` and so on). If the subject is gone, delete the note with the measured fact in the reason. If the fact changed, write the current fact into the merged note and record the check date.
 4. **Junk.** Import artifacts (bare headings, old chat questions, fragments of assistant replies), one-off samples or measurements with no lasting use, progress or WIP text, and meta notes about the memory system itself. Delete it.
 5. **Durable and unique.** Keep it as it is, or merge it (next step).
+6. **Fails the global bar (global scope only).** A `global` note whose text is about one project only (it names a specific repository, path or project), or states a fact learned or concluded rather than a rule the person stated for every project, does not meet the global bar. Decide by the text, never by `source`, because the person's own rules may carry `source` session. List every such note and ask once with AskUserQuestion, the recommended option delete, each option naming the note ID and a one-line reason. When a note is about the current project and can take a file or directory anchor, offer to move it to `project` scope (`mcp__sage-memory__update` with `scope: 'project'`) instead; a note about another project cannot be moved from here, so it is deleted or left. A scope-change `update` cannot also supersede or delete in the same call, and a moved note needs a file or directory anchor. A merge of such a note with another global note keeps global scope, so handle the global bar before the merge step. Act on the answers in the same run.
 
 ## 4. Merge by topic
 
-- A note holds at most 250 characters, spaces and punctuation included; sage-memory refuses a longer text. Never pack a topic into one long note.
-- Group durable notes that share one topic (one tool, device, service, incident cause or rule area). Remove the repeats inside the group, then write what is left as one or more notes of at most 250 characters with `mcp__sage-memory__remember`, each note one self-contained fact that names its subject (the tool, file or feature) instead of "it". The first note passes every old ID in `supersedes`; sage-memory marks them superseded. `remember` takes no `distinct` field and answers in one of three ways: `Saved as <id>` (a new note); `Added to memory <old>, which is now <new>` (it joined a stored note; check with `sqlite3` that every ID you passed in `supersedes` is now `superseded`, and pass the missing ones with `update` on `<new>`); `Not saved: memory <id> already states this` (nothing was written; call `update` on `<id>` with the new text, anchors and `supersedes`).
+- A note holds at most 250 characters, spaces and punctuation included; sage-memory refuses a longer text. Keep one subject in one note, and split it into several notes only when its facts do not fit 250 characters.
+- Group durable notes that share one topic (one tool, device, service, incident cause or rule area). Remove the repeats inside the group, then write the group as one note of at most 250 characters with `mcp__sage-memory__remember`, holding every fact of that subject and naming the subject (the tool, file or feature) instead of "it"; split a subject into more than one note only when its facts do not fit 250 characters. The first note passes every old ID in `supersedes`; sage-memory marks them superseded. `remember` takes no `distinct` field and answers in one of three ways: `Saved as <id>` (a new note); `Added to memory <old>, which is now <new>` (it joined a stored note; check with `sqlite3` that every ID you passed in `supersedes` is now `superseded`, and pass the missing ones with `update` on `<new>`); `Not saved: memory <id> already states this` (nothing was written; call `update` on `<id>` with the new text, anchors and `supersedes`).
 - A note longer than 250 characters that is already in the store is split the same way: its facts become notes of at most 250 characters, and the first passes its ID in `supersedes`.
 - Keep the same scope as the originals. Write the text in English, in plain sentences, with exact paths, commands and numbers. Keep the durable lesson of an incident (cause, fix, how to detect it) and drop the timeline.
 - Write the fact or rule itself. Leave out the day it was written or decided, and who decided or said it (no person's name, no "the user wants", no "Decision:" label), because the record keeps both and every reminder shows them. Keep a date that is part of the fact, such as a deadline or a release day.
 - When two notes disagree, keep the newer verified fact, or measure it now.
-- Use importance 1 only for rules that must surface in every session; 0.7-0.9 for important facts; 0.4-0.6 for niche reference facts.
+- Set importance on the remember tool's scale: 0.9 or more when breaking it causes damage, 0.6 by default, 0.3 when it is rarely needed. Importance 0.9 or more makes a note protected from the automatic jobs (triage and the curator never retire it), so use it only for a rule that must never be removed without the person.
 - A note that already covers its group well can be rewritten with `mcp__sage-memory__update` (pass `supersedes` for the absorbed IDs) instead of a new note, if its new text stays within 250 characters.
 - Before you write, check that every ID in `supersedes` came from the active list, so no ID is lost or invented.
 
@@ -62,7 +63,7 @@ A note reaches the model only when something brings it. A `global` note without 
 
 | The rule holds | Anchor |
 |---|---|
-| in every reply (language, tone, reporting) | `{type: trigger, on: prompt}` and `{type: trigger, on: tool}` |
+| in every reply (language, tone, reporting) | `{type: trigger, on: prompt}` |
 | for every file of a kind (`*_test.go`, migrations) | `{type: glob, pattern: '**/*_test.go'}` |
 | while files of a folder are written, not read | `{type: trigger, on: tool, tools: 'Write\|Edit\|MultiEdit', pattern: 'dir/**'}` |
 | when a tool kind runs (git, deploy) | `{type: trigger, on: tool, tools: 'Bash'}` plus the `command` anchor if one command |
@@ -73,7 +74,7 @@ A note reaches the model only when something brings it. A `global` note without 
 
 - `tools`, `pattern` and `symbol` go only with `on: tool` or `on: tool_error`, and all conditions of one anchor must hold; several anchors on a note are alternatives.
 - A triggered note comes at every match, outside every budget, and leaves the global block. Give a trigger to every rule that must hold at that moment every time; a fact the model looks up stays untriggered.
-- A `global` note already reaches the model in the global block: at each context start, after a compaction and in every subagent. Decide each note's trigger from its content, never from a count: a rule about every reply or every step (the reply language, the user's orders are final, never stop before the work is done) gets `on: prompt` and `on: tool`; a rule about one tool, command or file kind gets only that narrower trigger of the table (an `rg` rule: `on: tool, tools: 'Bash'`; a file-write rule: `tools: 'Write|Edit|MultiEdit'`); a rule about one topic, device or project (CallKit, Ghidra, a server) stays in the global block with no trigger.
+- A `global` note already reaches the model in the global block: at each context start, after a compaction and in every subagent. Decide each note's trigger from its content, never from a count: a rule about every reply or every step (the reply language, the user's orders are final, never stop before the work is done) gets `on: prompt` alone, because a prompt trigger already rides every turn and adding `on: tool` repeats it after every tool call; a rule about one tool, command or file kind gets only that narrower trigger of the table (an `rg` rule: `on: tool, tools: 'Bash'`; a file-write rule: `tools: 'Write|Edit|MultiEdit'`); a rule about one topic or device (CallKit, Ghidra, a server) stays in the global block with no trigger. A note about one project does not belong in the global store at all (class 6 of step 3).
 - Write a decision line for every kept note into `/tmp/mo-anchors.txt` before you set anchors: `<id> <trigger kind or global or none> <one-line reason>`. Every kept note has exactly one line; step 8 checks the file.
 - When more than 10 notes would get an `on: tool` trigger, ask with AskUserQuestion before you set them, because each one is sent after every tool call.
 - Also check the anchors already set: a `pattern` that matches no file (`git ls-files` in the project root), a `symbol` no file holds, and a `tools` regex that names no tool are fixed or removed.
@@ -104,6 +105,7 @@ Start with the active count before and after. Then list:
 - the delete classes with counts;
 - every stale fact you corrected, with the measurement that disproved it;
 - the conflicts you asked about and the answers applied;
+- the global notes that failed the global bar, with the action taken (deleted, moved to the project, or kept);
 - the anchors set per trigger kind (event and note count), and the anchors fixed or removed;
 - every reminder hook a note now replaces, with the note ID;
 - anything only the user can do (for example rotating a leaked secret that a note records);
