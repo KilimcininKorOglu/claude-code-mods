@@ -148,7 +148,6 @@ import {
   type Score,
 } from './triage'
 import { addedBy, callOf, keptStaleText, resultText, editLine, OFF_TEXT, toolName, TOOLS, type Input } from './tools'
-import { emptyPane, listBody, PAGE_SIZE, PANE_ID, paneTree, patchFor, refilter, turnPage, type CandidateAction, type Handlers, type PaneAction, type PaneState } from './pane'
 import { notesOf, problemOf, SHORTEN_MS, SHORTEN_SYSTEM, SHORTEN_TOKENS, shortenPrompt } from './shorten'
 import { REDATE_MS, REDATE_SYSTEM, REDATE_TOKENS, redatedOf, redatePrompt } from './redate'
 import { holdsDay, writeDays } from './shared/days'
@@ -169,7 +168,7 @@ const USAGE = [
   '  audience remember --role <type> <text> | clear <id> | transfer <from> <to>',
   '  hygiene · verify [id] · candidates [list|accept|reject|resolve] · triage [apply] · compact [apply]',
   '  import <path> [--section <heading>] [--kind <kind>] [--scope project|global] [--policy <p>] [--tag <t>] [--importance <n>] [--confidence <n>]',
-  '  pane (the memory manager)',
+  '  webui (the browser memory manager)',
   '  model [name] · remind tools|prompt|subagent|guard [on|off] · consolidate|curate [on|off] · daily [on|off] · capture outcomes|errors [on|off]',
   'flags: --kind --scope --status --persistence --expires YYYY-MM-DD --policy --tag --anchor --directory --symbol path#Name --command --agent --role --mode --importance --confidence --freshness --supersedes --contradicts, and --distinct (no value) to write a memory that similar ones held back',
 ].join('\n')
@@ -240,8 +239,6 @@ type State = {
   shortening: boolean
   /** A rewrite of memories that hold their write day runs in this window. */
   redating: boolean
-  /** What the memory manager pane shows. */
-  pane: PaneState
   /** This session's reminded, used and added memories, shown under the daemon line. */
   counts: SessionCounts
   /** Whether a timed redraw is under way, so a slow daemon answer does not stack a second one. */
@@ -286,7 +283,7 @@ async function within<T>($: EngineInterface, ms: number, what: string, work: Pro
 /** The sidebar section, or the status line while the sidebar does not take it. */
 async function toPerson($: EngineInterface, lines: Line[]): Promise<void> {
   try {
-    if (await $.sidebar.set({ ...SECTION, title: 'memory', lines, buttons: [{ label: 'manage', command: 'sage-memory', args: 'pane' }], until: 'session', order: 23 })) {
+    if (await $.sidebar.set({ ...SECTION, title: 'memory', lines, buttons: [{ label: 'manage', command: 'sage-memory', args: 'webui' }], until: 'session', order: 23 })) {
       $.ui.status(undefined)
       return
     }
@@ -833,13 +830,13 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
   if (word === '') return statusText(state.enabled, state.link, state.project?.name ?? '')
   if (word === 'on' || word === 'off') return setEnabled($, state, word === 'on')
   if (word === 'setup') return setup($, state)
-  if (word === 'pane') return openPane($, state)
+  if (word === 'webui') return openWebUi($, state)
   return jobCommand($, state, word, rest.join(' '))
 }
 
 /**
  * One stream entry: a reminder faint; a memory added, changed or deleted with only its verb coloured
- * green, yellow or red; a failure red. The log line while the pane is closed.
+ * green, yellow or red; a failure red. The log line is the fallback when the sidebar is not there.
  */
 async function toStream($: EngineInterface, key: string, line: Line): Promise<void> {
   try {
@@ -2318,110 +2315,28 @@ async function captureOutcome($: EngineInterface, state: State, command: string,
   if (line !== undefined) await toStream($, 'capture', line)
 }
 
-// ── Pane ───────────────────────────────────────────────────────────────
+/** Browser openers tried in order; the first that exits 0 opened the page. The hooks build types no platform global, so the opener is found by trying, not by name. */
+const WEB_OPENERS: readonly string[][] = [['open'], ['xdg-open'], ['cmd', '/c', 'start', '']]
 
-/** Runs one pane request in the background: the pane shows it working, then its outcome or its failure. */
-function paneWork($: EngineInterface, state: State, work: () => Promise<string | undefined>): void {
-  state.pane.busy = true
-  $.ui.invalidate('ui.render')
-  work()
-    .then(
-      message => {
-        state.pane.message = message
-      },
-      (err: unknown) => {
-        state.pane.message = `failed: ${errorText(err)}`
-      },
-    )
-    .finally(() => {
-      state.pane.busy = false
-      $.ui.invalidate('ui.render')
-    })
-}
-
-async function loadPage($: EngineInterface, state: State): Promise<undefined> {
-  const page = await ask<MemoryPage>($, state, '/memory/list', listBody(state.pane))
-  state.pane.memories = page.memories
-  state.pane.next = page.nextCursor ?? undefined
-  state.pane.total = page.total
-  return undefined
-}
-
-async function loadCandidates($: EngineInterface, state: State): Promise<undefined> {
-  state.pane.candidates = await ask<Candidate[]>($, state, '/candidates/list', {})
-  return undefined
-}
-
-/** One button's change to a memory; the person's press is the authorization delete's `force` asks for. */
-async function writeAction($: EngineInterface, state: State, m: Memory, action: PaneAction): Promise<string> {
-  const patch = patchFor(m, action)
-  if (patch !== undefined) {
-    await ask($, state, '/memory/update', { id: m.id, patch })
-    return `${m.id}: ${action}`
-  }
-  if (action === 'recover') {
-    await ask($, state, '/memory/recover', { id: m.id, reason: 'recovered by the person in the pane' })
-    return `recovered ${m.id}`
-  }
-  await ask($, state, '/memory/delete', { id: m.id, force: true, reason: 'deleted by the person in the pane' })
-  return `deleted ${m.id}; the recover button brings it back`
-}
-
-/** A button under the chosen memory: delete asks for a second press, every change reads the page again. */
-async function paneAct($: EngineInterface, state: State, action: PaneAction): Promise<string | undefined> {
-  const pane = state.pane
-  const m = pane.memories.find(memory => memory.id === pane.selected)
-  if (m === undefined) return undefined
-  if (action === 'delete' && pane.armed !== m.id) {
-    pane.armed = m.id
-    return 'press delete again to delete it'
-  }
-  pane.armed = undefined
-  const text = await writeAction($, state, m, action)
-  await loadPage($, state)
-  return text
-}
-
-async function paneCandidate($: EngineInterface, state: State, id: string, action: CandidateAction): Promise<string> {
-  const text = action === 'accept' || action === 'reject' ? await candidateAction($, state, action, id, []) : await candidateAction($, state, 'resolve', id, [action])
-  state.pane.selected = undefined
-  await loadCandidates($, state)
-  return text
-}
-
-function paneHandlers($: EngineInterface, state: State): Handlers {
-  const reload = (): void => paneWork($, state, () => loadPage($, state))
-  return {
-    search: query => (refilter(state.pane, { query }), reload()),
-    scope: scope => (refilter(state.pane, { scope }), reload()),
-    status: status => (refilter(state.pane, { status }), reload()),
-    page: step => (turnPage(state.pane, step), reload()),
-    select: id => {
-      state.pane.selected = state.pane.selected === id ? undefined : id
-      state.pane.armed = undefined
-      $.ui.invalidate('ui.render')
-    },
-    act: action => paneWork($, state, () => paneAct($, state, action)),
-    view: view => {
-      Object.assign(state.pane, { view, selected: undefined, armed: undefined, message: undefined })
-      paneWork($, state, () => (view === 'candidates' ? loadCandidates($, state) : loadPage($, state)))
-    },
-    candidate: (id, action) => paneWork($, state, () => paneCandidate($, state, id, action)),
-  }
-}
-
-/** Opens the memory manager, or closes it when it is open. */
-async function openPane($: EngineInterface, state: State): Promise<string> {
-  if ((await $.ui.panes()).some(p => p.id === PANE_ID)) {
-    await $.ui.close({ id: PANE_ID })
-    return 'pane closed'
-  }
+/**
+ * Opens the browser memory manager: asks the daemon to start its on-demand 127.0.0.1 listener, then
+ * opens the page with the first opener that runs. The URL is always returned, so a machine where no
+ * opener ran still shows where it is.
+ */
+async function openWebUi($: EngineInterface, state: State): Promise<string> {
   const down = await notReady(state)
   if (down !== undefined) return down
-  state.pane = emptyPane()
-  paneWork($, state, () => loadPage($, state))
-  await $.ui.open({ id: PANE_ID, title: 'Memories', focus: true, closeOnEscape: true, holdToasts: true, rows: PAGE_SIZE + 12 })
-  return 'pane open: Enter on a row shows the memory and its buttons, delete asks twice, Esc closes'
+  const { port } = await ask<{ port: number }>($, state, '/webui/start', {})
+  const url = `http://127.0.0.1:${port}`
+  for (const opener of WEB_OPENERS) {
+    try {
+      const r = await $.process.run([...opener, url], { timeoutMs: 5000 })
+      if (r.exitCode === 0) return `web ui at ${url}`
+    } catch {
+      // This opener is not on the machine; try the next.
+    }
+  }
+  return `web ui at ${url}, open it in your browser`
 }
 
 /** A session's end is the whole chain's 1.5 s, so the request waits at most 1 s. */
@@ -2453,7 +2368,7 @@ function isTyped(e: { text: string; origin: { kind: string } }): boolean {
 }
 
 export const register: Register = on => {
-  const state: State = { enabled: true, ownTaskReads: 0, link: { state: 'off' }, polling: false, guidance: false, loops: new Map(), declared: false, turn: emptyEvidence(), worth: false, turnMid: false, asked: [], relevant: [], captured: new Map(), shortening: false, redating: false, pane: emptyPane(), counts: { reminded: 0, rules: 0, used: 0, added: 0 }, redrawing: false }
+  const state: State = { enabled: true, ownTaskReads: 0, link: { state: 'off' }, polling: false, guidance: false, loops: new Map(), declared: false, turn: emptyEvidence(), worth: false, turnMid: false, asked: [], relevant: [], captured: new Map(), shortening: false, redating: false, counts: { reminded: 0, rules: 0, used: 0, added: 0 }, redrawing: false }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
@@ -2634,16 +2549,6 @@ export const register: Register = on => {
   })
 
   on('command.run', { command: 'sage-memory' }, async ($, e) => ({ text: await runCommand($, state, String(e.args ?? '')) }))
-
-  on('ui.render', { component: 'Pane' }, async ($, e, next) => {
-    if (e.requestId !== PANE_ID) return next(e)
-    return paneTree($.ui.resolve(e), state.pane, paneHandlers($, state), e.props.bodyColumns)
-  })
-
-  on('ui.close', async (_, e, next) => {
-    if (e.id === PANE_ID) state.pane.armed = undefined
-    return next(e)
-  })
 
   // Each turn follows an on or off another window stored, before it would recall anything.
   on('turn.start', async ($, e, next) => {

@@ -1,5 +1,5 @@
 import { describe, expect, mock, test, tier, type MockClock, type Plugin, type TestBody } from 'claude-code/testing'
-import type { CommandRunInput, On, RenderPropsOf, UiPane } from 'claude-code'
+import type { CommandRunInput, On, UiPane } from 'claude-code'
 import type { Memory } from '../hooks/shared/model'
 import { TOOLS } from '../hooks/tools'
 import { captureOf } from '../hooks/capture'
@@ -73,6 +73,8 @@ type World = {
   redate?: (prompt: string) => string | undefined
   /** The answer to the rule question (does a new text add anything to its related memories?), by its prompt. */
   rule?: (prompt: string) => string | undefined
+  /** When true, every browser opener the webui command runs exits non-zero, so its fall-through is taken. */
+  openerFails?: boolean
   files: Map<string, string>
   panes: UiPane[]
   buttons: unknown[]
@@ -133,6 +135,7 @@ function world(on: On): World {
   on('fs.read', (_, e) => ({ value: e.path.endsWith('server.json') ? JSON.stringify({ token: 'secret-token' }) : (w.files.get(e.path) ?? '') }))
   on('process.run', (_, e) => {
     w.argvs.push([...e.argv])
+    if (w.openerFails === true && ['open', 'xdg-open', 'cmd'].includes(e.argv[0] ?? '')) return { value: { exitCode: 1, stdout: '', stderr: 'command not found', isStdoutTruncated: false, isStderrTruncated: false } }
     if (e.argv[0] === 'git' && w.gitDown === true) throw new Error('git did not finish in time')
     if (e.argv[0] === 'git') {
       const common = e.argv.includes('--git-common-dir')
@@ -2407,94 +2410,38 @@ describe('commands', () => {
   })
 })
 
-describe('pane', () => {
-  const PANE = { title: 'Memories', isFocused: true, bodyColumns: 100, placement: 'inline', scroll: { offset: 0 }, view: {} } as unknown as RenderPropsOf['Pane']
-  const STALE = memory('m3', 'The old build ran with make all.', { status: 'stale', staleReason: 'manual' })
-  const GONE = memory('m4', 'A deleted rule.', { status: 'deleted' })
+describe('web ui command', () => {
+  const URL = 'http://127.0.0.1:54321'
 
-  function paneWorld(on: On): World {
+  function webWorld(on: On): World {
     const w = readyWorld(on)
-    w.routes.set('/memory/list', (body: Record<string, unknown>) => (body.cursor === 'p2'
-      ? { memories: [GONE], nextCursor: null, total: 3, statusCounts: {} }
-      : { memories: [PNPM, STALE], nextCursor: 'p2', total: 3, statusCounts: {} }))
-    w.routes.set('/memory/update', { memory: PNPM, superseded: [] })
-    w.routes.set('/memory/delete', { deleted: true })
-    w.routes.set('/memory/recover', { memory: GONE })
-    w.routes.set('/candidates/list', [{ id: 'c1', status: 'pending', kind: 'memory_review', text: 'Review m3', targetMemoryId: 'm3', suggestedAction: 'archive' }])
-    w.routes.set('/candidates/resolve', { decision: 'archive', applied: true })
+    w.routes.set('/webui/start', { port: 54321 })
     return w
   }
 
-  async function opened($: Parameters<TestBody>[0], w: World) {
+  withSidebar('the sidebar section carries the manage button that opens the browser ui', async ($, on) => {
+    const w = webWorld(on)
     await $.session.start(START)
-    expect(String((await $.command.run(run('pane'))).text)).toMatch(/^pane open/)
-    await settled(w)
-    return $.ui.mount({ plugin: 'sage-memory', surface: 'terminal', component: 'Pane', requestId: 'sage-memory', props: PANE })
-  }
+    expect(w.buttons[0]).toEqual([{ label: 'manage', command: 'sage-memory', args: 'webui' }])
+  })
 
-  withSidebar('the sidebar section carries the manage button, and the command opens and closes the pane', async ($, on) => {
-    const w = paneWorld(on)
+  withSidebar('webui asks the daemon to open its listener and launches the first opener that runs', async ($, on) => {
+    const w = webWorld(on)
     await $.session.start(START)
-    expect(w.buttons[0]).toEqual([{ label: 'manage', command: 'sage-memory', args: 'pane' }])
-    await $.command.run(run('pane'))
-    expect(w.panes.map(p => p.id)).toEqual(['sage-memory'])
-    expect((await $.command.run(run('pane'))).text).toBe('pane closed')
-    expect(w.panes).toEqual([])
+    const text = String((await $.command.run(run('webui'))).text)
+    expect(bodiesOf(w, '/webui/start')).toHaveLength(1)
+    expect(w.argvs.find(a => a[0] === 'open')).toEqual(['open', URL])
+    expect(text).toBe(`web ui at ${URL}`)
   })
 
-  withSidebar('lists 30 a page through the filters, and a search or a filter starts at the first page', async ($, on) => {
-    const w = paneWorld(on)
-    const ui = await opened($, w)
-    expect(bodiesOf(w, '/memory/list')[0]).toMatchObject({ statuses: ['active', 'stale'], limit: 30, allSessions: true })
-    expect((await ui.find({ type: 'Button', key: 'row:m3' }))?.props.label).toMatch(/^  s project The old build/)
-    await ui.press({ key: 'next' })
-    await settled(w)
-    expect(bodiesOf(w, '/memory/list').at(-1)).toMatchObject({ cursor: 'p2' })
-    expect(await ui.find({ type: 'Button', key: 'row:m4' })).toBeDefined()
-    await ui.input({ key: 'search', text: 'build' })
-    await settled(w)
-    expect(bodiesOf(w, '/memory/list').at(-1)).toMatchObject({ query: 'build' })
-    expect(bodiesOf(w, '/memory/list').at(-1)?.cursor).toBe(undefined)
-    await ui.select({ key: 'status', value: 'deleted' })
-    await ui.select({ key: 'scope', value: 'global' })
-    await settled(w)
-    expect(bodiesOf(w, '/memory/list').at(-1)).toMatchObject({ query: 'build', scope: 'global', statuses: ['deleted'] })
-  })
-
-  withSidebar('the buttons change the chosen memory, delete asks twice, and a deleted memory offers recover alone', async ($, on) => {
-    const w = paneWorld(on)
-    const ui = await opened($, w)
-    await ui.press({ key: 'row:m1' })
-    await ui.press({ key: 'act:permanent' })
-    await settled(w)
-    expect(bodiesOf(w, '/memory/update')[0]).toMatchObject({ id: 'm1', patch: { persistence: 'permanent' } })
-    await ui.press({ key: 'act:delete' })
-    await settled(w)
-    expect(bodiesOf(w, '/memory/delete')).toEqual([])
-    expect((await ui.find({ type: 'Button', key: 'act:delete' }))?.props.label).toBe('press again to delete')
-    await ui.press({ key: 'act:delete' })
-    await settled(w)
-    expect(bodiesOf(w, '/memory/delete')[0]).toMatchObject({ id: 'm1', force: true })
-    await ui.press({ key: 'next' })
-    await settled(w)
-    await ui.press({ key: 'row:m4' })
-    expect(await ui.find({ type: 'Button', key: 'act:delete' })).toBe(undefined)
-    await ui.press({ key: 'act:recover' })
-    await settled(w)
-    expect(bodiesOf(w, '/memory/recover')[0]).toMatchObject({ id: 'm4' })
-  })
-
-  withSidebar('the candidates view resolves a review with its decision', async ($, on) => {
-    const w = paneWorld(on)
-    const ui = await opened($, w)
-    await ui.press({ key: 'candidates' })
-    await settled(w)
-    await ui.press({ key: 'cand:c1' })
-    expect(await ui.find({ type: 'Button', key: 'cact:accept' })).toBe(undefined)
-    await ui.press({ key: 'cact:archive' })
-    await settled(w)
-    expect(bodiesOf(w, '/candidates/resolve')[0]).toMatchObject({ id: 'c1', decision: 'archive' })
-    expect(await ui.find({ type: 'Text', text: /resolved c1: archive/ })).toBeDefined()
+  withSidebar('when no opener runs, each opener is tried in turn and the url is still returned', async ($, on) => {
+    const w = webWorld(on)
+    w.openerFails = true
+    await $.session.start(START)
+    const text = String((await $.command.run(run('webui'))).text)
+    const tried = w.argvs.map(a => a[0]).filter(name => name === 'open' || name === 'xdg-open' || name === 'cmd')
+    expect(tried).toEqual(['open', 'xdg-open', 'cmd'])
+    expect(text).toBe(`web ui at ${URL}, open it in your browser`)
   })
 })
 
