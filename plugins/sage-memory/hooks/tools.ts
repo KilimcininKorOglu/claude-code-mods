@@ -142,6 +142,12 @@ export const TOOLS: readonly ToolDef[] = [
     inputSchema: object({ query: text('Memory id, path, symbol or search text.'), depth: number(1, 6, 'Link steps to follow, 2 by default.'), limit: number(1, 500, 'Edges at most, 100 by default.') }, ['query']),
   },
   {
+    name: 'close_pairs',
+    listed: false,
+    description: 'List pairs of this project and global memories the embeddings find semantically close, each with its cosine, so a merge can be reviewed. It never merges, needs embeddings set up, and misses facets of one subject that sit below the relevance floor.',
+    inputSchema: object({}),
+  },
+  {
     name: 'gather',
     listed: false,
     description: 'List memories page by page by status, kind or text, for bulk review; the first ten carry their links.',
@@ -359,6 +365,7 @@ const CALLS: Record<string, (input: Input, sessionId: string) => Call> = {
   for_file: input => ({ path: '/memory/for-file', body: { ...picked(input, ['lineStart', 'lineEnd', 'limit', 'showSuperseded', 'showDeleted']), path: required(input, 'path') } }),
   for_path: input => ({ path: '/memory/for-path', body: { path: required(input, 'path'), limit: input.limit } }),
   graph: input => ({ path: '/memory/graph', body: { query: required(input, 'query'), depth: input.depth, limit: input.limit } }),
+  close_pairs: () => ({ path: '/memory/close-pairs', body: {} }),
   gather: input => ({ path: '/memory/gather', body: picked(input, ['statuses', 'kind', 'query', 'limit', 'cursor', 'includeRelations']) }),
   update: updateCall,
   delete: deleteCall,

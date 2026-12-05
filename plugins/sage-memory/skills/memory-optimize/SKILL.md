@@ -3,7 +3,7 @@ name: memory-optimize
 description: Consolidate, verify and prune sage-memory notes. Reads every active note of the chosen scope (global = rules for every project, project = the open session's project), merges notes on the same topic, anchors each rule to the moment it is needed (trigger, glob), names reminder hooks a note replaces, fixes notes that the disk disproves, deletes duplicates of CLAUDE.md, import junk and one-off incident logs, and asks about notes that contradict CLAUDE.md and, on the global scope, global notes that belong to one project or are a learned fact rather than a rule for every project.
 metadata:
   author: KilimcininKorOglu
-  version: "1.6.0"
+  version: "1.7.0"
   category: memory
 argument-hint: "[global | project | all]  (default: project)"
 disable-model-invocation: true
@@ -29,7 +29,7 @@ The stores live in `$CLAUDE_CONFIG_DIR/sage-memory`, or `~/.claude/sage-memory` 
 Prefer `mcp__sage-memory__gather` (statuses `["active"]`, `includeRelations: false`). It persists large pages to a file and can cut the JSON in the middle, so keep the page `limit` near 40 and follow `nextCursor`. If a page file does not parse with `jq`, read the store read-only instead (this depends on the plugin's internal schema, so use it only as the fallback):
 
 ```
-sqlite3 -readonly <db> "SELECT id||' {'||coalesce(json_extract(data,'$.sources[0].path'),'session')||'} '||replace(text,char(10),' ') FROM memories WHERE status='active' AND scope='<scope>' ORDER BY created_at,id;" > /tmp/mo-notes.txt
+sqlite3 -readonly <db> "SELECT id||' {'||coalesce(json_extract(data,'$.sources[0].path'),'session')||'} '||replace(text,char(10),' ') FROM memories WHERE status='active' AND scope='<scope>' ORDER BY coalesce(json_extract(data,'$.anchors[0].path'),tags,''),created_at,id;" > /tmp/mo-notes.txt
 ```
 
 Split the export by source file when it passes about 50 KB, and read each part with the Read tool. Read all parts before you write anything.
@@ -56,6 +56,7 @@ Put each note in exactly one class:
 - Set importance on the remember tool's scale: 0.9 or more when breaking it causes damage, 0.6 by default, 0.3 when it is rarely needed. Importance 0.9 or more makes a note protected from the automatic jobs (triage and the curator never retire it), so use it only for a rule that must never be removed without the person.
 - A note that already covers its group well can be rewritten with `mcp__sage-memory__update` (pass `supersedes` for the absorbed IDs) instead of a new note, if its new text stays within 250 characters.
 - Before you write, check that every ID in `supersedes` came from the active list, so no ID is lost or invented.
+- Find the near-duplicates the reading missed: with embeddings set up (`/sage-memory setup`), call `mcp__sage-memory__close_pairs` and review each returned pair for a repack. It never merges and pairs only notes of the same scope, audience and owner that reach a high cosine (`CLOSE_PAIR_COSINE`, 0.72 in `daemon/close-pairs.ts`), so it catches near-paraphrases but misses facets that only loosely overlap; it adds to the anchor- and tag-sorted reading, it does not replace it. Resolve every cluster you name as overlapping in this run; never defer it to a later pass or report it as remaining.
 
 ## 5. Anchor each kept rule to the moment it is needed
 
@@ -95,6 +96,7 @@ Call `mcp__sage-memory__delete` with `force: true` and a one-line reason for eve
 - Count the triggered notes: `sqlite3 -readonly <db> "SELECT count(*) FROM memories WHERE status='active' AND data LIKE '%\"type\":\"trigger\"%';"` and compare it with the trigger lines of `/tmp/mo-anchors.txt`; the two numbers are equal.
 - Check that every active note has exactly one line in `/tmp/mo-anchors.txt`; a note without a line was skipped, so decide it now.
 - Check the rules against this run's own work: every rule a note states that the run broke (an unmeasured number, a skipped note, a missing trigger) is fixed in the same pass, not reported as open.
+- No known overlap is left active: if two active notes still state the same fact, merge them now. The run does not end with an overlap it names, and it never defers one to a later pass.
 - Leave the temporary export files under `/tmp`; never remove them with `rm`.
 
 ## 9. Report (in the language the instruction files ask for, else the language of the conversation)
@@ -110,3 +112,5 @@ Start with the active count before and after. Then list:
 - every reminder hook a note now replaces, with the note ID;
 - anything only the user can do (for example rotating a leaked secret that a note records);
 - that deleted and superseded notes stay recoverable with `mcp__sage-memory__recover`.
+
+The report names no later or separate pass and no "remaining semantic scan": every overlap this run found is resolved in it. A note the run could not decide is named with the one reason it could not, not parked for later.

@@ -1077,15 +1077,24 @@ describe('memory reminders', () => {
 const TOOL = (name: string) => `mcp__sage-memory__${name}`
 
 describe('memory tools', () => {
-  withSidebar('declares the 15 tools when on, and at the first turn after another window turned the mod on', async ($, on) => {
+  withSidebar('declares the 16 tools when on, and at the first turn after another window turned the mod on', async ($, on) => {
     const w = readyWorld(on)
     w.store.set('enabled', false)
     await $.session.start(START)
     expect(w.tools).toEqual([])
     w.store.set('enabled', true)
     await $.turn.start({ text: 'hi', turnId: 't1' } as never)
-    expect(w.tools).toHaveLength(15)
+    expect(w.tools).toHaveLength(16)
     expect(w.tools.slice(0, 2)).toEqual(['remember', 'search'])
+  })
+
+  withSidebar('close_pairs reads the embeddings-close pairs from the daemon', async ($, on) => {
+    const w = readyWorld(on)
+    w.routes.set('/memory/close-pairs', [{ a: 'm1', b: 'm2', cosine: 0.82 }])
+    await $.session.start(START)
+    const r = await $.tool.call({ tool: TOOL('close_pairs') } as never)
+    expect(String(r.result)).toContain('"cosine": 0.82')
+    expect(bodiesOf(w, '/memory/close-pairs')).toHaveLength(1)
   })
 
   withSidebar('remember, search, for_file, update and delete are listed at once, the rest wait behind ToolSearch, and none asks for approval', async ($, on) => {
@@ -1093,7 +1102,7 @@ describe('memory tools', () => {
     await $.session.start(START)
     const described = async (name: string) => (await $.tool.describe({ tool: TOOL(name), description: 'd', provider: { kind: 'plugin', name: 'sage-memory' } } as never)).isDeferred
     expect(await Promise.all(['remember', 'search', 'for_file', 'update', 'delete'].map(described))).toEqual([false, false, false, false, false])
-    expect(await Promise.all(['gather', 'for_path'].map(described))).toEqual([undefined, undefined])
+    expect(await Promise.all(['gather', 'for_path', 'close_pairs'].map(described))).toEqual([undefined, undefined, undefined])
     expect((await $.tool.check({ tool: TOOL('delete'), input: {} } as never)).decision).toBe('allow')
   })
 
