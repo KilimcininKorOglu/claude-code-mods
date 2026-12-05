@@ -145,6 +145,7 @@ The skill reads every active memory of the scope and then:
 
 - deletes a memory that only repeats an instruction file every session already reads: `~/.claude/CLAUDE.md` with the files it imports, `~/.claude/rules/*.md`, and the project's `CLAUDE.md` and `AGENTS.md` with their imports;
 - asks you about a memory that contradicts one of those files, one question per conflict;
+- on the global scope, flags a memory that belongs to one project or is a learned fact rather than a rule for every project, and asks you to delete it, move it to the project, or keep it;
 - checks a memory that names a path, tool or setting on disk, and corrects or deletes it;
 - deletes import fragments, one-off samples and progress text;
 - merges the memories of one topic into memories of at most 250 characters, which supersede the old ones;

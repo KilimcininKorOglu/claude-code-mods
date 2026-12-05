@@ -332,6 +332,7 @@ Skill, scope'taki bütün aktif kayıtları okur. Ardından şunları yapar:
 
 - Her session'ın zaten okuduğu bir talimat dosyasını tekrarlayan kaydı siler. Bu dosyalar şunlardır: `~/.claude/CLAUDE.md` ve onun import ettiği dosyalar, `~/.claude/rules/*.md`, projenin `CLAUDE.md` ve `AGENTS.md` dosyaları ve onların import ettiği dosyalar.
 - Bu dosyalardan biriyle çelişen bir kayıt için size soru sorar. Her çelişki için bir soru sorulur.
+- global scope'ta, tek bir projeye ait olan ya da her proje için bir kural değil de öğrenilmiş bir bilgi olan bir kaydı işaretler ve size sorar: silmek, projeye taşımak ya da bırakmak.
 - Bir path, tool ya da ayar adı geçen kaydı diskte kontrol eder. Kayıt artık doğru değilse düzeltilir ya da silinir.
 - Import kalıntılarını, tek seferlik örnekleri ve ilerleme notlarını siler.
 - Aynı konudaki kayıtları en fazla 250 karakterlik kayıtlarda birleştirir. Yeni kayıtlar eskilerin yerini alır.
