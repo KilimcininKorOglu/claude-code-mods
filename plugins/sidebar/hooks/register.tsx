@@ -52,10 +52,13 @@ export type State = {
   message?: Answer
   dir: string
   project: string
+  // Temporary diagnostic counters for the unclickable-button report, read via mcp__sidebar__read.
+  pressHook: number
+  pressClosure: number
 }
 
 function emptyState(): State {
-  return { board: new Map(), stream: [], skip: 0, written: 0, open: false, dir: '', project: '' }
+  return { board: new Map(), stream: [], skip: 0, written: 0, open: false, dir: '', project: '', pressHook: 0, pressClosure: 0 }
 }
 
 /** Takes down every section and stream entry, because a closed sidebar keeps nothing. */
@@ -225,7 +228,9 @@ async function dropOff($: EngineInterface, state: State): Promise<void> {
 /** What the pane holds now, as plain text; a closed sidebar holds nothing. */
 function snapshotOf(state: State): string {
   if (!state.open) return 'the sidebar is closed, so it holds nothing; /sidebar on opens it'
-  return snapshotText(drawn(state.board, state.stream, SNAPSHOT_COLUMNS, MAX_BOARD_LINES))
+  // Temporary diagnostic: both press counters, so a click's path can be read without the pane.
+  const diag = `\n[diag] ui.press hook:${state.pressHook} onPress closure:${state.pressClosure}`
+  return `${snapshotText(drawn(state.board, state.stream, SNAPSHOT_COLUMNS, MAX_BOARD_LINES))}${diag}`
 }
 
 /** The newest entries of this project's log of today, or why there is no log. */
@@ -432,10 +437,16 @@ export const register: Register = on => {
     // The body's own rows are the stream's room; the button's answer takes the last one.
     const rows = (e.props.scroll.bodyRows || MAX_BOARD_LINES) - (state.message === undefined ? 0 : 1)
     return paneTree($.ui.resolve(e), state, e.props.bodyColumns, rows, (command, args) => {
-      // Temporary diagnostic: a press reaching this closure logs here, so a click that shows no line means the press never arrived.
-      $.ui.log(`press diag: ${command}`)
+      // Temporary diagnostic: count presses that reach this closure, read via mcp__sidebar__read.
+      state.pressClosure += 1
       void pressButton($, state, command, args)
     })
+  })
+
+  // Temporary diagnostic: count ui.press dispatches the host sends to this module's own buttons.
+  on('ui.press', { plugin: 'sidebar' }, async ($, e, next) => {
+    state.pressHook += 1
+    return next(e)
   })
 
   on('ui.scroll', { component: 'Pane', requestId: PANE_ID }, async ($, e) => scrollStream($, state, e.by))

@@ -168,8 +168,10 @@ describe('sidebar', () => {
     expect((await $.tool.call({ tool: 'mcp__sidebar__read' })).result).toBe('the sidebar is closed, so it holds nothing; /sidebar on opens it')
     await $.command.run(run('on'))
     const text = 'env-sync: today (20.09 13:00)\n  a finding'
-    expect((await $.tool.call({ tool: 'mcp__sidebar__read' })).result).toBe(text)
-    expect((await $.command.run(run('snapshot'))).text).toBe(text)
+    // Temporary diagnostic: an open snapshot appends the two press counters (both 0 with no press).
+    const withDiag = `${text}\n[diag] ui.press hook:0 onPress closure:0`
+    expect((await $.tool.call({ tool: 'mcp__sidebar__read' })).result).toBe(withDiag)
+    expect((await $.command.run(run('snapshot'))).text).toBe(withDiag)
   })
 
   // The test engine raises no `ui.close`, so the person's close is measured in a live session.

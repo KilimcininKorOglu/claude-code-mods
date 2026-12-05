@@ -370,7 +370,7 @@ describe('the log', () => {
 })
 
 describe('$.sidebar', () => {
-  const stateOf = (open: boolean): State => ({ board: new Map(), stream: [], skip: 0, written: 0, open, dir: '', project: '' })
+  const stateOf = (open: boolean): State => ({ board: new Map(), stream: [], skip: 0, written: 0, open, dir: '', project: '', pressHook: 0, pressClosure: 0 })
 
   test('a new stream entry keeps a scrolled view on the entries the person reads, and the newest view takes it at the top', async () => {
     const state = stateOf(true)
