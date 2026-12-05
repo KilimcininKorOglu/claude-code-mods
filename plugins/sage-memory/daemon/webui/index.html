@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>sage-memory</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <header>
+      <h1>sage-memory</h1>
+      <span id="status" class="status"></span>
+    </header>
+    <main>
+      <nav id="projects" aria-label="Projects">
+        <h2>Projects</h2>
+        <ul id="project-list"></ul>
+      </nav>
+      <section id="notes">
+        <div class="bar">
+          <h2 id="project-name">Pick a project</h2>
+          <span id="counts" class="counts"></span>
+        </div>
+        <form id="search-form" class="search">
+          <input id="search" type="search" placeholder="Search this project" autocomplete="off" />
+          <button type="submit">Search</button>
+          <button type="button" id="clear-search">Clear</button>
+        </form>
+        <details id="add">
+          <summary>Add a note</summary>
+          <form id="add-form">
+            <textarea id="add-text" rows="3" maxlength="250" placeholder="The fact or rule, at most 250 characters"></textarea>
+            <div class="row">
+              <label>Kind
+                <select id="add-kind"></select>
+              </label>
+              <label>Scope
+                <select id="add-scope">
+                  <option value="project">project</option>
+                  <option value="global">global</option>
+                </select>
+              </label>
+              <button type="submit">Add</button>
+            </div>
+          </form>
+        </details>
+        <ul id="note-list"></ul>
+      </section>
+    </main>
+    <script src="/app.js"></script>
+  </body>
+</html>

@@ -1,0 +1,246 @@
+'use strict'
+
+// Every note field is treated as data: text reaches the page only through textContent, never innerHTML.
+
+const KINDS = [
+  'fact', 'decision', 'convention', 'preference', 'warning', 'anti_pattern', 'workflow',
+  'bug_root_cause', 'file_note', 'symbol_note', 'command_note', 'tool_outcome', 'error_pattern',
+  'security_signal', 'fleet_convention',
+]
+
+const state = { project: null }
+
+const el = id => document.getElementById(id)
+const setStatus = (text, isError) => {
+  const node = el('status')
+  node.textContent = text
+  node.className = isError ? 'status error' : 'status'
+}
+
+async function api(path, body) {
+  const res = await fetch(path, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body || {}),
+  })
+  let reply = null
+  try {
+    reply = await res.json()
+  } catch {
+    throw new Error(`${path}: HTTP ${res.status}`)
+  }
+  if (!res.ok || !reply.ok) throw new Error(reply && reply.error ? reply.error : `${path}: HTTP ${res.status}`)
+  return reply.value
+}
+
+function fillKinds(select) {
+  for (const kind of KINDS) {
+    const option = document.createElement('option')
+    option.value = kind
+    option.textContent = kind
+    select.appendChild(option)
+  }
+}
+
+function projectItem(ref) {
+  const li = document.createElement('li')
+  const name = document.createElement('span')
+  name.textContent = ref.name || ref.key
+  const key = document.createElement('span')
+  key.className = 'key'
+  key.textContent = ref.key
+  li.append(name, key)
+  li.addEventListener('click', () => selectProject(ref, li))
+  return li
+}
+
+async function loadProjects() {
+  const list = el('project-list')
+  list.textContent = ''
+  const refs = await api('/api/projects', {})
+  if (refs.length === 0) {
+    const li = document.createElement('li')
+    li.className = 'empty'
+    li.textContent = 'No project stores on this machine yet.'
+    list.appendChild(li)
+    return
+  }
+  for (const ref of refs) list.appendChild(projectItem(ref))
+}
+
+function markActive(li) {
+  for (const node of el('project-list').children) node.classList.remove('active')
+  if (li) li.classList.add('active')
+}
+
+async function selectProject(ref, li) {
+  state.project = ref
+  markActive(li)
+  el('project-name').textContent = ref.name || ref.key
+  el('search').value = ''
+  await refresh()
+}
+
+async function loadStats(key) {
+  try {
+    const stats = await api('/memory/stats', { key })
+    const project = stats.project || {}
+    const global = stats.global || {}
+    const count = store => (store.active != null ? store.active : store.total != null ? store.total : 0)
+    el('counts').textContent = `${count(project)} in project · ${count(global)} global`
+  } catch {
+    el('counts').textContent = ''
+  }
+}
+
+async function fetchNotes(key, query) {
+  if (query) return api('/memory/search', { key, query, limit: 200 })
+  const page = await api('/memory/list', { key, limit: 200 })
+  return Array.isArray(page) ? page : page.memories || []
+}
+
+function metaLine(note) {
+  const meta = document.createElement('div')
+  meta.className = 'meta'
+  for (const text of [note.kind, note.scope, note.status]) {
+    const tag = document.createElement('span')
+    tag.className = 'tag'
+    tag.textContent = text
+    meta.appendChild(tag)
+  }
+  const when = document.createElement('span')
+  when.textContent = `updated ${(note.updatedAt || '').slice(0, 10)}`
+  meta.appendChild(when)
+  return meta
+}
+
+function actionButton(label, kind, handler) {
+  const button = document.createElement('button')
+  button.textContent = label
+  if (kind) button.className = kind
+  button.addEventListener('click', handler)
+  return button
+}
+
+function beginEdit(note, card) {
+  const area = document.createElement('textarea')
+  area.rows = 3
+  area.maxLength = 250
+  area.value = note.text
+  const save = actionButton('Save', 'primary', async () => {
+    try {
+      await api('/memory/update', { key: state.project.key, id: note.id, patch: { text: area.value } })
+      setStatus('Saved.')
+      await refresh()
+    } catch (err) {
+      setStatus(err.message, true)
+    }
+  })
+  const cancel = actionButton('Cancel', '', () => refresh())
+  const actions = document.createElement('div')
+  actions.className = 'actions'
+  actions.append(save, cancel)
+  card.textContent = ''
+  card.append(area, actions)
+}
+
+async function removeNote(note) {
+  try {
+    await api('/memory/delete', { key: state.project.key, id: note.id, force: true, reason: 'deleted from web ui' })
+    setStatus('Deleted.')
+    await refresh()
+  } catch (err) {
+    setStatus(err.message, true)
+  }
+}
+
+async function recoverNote(note) {
+  try {
+    await api('/memory/recover', { key: state.project.key, id: note.id, reason: 'recovered from web ui' })
+    setStatus('Recovered.')
+    await refresh()
+  } catch (err) {
+    setStatus(err.message, true)
+  }
+}
+
+function noteCard(note) {
+  const card = document.createElement('li')
+  card.className = note.status === 'deleted' ? 'note deleted' : 'note'
+  const text = document.createElement('div')
+  text.className = 'text'
+  text.textContent = note.text
+  const actions = document.createElement('div')
+  actions.className = 'actions'
+  if (note.status === 'deleted') {
+    actions.appendChild(actionButton('Recover', 'primary', () => recoverNote(note)))
+  } else {
+    actions.appendChild(actionButton('Edit', '', () => beginEdit(note, card)))
+    actions.appendChild(actionButton('Delete', '', () => removeNote(note)))
+  }
+  card.append(text, metaLine(note), actions)
+  return card
+}
+
+async function refresh() {
+  if (!state.project) return
+  const key = state.project.key
+  const list = el('note-list')
+  list.textContent = ''
+  setStatus('Loading…')
+  try {
+    await loadStats(key)
+    const notes = await fetchNotes(key, el('search').value.trim())
+    if (notes.length === 0) {
+      const li = document.createElement('li')
+      li.className = 'empty'
+      li.textContent = 'No notes.'
+      list.appendChild(li)
+    } else {
+      for (const note of notes) list.appendChild(noteCard(note))
+    }
+    setStatus(`${notes.length} shown.`)
+  } catch (err) {
+    setStatus(err.message, true)
+  }
+}
+
+async function addNote(event) {
+  event.preventDefault()
+  if (!state.project) return setStatus('Pick a project first.', true)
+  const text = el('add-text').value.trim()
+  if (!text) return
+  try {
+    await api('/memory/remember', { key: state.project.key, input: { text, kind: el('add-kind').value, scope: el('add-scope').value } })
+    el('add-text').value = ''
+    setStatus('Added.')
+    await refresh()
+  } catch (err) {
+    setStatus(err.message, true)
+  }
+}
+
+function wireForms() {
+  el('add-form').addEventListener('submit', addNote)
+  el('search-form').addEventListener('submit', event => {
+    event.preventDefault()
+    refresh()
+  })
+  el('clear-search').addEventListener('click', () => {
+    el('search').value = ''
+    refresh()
+  })
+}
+
+async function main() {
+  fillKinds(el('add-kind'))
+  wireForms()
+  try {
+    await loadProjects()
+    setStatus('Pick a project.')
+  } catch (err) {
+    setStatus(err.message, true)
+  }
+}
+
+main()
