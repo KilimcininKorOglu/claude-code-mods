@@ -79,7 +79,7 @@ A memory is `permanent` (an invariant no automatic pass removes), `long_lived` (
 
 ## The sidebar
 
-While the [sidebar](../sidebar) is open, the mod keeps one `memory` section there, with a `manage` button that opens the pane:
+While the [sidebar](../sidebar) is open, the mod keeps one `memory` section there, with a `manage` button that opens the browser memory manager:
 
     sage-memory: memory
     daemon ready · my-app
@@ -94,16 +94,18 @@ While the jobs after a main-loop turn run, a blue fifth line names the one under
 
 Under it, the stream shows each reminder faint, with only the word `reminded` in blue. Each change to a memory, made by the model, the consolidator, the curator or a check, is a line in which only the word that says what happened is coloured: added green, changed yellow (updated, merged, gone stale, moved), deleted red. A failure is a red line; an empty model reply is retried once with a doubled token budget before that line is written, because a thinking job model can spend the whole budget on its reasoning and leave no text. With the sidebar closed, the first line goes to the status line and the stream lines to the transcript.
 
-## The pane
+## The memory manager
 
-`/sage-memory pane`, or the `manage` button, opens the memory manager, and again closes it. It has a search field, a scope filter and a status filter, and lists 30 memories a page (`next`, `previous`). Enter on a row shows the memory with its buttons: `mark stale`, `make active`, `archive`, `permanent`, `delete` (asks for a second press) and, for a deleted memory, `recover`. `candidates` lists the pending proposals: accept or reject a new memory, and resolve a review with `delete`, `archive` or `keep`.
+`/sage-memory webui`, or the `manage` button, opens the browser memory manager. The command asks the daemon to open a listener on `127.0.0.1` and a port the OS picks, then opens the page in your browser with the first launcher that runs; the listener closes with the daemon. The page lists every project store on this machine: pick one to read its notes, search them, add a note, edit a note's text, or delete and recover one. A note added here is written with `distinct: true`, so the daemon writes it as given and leaves the usual deduplication to the next consolidation.
+
+The listener binds to `127.0.0.1` alone and carries no token or session. It serves the page and a short allowlist of read and single-note routes; every data request must be a POST whose `Host` and `Origin` are the listener's own, so a web page on another site or port cannot drive it, and the socket keeps every other route to itself. No token is needed, because a local process can read the note stores on disk directly anyway.
 
 ## Command
 
     /sage-memory                          the state
     /sage-memory on | off                 turn the mod on or off in every window
     /sage-memory setup                    install the embedding runtime and model, and embed every memory
-    /sage-memory pane                     the memory manager
+    /sage-memory webui                    the browser memory manager
     /sage-memory show <id> | search <query> | file <path> | graph <id|query> | audit [n] | stats
     /sage-memory remember [flags] [--] <text>  write a memory; `--scope session` belongs to this session; a text that holds a `--word` goes after a lone `--`
     /sage-memory update <id> [flags] [text]  `--scope project|global` moves the memory to that store
@@ -174,10 +176,9 @@ Function hooks are early access. Claude Code loads them by default, so there is 
 
 Validated with `claude plugin validate`:
 
-    ❯ ./register.tsx hooks: session.start, tool.describe{tool=/"^mcp__sage-memory__"/}, tool.check{tool=/"^mcp__sage-memory__"/}, tool.call{tool=/"^mcp__sage-memory__"/}, prompt.section{name=env_info_simple}, classic.SessionStart, session.compact, prompt.context, prompt.attachment, classic.PostToolBatch, tool.call{tool=/"^(Edit|Write|NotebookEdit|MultiEdit)$"/}, tool.call{tool=/"^(Read|Grep|Glob|LSP|Edit|Write|NotebookEdit|MultiEdit|mcp__(?!sage-memory__).+)$"/}, tool.call{tool=/"^(?!mcp__sage-memory__).+$"/}, prompt.submit, agent.spawn, turn.complete, tool.call{tool=/"^(Edit|Write|NotebookEdit|MultiEdit)$"/}, tool.call{tool=Bash}, session.end, command.run{command=sage-memory}
-    ❯ ./register.tsx hooks: ui.render{component=Pane} (default matcher key: plugin), ui.close, turn.start
-    ❯ ./register.tsx calls: $.clock.after, $.clock.every, $.clock.now (via captureOutcome, consolidate, dailyCleanup, fileProposals, linkUp, retryLink, scheduleDaily, triageReport), $.command.register, $.env.get (via layoutFor), $.fs.read (via importCommand, launch), $.http.fetch (via send), $.model.complete (via completeTracked), $.process.run (via checkNode, git, launch), $.session.cwd, $.session.id (via afterCall, captureOutcome, consolidate, countUse, curate, editRules, globalRules, importCommand, logHeld, newContext, promptRelated, record, remapMoved, rememberCommand, send, sendRole, serveTool, subagentRanking, subagentRules, triggered, verifyChanged), $.session.usage (via budgetOf)
-    ❯ ./register.tsx calls: $.sidebar.set (via toPerson, toStream), $.store.get (via afterCall, captureOutcome, consolidate, curate, dailyCleanup, guardText, isDailyOn, jobModel, onByDefault, promptRelated, readEnabled, scheduleDaily, subagentRanking, subagentRules, toggle, triageRun), $.store.set (via dailyCleanup, modelCommand, onByDefault, setEnabled, toggle, triageRun), $.tool.call (via taskList), $.tool.register (via declareTools), $.ui.close (via openPane), $.ui.invalidate (via paneHandlers, paneWork), $.ui.log (via pollSetup, toStream, triageJob), $.ui.open (via openPane), $.ui.panes (via openPane), $.ui.resolve, $.ui.status (via toPerson)
+    ❯ ./register.tsx hooks: session.start, tool.describe{tool=/"^mcp__sage-memory__"/}, tool.check{tool=/"^mcp__sage-memory__"/}, tool.call{tool=/"^mcp__sage-memory__"/}, prompt.section{name=env_info_simple}, classic.SessionStart, session.compact, prompt.context, prompt.attachment, classic.PostToolBatch, tool.call{tool=/"^(Edit|Write|NotebookEdit|MultiEdit)$"/}, tool.call{tool=/"^(Read|Grep|Glob|LSP|Edit|Write|NotebookEdit|MultiEdit|mcp__(?!sage-memory__).+)$"/}, tool.call{tool=/"^(?!mcp__sage-memory__).+$"/}, prompt.submit, agent.spawn, turn.complete, tool.call{tool=/"^(Edit|Write|NotebookEdit|MultiEdit)$"/}, tool.call{tool=Bash}, session.end, command.run{command=sage-memory}, turn.start
+    ❯ ./register.tsx calls: $.clock.after, $.clock.every, $.clock.now (via captureOutcome, consolidate, dailyCleanup, fileProposals, linkUp, retryLink, scheduleDaily, triageReport), $.command.register, $.env.get (via layoutFor), $.fs.read (via importCommand, launch), $.http.fetch (via send), $.model.complete (via completeTracked), $.process.run (via checkNode, git, launch, openWebUi), $.session.cwd, $.session.id (via afterCall, captureOutcome, consolidate, countUse, curate, editRules, globalRules, importCommand, logHeld, newContext, promptRelated, record, remapMoved, rememberCommand, send, sendRole, serveTool, subagentRanking, subagentRules, triggered, verifyChanged), $.session.usage (via budgetOf)
+    ❯ ./register.tsx calls: $.sidebar.set (via toPerson, toStream), $.store.get (via afterCall, captureOutcome, consolidate, curate, dailyCleanup, guardText, isDailyOn, jobModel, onByDefault, promptRelated, readEnabled, scheduleDaily, subagentRanking, subagentRules, toggle, triageRun), $.store.set (via dailyCleanup, modelCommand, onByDefault, setEnabled, toggle, triageRun), $.tool.call (via taskList), $.tool.register (via declareTools), $.ui.log (via pollSetup, toStream, triageJob), $.ui.status (via toPerson)
     ❯ ./register.tsx env writes: nothing
     ❯ ./register.tsx env reads: CLAUDE_CONFIG_DIR, HOME
 
@@ -185,7 +186,7 @@ Reach L3, starts a long-lived local process, sends turns to a model, and downloa
 
     1. Reads:    the answers, prompts, subagent tasks and file tool calls of the session; the files a memory is anchored to; the files a turn edited, to name the functions its edits landed in; the markdown file you import; the transcripts directory, to find ended sessions; when you run the memory-optimize skill, the instruction files and the hooks of the settings files
     2. Runs:     node (the version check, the launcher, the daemon), git rev-parse and git hash-object, npm install on setup; all by argv, no shell
-    3. Sends:    each consolidated turn, curated file set, triage and compact request to the model you set (haiku by default); on setup, requests to the npm registry and Hugging Face; the daemon itself listens only on a Unix socket in ~/.claude/sage-memory
+    3. Sends:    each consolidated turn, curated file set, triage and compact request to the model you set (haiku by default); on setup, requests to the npm registry and Hugging Face; the daemon listens on a Unix socket in ~/.claude/sage-memory, and, while the browser memory manager is open, on a 127.0.0.1 port the OS picks
     4. Persists: the memories, their graph, audit log and reminder ledger in SQLite under ~/.claude/sage-memory; the settings in the mod's $.store
     5. Hostile input: a memory is text a model or a tool wrote, handed back inside an escaped <memory> fence; a text that looks like a secret is refused at write; a memory changes only through the daemon, which checks each request's token
 

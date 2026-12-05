@@ -219,7 +219,7 @@ Daemon, alanları birbirine uymayan bir kaydı reddeder ve ret mesajında neyin 
 
 ## Sidebar
 
-[sidebar](../sidebar) açıkken mod orada tek bir `memory` section'ı tutar. Section'daki `manage` button'u pane'i açar:
+[sidebar](../sidebar) açıkken mod orada tek bir `memory` section'ı tutar. Section'daki `manage` button'u browser memory yöneticisini açar:
 
     sage-memory: memory
     daemon ready · my-app
@@ -247,18 +247,18 @@ Bir ana loop turn'ünden sonraki işler çalışırken mavi renkteki beşinci sa
 
 Bu satırların altındaki stream, her reminder'ı gri renkte gösterir. Sadece `reminded` kelimesi mavi renktedir. Bir kayıttaki her değişiklik de bir satır olarak gösterilir. Değişikliği model, consolidator, curator ya da bir kontrol yapmış olabilir. Satırda sadece ne olduğunu söyleyen kelime renklidir: eklenen yeşil, değişen sarı (güncellenen, birleştirilen, stale olan, taşınan), silinen kırmızı. Bir hata kırmızı bir satırdır. Boş bir model cevabı, bu satır yazılmadan önce, token bütçesi iki katına çıkarılarak bir kez daha denenir, çünkü thinking yapan bir job model bütün bütçeyi düşünmeye harcayıp hiç metin bırakmayabilir. Sidebar kapalıysa ilk satır status line'a, stream satırları transcript'e yazılır.
 
-## Pane
+## Memory yöneticisi
 
-`/sage-memory pane` ya da `manage` button'u memory yöneticisini açar. İkinci kez çalıştırıldığında yöneticiyi kapatır. Yöneticide bir arama alanı, bir scope filtresi ve bir status filtresi vardır. Kayıtlar her sayfada 30 kayıt olarak listelenir (`next`, `previous`).
+`/sage-memory webui` ya da `manage` button'u browser memory yöneticisini açar. Komut, daemon'dan `127.0.0.1` üzerinde ve OS'un seçtiği bir port'ta bir listener açmasını ister, sonra sayfayı çalışan ilk launcher ile tarayıcınızda açar. Listener daemon ile birlikte kapanır. Sayfa, bu makinedeki her proje store'unu listeler: birini seçip kayıtlarını okuyabilir, arayabilir, bir kayıt ekleyebilir, bir kaydın metnini düzenleyebilir ya da bir kaydı silip geri alabilirsiniz. Buradan eklenen bir kayıt `distinct: true` ile yazılır, yani daemon kaydı verildiği gibi yazar ve her zamanki deduplication'ı sonraki consolidation'a bırakır.
 
-Bir satırda Enter tuşu, kaydı button'larıyla birlikte gösterir: `mark stale`, `make active`, `archive`, `permanent`, `delete` (ikinci bir basış ister) ve silinmiş bir kayıt için `recover`. `candidates`, bekleyen önerileri listeler: yeni bir kaydı kabul edebilir ya da reddedebilir ve bir incelemeyi `delete`, `archive` ya da `keep` ile çözebilirsiniz.
+Listener yalnızca `127.0.0.1`'e bağlanır ve hiçbir token ya da session taşımaz. Sayfayı ve okuma ile tek kayıtlık route'lardan oluşan kısa bir allowlist'i sunar. Her veri isteği, `Host` ve `Origin`'i listener'ın kendisi olan bir POST olmak zorundadır, bu yüzden başka bir site ya da port'taki bir web sayfası listener'ı süremez ve socket diğer bütün route'ları kendine saklar. Token gerekmez, çünkü yerel bir process not store'larını zaten diskten doğrudan okuyabilir.
 
 ## Komut
 
     /sage-memory                          durum
     /sage-memory on | off                 modu her pencerede açar ya da kapatır
     /sage-memory setup                    embedding runtime'ını ve modelini yükler, her kaydı embed eder
-    /sage-memory pane                     memory yöneticisi
+    /sage-memory webui                    browser memory yöneticisi
     /sage-memory show <id> | search <sorgu> | file <path> | graph <id|sorgu> | audit [n] | stats
     /sage-memory remember [flag'ler] [--] <metin>  bir kayıt yazar; `--scope session` bu session'a aittir; `--kelime` içeren bir metin tek başına yazılan `--` işaretinden sonra gelir
     /sage-memory update <id> [flag'ler] [metin]  `--scope project|global` kaydı o store'a taşır
@@ -361,10 +361,9 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 
 `claude plugin validate` ile doğrulandı:
 
-    ❯ ./register.tsx hooks: session.start, tool.describe{tool=/"^mcp__sage-memory__"/}, tool.check{tool=/"^mcp__sage-memory__"/}, tool.call{tool=/"^mcp__sage-memory__"/}, prompt.section{name=env_info_simple}, classic.SessionStart, session.compact, prompt.context, prompt.attachment, classic.PostToolBatch, tool.call{tool=/"^(Edit|Write|NotebookEdit|MultiEdit)$"/}, tool.call{tool=/"^(Read|Grep|Glob|LSP|Edit|Write|NotebookEdit|MultiEdit|mcp__(?!sage-memory__).+)$"/}, tool.call{tool=/"^(?!mcp__sage-memory__).+$"/}, prompt.submit, agent.spawn, turn.complete, tool.call{tool=/"^(Edit|Write|NotebookEdit|MultiEdit)$"/}, tool.call{tool=Bash}, session.end, command.run{command=sage-memory}
-    ❯ ./register.tsx hooks: ui.render{component=Pane} (default matcher key: plugin), ui.close, turn.start
-    ❯ ./register.tsx calls: $.clock.after, $.clock.every, $.clock.now (via captureOutcome, consolidate, dailyCleanup, fileProposals, linkUp, retryLink, scheduleDaily, triageReport), $.command.register, $.env.get (via layoutFor), $.fs.read (via importCommand, launch), $.http.fetch (via send), $.model.complete (via completeTracked), $.process.run (via checkNode, git, launch), $.session.cwd, $.session.id (via afterCall, captureOutcome, consolidate, countUse, curate, editRules, globalRules, importCommand, logHeld, newContext, promptRelated, record, remapMoved, rememberCommand, send, sendRole, serveTool, subagentRanking, subagentRules, triggered, verifyChanged), $.session.usage (via budgetOf)
-    ❯ ./register.tsx calls: $.sidebar.set (via toPerson, toStream), $.store.get (via afterCall, captureOutcome, consolidate, curate, dailyCleanup, guardText, isDailyOn, jobModel, onByDefault, promptRelated, readEnabled, scheduleDaily, subagentRanking, subagentRules, toggle, triageRun), $.store.set (via dailyCleanup, modelCommand, onByDefault, setEnabled, toggle, triageRun), $.tool.call (via taskList), $.tool.register (via declareTools), $.ui.close (via openPane), $.ui.invalidate (via paneHandlers, paneWork), $.ui.log (via pollSetup, toStream, triageJob), $.ui.open (via openPane), $.ui.panes (via openPane), $.ui.resolve, $.ui.status (via toPerson)
+    ❯ ./register.tsx hooks: session.start, tool.describe{tool=/"^mcp__sage-memory__"/}, tool.check{tool=/"^mcp__sage-memory__"/}, tool.call{tool=/"^mcp__sage-memory__"/}, prompt.section{name=env_info_simple}, classic.SessionStart, session.compact, prompt.context, prompt.attachment, classic.PostToolBatch, tool.call{tool=/"^(Edit|Write|NotebookEdit|MultiEdit)$"/}, tool.call{tool=/"^(Read|Grep|Glob|LSP|Edit|Write|NotebookEdit|MultiEdit|mcp__(?!sage-memory__).+)$"/}, tool.call{tool=/"^(?!mcp__sage-memory__).+$"/}, prompt.submit, agent.spawn, turn.complete, tool.call{tool=/"^(Edit|Write|NotebookEdit|MultiEdit)$"/}, tool.call{tool=Bash}, session.end, command.run{command=sage-memory}, turn.start
+    ❯ ./register.tsx calls: $.clock.after, $.clock.every, $.clock.now (via captureOutcome, consolidate, dailyCleanup, fileProposals, linkUp, retryLink, scheduleDaily, triageReport), $.command.register, $.env.get (via layoutFor), $.fs.read (via importCommand, launch), $.http.fetch (via send), $.model.complete (via completeTracked), $.process.run (via checkNode, git, launch, openWebUi), $.session.cwd, $.session.id (via afterCall, captureOutcome, consolidate, countUse, curate, editRules, globalRules, importCommand, logHeld, newContext, promptRelated, record, remapMoved, rememberCommand, send, sendRole, serveTool, subagentRanking, subagentRules, triggered, verifyChanged), $.session.usage (via budgetOf)
+    ❯ ./register.tsx calls: $.sidebar.set (via toPerson, toStream), $.store.get (via afterCall, captureOutcome, consolidate, curate, dailyCleanup, guardText, isDailyOn, jobModel, onByDefault, promptRelated, readEnabled, scheduleDaily, subagentRanking, subagentRules, toggle, triageRun), $.store.set (via dailyCleanup, modelCommand, onByDefault, setEnabled, toggle, triageRun), $.tool.call (via taskList), $.tool.register (via declareTools), $.ui.log (via pollSetup, toStream, triageJob), $.ui.status (via toPerson)
     ❯ ./register.tsx env writes: nothing
     ❯ ./register.tsx env reads: CLAUDE_CONFIG_DIR, HOME
 
@@ -372,7 +371,7 @@ Reach L3: mod uzun süre çalışan yerel bir process başlatır, turn'leri bir 
 
     1. Okur:         session'ın cevaplarını, prompt'larını, subagent görevlerini ve dosya tool çağrılarını; bir kaydın bağlı olduğu dosyaları; düzenlemelerin hangi fonksiyonlarda yapıldığını bulmak için bir turn'ün düzenlediği dosyaları; içe aktardığınız markdown dosyasını; biten session'ları bulmak için transcript dizinini; memory-optimize skill'ini çalıştırdığınızda talimat dosyalarını ve ayar dosyalarındaki hook'ları
     2. Çalıştırır:   node (sürüm kontrolü, launcher, daemon), git rev-parse ve git hash-object, setup sırasında npm install; hepsi argv ile, shell kullanılmadan
-    3. Gönderir:     consolidate edilen her turn'ü, curate edilen her dosya grubunu, triage ve compact isteklerini seçtiğiniz modele (varsayılan haiku); setup sırasında npm registry'ye ve Hugging Face'e istekler; daemon sadece ~/.claude/sage-memory içindeki bir Unix socket'i dinler
+    3. Gönderir:     consolidate edilen her turn'ü, curate edilen her dosya grubunu, triage ve compact isteklerini seçtiğiniz modele (varsayılan haiku); setup sırasında npm registry'ye ve Hugging Face'e istekler; daemon ~/.claude/sage-memory içindeki bir Unix socket'i dinler ve browser memory yöneticisi açıkken OS'un seçtiği bir 127.0.0.1 port'unu dinler
     4. Saklar:       kayıtları, kayıtların grafiğini, audit log'u ve reminder kaydını ~/.claude/sage-memory altında SQLite'ta; ayarları modun $.store dosyasında
     5. Düşman girdi: bir kayıt, bir modelin ya da bir tool'un yazdığı bir metindir ve escape edilmiş bir <memory> bloğu içinde geri verilir; secret'a benzeyen bir metin yazılırken reddedilir; bir kayıt sadece her isteğin token'ını kontrol eden daemon üzerinden değişir
 
