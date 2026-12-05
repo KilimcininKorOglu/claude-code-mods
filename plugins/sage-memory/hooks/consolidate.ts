@@ -221,9 +221,12 @@ Rules:
    if phrased differently. A candidate that changes an existing entry is kept
    with that entry's id in "supersedes", never as a second entry beside it.
 2. Use one concise sentence per entry, at most ${MAX_NOTE_CHARS} characters, written in
-   English whatever the language of the session, and keep the reason in it.
-   Write a larger fact as several entries, each stating one part on its own. Add 1-3 lowercase tags
-   without "#".
+   English whatever the language of the session, and keep the reason in it. Put
+   every fact about one subject (the same install, the same file, the same
+   decision, the same bug) in one entry; do not open a second "keep" for a fact an
+   entry you are already writing can still hold within ${MAX_NOTE_CHARS} characters.
+   Split one subject into several entries only when its facts do not fit one entry.
+   Add 1-3 lowercase tags without "#".
 3. Add 1-3 concrete anchors when supported. Allowed anchor types are "file",
    "directory", "symbol", "package", "command", "test", and "git". Never invent
    a path, symbol, command, package, test, or revision.

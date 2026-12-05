@@ -4,6 +4,7 @@ import { additionsOf, anchorsOf, CONSOLIDATOR_SYSTEM } from '../hooks/consolidat
 import { attributionsOf } from '../hooks/shared/attribution'
 import { CURATOR_SYSTEM, stepsOf, tallyLine } from '../hooks/curate'
 import type { Memory } from '../hooks/shared/model'
+import { TOOLS } from '../hooks/tools'
 
 tier('user')
 
@@ -248,6 +249,16 @@ describe('curate', () => {
     expect(CONSOLIDATOR_SYSTEM).not.toContain('project or user')
     // Fixing the example alone left haiku writing "as the user prefers" in 8 of 20 texts; the stated rule brought it to 0 of 10.
     expect(CONSOLIDATOR_SYSTEM).toContain('Write the fact or the rule itself, never who wanted, preferred or said it')
+  })
+
+  // One subject is one note while its facts fit. Both writers were told to split a larger fact and wrote several
+  // notes on one install; with haiku the old consolidator text split the install in 1 of 3 runs, the new one in 0 of 3.
+  test('the consolidator and the remember tool keep one subject in one entry and split it only when it does not fit', () => {
+    expect(CONSOLIDATOR_SYSTEM).not.toContain('Write a larger fact as several entries')
+    expect(CONSOLIDATOR_SYSTEM).toContain('Split one subject into several entries only when its facts do not fit one entry')
+    const remember = TOOLS.find(tool => tool.name === 'remember')?.description ?? ''
+    expect(remember).not.toContain('save a larger fact as several memories')
+    expect(remember).toContain('split a subject into several memories only when its facts do not fit one')
   })
 
   test('the line names only the counts that moved, a deletion red and any other change yellow', () => {
