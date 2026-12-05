@@ -1046,7 +1046,8 @@ describe('memory reminders', () => {
     for (const tool of ['search', 'for_file', 'update', 'delete', 'remember']) expect(note).toContain(TOOL(tool))
     expect(note).toContain('Save proactively, not only at the turn\'s end')
     expect(note).toContain('a reason that names this project\'s structure, files or tools makes it project, anchored to its file or symbol')
-    expect(note).toContain('a preference that holds in every project makes it global, with no anchor')
+    expect(note).toContain('a rule the user stated for every project makes it global, with no anchor')
+    expect(note).toContain('Never save as global a fact you learned or concluded, however general it looks: it is project.')
     expect(note).not.toContain('makes it user')
     expect(note).toContain('Pick the scope from the reason behind the fact, not from how strongly it was said')
     expect(note).toContain(`To move a note to the other scope, call ${TOOL('update')} with scope`)
@@ -1392,15 +1393,16 @@ describe('consolidator', () => {
     expect(asked?.prompt).toContain('m1 [')
     expect(asked?.prompt).toContain('(project) Install packages with pnpm')
     const inputs = bodiesOf(w, '/memory/remember').map(body => body.input as Record<string, unknown>)
-    // Only the kept memories are written; no session digest of the answer follows them.
-    expect(inputs.map(input => input.kind)).toEqual(['fact', 'preference'])
+    // Only the kept project memory is written: a memory the job model marks global never reaches the daemon,
+    // because only the person's own statement makes a global rule. No session digest of the answer follows.
+    expect(inputs.map(input => input.kind)).toEqual(['fact'])
+    expect(inputs.map(input => input.scope)).toEqual(['project'])
     expect(inputs[0]).toMatchObject({ scope: 'project', importance: 0.8, confidence: 0.9, anchors: [{ type: 'file', path: 'daemon/server.ts' }], sources: [{ type: 'session', sessionId: 'sess-1' }] })
-    expect(inputs[1]).toMatchObject({ scope: 'global', anchors: [] })
     // A related id must be an entry the model was shown, of the memory's own scope: the daemon refuses a link into the other store.
-    expect(inputs.map(input => input.related)).toEqual([['m1'], undefined])
-    expect(streamOf(w, 'consolidator')).toEqual(Array(2).fill('added (project): The daemon closes itself five minutes after its last request.'))
-    expect(painted(w, 'consolidator')).toEqual(['ok:added', 'ok:added'])
-    expect(w.lines.some(line => line.endsWith(' / saving 2 memories…'))).toBe(true)
+    expect(inputs.map(input => input.related)).toEqual([['m1']])
+    expect(streamOf(w, 'consolidator')).toEqual(['added (project): The daemon closes itself five minutes after its last request.'])
+    expect(painted(w, 'consolidator')).toEqual(['ok:added'])
+    expect(w.lines.some(line => line.endsWith(' / saving 1 memory…'))).toBe(true)
     expect(w.lines.filter(line => line.startsWith('daemon ready')).at(-1)).not.toContain('…')
   })
 

@@ -209,11 +209,21 @@ describe('curate', () => {
     expect(additionsOf(JSON.stringify({ candidates: [{ is: 'keep', memory: { text: 'A note.', kind: 'reference', anchors: [] } }] }), { sessionId: 's1', root: '/repo', existing: [], now: 0 }).map(i => i.kind)).toEqual(['fact'])
   })
 
-  test('a kept memory of the old user scope or an unknown scope is dropped, and global and no scope are kept', () => {
-    const scopes = ['user', 'team', 'global', undefined]
+  // The owner's decision: only the person's own statement makes a global rule, so the job after a turn never writes one.
+  test('a kept memory of the global scope, the old user scope or an unknown scope is dropped, and project and no scope are kept', () => {
+    // Five candidates, because an answer's first five keeps are all that is read.
+    const scopes = ['user', 'global', 7, 'project', undefined]
     const candidates = scopes.map((scope, i) => ({ is: 'keep', memory: { text: `Rule number ${i}.`, scope } }))
     const kept = additionsOf(JSON.stringify({ candidates }), { sessionId: 's1', root: '/repo', existing: [], now: 0 })
-    expect(kept.map(input => [input.text, input.scope])).toEqual([['Rule number 2.', 'global'], ['Rule number 3.', 'project']])
+    expect(kept.map(input => [input.text, input.scope])).toEqual([['Rule number 3.', 'project'], ['Rule number 4.', 'project']])
+  })
+
+  test('the consolidator is told to drop a rule for every project, and the main model to save as global only a rule the person stated', () => {
+    expect(CONSOLIDATOR_SYSTEM).not.toContain('"global"')
+    expect(CONSOLIDATOR_SYSTEM).toContain('Scope is always "project"')
+    expect(CONSOLIDATOR_SYSTEM).toContain('never file such a rule as a project entry')
+    const scope = JSON.stringify(TOOLS.find(tool => tool.name === 'remember')?.inputSchema ?? {})
+    expect(scope).toContain('global: a rule the person stated for every project, never a fact you learned or concluded')
   })
 
   test('a kept memory never replaces a permanent entry or one of importance 0.9, and may still name them as related', () => {
@@ -242,7 +252,7 @@ describe('curate', () => {
   })
 
   // A memory states the fact, never who wanted it (the remember tool's rule), so the examples the consolidator copies must not either.
-  test("the consolidator's prompt names the global scope and its examples state the fact, not who wanted it", () => {
+  test("the consolidator's examples state the fact, not who wanted it", () => {
     const examples = [...CONSOLIDATOR_SYSTEM.matchAll(/^- "([^"]+)"/gm)].map(match => match[1] ?? '')
     expect(examples.length).toBeGreaterThan(5)
     expect(examples.flatMap(attributionsOf)).toEqual([])

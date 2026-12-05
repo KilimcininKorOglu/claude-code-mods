@@ -81,7 +81,7 @@ Mod, [memory-save](../memory-save) ile birlikte çalışır. memory-save, sessio
    Bir `project` kaydı sadece ilgili olduğunda gönderilir. Her kayıt bir context'te sadece bir kez gönderilir. Glob kuralı bunun dışındadır, uyan her dosyayla gelir. Compaction yeni bir context başlatır ve kayıt o zaman yeniden gönderilebilir.
 
    Hatırlatılan bir kaydı kullanan bir cevap, bir kullanım olarak sayılır. Global kurallar hiçbir kaydın hatırlatma sayısına eklenmez, çünkü context ne sorarsa sorsun gönderilir. Kullanımı sayılmamış bir hatırlatma hiçbir kaydın sırasını düşürmez ve inceleme açmaz, çünkü kullanım sayısı bir alt sınırdır (Sidebar bölümüne bakın).
-4. **Öğrenme.** Prompt'unuzu ya da bir tool çağrısını içeren her ana loop turn'ünden sonra bir consolidator (varsayılan haiku) şunları okur: son consolidation'dan beri yazdıklarınızı (son 3 prompt'unuz), cevabı, turn'ün okuduğu ve yazdığı dosyaları, son 10 Bash komutunu ve tamamlanan görevleri. Ardından saklamaya değer olanı İngilizce olarak ekler: bir karar ve gerekçesi, bir hatanın nedeni, bir sınır, açık kalan bir eksik, kalıcı bir tercih ya da hâlâ yapılması gereken bir adım.
+4. **Öğrenme.** Prompt'unuzu ya da bir tool çağrısını içeren her ana loop turn'ünden sonra bir consolidator (varsayılan haiku) şunları okur: son consolidation'dan beri yazdıklarınızı (son 3 prompt'unuz), cevabı, turn'ün okuduğu ve yazdığı dosyaları, son 10 Bash komutunu ve tamamlanan görevleri. Ardından saklamaya değer olanı İngilizce olarak ekler: bir karar ve gerekçesi, bir hatanın nedeni, bir sınır, açık kalan bir eksik, kalıcı bir tercih ya da hâlâ yapılması gereken bir adım. Consolidator sadece proje kaydı yazar: her projede geçerli bir kuralı siz söylersiniz, model de onu söylediğinizde `global` olarak kaydeder.
 
    - **Etiketleme.** Consolidator önce her adayı etiketler ve sadece keep olarak işaretlediklerini yazar. Bu yüzden turn'ün yaptığı işin raporu, bir plan, bir durum satırı ya da kodun zaten gösterdiği bir bilgi kaydedilmez.
    - **Karşılaştırma.** Consolidator turn'ü en fazla 30 mevcut kayıtla karşılaştırır: turn'ün kullandığı dosyalarla ilgili kayıtlar, turn'deki kelimelerin bulduğu kayıtlar, ardından her store'dan en önemli beş kayıt. Kelimeler 500 karakterlik parçalar hâlinde aranır. Önce cevap aranır ve en fazla 4000 karaktere kadar gidilir. Sadece ilk 500 karakteri arayan tek bir arama, 2196 karakterlik bir turn'ün sonunda yeniden söylenen kayıtlı bir kaydı bulamamıştı ve consolidator onun yanına ikinci bir kayıt yazmıştı.
@@ -315,7 +315,7 @@ System prompt'taki plugin notu modelden şunları ister:
 - yanlış bir notu `update` ya da `delete` ile düzeltmesi,
 - kalıcı bir kuralı, kararı, uyarıyı ya da kök nedeni turn'ün bitmesini beklemeden hemen `remember` ile kaydetmesi.
 
-Repository ile ilgili bir bilgi `project` scope'u ve bir anchor ile kaydedilir. Her projede geçerli bir tercih `global` scope'u ile ve anchor olmadan kaydedilir. Not ayrıca modelden scope'u, sizin ne kadar kesin söylediğinize göre değil, kuralın gerekçesine göre seçmesini ister.
+Repository ile ilgili bir bilgi `project` scope'u ve bir anchor ile kaydedilir. Sadece sizin her proje için söylediğiniz bir kural `global` scope'u ile ve anchor olmadan kaydedilir. Modelin öğrendiği ya da çıkardığı bir bilgi `global` olarak kaydedilmez. Not ayrıca modelden scope'u, sizin ne kadar kesin söylediğinize göre değil, kuralın gerekçesine göre seçmesini ister.
 
 Tool'ların kuralları şunlardır:
 

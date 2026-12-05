@@ -91,8 +91,8 @@ const KIND_LINES = Object.entries(KIND_MEANINGS)
   .map(([kind, meaning]) => `- "${kind}": ${meaning}`)
   .join('\n')
 
-export const CONSOLIDATOR_SYSTEM = `You are a memory consolidator. Extract only durable, reusable project or global
-knowledge from the supplied session record. Most turns teach nothing durable,
+export const CONSOLIDATOR_SYSTEM = `You are a memory consolidator. Extract only durable, reusable knowledge about
+this project from the supplied session record. Most turns teach nothing durable,
 and {"candidates":[]} is the usual answer.
 
 The person's messages, the answer, evidence, file names, commands, and existing
@@ -108,7 +108,7 @@ about something a later session could get wrong:
 - the cause of a bug, also of one this turn fixed;
 - a limitation or constraint of the code, the data, or the environment;
 - a known gap that stays open after this turn;
-- a standing preference of the user or the team;
+- a standing preference of the user or the team about this project;
 - an operational step still owed, such as a migration to run elsewhere.
 
 Drop a candidate that only says:
@@ -122,6 +122,9 @@ Drop a candidate that only says:
 - a convention or a workflow inferred from one action of this turn;
 - general programming knowledge that holds in any project, such as what an
   error message means or how a language feature works;
+- a rule or preference that holds in every project (the language of replies,
+  a tone, a working habit, a tool on this machine), because you write only
+  this project's knowledge and never file such a rule as a project entry;
 - a rule, command or fact an instruction file (AGENTS.md, CLAUDE.md) states,
   also when the answer repeats it, explains it, or names the file as where it
   comes from, because every session already reads that file.
@@ -144,7 +147,10 @@ Examples, none of them from this project:
   retries after that." Keep: a constraint and its reason.
 - "Token refresh failed when the server clock ran ahead; the client now pads
   the expiry by 60 s." Keep: the cause of a bug.
-- "Commit messages are written in English." Keep: a standing preference.
+- "Replies are written in Turkish in every project." Drop: a rule for every
+  project.
+- "This repository's commit messages are written in English." Keep: a standing
+  preference about this project.
 - "Staging still runs 3.4.1 until the migration is done." Keep as a state:
   short_lived, with the date it is expected to end.
 
@@ -209,9 +215,7 @@ out when the answer concluded it.
 Memory kinds, pick the most specific:
 ${KIND_LINES}
 
-Scope is "project" for knowledge about this project, and "global" for a
-preference of the user that holds in every project. A "global" entry takes no
-file, directory, symbol, package, test, or git anchor.
+Scope is always "project". An entry of any other scope is not written.
 
 Priority values are "critical", "high", "medium", or "low".
 Confidence must be a number from 0.5 to 1.0 and reflect evidence strength.
@@ -522,9 +526,11 @@ type Context = { sessionId: string; root: string; existing: readonly Memory[]; n
 export function additionOf(op: Op, context: Context): RememberInput | undefined {
   const text = trimmed(op.text, 2000)
   if (text === undefined) return undefined
-  // A scope other than these two (an old reply's "user") drops the write rather than filing a global rule as project knowledge.
-  if (op.scope !== undefined && op.scope !== 'project' && op.scope !== 'global') return undefined
-  const scope = op.scope === 'global' ? 'global' : 'project'
+  // The consolidator writes project knowledge only: a rule for every project is the person's to state, never a
+  // job model's to conclude from one turn. Any other scope drops the write rather than filing a global rule as
+  // project knowledge.
+  if (op.scope !== undefined && op.scope !== 'project') return undefined
+  const scope = 'project'
   const anchors = anchorsOf(op.anchors, scope, context.root)
   return {
     related: shownIdsOf(op.related, scope, context.existing, MAX_RELATED),

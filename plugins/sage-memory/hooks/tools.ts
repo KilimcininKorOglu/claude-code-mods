@@ -60,7 +60,7 @@ const KIND = choice(MODEL_KINDS, `The most specific kind. ${kindGuide()}.`)
 
 const SCOPE = choice(
   SCOPES,
-  'project (default): this repository; global: holds in every project; session: this session only, deleted after 7 days. Tie a memory to one file or function with an anchor, not a scope.',
+  'project (default): this repository; global: a rule the person stated for every project, never a fact you learned or concluded; session: this session only, deleted after 7 days. Tie a memory to one file or function with an anchor, not a scope.',
 )
 
 const SOURCE = choice(MODEL_SOURCES, 'Where the fact comes from: user (the person said it), tool_result, file, test, command, project_instruction (CLAUDE.md or another instruction file). Leave it out for what you concluded yourself.')
