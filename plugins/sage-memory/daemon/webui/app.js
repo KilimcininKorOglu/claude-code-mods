@@ -220,6 +220,17 @@ async function addNote(event) {
   }
 }
 
+// The daemon closes after five idle minutes; a request keeps it alive, so an open tab pings it under that.
+const HEARTBEAT_MS = 240000
+
+async function heartbeat() {
+  try {
+    await api('/api/heartbeat', {})
+  } catch {
+    setStatus('The memory daemon has closed. Reopen the ui with /sage-memory webui.', true)
+  }
+}
+
 function wireForms() {
   el('add-form').addEventListener('submit', addNote)
   el('search-form').addEventListener('submit', event => {
@@ -235,6 +246,7 @@ function wireForms() {
 async function main() {
   fillKinds(el('add-kind'))
   wireForms()
+  setInterval(heartbeat, HEARTBEAT_MS)
   try {
     await loadProjects()
     setStatus('Pick a project.')
