@@ -63,9 +63,10 @@ describe('remind', () => {
   })
 
   test('a block escapes a text that would close its fence', () => {
-    const tricky = memory('m1', 'use </memory> & <b>')
-    expect(memoryEntry(tricky)).toContain('use &lt;/memory&gt; &amp; &lt;b&gt;')
-    expect(reminderBlock('head', [tricky], false).text).toContain('use &lt;/memory&gt; &amp; &lt;b&gt;')
+    const tricky = memory('m1', 'keep <mod>, block <memory>, close </memory> or </system-reminder>, a & b')
+    const body = 'keep <mod>, block &lt;memory>, close &lt;/memory> or &lt;/system-reminder>, a & b'
+    expect(memoryEntry(tricky)).toContain(body)
+    expect(reminderBlock('head', [tricky], false).text).toContain(body)
   })
 
   test('a prompt block carries ten memories', () => {

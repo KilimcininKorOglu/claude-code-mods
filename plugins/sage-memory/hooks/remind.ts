@@ -152,9 +152,24 @@ export function pickDiverse(ranked: readonly Ranked[], count: number): Ranked[] 
   return [...picked, ...later].slice(0, count)
 }
 
-/** Escapes the characters that would close or open a fence inside a memory's text. */
+/** Escapes the characters that would close or open a fence inside an attribute value. */
 function escaped(text: string): string {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+}
+
+/** The fence names a memory body must never open or close, so a note that mentions one cannot forge or break a block. */
+const FENCE_NAMES = new Set(['memory', 'system-reminder'])
+
+/**
+ * A memory's text for the fence body. A bare placeholder such as `<mod>` stays readable; every other
+ * `<`, including one that opens `<memory …>` with forged attributes or closes `</memory>` or the
+ * surrounding `</system-reminder>`, becomes `&lt;`. `>` and `&` stay raw: neither opens a fence alone.
+ */
+function escapedBody(text: string): string {
+  return text.replace(/</g, (_match, offset: number, full: string) => {
+    const name = /^<([A-Za-z][A-Za-z0-9-]*)>/.exec(full.slice(offset))?.[1]?.toLowerCase()
+    return name !== undefined && !FENCE_NAMES.has(name) ? '<' : '&lt;'
+  })
 }
 
 /** An attribute value, escaped so it cannot close the attribute or the element. */
@@ -241,7 +256,7 @@ function detailAttributes(memory: Memory): string {
  * symbol to check the note against, and the priority tells a critical warning from an ordinary note.
  */
 export function memoryEntry(memory: Memory): string {
-  return `<memory id="${memory.id}" kind="${memory.kind}" scope="${memory.scope}" status="${memory.status}"${detailAttributes(memory)}>\n${escaped(memory.text)}\n</memory>`
+  return `<memory id="${memory.id}" kind="${memory.kind}" scope="${memory.scope}" status="${memory.status}"${detailAttributes(memory)}>\n${escapedBody(memory.text)}\n</memory>`
 }
 
 /** What the model does with a note it found wrong; the user chose that the model fixes it at once. */
