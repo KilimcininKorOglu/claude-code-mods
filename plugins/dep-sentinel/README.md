@@ -1,5 +1,7 @@
 # dep-sentinel
 
+![](.claude-plugin/icon.png)
+
 When the model installs a package, it types a name from memory. That name can be misspelled, point to a package that does not exist, belong to a look-alike published last week, or pin a version with known vulnerabilities. This mod checks every package before the install runs: it asks the package's registry and OSV.dev, and it stops the install when something is wrong. The model reads why, and which version is the latest.
 
 ## What it does

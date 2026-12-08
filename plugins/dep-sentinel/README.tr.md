@@ -1,5 +1,7 @@
 # dep-sentinel
 
+![](.claude-plugin/icon.png)
+
 Model bir paket yüklerken paketin adını hafızasından yazar. Bu ad yanlış yazılmış olabilir. Var olmayan bir paketi gösterebilir. Geçen hafta yayımlanmış bir taklit pakete ait olabilir. Bilinen güvenlik açıkları olan bir sürüme sabitlenmiş de olabilir. Bu mod her paketi yükleme çalışmadan önce kontrol eder. Paketin registry'sine ve OSV.dev'e sorar. Bir sorun varsa yüklemeyi durdurur. Model durdurma nedenini ve en güncel sürümü okur.
 
 ## Ne yapar
