@@ -1,7 +1,7 @@
 import { describe, expect, mock, test, tier, type Engine, type MockClock, type Plugin, type TestBody } from 'claude-code/testing'
 import type { CommandRunInput, On, SessionRateLimit } from 'claude-code'
 
-import { DEFAULT_MAX_POKES, RESET_MARGIN_MS, decide, limitWait, eventLines, limitLines, limitLog, limitOf, MAX_DELAY_MS, POKE_TEXT, pokeDelay, pokeLines, pokeLog, statusText } from '../hooks/poke'
+import { DEFAULT_MAX_POKES, RESET_MARGIN_MS, decide, isPersonOrigin, limitWait, eventLines, limitLines, limitLog, limitOf, MAX_DELAY_MS, POKE_TEXT, pokeDelay, pokeLines, pokeLog, statusText } from '../hooks/poke'
 
 tier('user')
 
@@ -174,6 +174,32 @@ describe('error-poke', () => {
     expect((await $.command.run(run(''))).text).toContain('0/99 continue prompts')
     await ended($, w, 'error', 'again')
     expect(w.sent).toHaveLength(DEFAULT_MAX_POKES + 2)
+  })
+
+  test('only a prompt of the person counts: typed, bridge, SDK, Slack ping, UI follow-up or a prompt-deck press', () => {
+    for (const kind of ['composer', 'bridge', 'sdk', 'slack-ping', 'auto-continuation']) expect(isPersonOrigin({ kind }), kind).toBe(true)
+    expect(isPersonOrigin({ kind: 'plugin', name: 'prompt-deck' })).toBe(true)
+    for (const name of ['cache-warm', 'self-command', 'error-poke', 'prompt-deckx', 'Prompt-Deck', '']) expect(isPersonOrigin({ kind: 'plugin', name }), name).toBe(false)
+    expect(isPersonOrigin({ kind: 'plugin' })).toBe(false)
+    for (const kind of ['peer', 'peer-send-message', 'task-notification', 'scheduled-trigger', 'coordinator', 'observer', 'channel', 'unclassified', '']) expect(isPersonOrigin({ kind }), kind).toBe(false)
+    expect(isPersonOrigin({})).toBe(false)
+    expect(isPersonOrigin(undefined)).toBe(false)
+  })
+
+  test('a prompt-deck press resets the count, a prompt another plugin sent does not', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await $.command.run(run('limit 1'))
+    await ended($, w, 'error', 't1')
+    await ended($, w, 'error', 't2')
+    const pokes = (): number => w.sent.filter(t => t === POKE_TEXT).length
+    expect(pokes()).toBe(1)
+    await $.prompt.submit({ text: 'warm', wait: false, origin: { kind: 'plugin', name: 'cache-warm' } })
+    await ended($, w, 'error', 't3')
+    expect(pokes()).toBe(1)
+    await $.prompt.submit({ text: 'devam et', wait: false, origin: { kind: 'plugin', name: 'prompt-deck' } })
+    await ended($, w, 'error', 't4')
+    expect(pokes()).toBe(2)
   })
 
   test('a reload keeps the count, so the limit still stands until the person speaks', async ($, on) => {

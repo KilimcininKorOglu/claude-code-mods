@@ -1,6 +1,6 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register, Timer } from 'claude-code'
-import { DEFAULT_MAX_POKES, decide, eventLines, limitLines, limitOf, limitText, limitWait, limitWaitLines, POKE_TEXT, pokeDelay, pokeLines, statusText, type LimitWait, type Line } from './poke'
+import { DEFAULT_MAX_POKES, decide, eventLines, isPersonOrigin, limitLines, limitOf, limitText, limitWait, limitWaitLines, POKE_TEXT, pokeDelay, pokeLines, statusText, type LimitWait, type Line } from './poke'
 
 const ENABLED_KEY = 'enabled'
 const LIMIT_KEY = 'limit'
@@ -9,9 +9,6 @@ const USAGE = 'expects nothing (the status), on, off or limit <n>'
 
 /** The mod's markdown command (`commands/send.md`), whose body is its arguments alone. */
 const SEND_COMMAND = 'error-poke:send'
-
-/** The origins of a prompt the person sent themselves, which resets the count. */
-const USER_ORIGINS: readonly string[] = ['composer', 'bridge', 'sdk']
 
 /**
  * The on/off setting, the limit, the prompts sent since the last prompt of the person, how the last turn
@@ -172,8 +169,7 @@ export const register: Register = on => {
   // does not name is left alone, so a missing origin cannot fail this hook and swallow the submit's answer.
   on('prompt.submit', async (_, e, next) => {
     const r = await next(e)
-    const kind = (e.origin as { kind?: string } | undefined)?.kind
-    if (kind !== undefined && USER_ORIGINS.includes(kind)) resetCount(state)
+    if (isPersonOrigin(e.origin as { kind?: string; name?: string } | undefined)) resetCount(state)
     return r
   })
 
