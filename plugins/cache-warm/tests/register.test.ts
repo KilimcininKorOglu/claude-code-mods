@@ -82,15 +82,32 @@ type World = {
   drop?: string
   /** Every store read and write fails, as a store file the engine cannot read or write. */
   failStore?: boolean
+  /** `$.clock.now` rejects, as an engine call that fails. */
+  failClock?: boolean
 }
 
 const storeFailure = () => new Error('the store cannot be read')
+
+/** mock.clock's clock, whose `$.clock.now` answer fails while `failing()` holds; the kit takes one clock.now hook only. */
+function failableClock(on: On, failing: () => boolean): MockClock {
+  const register = on as unknown as (event: string, ...rest: unknown[]) => unknown
+  const wrapped = (event: string, ...rest: unknown[]): unknown => {
+    const handler = rest.at(-1)
+    if (event !== 'clock.now' || typeof handler !== 'function') return register(event, ...rest)
+    const answer = (...args: unknown[]): unknown => {
+      if (failing()) throw new Error('the clock cannot be read')
+      return (handler as (...a: unknown[]) => unknown)(...args)
+    }
+    return register(event, ...rest.slice(0, -1), answer)
+  }
+  return mock.clock(wrapped as unknown as On, { now: START })
+}
 
 // The engine beneath the mod: the store, the session, and a fork that answers
 // from a script, so each test decides what the cache looked like.
 function world(on: On, answers: ForkAnswer[], opts: { store?: [string, unknown][]; sid?: string } = {}): World {
   const w: World = {
-    clock: mock.clock(on, { now: START }),
+    clock: failableClock(on, () => w.failClock === true),
     store: new Map(opts.store ?? []),
     forks: 0,
     statuses: [],
@@ -256,6 +273,16 @@ describe('keep warm', () => {
     // The write the cold ping paid is a cold write of this session like any other.
     expect(bar.sections.at(-1)?.lines).toEqual(['off · 1 cold write paid $3.60 · context 315k tokens'])
     expect(w.logs).toEqual([])
+  })
+
+  test('a compaction whose clock cannot be read still compacts and says why', async ($, on) => {
+    const w = world(on, [])
+    await $.session.start({ ...session, isInteractive: false })
+    w.failClock = true
+    const messages = [{ role: 'user' as const, text: 'old', toolUses: [] }]
+    const r = await $.session.compact({ trigger: 'manual', messages })
+    expect(r.messages).toEqual(messages)
+    expect(w.logs.at(-1)).toMatch(/^the compaction step failed, /)
   })
 
   test('a new turn moves the ping later', async ($, on) => {
@@ -647,6 +674,14 @@ describe('always', () => {
     expect(w.logs.at(-1)).toMatch(/^the ping step failed, /)
   })
 
+  test('a resume whose step fails is reported, not lost', async ($, on) => {
+    const w = resumeWorld(on, [['request:S1', START - 30 * MIN]])
+    await $.session.start({ ...session, isInteractive: false })
+    w.failStore = true
+    await $.classic.SessionStart(resumed(30 * 60))
+    expect(w.logs.at(-1)).toMatch(/^the session start step failed, /)
+  })
+
   test('the endless loop keeps pinging past six hours', async ($, on) => {
     const w = world(on, Array.from({ length: 8 }, () => warm), { store: [['always', true]] })
     await $.session.start(session)
@@ -892,6 +927,17 @@ describe('store per session', () => {
     await $.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'composer' } })
     expect(w.store.get('deadline:S1')).toBe(START + 5 * HOUR)
     expect(w.store.get('window:S1')).toBe(2 * HOUR)
+  })
+
+  test('a window that cannot be armed again still lets the message through and says why', async ($, on) => {
+    const w = world(on, [warm, warm, warm], { store: [['deadline:S1', START + 2 * HOUR], ['window:S1', 2 * HOUR]] })
+    await $.session.start({ ...session, isInteractive: false })
+    await $.turn.complete(turn())
+    await w.clock.advance(3 * HOUR)
+    w.failStore = true
+    const r = await $.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'composer' } })
+    expect(r).toMatchObject({ text: 'go on' })
+    expect(w.logs.at(-1)).toMatch(/^the prompt step failed, /)
   })
 
   test('a window stored without its length ends without coming back', async ($, on) => {

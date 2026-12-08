@@ -1,5 +1,5 @@
 import type {} from '../types/sidebar'
-import type { EngineInterface, ModelForkResult, Register, TurnUsage } from 'claude-code'
+import type { EngineInterface, HookFailure, ModelForkResult, Register, TurnUsage } from 'claude-code'
 import { responseUsd, writeUsd, type Usage } from './pricing'
 import {
   AUTO_WARM_MS,
@@ -85,6 +85,12 @@ async function keepLastRead($: EngineInterface, s: State, record: PingRecord): P
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
+
+/** Why a hook failed, as its `.catch` handler reads it. */
+function hookFailureText(error: HookFailure): string {
+  return error.message ?? 'it took too long'
+}
+
 function disarm(s: State): void {
   s.pending?.cancel()
   s.pending = null
@@ -672,6 +678,10 @@ export const register: Register = on => {
       scheduleKeepWarm($, s)
     }
     return r
+  }).catch(($, e, next) => {
+    // The engine reports a failed hook only in its debug log; the session start goes on either way.
+    $.ui.log(`the session start step failed, ${hookFailureText(next.error)}`)
+    return next(e)
   })
 
   // Only the origin is read; the prompt text passes through untouched.
@@ -679,6 +689,10 @@ export const register: Register = on => {
     const r = await next(e)
     await renewWindow($, s, (e.origin as { kind?: string } | undefined)?.kind)
     return r
+  }).catch(($, e, next) => {
+    // The message still goes; only the window it would have armed again is missing.
+    $.ui.log(`the prompt step failed, ${hookFailureText(next.error)}`)
+    return next(e)
   })
 
   on('command.run', { command: 'cache-warm' }, async ($, e) => ({ text: await warmCommand($, s, String(e.args ?? '')) }))
@@ -707,5 +721,9 @@ export const register: Register = on => {
     disarm(s)
     await showStatus($, s)
     return r
+  }).catch(($, e, next) => {
+    // Only the redraw is missing; the compaction itself is done.
+    $.ui.log(`the compaction step failed, ${hookFailureText(next.error)}`)
+    return next(e)
   })
 }
