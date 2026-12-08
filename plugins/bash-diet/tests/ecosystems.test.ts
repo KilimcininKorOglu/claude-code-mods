@@ -218,6 +218,13 @@ describe('php', () => {
     expect(run('pest', '\n  PASS  Tests\\Unit\\ExampleTest\n  ✓ that true is true  0.01s\n\n  Tests:    1 passed (1 assertions)\n  Duration: 0.12s\n').text).toBe('  Tests:    1 passed (1 assertions)')
   })
 
+  // The vendor frames it drops stay only in the full output file, as js, ruby and the bundlers mark theirs.
+  test('phpunit marks the result when it drops vendor frames, and not when there are none', () => {
+    const failure = (frames: string): string => `There was 1 failure:\n\n1) App\\Tests\\UserTest::testEmailValidation\nFailed asserting that false is true.\n\n/w/tests/UserTest.php:38\n${frames}\nFAILURES!\nTests: 60, Assertions: 140, Failures: 1.\n`
+    expect(run('phpunit', failure('/w/vendor/phpunit/phpunit/src/Framework/TestCase.php:1210\n')).elided).toBe(true)
+    expect(run('phpunit', failure('')).elided).toBe(false)
+  })
+
   test('phpstan runs as written; its table report is grouped by file with the line and identifier of each error', () => {
     expect(flagged('vendor/bin/phpstan analyse src')).toBe('vendor/bin/phpstan analyse src')
     // PHPStan 2.2 at level 9: the progress bars, a note it writes for agents, and one table.

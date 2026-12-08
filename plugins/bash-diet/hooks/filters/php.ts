@@ -43,7 +43,7 @@ function phpTests(input: { text: string }): FilterResult {
   if (!lines.some(l => /^\s*(OK \(|OK, but|FAILURES!|ERRORS!|Tests:\s)/.test(l))) return cleanup(input.text)
   const kept = collapseBlanks(lines.filter(l => !RUNNER_NOISE.test(l.trim()) && !isVendorFrame(l))).filter((l, i) => i > 0 || l.trim() !== '')
   const c = failuresOf(kept)
-  return { text: [...c.lines, ...(c.over > 0 ? [`… +${c.over} more failures`] : [])].join('\n'), elided: c.over > 0 }
+  return { text: [...c.lines, ...(c.over > 0 ? [`… +${c.over} more failures`] : [])].join('\n'), elided: c.over > 0 || lines.some(isVendorFrame) }
 }
 
 // ---------------------------------------------------------------------------------------------- phpstan
