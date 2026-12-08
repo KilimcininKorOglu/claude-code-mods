@@ -176,6 +176,19 @@ describe('error-poke', () => {
     expect(w.sent).toHaveLength(DEFAULT_MAX_POKES + 2)
   })
 
+  test('a reload keeps the count, so the limit still stands until the person speaks', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await $.command.run(run('limit 2'))
+    for (let i = 0; i < 3; i++) await ended($, w, 'error', `t${i}`)
+    expect(w.sent).toHaveLength(2)
+    // A reload runs session.start again over the same conversation.
+    await started($)
+    await ended($, w, 'error', 'after-reload')
+    expect(w.sent).toHaveLength(2)
+    expect((await $.command.run(run(''))).text).toContain('2/2 continue prompts')
+  })
+
   test('off sends nothing, and on sends again', async ($, on) => {
     const w = world(on)
     await started($)
