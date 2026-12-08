@@ -11,9 +11,9 @@ A later `TodoWrite` replaces any state built from the Task tools.
 
 ## How the poke is sent
 
-The poke runs the mod's own markdown command `/task-poke:send <prompt>`, whose body is its arguments alone. The transcript shows that command line, and the model reads the poke as it is written, as it reads a typed slash command. A `$.prompt.submit` text would reach it inside a `The task-poke plugin sent a message:` frame. The command runs from a timer once the turn ended, because the engine refuses `$.command.run` inside the `turn.complete` hook the turn waits on. When the engine refuses the command, one red entry says so and the poke goes out as a plugin prompt, with that frame.
+The poke goes out with `$.prompt.submit({ text, asUser: true })`: the model reads it as your own words, without the `The task-poke plugin sent a message:` frame a plugin prompt carries. The pane still labels it `Prompt from the task-poke plugin`, and every hook still sees it as the mod's prompt. It goes out from a timer once the turn ended. When the engine drops or refuses the poke, one red entry says so and nothing is sent again until the next turn ends.
 
-In the live check a turn that left one of two tasks pending got three pokes as `/task-poke:send The task list still has unfinished tasks. ...`, the model answered each with words, and the mod stopped after the third.
+In the live check a turn that left one of two tasks pending got one poke, which the transcript holds as a plain user line, and the model finished the second task. A task that waited for your approval got one poke; the model said it waits, and the mod stopped.
 
 ## The count and the transcript window
 
@@ -72,9 +72,6 @@ Only the task tools that read do not count as work: a turn that ran `TaskList`, 
     /task-poke on       enable (default), stored across sessions
     /task-poke off      disable, stored across sessions
     /task-poke limit 20 at most 20 pokes in a row; 1 to 999, 99 by default, stored across sessions
-    /task-poke:send <prompt>  the command a poke runs; typed, it sends the prompt as written
-
-`/task-poke:send` is the mod's second command, the one exception to one command per mod, because only a markdown command hands the model a prompt without the plugin frame.
 
 ## Install
 
@@ -95,16 +92,16 @@ Restart Claude Code. The mod turns the task tools on at session start, so on a m
 
 Validated with `claude plugin validate`:
 
-    ❯ ./register.ts hooks: session.start, command.run{command=task-poke}, prompt.submit, classic.Stop, turn.complete
-    ❯ ./register.ts calls: $.clock.after (via sendPoke), $.command.register, $.command.run (via sendPoke), $.env.get, $.env.set, $.prompt.submit (via submitPoke), $.session.messages (via afterTurn), $.sidebar.clear (via clearCount), $.sidebar.set (via toCount, toStream), $.store.get (via readLimit, readSettings), $.store.set, $.tool.call (via seedTasks), $.ui.log (via toCount, toStream)
+    ❯ ./register.ts hooks: session.start, command.run{command=task-poke}, prompt.submit, classic.SessionStart, classic.Stop, turn.complete
+    ❯ ./register.ts calls: $.clock.after (via sendPoke), $.command.register, $.env.get, $.env.set, $.prompt.submit (via sendPoke), $.session.messages (via afterTurn), $.sidebar.clear (via clearCount), $.sidebar.set (via toCount, toStream), $.store.get (via readLimit, readSettings), $.store.set, $.tool.call (via seedTasks), $.ui.log (via toCount, toStream)
     ❯ ./register.ts env writes: CLAUDE_CODE_ENABLE_TODO_TOOLS
     ❯ ./register.ts env reads: CLAUDE_CODE_ENABLE_TODO_TOOLS
 
 Reach L2, drives Claude. Reads the transcript. Writes one environment variable.
 
     1. Reads:    the transcript through $.session.messages (tool names, inputs and results of TodoWrite, TaskCreate, TaskUpdate, TaskList and AskUserQuestion); the engine's task list through one $.tool.call at the session's start; the origin kind of each prompt, never its text; the number of background tasks in each turn's Stop input; CLAUDE_CODE_ENABLE_TODO_TOOLS
-    2. Runs:     one read-only TaskList call at the session's start and at /task-poke on; one /task-poke:send run per main-loop turn that ends with unfinished tasks, at most 99 in a row, or the limit you set, and none after one that moved nothing; sets CLAUDE_CODE_ENABLE_TODO_TOOLS=1 once per session when it is unset
-    3. Sends:    only the fixed poke prompt, as a normal turn
+    2. Runs:     one read-only TaskList call at the session's start and at /task-poke on; one poke per main-loop turn that ends with unfinished tasks, at most 99 in a row, or the limit you set, and none after one that moved nothing; sets CLAUDE_CODE_ENABLE_TODO_TOOLS=1 once per session when it is unset
+    3. Sends:    only the fixed poke prompt, as your own words in a normal turn
     4. Persists: one boolean (enabled) and the poke limit in $.store; the environment variable lasts for the process only
     5. Hostile input: no text from the transcript reaches the poke prompt; an unknown task status, a TaskCreate result without task.id or a TaskList row without an id stops the pokes, and one line names the error until the error changes
 

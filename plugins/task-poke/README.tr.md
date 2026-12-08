@@ -18,13 +18,14 @@ Sonraki bir `TodoWrite` çağrısı, Task tool'larından oluşturulan her durumu
 
 ## Poke nasıl gönderilir
 
-Poke, modun kendi markdown komutunu çalıştırır: `/task-poke:send <prompt>`. Bu komutun gövdesi sadece argümanlarından oluşur. Transcript bu komut satırını gösterir.
+Poke, `$.prompt.submit({ text, asUser: true })` ile gönderilir.
 
-- Model poke'u, elle yazılmış bir slash komutunu okuduğu gibi, yazıldığı hâliyle okur. Bir `$.prompt.submit` metni ise modele `The task-poke plugin sent a message:` çerçevesi içinde ulaşırdı.
-- Komut, turn bittikten sonra bir timer'dan çalışır, çünkü engine turn'ün beklediği `turn.complete` hook'u içindeki bir `$.command.run` çağrısını reddeder.
-- Engine komutu reddederse bunu kırmızı bir kayıt gösterir ve poke bu çerçeveyle, plugin prompt'u olarak gönderilir.
+- Model poke'u sizin yazdığınız bir mesaj gibi okur. Bir plugin prompt'unun taşıdığı `The task-poke plugin sent a message:` çerçevesi yoktur.
+- Ekran poke'u yine `Prompt from the task-poke plugin` etiketiyle gösterir. Hook'lar da onu modun prompt'u olarak görür.
+- Poke, turn bittikten sonra bir timer'dan gönderilir.
+- Engine poke'u düşürürse ya da reddederse bunu kırmızı bir kayıt gösterir. Bir sonraki turn bitene kadar yeniden poke gönderilmez.
 
-Canlı testte iki task'tan birini pending bırakan bir turn, `/task-poke:send The task list still has unfinished tasks. ...` biçiminde üç poke aldı. Model her birine sadece sözle cevap verdi ve mod üçüncü poke'tan sonra durdu.
+Canlı testte iki task'tan birini pending bırakan bir turn bir poke aldı. Transcript poke'u düz bir kullanıcı satırı olarak tutar. Model ikinci task'ı bitirdi. Sizin onayınızı bekleyen bir task da bir poke aldı. Model beklediğini söyledi ve mod durdu.
 
 ## Sayım ve transcript penceresi
 
@@ -92,9 +93,6 @@ Yalnız okuma yapan task tool'ları iş sayılmaz: sadece `TaskList`, `TaskGet` 
     /task-poke on       açar (varsayılan), session'lar arasında saklanır
     /task-poke off      kapatır, session'lar arasında saklanır
     /task-poke limit 20 art arda en fazla 20 poke; 1 ile 999 arası, varsayılan 99, session'lar arasında saklanır
-    /task-poke:send <prompt>  bir poke'un çalıştırdığı komut; elle yazılırsa prompt'u yazıldığı gibi gönderir
-
-`/task-poke:send` modun ikinci komutudur ve "her mod için tek komut" kuralının istisnasıdır. Bunun nedeni, modele plugin çerçevesi olmadan prompt vermenin tek yolunun bir markdown komutu olmasıdır.
 
 ## Kurulum
 
@@ -115,16 +113,16 @@ Claude Code'u yeniden başlatın. Mod task tool'larını session başında açar
 
 `claude plugin validate` ile doğrulandı:
 
-    ❯ ./register.ts hooks: session.start, command.run{command=task-poke}, prompt.submit, classic.Stop, turn.complete
-    ❯ ./register.ts calls: $.clock.after (via sendPoke), $.command.register, $.command.run (via sendPoke), $.env.get, $.env.set, $.prompt.submit (via submitPoke), $.session.messages (via afterTurn), $.sidebar.clear (via clearCount), $.sidebar.set (via toCount, toStream), $.store.get (via readLimit, readSettings), $.store.set, $.tool.call (via seedTasks), $.ui.log (via toCount, toStream)
+    ❯ ./register.ts hooks: session.start, command.run{command=task-poke}, prompt.submit, classic.SessionStart, classic.Stop, turn.complete
+    ❯ ./register.ts calls: $.clock.after (via sendPoke), $.command.register, $.env.get, $.env.set, $.prompt.submit (via sendPoke), $.session.messages (via afterTurn), $.sidebar.clear (via clearCount), $.sidebar.set (via toCount, toStream), $.store.get (via readLimit, readSettings), $.store.set, $.tool.call (via seedTasks), $.ui.log (via toCount, toStream)
     ❯ ./register.ts env writes: CLAUDE_CODE_ENABLE_TODO_TOOLS
     ❯ ./register.ts env reads: CLAUDE_CODE_ENABLE_TODO_TOOLS
 
 Reach L2: mod Claude'a devam prompt'u gönderir, transcript'i okur ve bir environment variable yazar.
 
     1. Okur:         transcript'i $.session.messages ile (TodoWrite, TaskCreate, TaskUpdate, TaskList ve AskUserQuestion tool adlarını, input'larını ve sonuçlarını); session başında tek bir $.tool.call ile engine'in task listesini; her prompt'un kaynak türünü, hiçbir zaman metnini değil; her turn'ün Stop input'undaki background task sayısını; CLAUDE_CODE_ENABLE_TODO_TOOLS
-    2. Çalıştırır:   session başında ve /task-poke on sırasında salt okunur bir TaskList çağrısı; bitmemiş task'larla biten her ana loop turn'ü için bir /task-poke:send çalıştırması, art arda en fazla 99 ya da ayarladığınız sınır kadar ve hiçbir şeyi ilerletmeyen bir poke'tan sonra hiç; tanımlı değilse her session'da bir kez CLAUDE_CODE_ENABLE_TODO_TOOLS=1 ayarlar
-    3. Gönderir:     sadece sabit poke prompt'unu, normal bir turn olarak
+    2. Çalıştırır:   session başında ve /task-poke on sırasında salt okunur bir TaskList çağrısı; bitmemiş task'larla biten her ana loop turn'ü için bir poke, art arda en fazla 99 ya da ayarladığınız sınır kadar ve hiçbir şeyi ilerletmeyen bir poke'tan sonra hiç; tanımlı değilse her session'da bir kez CLAUDE_CODE_ENABLE_TODO_TOOLS=1 ayarlar
+    3. Gönderir:     sadece sabit poke prompt'unu, sizin mesajınız gibi, normal bir turn olarak
     4. Saklar:       $.store içinde bir boolean (enabled) ve poke sınırını; environment variable sadece process süresince geçerlidir
     5. Düşman girdi: transcript'ten hiçbir metin poke prompt'una girmez; bilinmeyen bir task status'u, task.id içermeyen bir TaskCreate sonucu ya da id içermeyen bir TaskList satırı poke'ları durdurur ve bir satır, hata değişene kadar hatayı gösterir
 
