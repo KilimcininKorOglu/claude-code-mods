@@ -1,4 +1,4 @@
-import { CAP_INVENTORY, CAP_LIST, CAP_WARNINGS, capped, collapseBlanks, cutLine, hasArg, linesOf, orOk, whole, type FilterResult, type FilterTable } from './common'
+import { anyLonger, CAP_INVENTORY, CAP_LIST, CAP_WARNINGS, capped, collapseBlanks, cutLine, hasArg, linesOf, orOk, whole, type FilterResult, type FilterTable } from './common'
 import { cleanup } from './generic'
 import { compactDiff, splitAtDiff } from './diff'
 
@@ -121,8 +121,8 @@ function show(input: { args: string[]; text: string }): FilterResult {
   if (hasArg(input.args, ...DIFF_OWN_FORMAT, '--oneline', '--pretty', '--format')) return cleanup(input.text)
   const { head, diff: body } = splitAtDiff(linesOf(input.text))
   const d = compactDiff(body)
-  const top = collapseBlanks(head.map(l => cutLine(l, 200)))
-  return { text: [...top, ...d.lines].join('\n').trim(), elided: d.elided }
+  const top = collapseBlanks(head.map(l => cutLine(l, SHOW_LINE)))
+  return { text: [...top, ...d.lines].join('\n').trim(), elided: d.elided || anyLonger(head, SHOW_LINE) }
 }
 
 // ------------------------------------------------------------------------------------------------- log
@@ -141,13 +141,24 @@ type Commit = { hash: string; refs: string; author: string; date: string; messag
 
 const TRAILER = /^(Signed-off-by|Co-authored-by|Reviewed-by|Acked-by|Change-Id):/i
 
-/** A commit of the default format as `hash subject (date) <author>` and up to three body lines. */
-function commitLines(c: Commit): string[] {
+/** How long a commit's line, a body or own-format line and a `show` header line may be, and how many body lines show. */
+const LOG_HEAD = 160
+const LOG_LINE = 120
+const SHOW_LINE = 200
+const LOG_BODY = 3
+
+/**
+ * A commit of the default format as `hash subject (date) <author>` and up to three body lines; `cut` when a
+ * line was cut short or body lines were left out.
+ */
+function commitLines(c: Commit): { lines: string[]; cut: boolean } {
   const [subject = '', ...body] = c.message.filter(l => l !== '' && !TRAILER.test(l))
   const refs = c.refs === '' ? '' : ` ${c.refs}`
-  const head = cutLine(`${c.hash.slice(0, 7)}${refs} ${subject} (${shortDate(c.date)}) <${c.author}>`, 160)
-  const shown = body.slice(0, 3).map(l => `  ${cutLine(l, 120)}`)
-  return body.length > 3 ? [head, ...shown, `  [+${body.length - 3} lines]`] : [head, ...shown]
+  const head = `${c.hash.slice(0, 7)}${refs} ${subject} (${shortDate(c.date)}) <${c.author}>`
+  const kept = body.slice(0, LOG_BODY)
+  const lines = [cutLine(head, LOG_HEAD), ...kept.map(l => `  ${cutLine(l, LOG_LINE)}`)]
+  const cut = head.length > LOG_HEAD || body.length > LOG_BODY || anyLonger(kept, LOG_LINE)
+  return { lines: body.length > LOG_BODY ? [...lines, `  [+${body.length - LOG_BODY} lines]`] : lines, cut }
 }
 
 function logLine(commits: Commit[], line: string): void {
@@ -163,13 +174,14 @@ function logLine(commits: Commit[], line: string): void {
 
 function log(input: { args: string[]; text: string }): FilterResult {
   const lines = linesOf(input.text)
-  if (hasArg(input.args, ...LOG_OWN_FORMAT)) return whole(lines.map(l => cutLine(l, 120)))
+  if (hasArg(input.args, ...LOG_OWN_FORMAT)) return { text: lines.map(l => cutLine(l, LOG_LINE)).join('\n'), elided: anyLonger(lines, LOG_LINE) }
   const commits: Commit[] = []
   for (const line of lines) logLine(commits, line)
   if (commits.length === 0) return cleanup(input.text)
-  const out = commits.flatMap(commitLines)
+  const each = commits.map(commitLines)
+  const out = each.flatMap(c => c.lines)
   const limited = input.args.includes(`-${LOG_DEFAULT}`) && commits.length === LOG_DEFAULT
-  return whole(limited ? [...out, `(the ${LOG_DEFAULT} newest commits; pass -n <count> for more)`] : out)
+  return { text: (limited ? [...out, `(the ${LOG_DEFAULT} newest commits; pass -n <count> for more)`] : out).join('\n'), elided: each.some(c => c.cut) }
 }
 
 /** The limit a bare `git log` gets, unless the arguments already bound it or pick their own format. */

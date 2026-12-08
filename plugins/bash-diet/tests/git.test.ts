@@ -95,6 +95,21 @@ describe('git log', () => {
     expect(saving(ten, r.text)).toBeGreaterThanOrEqual(45)
   })
 
+  // A result that leaves something out must say so, or no full output file names where the rest is.
+  test('a line cut short or body lines left out mark the result, so the full output stays in a file', () => {
+    const long = 'x'.repeat(200)
+    const header = 'commit 6fd94ea\nAuthor: Ada <a@b.c>\nDate:   Fri Sep 25 14:47:55 2026 +0300\n\n'
+    const diff = 'diff --git a/o b/o\nindex 1..2 100644\n--- a/o\n+++ b/o\n@@ -1 +1 @@\n-a\n+b\n'
+    expect(run('git show', `${header}    ${long}${long}\n\n${diff}`).elided).toBe(true)
+    const commit = (message: string): string => `commit 6fd94ea33e65f6377884dbdc41328c00870a8ad1\nAuthor: Ada <a@b.c>\nDate:   Fri Sep 25 14:47:55 2026 +0300\n\n${message}\n`
+    expect(run('git log', commit(`    fix: ${long}`)).elided).toBe(true)
+    expect(run('git log', commit('    fix: x\n    \n    a\n    b\n    c\n    d')).elided).toBe(true)
+    expect(run('git log', commit(`    fix: x\n    \n    ${long}`)).elided).toBe(true)
+    expect(run('git log', `6fd94ea ${long}\n12364e4 fix: y\n`, ['--oneline']).elided).toBe(true)
+    expect(run('git log', commit('    fix: x\n    \n    a')).elided).toBe(false)
+    expect(run('git show', `${header}    feat: x\n\n${diff}`).elided).toBe(false)
+  })
+
   test('the plan puts -10 after `log` and nowhere when the command is a pipeline', () => {
     expect(planFor('git log')?.flags).toEqual(['-10'])
     expect(planFor('git -C repo log')?.nameEnd).toBe(3)
