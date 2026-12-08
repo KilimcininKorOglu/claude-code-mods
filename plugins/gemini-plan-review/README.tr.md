@@ -1,5 +1,7 @@
 # gemini-plan-review
 
+![](.claude-plugin/icon.png)
+
 Plan modunda model bir plan yazar ve siz planı onaylarsınız. İstediğiniz bir adımı atlayan ya da kodun çürüttüğü bir varsayıma dayanan bir planı fark etmeden onaylamak kolaydır. Bu mod her planı, size ulaşmadan önce Gemini'ye inceletir. Model ExitPlanMode çağırınca, onay penceresi açılmadan önce Gemini planı ve konuşmayı okur. Engelleyici bir sorunu olan plan, en fazla iki kez modele geri gönderilir. Plan incelemeden geçince siz görürsünüz.
 
 ## Ne yapar
