@@ -1,5 +1,7 @@
 # tool-coach
 
+![](.claude-plugin/icon.png)
+
 Var olmayan bir dosyayı okuyan bir Read çağrısı başarısız olur. Model ardından aynı Read çağrısını tekrar tekrar yapar. Her tekrar bir isteğe mal olur ve aynı hatayı getirir. Bu mod, modelin az önce başarısız olan bir tool çağrısını aynı input ile tekrarlamasını engeller. Bir dosya ya da bir komut bir şeyi değiştirene kadar çağrı yeniden çalıştırılmaz. Model bunun yerine daha önce aldığı hatayı okur.
 
 ## Ne yapar

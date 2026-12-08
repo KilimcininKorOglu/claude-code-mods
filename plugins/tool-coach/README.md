@@ -1,5 +1,7 @@
 # tool-coach
 
+![](.claude-plugin/icon.png)
+
 A Read of a missing file fails, and the model asks for the very same Read again, and again: each round costs a request and brings the same error. This mod stops the model from repeating a tool call that just failed with the same input. The call is not run again until a file or a command has changed something, and the model reads the error it already got instead.
 
 ## What it does
