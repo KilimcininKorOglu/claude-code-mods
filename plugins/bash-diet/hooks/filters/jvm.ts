@@ -4,6 +4,9 @@ import { cleanup } from './generic'
 /** A stack frame of the test framework, the JDK or the build tool: it names none of the project's code. */
 const FRAMEWORK_FRAME = /^\s*at (org\.junit\.|org\.opentest4j\.|org\.testng\.|org\.apache\.maven\.|org\.gradle\.|java\.|javax\.|jdk\.internal\.|sun\.|kotlin\.coroutines\.|scala\.|sbt\.|munit\.|org\.scalatest\.)/
 
+/** Whether the output holds a framework frame, which the filters drop and the full output file keeps. */
+const hasFrameworkFrame = (lines: readonly string[]): boolean => lines.some(l => FRAMEWORK_FRAME.test(l))
+
 // ----------------------------------------------------------------------------------------------- maven
 
 /** Options that ask Maven for the whole log: a filter would take away what they asked for. */
@@ -76,7 +79,7 @@ function mvn(input: { args: string[]; text: string }): FilterResult {
   for (const line of lines) mvnLine(s, line)
   const over = s.classes - CAP_WARNINGS
   const tail = over > 0 ? [`… +${over} more failing test classes`] : []
-  return { text: [...collapseRepeats(s.out), ...tail].join('\n'), elided: over > 0 }
+  return { text: [...collapseRepeats(s.out), ...tail].join('\n'), elided: over > 0 || hasFrameworkFrame(lines) }
 }
 
 // ---------------------------------------------------------------------------------------------- gradle
@@ -85,8 +88,9 @@ function mvn(input: { args: string[]; text: string }): FilterResult {
 const GRADLE_NOISE = /^(> Task \S+( (UP-TO-DATE|NO-SOURCE|SKIPPED|FROM-CACHE))?$|> Configure project|\d+ actionable tasks?:|Deprecated Gradle features|You can use '--warning-mode|For more on this, please refer|> Run with --|\* Try:|\* Get more help|Starting a Gradle Daemon|Daemon will be stopped|Download(ing)? https?:|<-*> \d+% |.* > .* (PASSED|SKIPPED)$)/
 
 function gradle(input: { text: string }): FilterResult {
-  const kept = linesOf(input.text).filter(l => !GRADLE_NOISE.test(l.trim()) && !FRAMEWORK_FRAME.test(l))
-  return whole(collapseBlanks(kept).filter((l, i) => i > 0 || l.trim() !== ''))
+  const lines = linesOf(input.text)
+  const kept = lines.filter(l => !GRADLE_NOISE.test(l.trim()) && !FRAMEWORK_FRAME.test(l))
+  return { text: collapseBlanks(kept).filter((l, i) => i > 0 || l.trim() !== '').join('\n'), elided: hasFrameworkFrame(lines) }
 }
 
 // ------------------------------------------------------------------------------------------------- sbt

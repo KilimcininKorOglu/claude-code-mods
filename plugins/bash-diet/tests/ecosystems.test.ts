@@ -102,6 +102,14 @@ describe('jvm', () => {
     expect(run('mvn', '[INFO] ÉCHEC DE LA CONSTRUCTION\n[INFO] Temps total : 1 s\n').text).toContain('ÉCHEC')
   })
 
+  // The framework frames they drop stay only in the full output file, as js, ruby and the bundlers mark theirs.
+  test('mvn and gradle mark the result when they drop framework frames, and not when there are none', () => {
+    expect(run('mvn', MVN_TEST, ['test']).elided).toBe(true)
+    expect(run('mvn', '[INFO] --- compiler:3.15.0:compile (default-compile) @ cli ---\n[ERROR] src/main/java/a/B.java:[21,16] cannot find symbol\n[INFO] BUILD FAILURE\n', ['compile']).elided).toBe(false)
+    expect(run('gradle', 'a.CalcTest > subtracts FAILED\n    java.lang.AssertionError: expected:<3> but was:<-1>\n        at org.junit.Assert.fail(Assert.java:89)\n        at a.CalcTest.subtracts(CalcTest.kt:25)\n', ['test']).elided).toBe(true)
+    expect(run('gradle', '> Task :app:compileDebugKotlin FAILED\ne: /w/app/src/main/java/Main.kt: (42, 5): Unresolved reference: MyService\nBUILD FAILED in 12s\n', ['build']).elided).toBe(false)
+  })
+
   test('./mvnw and ./gradlew.bat read as their tools', () => {
     expect(classify(['./mvnw', 'clean', 'install'])?.tool).toBe('mvn')
     expect(filterFor({ tool: 'gradlew', sub: 'build', args: [], nameEnd: 1 })).toBe(JVM.gradlew)
