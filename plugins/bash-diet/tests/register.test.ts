@@ -62,7 +62,7 @@ function world(on: On): World {
     return { value: { code: text === undefined ? 1 : 0, signal: null } }
   })
   on('process.run', (_, e) => {
-    w.procs.push(e.argv)
+    w.procs.push([...e.argv])
     if (w.gitDown === true && e.argv[0] === 'git') throw new Error('git did not finish in time')
     return { value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: e.argv.includes('--show-toplevel') ? '/Users/u/app\n' : '', stderr: '' } }
   })
