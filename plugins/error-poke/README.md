@@ -1,5 +1,7 @@
 # error-poke
 
+![](.claude-plugin/icon.png)
+
 You leave the model working, and when you come back the session sits idle with `API Error: Connection lost mid-response` and the work half done. The engine gave up after its retries and nobody told the model to go on. This mod does: when an API error kills a turn, it sends one continue prompt so the model carries on, at most 99 times in a row, or as many as you set with `/error-poke limit <n>`.
 
 ## What it does

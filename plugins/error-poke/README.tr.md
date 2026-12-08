@@ -1,5 +1,7 @@
 # error-poke
 
+![](.claude-plugin/icon.png)
+
 Modeli çalışır hâlde bırakırsınız. Döndüğünüzde session `API Error: Connection lost mid-response` hatasıyla boşta bekler ve iş yarıda kalmıştır. Engine yeniden denemelerini bitirip vazgeçmiştir ve modele devam etmesini söyleyen bir şey yoktur. Bu mod bu işi yapar. Bir API hatası bir turn'ü sonlandırınca modelin devam etmesi için tek bir devam prompt'u gönderilir. Bu işlem art arda en fazla 99 kez ya da `/error-poke limit <n>` ile belirlediğiniz sayı kadar tekrarlanır.
 
 ## Ne yapar
