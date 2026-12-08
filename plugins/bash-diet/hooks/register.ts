@@ -115,8 +115,8 @@ async function pruneRecall($: EngineInterface, state: State): Promise<void> {
   try {
     const dir = await recallDir($, state)
     if (!(await $.fs.exists(dir))) return
-    const names = (await $.fs.list(dir)).filter(f => f.kind === 'file').map(f => f.name)
-    const files = await Promise.all(names.map(async name => ({ name, mtimeMs: (await $.fs.stat(`${dir}/${name}`)).mtimeMs })))
+    // The listing carries each regular file's time; any other kind reads 0 and is left out first.
+    const files = (await $.fs.list(dir)).filter(f => f.kind === 'file').map(f => ({ name: f.name, mtimeMs: f.mtimeMs }))
     await removeAll($, staleFiles(files, await $.clock.now()).map(n => `${dir}/${n}`))
   } catch (err) {
     report($, state, 'old full-output files were not pruned', err)
@@ -364,7 +364,7 @@ async function transcriptsOf($: EngineInterface, dirs: string[], days: number): 
   const files: string[] = []
   for (const dir of dirs) {
     for (const f of await $.fs.list(dir)) {
-      if (f.kind === 'file' && f.name.endsWith('.jsonl') && (await $.fs.stat(`${dir}/${f.name}`)).mtimeMs >= since) files.push(`${dir}/${f.name}`)
+      if (f.kind === 'file' && f.name.endsWith('.jsonl') && f.mtimeMs >= since) files.push(`${dir}/${f.name}`)
     }
   }
   return files

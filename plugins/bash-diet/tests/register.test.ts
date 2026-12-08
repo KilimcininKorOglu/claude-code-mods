@@ -17,6 +17,8 @@ type World = {
   ran: string[]
   /** The argv of each process the mod ran. */
   procs: string[][]
+  /** The paths the mod asked `fs.stat` about. */
+  stats: string[]
   /** A path prefix where a write rejects, as a hook or a permission rule refuses it. */
   refused?: string
   /** Removes that reject: `gone` as another window removed the file first, `stuck` with the file still there. */
@@ -36,7 +38,7 @@ type World = {
 }
 
 function world(on: On): World {
-  const w: World = { stdout: '', stderr: '', exitCode: 0, files: new Map(), ran: [], procs: [], removeFails: new Map(), logs: [], statuses: [], decisions: {}, mtimes: new Map(), registered: false, clock: mock.clock(on, { now: new Date(2026, 8, 25, 14, 30).getTime() }), store: new Map() }
+  const w: World = { stdout: '', stderr: '', exitCode: 0, files: new Map(), ran: [], procs: [], stats: [], removeFails: new Map(), logs: [], statuses: [], decisions: {}, mtimes: new Map(), registered: false, clock: mock.clock(on, { now: new Date(2026, 8, 25, 14, 30).getTime() }), store: new Map() }
   on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
   on('store.set', (_, e) => {
     w.store.set(e.key, e.value)
@@ -63,7 +65,7 @@ function world(on: On): World {
     return { value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: e.argv.includes('--show-toplevel') ? '/Users/u/app\n' : '', stderr: '' } }
   })
   on('fs.exists', (_, e) => ({ value: w.files.has(e.path) || [...w.files.keys()].some(k => k.startsWith(`${e.path}/`)) }))
-  on('fs.stat', (_, e) => ({ value: { kind: 'file', size: w.files.get(e.path)?.length ?? 0, mtimeMs: w.mtimes.get(e.path) ?? 1, isLink: false } }))
+  on('fs.stat', (_, e) => (w.stats.push(e.path), { value: { kind: 'file', size: w.files.get(e.path)?.length ?? 0, mtimeMs: w.mtimes.get(e.path) ?? 1, isLink: false } }))
   on('fs.write', (_, e) => {
     if (w.refused !== undefined && e.path.startsWith(w.refused)) throw new Error(`EACCES ${e.path}`)
     put(w, e.path, e.text)
@@ -224,6 +226,8 @@ describe('bash-diet', () => {
     expect([...w.files.keys()].filter(k => k.startsWith(DIR) || k.startsWith(GAIN_DIR)).sort()).toEqual([`${GAIN_DIR}/2026-09-20-s0.jsonl`, `${DIR}/new.log`])
     expect(w.procs.filter(a => a[0] === 'rm')).toEqual([])
     expect(w.logs).toEqual([])
+    // The listing carries each file's time, so no file is looked up again.
+    expect(w.stats.filter(p => p.startsWith(DIR))).toEqual([])
   })
 
   // Two windows prune the same directories at their start: a file the other one removed first is no failure.
@@ -404,6 +408,7 @@ describe('bash-diet', () => {
     expect((await $.command.run(run('learn write'))).text).toBe('wrote 1 correction(s) to .claude/rules/cli-corrections.md')
     expect(w.files.get('/Users/u/app/.claude/rules/cli-corrections.md')).toContain('`git log --oneline -5` worked.')
     expect(w.procs.filter(a => a[0] === 'mkdir')).toEqual([])
+    expect(w.stats.filter(p => p.includes('/.claude/projects/'))).toEqual([])
     // A refused write answers in the command's own reply and leaves the earlier file as it was.
     const before = w.files.get('/Users/u/app/.claude/rules/cli-corrections.md')
     w.refused = '/Users/u/app/.claude/rules/'
