@@ -1,5 +1,7 @@
 # flaky-memory
 
+![](.claude-plugin/icon.png)
+
 A test fails, the model assumes its last change broke it and starts "fixing" code that was fine. Sometimes the test is simply flaky: on the very same code it passed an hour ago. This mod remembers which tests failed on which code. When a test fails that both passed and failed on the same code in the last 7 days, it adds a note to that Bash result, so the model runs the test again instead of changing code for a flaky test.
 
 ## What it does

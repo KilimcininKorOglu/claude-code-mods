@@ -1,5 +1,7 @@
 # flaky-memory
 
+![](.claude-plugin/icon.png)
+
 Bir test başarısız olur. Model, son değişikliğinin testi bozduğunu düşünür ve sorunsuz kodu "düzeltmeye" başlar. Oysa bazı testler kararsızdır: aynı kod üzerinde bir saat önce geçmiştir. Bu mod, hangi testin hangi kod üzerinde başarısız olduğunu hatırlar. Son 7 günde aynı kod üzerinde hem geçmiş hem de başarısız olmuş bir test yeniden başarısız olursa o Bash sonucuna bir not eklenir. Böylece model, kararsız bir test için kodu değiştirmek yerine testi yeniden çalıştırır.
 
 ## Ne yapar
