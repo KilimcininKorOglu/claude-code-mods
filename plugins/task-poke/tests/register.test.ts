@@ -35,6 +35,9 @@ const turn = (over: TurnOver = {}): TurnCompleteInput => ({
   ...over,
 })
 const typed = (): PromptSubmitInput => ({ text: 'go on', wait: false, origin: { kind: 'composer' } })
+/** The classic SessionStart input for a source the engine names: the main loop's, or a subagent's with its id. */
+const sessionSwitch = (source: 'clear' | 'resume' | 'compact', agentId?: string) =>
+  ({ session_id: 'S2', transcript_path: '/t', cwd: '/work', hook_event_name: 'SessionStart', source, agent_id: agentId }) as never
 const run = (args: string): CommandRunInput => ({
   command: 'task-poke',
   args,
@@ -490,6 +493,78 @@ describe('task-poke', () => {
     await $.turn.complete(turn())
     await w.clock.settle()
     expect(w.submitted).toHaveLength(1)
+  })
+
+  test('a /clear drops the old conversation, so an empty new one gets no poke', async ($, on) => {
+    const w = world(on)
+    on('classic.SessionStart', () => ({}))
+    w.setMessages([assistant(created('1'))])
+    await $.session.start(session)
+    await $.turn.complete(turn())
+    await w.clock.settle()
+    expect(w.submitted).toHaveLength(1)
+    // The new conversation: its transcript is empty and the engine's list for it holds nothing.
+    w.taskRows = []
+    w.setMessages([prompted('merhaba')])
+    await $.classic.SessionStart(sessionSwitch('clear'))
+    await $.turn.complete(turn())
+    await w.clock.settle()
+    expect(w.submitted).toHaveLength(1)
+  })
+
+  test('a /clear drops the old list also when the engine list of the new conversation cannot be read', async ($, on) => {
+    const w = world(on)
+    on('classic.SessionStart', () => ({}))
+    w.setMessages([assistant(created('1'))])
+    await $.session.start(session)
+    await $.turn.complete(turn())
+    await w.clock.settle()
+    expect(w.submitted).toHaveLength(1)
+    w.listError = new Error('the task tools are off')
+    w.setMessages([prompted('merhaba')])
+    await $.classic.SessionStart(sessionSwitch('clear'))
+    await $.turn.complete(turn())
+    await w.clock.settle()
+    expect(w.submitted).toHaveLength(1)
+  })
+
+  test('a resume reads the resumed conversation from the engine, and its count starts again', async ($, on) => {
+    const w = world(on)
+    on('classic.SessionStart', () => ({}))
+    w.setMessages(working(todoWrite('pending')))
+    await $.session.start(session)
+    await $.command.run(run('limit 1'))
+    await $.turn.complete(turn())
+    await w.clock.settle()
+    await $.turn.complete(turn())
+    await w.clock.settle()
+    expect(w.logs.filter(l => l.includes('stopped after 1 pokes'))).toHaveLength(1)
+    // The resumed conversation: two open tasks the engine knows, none of them in the window.
+    w.taskRows = [{ id: '1', status: 'pending' }, { id: '2', status: 'in_progress' }]
+    w.setMessages([])
+    await $.classic.SessionStart(sessionSwitch('resume'))
+    await $.turn.complete(turn())
+    await w.clock.settle()
+    expect(w.submitted).toHaveLength(2)
+    expect(w.logs.at(-1)).toContain('2 unfinished tasks, poke 1/1')
+  })
+
+  test('a compaction and a subagent start keep the conversation and its list', async ($, on) => {
+    const w = world(on)
+    on('classic.SessionStart', () => ({}))
+    w.setMessages([assistant(created('1'))])
+    await $.session.start(session)
+    await $.turn.complete(turn())
+    await w.clock.settle()
+    const lists = w.listCalls
+    // A compaction leaves a window that no longer holds the TaskCreate; the list of the last reading does.
+    w.setMessages([])
+    await $.classic.SessionStart(sessionSwitch('compact'))
+    await $.classic.SessionStart(sessionSwitch('clear', 'a1'))
+    await $.turn.complete(turn())
+    await w.clock.settle()
+    expect(w.listCalls).toBe(lists)
+    expect(w.logs.at(-1)).toContain('1 unfinished task, poke 2/99')
   })
 
   test('a turn whose tool results follow its tool calls counts as work', async ($, on) => {

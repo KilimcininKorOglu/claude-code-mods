@@ -36,6 +36,8 @@ Canlı testte iki task'tan birini pending bırakan bir turn, `/task-poke:send Th
    - Çağrı başarısız olursa (task tool'ları kapalı olduğu ya da engine çağrıyı reddettiği için) bunu kırmızı bir satır gösterir ve sayım sadece transcript'e göre yapılır.
 2. Sonraki her pencere, son okumadaki listenin üstüne replay edilir. Bu yüzden 8000 mesaj önce oluşturulmuş ve o zamandan beri değiştirilmemiş bir task da sayılmaya devam eder.
 
+`/clear` ya da `/resume`, çalışan process'e başka bir konuşma getirir. Bunu yalnız klasik `SessionStart` olayı bildirir. Mod bu olayda eski konuşmanın listesini ve sayacını bırakır, sayımı sidebar'dan kaldırır ve yeni konuşmanın engine listesini okur. Bu kontrol eklenmeden önce ölçüldü: `/clear` eski listeyi yerinde bırakıyordu ve boş yeni konuşma, hiç sahip olmadığı task'lar için poke alıyordu. Compact işlemi konuşmayı, listesini ve sayacını korur.
+
 Modelin kendisinin çağırdığı bir `TaskList` de aynı şekilde okunur: sonucu listenin tamamıdır ve replay'in tuttuğu listenin yerine geçer.
 
 ## Her modelde task tool'ları

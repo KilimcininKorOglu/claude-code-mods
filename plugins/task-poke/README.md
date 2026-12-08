@@ -22,6 +22,8 @@ In the live check a turn that left one of two tasks pending got three pokes as `
 1. At the session's start it reads the engine's own list once, with `$.tool.call({ tool: 'TaskList' })`. A resumed session brings back tasks whose `TaskCreate` sits far outside the window, and this reading counts them from the first turn. The call carries no message into the conversation: it leaves no tool row and the model never sees it (measured). When it fails, because the task tools are off or the engine refused it, one red line says so and the transcript answers alone.
 2. Each later window is replayed over the list of the last reading, so a task created 8000 messages ago and never touched since stays counted.
 
+A `/clear` or a `/resume` puts another conversation under the running process. Only the classic `SessionStart` event names it, so the mod drops the list and the count of the old conversation there, takes the count off the sidebar and reads the engine's list of the new one. Measured before this check: a `/clear` left the old list in place, and an empty new conversation got pokes for tasks it never had. A compaction keeps the conversation, its list and its count.
+
 A `TaskList` the model itself calls is read the same way: its result is the whole list, and it replaces what the replay held.
 
 ## Task tools on every model

@@ -213,6 +213,21 @@ async function seedTasks($: EngineInterface, state: State): Promise<void> {
   }
 }
 
+/**
+ * A /clear or a resume puts another conversation under the running process, and only classic.SessionStart
+ * names it. The list and the count of the old conversation no longer apply (measured: after a /clear the
+ * old list kept poking an empty session), so both start again from the engine's list of the new one.
+ */
+async function followNewConversation($: EngineInterface, state: State): Promise<void> {
+  state.tasks = null
+  state.signature = ''
+  state.lastError = undefined
+  state.background = 0
+  resetCount(state)
+  await clearCount($)
+  if (state.enabled) await seedTasks($, state)
+}
+
 /** Whether the main loop stopped with background work in flight; each stop's count is read once. */
 function waitsInBackground(state: State): boolean {
   const waits = state.background > 0
@@ -293,6 +308,15 @@ export const register: Register = on => {
   on('prompt.submit', async (_, e, next) => {
     const r = await next(e)
     if (USER_ORIGINS.includes(e.origin.kind)) resetCount(state)
+    return r
+  })
+
+  // A compaction keeps the conversation and its tasks, and a subagent's start belongs to its own run.
+  on('classic.SessionStart', async ($, e, next) => {
+    const r = await next(e)
+    if (e.agent_id !== undefined || (e.source !== 'clear' && e.source !== 'resume')) return r
+    await readSettings($, state)
+    await followNewConversation($, state)
     return r
   })
 
