@@ -1,5 +1,7 @@
 # memory-save
 
+![](.claude-plugin/icon.png)
+
 A memory kept by a Stop hook blocks the turn's end, makes the model Read and Edit `MEMORY.md` in front of you, and costs an extra turn every time. This mod keeps a per-project `MEMORY.md` up to date without blocking the stop, and loads it into the session. After every main-loop turn it asks a tool-less fork of the session what the project must remember, and writes the answer itself. The main conversation never sees a memory edit: no blocked stop, no Read or Edit of `MEMORY.md`, no extra turn.
 
 ## What it does

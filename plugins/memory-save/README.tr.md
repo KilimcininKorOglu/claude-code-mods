@@ -1,5 +1,7 @@
 # memory-save
 
+![](.claude-plugin/icon.png)
+
 Memory'yi bir Stop hook'u tutarsa hook turn'ün bitmesini engeller. Model `MEMORY.md` dosyasını sizin önünüzde Read ve Edit ile değiştirir ve bu her seferinde fazladan bir turn gerektirir. Bu mod, her proje için bir `MEMORY.md` dosyasını turn'ün bitmesini engellemeden güncel tutar ve session'a yükler.
 
 Mod, her ana loop turn'ünden sonra session'ın tool'suz bir fork'una projenin neyi hatırlaması gerektiğini sorar ve cevabı kendisi yazar. Ana konuşma hiçbir zaman bir memory düzenlemesi görmez. Engellenen bir turn sonu, `MEMORY.md` üzerinde bir Read ya da Edit ve fazladan bir turn olmaz.
