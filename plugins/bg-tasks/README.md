@@ -6,13 +6,13 @@ The model starts a dev server or a file watcher in the background, moves on, and
 
 ## What it does
 
-1. It watches the Bash tool. Any call that returns a `backgroundTaskId` goes on the list: one the model started with `run_in_background`, or one you sent to the background with Ctrl+B.
+1. It watches the Bash tool. Any call that returns a `backgroundTaskId` goes on the list: one the model started with `run_in_background`, one you sent to the background with Ctrl+B, or one the engine moved there on its own (at the command's timeout, at a turn abort, or so that a queued message could reach the model). The `who` column says which: `model`, `you` or `auto`.
 2. A task leaves the list when:
    - its notification arrives (`<task-notification>` with a `<task-id>` and a status other than `running`). The main loop reads it as a prompt. A subagent that is still running reads it as a queued message inside its own loop. A subagent that had already answered is resumed with it, and the mod then reads that agent's messages at the end of its turn;
    - a subagent that ran in the foreground answers. The engine ends that agent's background tasks along with its answer and sends no notification, so the mod closes them as `killed`;
    - the model stops it with the TaskStop tool;
    - you stop it in the pane.
-3. The status line shows how many are running, the age of the oldest one and its command, redrawn every 30 seconds:
+3. The status line shows how many are running, the age of the oldest one and its command. Every 30 seconds it is redrawn, and an open pane or sidebar section with it:
 
        bg-tasks: 2 running · oldest 12m (npm run dev)
 
@@ -23,7 +23,7 @@ The model starts a dev server or a file watcher in the background, moves on, and
        [ stop ]    12m  model  npm run dev
        [ stop ]     3m  you    tail -f logs/app.log
 
-   Enter on a row stops that task through the engine's TaskStop tool, with your press as the consent. The pane then says `stopped: npm run dev`, or `not stopped: ...` with the reason, in which case the task stays listed.
+   Enter on a row stops that task through the engine's TaskStop tool, with your press as the consent. The pane then says `stopped: npm run dev`, or `not stopped: ...` with the reason, in which case the task stays listed. Where no attached screen draws panes (a `-p` run, for one), the engine places none, and `/bg-tasks` says so with the engine's reason; `/bg-tasks list` and `/bg-tasks stop <id>` do the same work without it.
 5. With the [sidebar](../sidebar) open, the list goes there instead and the status line stays empty. It is one section titled with the count (`2 running`), holding the same rows, each with its own `[ stop ]` button in front of it. In a row the age and who started it are faint and the command is in the default colour; an age of an hour or more turns yellow, so a runaway task stands out. A button runs `/bg-tasks stop <id>`, which stops the task the same way. A sidebar from before the line button draws the rows without a button; the pane and `/bg-tasks stop <id>` keep working there. Without the sidebar, everything works as above.
 6. A task that ends by itself also leaves one entry in the sidebar's stream. That way the pane keeps a record of what ended, while the section above holds only what still runs. The entry says how the task ended, and only that word is coloured: `finished` green for `completed`, `killed` yellow, `failed` (or any other status the engine reports) red:
 
@@ -72,7 +72,7 @@ Reach L2: it calls a tool.
     2. Runs:     the engine's TaskStop tool, only on your press in the pane or on the sidebar's button
     3. Sends:    nothing to the model; the status line and the pane are drawn for you only
     4. Persists: in $.store, the on/off setting; the task list lives in memory for the session
-    5. Hostile input: a task id reaches TaskStop only from the list the engine's own Bash results built; notification text is only matched for ids
+    5. Hostile input: a task id reaches TaskStop only from the list the engine's own Bash results built; a queued message or a subagent's message that holds a <task-notification> block naming a listed id takes that task off the list while its process keeps running, because the engine marks no queued message as its own notification
 
 ## Limits
 

@@ -6,13 +6,13 @@ Model arka planda bir dev server ya da dosya izleyici başlatır. Sonra işine d
 
 ## Ne yapar
 
-1. Mod Bash tool'unu izler. `backgroundTaskId` döndüren her çağrı listeye eklenir. Bunlar modelin `run_in_background` ile başlattığı task'lar ve sizin Ctrl+B ile arka plana gönderdiğiniz task'lardır.
+1. Mod Bash tool'unu izler. `backgroundTaskId` döndüren her çağrı listeye eklenir. Bunlar modelin `run_in_background` ile başlattığı task'lar, sizin Ctrl+B ile arka plana gönderdiğiniz task'lar ve engine'in kendisinin arka plana aldığı task'lardır. Engine bir komutu süresi dolduğunda, bir turn durdurulduğunda ya da sıradaki bir mesajı modele ulaştırmak için arka plana alır. `who` sütunu hangisi olduğunu gösterir: `model`, `you` ya da `auto`.
 2. Bir task şu durumlarda listeden çıkar:
    - Task'ın bildirimi geldiğinde. Bu bildirim, `<task-id>` içeren ve status'u `running` olmayan bir `<task-notification>`'dır. Main loop bu bildirimi bir prompt olarak okur. Hâlâ çalışan bir subagent bildirimi kendi loop'unda sıraya alınmış bir mesaj olarak okur. Cevabını vermiş bir subagent bu bildirimle yeniden başlatılır. Mod bu durumda o agent'ın mesajlarını turn'ünün sonunda okur.
    - Foreground'da çalışan bir subagent cevap verdiğinde. Engine, o agent'ın arka plan task'larını cevapla birlikte sonlandırır ve bildirim göndermez. Mod da bu task'ları `killed` olarak kapatır.
    - Model task'ı TaskStop tool'uyla durdurduğunda.
    - Siz task'ı pane'den durdurduğunuzda.
-3. Status line çalışan task sayısını, en eski task'ın yaşını ve komutunu gösterir. Satır 30 saniyede bir yeniden çizilir:
+3. Status line çalışan task sayısını, en eski task'ın yaşını ve komutunu gösterir. Satır 30 saniyede bir yeniden çizilir. Açık pane ve sidebar section'ı da onunla birlikte yeniden çizilir:
 
        bg-tasks: 2 running · oldest 12m (npm run dev)
 
@@ -23,7 +23,7 @@ Model arka planda bir dev server ya da dosya izleyici başlatır. Sonra işine d
        [ stop ]    12m  model  npm run dev
        [ stop ]     3m  you    tail -f logs/app.log
 
-   Bir satırda Enter'a bastığınızda o task engine'in TaskStop tool'uyla durdurulur. Tuşa basmanız onay yerine geçer. Ardından pane'de `stopped: npm run dev` yazar. Task durmadıysa pane'de nedeniyle birlikte `not stopped: ...` yazar. Task da listede kalır.
+   Bir satırda Enter'a bastığınızda o task engine'in TaskStop tool'uyla durdurulur. Tuşa basmanız onay yerine geçer. Ardından pane'de `stopped: npm run dev` yazar. Task durmadıysa pane'de nedeniyle birlikte `not stopped: ...` yazar. Task da listede kalır. Bağlı ekranlardan hiçbiri pane çizemiyorsa (örneğin bir `-p` çalıştırmasında) engine pane açmaz. Bu durumda `/bg-tasks` bunu engine'in verdiği nedenle birlikte yazar. `/bg-tasks list` ve `/bg-tasks stop <id>` aynı işi pane olmadan yapar.
 5. [sidebar](../sidebar) açıkken liste sidebar'da gösterilir ve status line boş kalır. Liste tek bir section'dır. Section'ın başlığında task sayısı yazar (`2 running`). Section aynı satırları içerir ve her satırın önünde o task'a ait bir `[ stop ]` butonu bulunur. Satırda yaş ve task'ı başlatan gri renktedir. Komut varsayılan renktedir. Yaş bir saate ulaşınca sarıya döner. Böylece kontrolden çıkmış bir task kolayca fark edilir. Buton `/bg-tasks stop <id>` komutunu çalıştırır ve task'ı aynı yolla durdurur. Satır butonundan önceki bir sidebar satırları butonsuz çizer. Orada pane ve `/bg-tasks stop <id>` çalışmaya devam eder. Sidebar yoksa her şey yukarıdaki gibi çalışır.
 6. Kimse durdurmadan biten bir task sidebar'ın stream'ine de bir kayıt yazar. Böylece pane biten task'ların kaydını tutar. Yukarıdaki section ise sadece çalışan task'ları gösterir. Kayıt task'ın nasıl bittiğini gösterir. Sadece bu kelime renklidir: `completed` için yeşil `finished`, `killed` için sarı, `failed` ve engine'in gönderdiği diğer bütün status'lar için kırmızı:
 
@@ -72,7 +72,7 @@ Reach L2: mod bir tool çağırır.
     2. Çalıştırır:   engine'in TaskStop tool'unu; sadece siz pane'de tuşa bastığınızda ya da sidebar butonuna tıkladığınızda
     3. Gönderir:     modele hiçbir şey; status line ve pane sadece sizin için çizilir
     4. Saklar:       açık/kapalı ayarını $.store içinde; task listesini session boyunca bellekte
-    5. Düşman girdi: TaskStop'a gönderilen task id sadece engine'in kendi Bash sonuçlarından oluşan listeden gelir; bildirim metninde sadece id aranır
+    5. Düşman girdi: TaskStop'a gönderilen task id sadece engine'in kendi Bash sonuçlarından oluşan listeden gelir; listedeki bir id'yi içeren bir <task-notification> bloğu taşıyan sıradaki bir mesaj ya da bir subagent mesajı o task'ı listeden düşürür, process ise çalışmaya devam eder, çünkü engine sıradaki mesajlardan hangisinin kendi bildirimi olduğunu işaretlemez
 
 ## Sınırlar
 
