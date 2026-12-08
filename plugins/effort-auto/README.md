@@ -1,5 +1,7 @@
 # effort-auto
 
+![](.claude-plugin/icon.png)
+
 One effort setting never fits a whole session: `max` wastes minutes and tokens on "thanks", `low` rushes an architecture question. This mod has a small model rate how hard each of your prompts is, and runs that turn, with the subagents it starts, at the matching effort. You can limit the levels a rated turn runs at. The next turn starts again from the session's own effort, so nothing has to be set back.
 
 ## What it does

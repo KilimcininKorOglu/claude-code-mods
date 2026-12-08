@@ -1,5 +1,7 @@
 # effort-auto
 
+![](.claude-plugin/icon.png)
+
 Tek bir effort ayarı bir session'ın tamamına uymaz. `max` bir "teşekkürler" için dakikalar ve token'lar harcar. `low` ise bir mimari sorusunu aceleye getirir. Bu mod, her prompt'unuzun ne kadar zor olduğunu küçük bir modele puanlatır. Ardından o turn'ü ve turn'ün başlattığı subagent'ları uygun effort ile çalıştırır. Puanlanan bir turn'ün kullanabileceği seviyeleri sınırlayabilirsiniz. Sonraki turn yine session'ın kendi effort'u ile başlar. Bu yüzden hiçbir ayarı geri almanız gerekmez.
 
 ## Ne yapar
