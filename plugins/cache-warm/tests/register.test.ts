@@ -891,6 +891,38 @@ function resumeWorld(on: On, store: [string, unknown][]): World {
   return w
 }
 
+/** The fields Claude Code sends for a /clear. */
+const cleared = () => ({ session_id: 'S1', transcript_path: '/t', cwd: '/work', hook_event_name: 'SessionStart', source: 'clear' }) as never
+
+describe('clear', () => {
+  withSidebar('/clear draws the pane again from the cleared state, not from the tally it dropped', async ($, on) => {
+    const bar: Bar = { open: true, sections: [] }
+    seatSidebar(on, bar)
+    const w = world(on, [])
+    on('classic.SessionStart', () => ({}))
+    w.live.tokens = 200_000
+    await $.session.start(session)
+    await $.turn.complete(turn())
+    await w.clock.advance(3 * HOUR)
+    await $.turn.complete(turn({ usage: usage({ cache_read_input_tokens: 0, cache_creation_input_tokens: 200_502 }) }))
+    await $.classic.SessionStart(cleared())
+    expect(bar.sections.filter(s => s.key === 'window').at(-1)?.lines).toEqual(['off · no cold write'])
+    expect(w.store.has('deadline:S1')).toBe(false)
+  })
+
+  test('/clear under always starts the endless loop again', async ($, on) => {
+    const w = world(on, [warm], { store: [['always', true]] })
+    on('classic.SessionStart', () => ({}))
+    await $.session.start(session)
+    await $.turn.complete(turn())
+    await $.classic.SessionStart(cleared())
+    expect(w.statuses.at(-1)).toBe('always · waiting for the first turn')
+    await $.turn.complete(turn())
+    await w.clock.advance(50 * MIN)
+    expect(w.forks).toBe(1)
+  })
+})
+
 describe('keep warm after a resume', () => {
   test('a resume with the cache still warm sends the keep-warm message, and its turn arms the ping', async ($, on) => {
     const w = resumeWorld(on, [['request:S1', START - 30 * MIN]])

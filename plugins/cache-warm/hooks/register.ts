@@ -432,7 +432,9 @@ async function clearSession($: EngineInterface, s: State): Promise<void> {
   await stop($, s, null)
   resetForClear(s)
   s.sid = await $.session.id()
+  // stop drew the state before the reset; the pane shows the cleared one either way.
   if (await readAlways($, s)) await startEndless($, s)
+  else await showStatus($, s)
 }
 
 /** The origins of a message the person sent themselves, which is what arms a window again. */
