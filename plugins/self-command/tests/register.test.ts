@@ -7,11 +7,15 @@ tier('user')
 
 const KNOWN = ['reload-plugins', 'sage-memory', 'clear', 'model']
 
-/** `ran` holds each command the engine ran with its arguments; `failing` names a command the engine refuses. */
-type World = { clock: MockClock; ran: string[]; tools: string[]; submitted: string[]; failing?: string; sendFails?: true }
+/**
+ * `ran` holds, in order, each command the engine ran with its arguments and each prompt that entered:
+ * `prompt <text>` for one sent as the person's own words, `plain <text>` for one with the plugin frame.
+ * `failing` names a command the engine refuses; `drop` makes the engine drop every prompt with that reason.
+ */
+type World = { clock: MockClock; ran: string[]; tools: string[]; logs: string[]; failing?: string; drop?: string }
 
 function world(on: On): World {
-  const w: World = { clock: mock.clock(on), ran: [], tools: [], submitted: [] }
+  const w: World = { clock: mock.clock(on), ran: [], tools: [], logs: [] }
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('tool.register', (_, e) => {
     w.tools.push(e.name)
@@ -19,16 +23,21 @@ function world(on: On): World {
   })
   on('command.list', () => ({ value: KNOWN.map(name => ({ name, description: name, source: 'builtin' as const })) }))
   on('command.run', (_, e) => {
-    if (e.command === 'self-command:send' && w.sendFails === true) throw new Error('unknown command')
     if (e.command === w.failing) throw new Error('the command failed')
     w.ran.push(`${e.command} ${e.args}`.trim())
     return e.command === 'reload-plugins' ? { text: 'Reloaded: 12 plugins' } : {}
   })
   on('prompt.submit', (_, e) => {
-    w.submitted.push(e.text)
+    if (w.drop !== undefined) return { drop: w.drop }
+    const origin = e.origin as { kind?: string; name?: string; asUser?: boolean } | undefined
+    const asUser = origin?.kind === 'plugin' && origin.name === 'self-command' && origin.asUser === true
+    w.ran.push(`${asUser ? 'prompt' : 'plain'} ${e.text}`)
     return { text: e.text }
   })
-  on('ui.log', () => ({ value: undefined }))
+  on('ui.log', (_, e) => {
+    w.logs.push(e.text)
+    return { value: undefined }
+  })
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
   return w
@@ -88,7 +97,8 @@ describe('self-command', () => {
     expect(w.ran).toEqual([])
     await $.turn.complete(mainEnd)
     await w.clock.settle()
-    expect(w.ran).toEqual(['reload-plugins', 'self-command:send The command /reload-plugins, which you ran with the self-command tool, ran. Its output:\nReloaded: 12 plugins'])
+    // The report goes out as the person's own words, so the model reads it without the plugin frame.
+    expect(w.ran).toEqual(['reload-plugins', 'prompt The command /reload-plugins, which you ran with the self-command tool, ran. Its output:\nReloaded: 12 plugins'])
   })
 
   test('a refused name runs nothing, and a command that fails is reported as not run', async ($, on) => {
@@ -104,18 +114,19 @@ describe('self-command', () => {
     await $.turn.complete(mainEnd)
     await w.clock.settle()
     // The test engine reports a world hook that throws as a command no hook implements.
-    expect(w.ran).toEqual(['self-command:send The command /sage-memory triage, which you ran with the self-command tool, did not run: no implementation for command.run'])
+    expect(w.ran).toEqual(['prompt The command /sage-memory triage, which you ran with the self-command tool, did not run: no implementation for command.run'])
   })
 
-  test('a send command the engine refuses goes out as a plugin prompt', async ($, on) => {
+  test('a report the engine drops is logged, and the next queued command still runs', async ($, on) => {
     const w = world(on)
-    w.sendFails = true
+    w.drop = 'a stop is pending'
     await $.session.start(start)
     await $.tool.call({ tool: 'mcp__self-command__run', command: 'sage-memory', args: 'stats' })
+    await $.tool.call({ tool: 'mcp__self-command__run', command: 'reload-plugins' })
     await $.turn.complete(mainEnd)
     await w.clock.settle()
-    expect(w.ran).toEqual(['sage-memory stats'])
-    expect(w.submitted).toEqual(['The command /sage-memory stats, which you ran with the self-command tool, ran. Its output:\n(no text)'])
+    expect(w.ran).toEqual(['sage-memory stats', 'reload-plugins'])
+    expect(w.logs).toEqual(['the report was dropped: a stop is pending', 'the report was dropped: a stop is pending'])
   })
 
   // The engine refuses a command from a timer a tool.call hook set ("run it from a later event
@@ -136,13 +147,12 @@ describe('self-command', () => {
     await w.clock.settle()
     expect(w.ran).toEqual([
       'reload-plugins',
-      'self-command:send The command /reload-plugins, which you ran with the self-command tool, ran. Its output:\nReloaded: 12 plugins',
+      'prompt The command /reload-plugins, which you ran with the self-command tool, ran. Its output:\nReloaded: 12 plugins',
       'sage-memory stats',
-      'self-command:send The command /sage-memory stats, which you ran with the self-command tool, ran. Its output:\n(no text)',
+      'prompt The command /sage-memory stats, which you ran with the self-command tool, ran. Its output:\n(no text)',
     ])
     await $.turn.complete(mainEnd)
     await w.clock.settle()
     expect(w.ran).toHaveLength(4)
-    expect(w.submitted).toEqual([])
   })
 })

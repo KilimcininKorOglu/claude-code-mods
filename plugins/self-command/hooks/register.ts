@@ -6,13 +6,16 @@ type State = { running?: Request }
 
 const messageOf = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
-/** Hands the model a report as a prompt of its own, through the send command, else as a plugin prompt. */
+/**
+ * Hands the model a report as the person's own words (`asUser`), so the model reads the text alone,
+ * without the plugin frame. A dropped or failed submit is logged, and the queue goes on.
+ */
 async function send($: EngineInterface, report: string): Promise<void> {
   try {
-    await $.command.run({ command: 'self-command:send', args: report })
+    const res = await $.prompt.submit({ text: report, asUser: true })
+    if (res.drop !== undefined) $.ui.log(`the report was dropped: ${res.drop}`)
   } catch (err) {
-    $.ui.log(`the report could not be sent (${messageOf(err)}), so it went as a plugin prompt`)
-    await $.prompt.submit({ text: report })
+    $.ui.log(`the report was not sent: ${messageOf(err)}`)
   }
 }
 
