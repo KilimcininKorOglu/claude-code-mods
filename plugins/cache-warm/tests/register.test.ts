@@ -59,6 +59,8 @@ const run = (command: 'cache-warm' | 'cache-status', args = ''): CommandRunInput
 type ForkAnswer = Error | ModelForkResult | { read: number; write: number; out?: number }
 
 const NOTHING_TO_FORK: ModelForkResult ={ isAnswered: false, reason: 'nothing-to-fork' }
+/** The transcript the engine names for session S1 unless a test names another. */
+const TRANSCRIPT = '/Users/u/.claude/projects/-work/S1.jsonl'
 const NO_USAGE = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }
 
 type World = {
@@ -72,8 +74,8 @@ type World = {
   settings: Record<string, unknown>
   /** The session transcripts on disk, by path, with their last write time. */
   transcripts: Map<string, number>
-  /** The directory the session started in, which a shell `cd` does not move. */
-  root: string
+  /** The transcript `$.session.info()` names; empty in a session that keeps none on this machine. */
+  transcriptPath: string
   /** Each text the mod submitted as the person's own words (`asUser`) that the engine took. */
   sent: string[]
   /** The engine drops every submitted prompt with this reason. */
@@ -92,12 +94,11 @@ function world(on: On, answers: ForkAnswer[], opts: { store?: [string, unknown][
     live: {},
     settings: {},
     transcripts: new Map(),
-    root: '/work',
+    transcriptPath: TRANSCRIPT,
     sent: [],
   }
-  on('session.root', () => ({ value: w.root }))
+  on('session.info', () => ({ value: { transcriptPath: w.transcriptPath } }))
   on('settings.read', () => ({ value: w.settings }))
-  on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/Users/u' : undefined }))
   on('fs.exists', (_, e) => ({ value: w.transcripts.has(e.path) }))
   on('fs.stat', (_, e) => ({ value: { kind: 'file' as const, size: 1, mtimeMs: w.transcripts.get(e.path) ?? 0, isLink: false } }))
   on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
@@ -533,11 +534,12 @@ describe('always', () => {
     expect(w.store.has('always')).toBe(false)
   })
 
-  test('a reload in a warm conversation reads the last request from the transcript and pings on time', async ($, on) => {
+  test('a reload in a warm conversation reads the last request from the transcript the engine names and pings on time', async ($, on) => {
     const w = world(on, [warm], { store: [['always', true]] })
     w.live.tokens = 200_000
-    w.root = '/work/app.v1'
-    w.transcripts.set('/Users/u/.claude/projects/-work-app-v1/S1.jsonl', START - 10 * MIN)
+    // A config directory of its own (CLAUDE_CONFIG_DIR): only the engine knows where the transcript is.
+    w.transcriptPath = '/Users/u/cfg/projects/-work-app-v1/S1.jsonl'
+    w.transcripts.set(w.transcriptPath, START - 10 * MIN)
     await $.session.start({ ...session, cwd: '/work/app.v1' })
     expect((await $.command.run(run('cache-warm', 'status'))).text).toBe('always · ping in 40m')
     await w.clock.advance(40 * MIN)
@@ -546,10 +548,10 @@ describe('always', () => {
     expect((await $.command.run(run('cache-warm', 'status'))).text).toMatch(/last ping read 200k \$0\.05 \(/)
   })
 
-  test('a reload after a shell cd reads the transcript under the directory the session started in', async ($, on) => {
+  test('a reload after a shell cd reads the transcript the engine names, not one under the new directory', async ($, on) => {
     const w = world(on, [warm], { store: [['always', true]] })
     w.live.tokens = 200_000
-    w.transcripts.set('/Users/u/.claude/projects/-work/S1.jsonl', START - 10 * MIN)
+    w.transcripts.set(TRANSCRIPT, START - 10 * MIN)
     await $.session.start({ ...session, cwd: '/work/plugins/sub' })
     expect((await $.command.run(run('cache-warm', 'status'))).text).toBe('always · ping in 40m')
   })
@@ -586,7 +588,16 @@ describe('always', () => {
     const w = world(on, [], { store: [['always', true]] })
     w.live.tokens = 200_000
     await $.session.start(session)
-    expect(w.logs).toEqual(['the last request time of this session was not read: /Users/u/.claude/projects/-work/S1.jsonl does not exist'])
+    expect(w.logs).toEqual([`the last request time of this session was not read: ${TRANSCRIPT} does not exist`])
+  })
+
+  test('a reload in a session that keeps no transcript on this machine says so and waits for the first turn', async ($, on) => {
+    const w = world(on, [warm], { store: [['always', true]] })
+    w.live.tokens = 200_000
+    w.transcriptPath = ''
+    await $.session.start(session)
+    expect(w.logs).toEqual(['the last request time of this session was not read: the session keeps no transcript on this machine'])
+    expect((await $.command.run(run('cache-warm', 'status'))).text).toBe('always · waiting for the first turn')
   })
 
   test('a reload whose transcript is older than the cache waits for the first turn instead of paying a cold ping', async ($, on) => {

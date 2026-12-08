@@ -28,7 +28,6 @@ import {
   resetForClear,
   seedFromResume,
   statusText,
-  transcriptPath,
   TTL_MS,
   unsentText,
   wantsKeepWarm,
@@ -576,12 +575,15 @@ function scheduleKeepWarm($: EngineInterface, s: State): void {
 }
 
 /**
- * The transcript lies under the directory the session started in, which a shell `cd` does not move
- * (measured: a module reloaded after `cd sub` looked under `sub` and found nothing).
+ * The engine names the transcript, so a shell `cd` or a config directory of its own does not move the
+ * file this reads (measured on 2.1.339: the path stayed the same after `cd alt`).
  */
 async function seedFromTranscript($: EngineInterface, s: State, now: number): Promise<void> {
-  const configDir = (await $.env.get('CLAUDE_CONFIG_DIR')) || `${(await $.env.get('HOME')) ?? ''}/.claude`
-  const path = transcriptPath(configDir, await $.session.root(), s.sid)
+  const { transcriptPath: path } = await $.session.info()
+  if (path === '') {
+    $.ui.log('the last request time of this session was not read: the session keeps no transcript on this machine')
+    return
+  }
   try {
     if (!(await $.fs.exists(path))) {
       $.ui.log(`the last request time of this session was not read: ${path} does not exist`)
