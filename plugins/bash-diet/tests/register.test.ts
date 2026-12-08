@@ -24,13 +24,13 @@ type World = {
   registered: boolean
   /** Whether git does not finish, as when the engine cuts it at its time limit. */
   gitDown?: true
-  now: number
+  clock: ReturnType<typeof mock.clock>
   /** The store every window shares, which a test writes as another window. */
   store: Map<string, unknown>
 }
 
 function world(on: On): World {
-  const w: World = { stdout: '', stderr: '', exitCode: 0, files: new Map(), ran: [], logs: [], statuses: [], decisions: {}, mtimes: new Map(), registered: false, now: new Date(2026, 8, 25, 14, 30).getTime(), store: new Map() }
+  const w: World = { stdout: '', stderr: '', exitCode: 0, files: new Map(), ran: [], logs: [], statuses: [], decisions: {}, mtimes: new Map(), registered: false, clock: mock.clock(on, { now: new Date(2026, 8, 25, 14, 30).getTime() }), store: new Map() }
   on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
   on('store.set', (_, e) => {
     w.store.set(e.key, e.value)
@@ -42,7 +42,6 @@ function world(on: On): World {
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('ui.status', (_, e) => { w.statuses.push(e.text); return { value: undefined } })
   on('session.root', () => ({ value: '/Users/u/app' }))
-  on('clock.now', () => ({ value: w.now }))
   on('session.id', () => ({ value: 's1' }))
   on('session.model', () => ({ value: 'claude-opus-5-5' }))
   on('session.usage', () => ({ value: { startedAt: 0, context: {} as never, rateLimits: [], cost: { usd: 1.5 } } }))
@@ -291,7 +290,7 @@ describe('bash-diet', () => {
     w.stdout = NOISY
     await bash($, './build.sh')
     const day = JSON.parse(w.files.get(`${GAIN}/2026-09-25-s1.jsonl`) ?? '{}') as Record<string, unknown>
-    expect(day).toEqual({ at: w.now, project: 'app', family: 'other', raw: NOISY.length, shown: 'step\nretrying (×40)\ndone'.length })
+    expect(day).toEqual({ at: w.clock.now(), project: 'app', family: 'other', raw: NOISY.length, shown: 'step\nretrying (×40)\ndone'.length })
     const summary = (await $.command.run(run('gain'))).text
     expect(summary).toMatch(/^since 2026-09-24: 2 results · [\d.]+k → \d+ chars \(−\d+%\) · ~[\d.]+k tokens estimated\ntop commands:\n  cargo test  1 result · 40k → 400 chars \(−99%\) · ~9\.9k tokens estimated\n  other       1 result/)
     expect(summary).toMatch(/\(1 unreadable line\(s\) in \/Users\/u\/\.claude\/bash-diet\/gain left out\)$/)
@@ -304,7 +303,7 @@ describe('bash-diet', () => {
   test('a module loaded again keeps the session\'s earlier records and goes on counting from them', async ($, on) => {
     const w = world(on)
     const file = '/Users/u/.claude/bash-diet/gain/2026-09-25-s1.jsonl'
-    const before = JSON.stringify({ at: w.now - 60_000, project: 'app', family: 'git status', raw: 400, shown: 100 })
+    const before = JSON.stringify({ at: w.clock.now() - 60_000, project: 'app', family: 'git status', raw: 400, shown: 100 })
     put(w, file, before)
     await started($)
     expect((await $.command.run(run(''))).text).toBe('on · 1 result(s) shrunk · 400 → 100 chars (−75%) · ~75 tokens estimated')
@@ -319,23 +318,43 @@ describe('bash-diet', () => {
     const w = world(on)
     await started($)
     const dir = '/Users/u/.claude/projects/-Users-u-app'
-    w.now = 40 * 24 * 60 * 60 * 1000
+    const now = w.clock.now()
     put(w, `${dir}/s1.jsonl`, '')
-    w.mtimes.set(`${dir}/s1.jsonl`, w.now)
+    w.mtimes.set(`${dir}/s1.jsonl`, now)
     put(w, `${dir}/s0.jsonl`, [
       ...callRows('a', 'git log --onelin -5', 'Exit code 128\nfatal: unrecognized argument: --onelin', true),
       ...callRows('b', 'git log --oneline -5', 'abc fix'),
       ...callRows('c', 'node -e 1', 'x'.repeat(400)),
     ].join('\n'))
-    w.mtimes.set(`${dir}/s0.jsonl`, w.now - 60_000)
+    w.mtimes.set(`${dir}/s0.jsonl`, now - 60_000)
     put(w, '/Users/u/.claude/projects/-Users-u-other/s9.jsonl', callRows('d', 'ls', 'a').join('\n'))
-    w.mtimes.set('/Users/u/.claude/projects/-Users-u-other/s9.jsonl', w.now)
+    w.mtimes.set('/Users/u/.claude/projects/-Users-u-other/s9.jsonl', now)
+    put(w, '/Users/u/.claude/projects/-Users-u-old/s8.jsonl', callRows('e', 'make', 'a').join('\n'))
+    w.mtimes.set('/Users/u/.claude/projects/-Users-u-old/s8.jsonl', now - 31 * 24 * 60 * 60 * 1000)
     expect((await $.command.run(run('discover'))).text).toMatch(/^3 Bash calls in 2 session\(s\) of the last 30 days; .*\nno filter reads these .*\n  node  1 call  ~100 tokens/)
     expect((await $.command.run(run('learn'))).text).toBe('1 corrected command(s) in 2 session(s) of the last 30 days:\n- `git log --onelin -5` failed (unknown flag); `git log --oneline -5` worked.')
     expect((await $.command.run(run('learn write'))).text).toBe('wrote 1 correction(s) to .claude/rules/cli-corrections.md')
     expect(w.files.get('/Users/u/app/.claude/rules/cli-corrections.md')).toContain('`git log --oneline -5` worked.')
     expect((await $.command.run(run('learn 0'))).text).toBe('learn expects a number of days from 1 to 365')
-    expect((await $.command.run(run('discover all'))).text).toBe('reading 3 transcript(s) of every project from the last 30 days; the report follows as a log line')
+  })
+
+  // The terminal draws one log entry per line and cuts it at 2,000 characters, so a report sent as one
+  // entry reaches the person as a single cut line with its line breaks drawn as other characters.
+  test('discover all reads every project after the command answers, and reports one log entry per line', async ($, on) => {
+    const w = world(on)
+    await started($)
+    const now = w.clock.now()
+    const at = (path: string, rows: string[], age: number): void => { put(w, path, rows.join('\n')); w.mtimes.set(path, now - age) }
+    at('/Users/u/.claude/projects/-Users-u-app/s0.jsonl', [...callRows('a', 'node -e 1', 'x'.repeat(400)), ...callRows('b', 'git status', 'On branch main')], 60_000)
+    at('/Users/u/.claude/projects/-Users-u-other/s9.jsonl', callRows('d', 'node -e 2', 'y'.repeat(400)), 0)
+    at('/Users/u/.claude/projects/-Users-u-old/s8.jsonl', callRows('e', 'make', 'a'), 31 * 24 * 60 * 60 * 1000)
+    expect((await $.command.run(run('discover all'))).text).toBe('reading 2 transcript(s) of every project from the last 30 days; the report follows in the log')
+    await $.command.run(run(''))
+    expect(w.logs).toEqual([])
+    await w.clock.settle()
+    expect(w.logs[0]).toMatch(/^3 Bash calls in 2 session\(s\) of the last 30 days; the model read ~\d+ tokens of their output$/)
+    expect(w.logs).toContain('  node  2 calls  ~200 tokens')
+    expect(w.logs.filter(l => l.includes('\n'))).toEqual([])
   })
 
   test('the note on the filter reaches the model at the session start while on', async ($, on) => {
