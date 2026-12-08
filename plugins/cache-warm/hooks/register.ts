@@ -249,6 +249,18 @@ async function followAlways($: EngineInterface, s: State): Promise<void> {
   if ((await readAlways($, s)) && !hasWindow(s)) await startEndless($, s)
 }
 
+/**
+ * Runs a timer's work and reports a throw. The engine takes nothing back from a timer's function, so a
+ * rejection there would reach no one (measured: the test engine called it a rejection nothing handled).
+ */
+async function guarded($: EngineInterface, failure: string, work: () => Promise<void>): Promise<void> {
+  try {
+    await work()
+  } catch (err) {
+    $.ui.log(`${failure}, ${errorText(err)}`)
+  }
+}
+
 /** The minute's redraw of a running window, which first ends a loop another session turned off. */
 async function redraw($: EngineInterface, s: State): Promise<void> {
   if (!(await endedElsewhere($, s))) await showStatus($, s)
@@ -271,7 +283,7 @@ async function arm($: EngineInterface, s: State): Promise<void> {
   }
   if (hasWindow(s) && s.lastRequestAt && !s.compacted) {
     const delay = Math.max(1000, s.lastRequestAt + s.every - now)
-    s.pending = $.clock.after(delay, () => { void runPing($, s) })
+    s.pending = $.clock.after(delay, () => { void guarded($, 'the ping step failed', () => runPing($, s)) })
   }
   // A session with no window draws too, so the pane follows the state instead of holding the last one.
   await showStatusAt($, s, now)
@@ -571,7 +583,7 @@ async function keepWarmAfterResume($: EngineInterface, s: State): Promise<void> 
 function scheduleKeepWarm($: EngineInterface, s: State): void {
   if (!s.started || !s.keepWarmDue) return
   s.keepWarmDue = false
-  $.clock.after(KEEP_WARM_AFTER_MS, () => { void keepWarmAfterResume($, s) })
+  $.clock.after(KEEP_WARM_AFTER_MS, () => { void guarded($, 'the keep-warm message was not sent', () => keepWarmAfterResume($, s)) })
 }
 
 /**
@@ -619,7 +631,7 @@ export const register: Register = on => {
     if (s.always) await startEndless($, s)
     await registerCommands($)
     // A -p run draws nothing, so only an interactive session redraws on a timer, and only while a window runs.
-    if (e.isInteractive) $.clock.every(REDRAW_MS, () => { if (hasWindow(s)) void redraw($, s) })
+    if (e.isInteractive) $.clock.every(REDRAW_MS, () => { if (hasWindow(s)) void guarded($, "the minute's redraw failed", () => redraw($, s)) })
     await showStatus($, s)
     s.started = true
     scheduleKeepWarm($, s)

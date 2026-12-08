@@ -80,6 +80,8 @@ type World = {
   sent: string[]
   /** The engine drops every submitted prompt with this reason. */
   drop?: string
+  /** Every store read fails, as a store file the engine cannot read. */
+  failStore?: boolean
 }
 
 // The engine beneath the mod: the store, the session, and a fork that answers
@@ -101,7 +103,10 @@ function world(on: On, answers: ForkAnswer[], opts: { store?: [string, unknown][
   on('settings.read', () => ({ value: w.settings }))
   on('fs.exists', (_, e) => ({ value: w.transcripts.has(e.path) }))
   on('fs.stat', (_, e) => ({ value: { kind: 'file' as const, size: 1, mtimeMs: w.transcripts.get(e.path) ?? 0, isLink: false } }))
-  on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
+  on('store.get', (_, e) => {
+    if (w.failStore === true) throw new Error('the store cannot be read')
+    return { value: w.store.get(e.key) }
+  })
   on('store.set', (_, e) => { w.store.set(e.key, e.value); return { value: undefined } })
   on('store.delete', (_, e) => { w.store.delete(e.key); return { value: undefined } })
   on('store.keys', () => ({ value: [...w.store.keys()] }))
@@ -610,6 +615,14 @@ describe('always', () => {
     expect(w.forks).toBe(0)
   })
 
+  test("a store read that fails in the minute's redraw is reported, not lost", async ($, on) => {
+    const w = world(on, [], { store: [['always', true]] })
+    await $.session.start(session)
+    w.failStore = true
+    await w.clock.advance(MIN)
+    expect(w.logs).toEqual([expect.stringMatching(/^the minute's redraw failed, /)])
+  })
+
   test('the endless loop keeps pinging past six hours', async ($, on) => {
     const w = world(on, Array.from({ length: 8 }, () => warm), { store: [['always', true]] })
     await $.session.start(session)
@@ -937,6 +950,16 @@ describe('clear', () => {
 })
 
 describe('keep warm after a resume', () => {
+  test('a store read that fails before the keep-warm message is reported, not lost', async ($, on) => {
+    const w = resumeWorld(on, [['request:S1', START - 30 * MIN]])
+    await $.session.start(session)
+    await $.classic.SessionStart(resumed(30 * 60))
+    w.failStore = true
+    await w.clock.advance(3000)
+    expect(w.sent).toEqual([])
+    expect(w.logs.at(-1)).toMatch(/^the keep-warm message was not sent, /)
+  })
+
   test('a resume with the cache still warm sends the keep-warm message, and its turn arms the ping', async ($, on) => {
     const w = resumeWorld(on, [['request:S1', START - 30 * MIN]])
     await $.session.start(session)
