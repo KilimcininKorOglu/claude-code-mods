@@ -1,5 +1,7 @@
 # MOD_NAME
 
+![](.claude-plugin/icon.png)
+
 MOD_DESCRIPTION
 
 ## Install

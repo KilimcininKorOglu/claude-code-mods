@@ -2,8 +2,9 @@ MARKETPLACE   := .claude-plugin/marketplace.json
 TEMPLATE      := templates/mod
 PLUGINS       := $(wildcard plugins/*)
 TYPES_ARCHIVE := .claude/claude-code-types
+ICONS         := icons
 
-.PHONY: help validate test new-mod clean types-archive
+.PHONY: help validate test new-mod clean types-archive icons
 
 help:
 	@echo "make validate                        validate the marketplace and every mod (strict)"
@@ -11,10 +12,16 @@ help:
 	@echo "make new-mod NAME=x DESC='...'       scaffold plugins/x from $(TEMPLATE) and register it"
 	@echo "make clean                           remove node_modules and generated types"
 	@echo "make types-archive                   keep each Claude Code version's plugin types in $(TYPES_ARCHIVE)/<version>"
+	@echo "make icons                           render $(ICONS)/<mod>.svg to each mod's .claude-plugin/icon.png (needs rsvg-convert)"
 
 validate:
 	claude plugin validate --strict .
 	@set -e; for p in $(PLUGINS); do claude plugin validate --strict $$p; done
+	@set -e; for p in $(PLUGINS); do \
+		m=$$(basename $$p); \
+		[ -f $(ICONS)/$$m.svg ] || { echo "$(ICONS)/$$m.svg is missing"; exit 1; }; \
+		[ -f $$p/.claude-plugin/icon.png ] || { echo "$$p/.claude-plugin/icon.png is missing (make icons)"; exit 1; }; \
+	done
 	sh scripts/validate-dependents.sh
 	@set -e; for f in plugins/*/types/sidebar.d.ts; do \
 		cmp -s plugins/sidebar/types/index.d.ts $$f || { echo "$$f differs from plugins/sidebar/types/index.d.ts"; exit 1; }; \
@@ -35,7 +42,8 @@ new-mod:
 	@test ! -e plugins/$(NAME) || { echo "plugins/$(NAME) already exists"; exit 1; }
 	mkdir -p plugins
 	cp -R $(TEMPLATE) plugins/$(NAME)
-	find plugins/$(NAME) -type f -exec perl -pi -e 's/MOD_NAME/$$ENV{NAME}/g; s/MOD_DESCRIPTION/$$ENV{DESC}/g' {} +
+	cp $(ICONS)/_template.svg $(ICONS)/$(NAME).svg
+	find plugins/$(NAME) -type f ! -name '*.png' -exec perl -pi -e 's/MOD_NAME/$$ENV{NAME}/g; s/MOD_DESCRIPTION/$$ENV{DESC}/g' {} +
 	jq --arg n "$(NAME)" --arg d "$(DESC)" \
 		'.plugins += [{name: $$n, source: ("./plugins/" + $$n), description: $$d, category: "development", tags: ["mods", "function-hooks", "hooks-module"]}]' \
 		$(MARKETPLACE) > $(MARKETPLACE).tmp && mv $(MARKETPLACE).tmp $(MARKETPLACE)
@@ -59,4 +67,16 @@ types-archive:
 		tmp="$(TYPES_ARCHIVE)/.$$v.tmp"; rm -rf "$$tmp"; \
 		cp -R "$$(dirname "$$(dirname "$$f")")" "$$tmp"; mv "$$tmp" "$(TYPES_ARCHIVE)/$$v"; \
 		echo "archived $$v from $$f"; \
+	done
+
+# The validator takes a mod's listing icon from .claude-plugin/icon.png: a square PNG of 512 to 2048 px,
+# never an SVG. The SVG in $(ICONS)/ is the source; each PNG is written to a temporary name first, so an
+# interrupted run never leaves a partial icon behind.
+icons:
+	@command -v rsvg-convert >/dev/null || { echo "rsvg-convert is required (brew install librsvg)"; exit 1; }
+	@set -e; for d in $(PLUGINS) $(TEMPLATE); do \
+		m=$$(basename $$d); [ "$$d" = "$(TEMPLATE)" ] && m=_template; \
+		s=$(ICONS)/$$m.svg; [ -f "$$s" ] || { echo "$$s is missing"; exit 1; }; \
+		t=$$d/.claude-plugin/.icon.png.tmp; \
+		rsvg-convert -w 512 -h 512 -o "$$t" "$$s"; mv "$$t" $$d/.claude-plugin/icon.png; \
 	done
