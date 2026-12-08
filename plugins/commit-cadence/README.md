@@ -1,5 +1,7 @@
 # commit-cadence
 
+![](.claude-plugin/icon.png)
+
 A long session easily ends with twenty changed files and one giant commit, where the fix, the refactor and the experiment are all mixed up. This mod looks at the working tree at the end of every turn and tells you, and the model, what is still uncommitted, so finished work gets committed as it lands instead of piling up for the end.
 
 ## What it does

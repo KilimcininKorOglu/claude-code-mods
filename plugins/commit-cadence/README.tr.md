@@ -1,5 +1,7 @@
 # commit-cadence
 
+![](.claude-plugin/icon.png)
+
 Uzun bir session çoğu zaman yirmi değişmiş dosya ve tek bir büyük commit ile biter. Bu commit'te düzeltme, refactor ve deneme kodu birbirine karışır. Bu mod her turn'ün sonunda working tree'yi kontrol eder. Hâlâ commit edilmemiş dosyaları size ve modele gösterir. Böylece biten iş sona bırakılmaz, bittiği anda commit edilir.
 
 ## Ne yapar
