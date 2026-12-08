@@ -818,6 +818,27 @@ describe('store per session', () => {
     expect(w.forks).toBe(1)
   })
 
+  test('a window restored from the store keeps its length, so the next message arms it again as long', async ($, on) => {
+    const w = world(on, [warm, warm, warm], { store: [['deadline:S1', START + 2 * HOUR], ['window:S1', 2 * HOUR]] })
+    await $.session.start(session)
+    await $.turn.complete(turn())
+    await w.clock.advance(3 * HOUR)
+    expect((await $.command.run(run('cache-warm', 'status'))).text).toBe('off · 2h again at your next message · no cold write · context 201k tokens')
+    await $.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'composer' } })
+    expect(w.store.get('deadline:S1')).toBe(START + 5 * HOUR)
+    expect(w.store.get('window:S1')).toBe(2 * HOUR)
+  })
+
+  test('a window stored without its length ends without coming back', async ($, on) => {
+    const w = world(on, [warm, warm, warm], { store: [['deadline:S1', START + 2 * HOUR]] })
+    await $.session.start(session)
+    await $.turn.complete(turn())
+    await w.clock.advance(3 * HOUR)
+    expect((await $.command.run(run('cache-warm', 'status'))).text).toBe('off · no cold write · context 201k tokens')
+    await $.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'composer' } })
+    expect(w.store.has('deadline:S1')).toBe(false)
+  })
+
   test('off deletes only this session\'s keys and the always switch', async ($, on) => {
     const w = world(on, [], { sid: 'mine', store: [['deadline:other', START + HOUR], ['every:other', MIN], ['always', true]] })
     await $.session.start(session)
@@ -831,15 +852,15 @@ describe('store per session', () => {
     const w = world(on, [], {
       sid: 'mine',
       store: [
-        ['deadline:mine', START - MIN], ['every:mine', MIN],
+        ['deadline:mine', START - MIN], ['every:mine', MIN], ['window:mine', HOUR],
         ['deadline:recent', START - DAY], ['every:recent', MIN],
-        ['deadline:old', START - 8 * DAY], ['every:old', MIN],
-        ['deadline:live', START + HOUR],
+        ['deadline:old', START - 8 * DAY], ['every:old', MIN], ['window:old', HOUR],
+        ['deadline:live', START + HOUR], ['window:live', 2 * HOUR],
         ['deadline:broken', 'x'],
       ],
     })
     await $.session.start(session)
-    expect([...w.store.keys()]).toEqual(['deadline:live'])
+    expect([...w.store.keys()]).toEqual(['deadline:live', 'window:live'])
   })
 })
 

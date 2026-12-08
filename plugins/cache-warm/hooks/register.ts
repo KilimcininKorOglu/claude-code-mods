@@ -44,6 +44,7 @@ const KEEP_WARM_AFTER_MS = 3000
 const KEY_ALWAYS = 'always'
 const DEADLINE = 'deadline:'
 const EVERY = 'every:'
+const WINDOW = 'window:'
 const REQUEST = 'request:'
 const LAST = 'last:'
 
@@ -59,6 +60,11 @@ function deadlineKey(s: State): string {
 
 function everyKey(s: State): string {
   return EVERY + s.sid
+}
+
+/** The running window's length, kept so a reloaded module arms it again as long when it runs out. */
+function windowKey(s: State): string {
+  return WINDOW + s.sid
 }
 
 /** The session's last main-loop request, kept for a module loaded into the running conversation. */
@@ -162,6 +168,7 @@ async function prune($: EngineInterface, now: number): Promise<void> {
     if (typeof deadline === 'number' && deadline > now) continue
     await $.store.delete(key)
     await $.store.delete(EVERY + key.slice(DEADLINE.length))
+    await $.store.delete(WINDOW + key.slice(DEADLINE.length))
   }
 }
 
@@ -196,8 +203,11 @@ async function readAlways($: EngineInterface, s: State): Promise<boolean> {
 async function restore($: EngineInterface, s: State, now: number): Promise<void> {
   const deadline = await $.store.get(deadlineKey(s))
   const every = await $.store.get(everyKey(s))
+  const length = await $.store.get(windowKey(s))
   s.deadline = typeof deadline === 'number' && deadline > now ? deadline : 0
   s.every = typeof every === 'number' && every >= MIN_PING_MS ? every : PING_AFTER_MS
+  // A window stored without its length (0.9.0 kept none) runs out without coming back.
+  s.window = s.deadline > 0 && typeof length === 'number' && length > 0 ? length : 0
   await readAlways($, s)
   s.lastRead = pingRecordOf(await $.store.get(lastKey(s)))
 }
@@ -210,6 +220,7 @@ async function stop($: EngineInterface, s: State, why: string | null, forgetAlwa
   disarm(s)
   await $.store.delete(deadlineKey(s))
   await $.store.delete(everyKey(s))
+  await $.store.delete(windowKey(s))
   if (forgetAlways) {
     s.always = false
     await $.store.delete(KEY_ALWAYS)
@@ -252,7 +263,7 @@ async function arm($: EngineInterface, s: State): Promise<void> {
     // A window that ran out of time is armed again by the next message, as long as this one was. A
     // window the ping stopped is not: the cache is gone there, and the cold write of the next message
     // arms its own window. The endless loop never reaches this.
-    const again = { window: s.window, every: s.every }
+    const again = s.window > 0 ? { window: s.window, every: s.every } : null
     await stop($, s, null)
     s.renew = again
     return showStatusAt($, s, now)
@@ -350,6 +361,7 @@ async function startWindow($: EngineInterface, s: State, windowMs: number, every
   s.deadline = await $.clock.now() + windowMs
   s.stopped = null
   await $.store.set(deadlineKey(s), s.deadline)
+  await $.store.set(windowKey(s), windowMs)
   if (every === PING_AFTER_MS) await $.store.delete(everyKey(s))
   else await $.store.set(everyKey(s), every)
   await arm($, s)
@@ -369,6 +381,7 @@ async function startEndless($: EngineInterface, s: State): Promise<void> {
   s.stopped = null
   await $.store.delete(deadlineKey(s))
   await $.store.delete(everyKey(s))
+  await $.store.delete(windowKey(s))
   await arm($, s)
 }
 
