@@ -1,5 +1,7 @@
 # orphan-server
 
+![](.claude-plugin/icon.png)
+
 The model starts a dev server with `(cmd &)`, the session ends, and the server keeps holding its port. Days later you get `address already in use`, and nothing else tells you the server still runs. This mod lists the servers a Bash call of the model started in this repository and left listening on a port, with their age and session and a stop button for each.
 
 ## What it does

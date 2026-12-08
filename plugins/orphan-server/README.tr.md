@@ -1,5 +1,7 @@
 # orphan-server
 
+![](.claude-plugin/icon.png)
+
 Model bir geliştirme sunucusunu `(cmd &)` ile başlatır. Session biter, ancak sunucu port'u tutmaya devam eder. Günler sonra aynı port'u açmak istediğinizde `address already in use` hatası alırsınız. Sunucunun hâlâ çalıştığını size söyleyen başka bir şey yoktur.
 
 Bu mod, modelin bu repository'de bir Bash çağrısıyla başlattığı ve bir port'u dinler hâlde bıraktığı sunucuları listeler. Her sunucu yaşı, session'ı ve bir stop butonuyla birlikte gösterilir.
