@@ -17,11 +17,15 @@ const SIZE = { question: 'Boyut?', options: [{ label: 'Büyük (Önerilen)' }, {
  * it was left open when the call returned. `logs` holds the lines the mod wrote; `store` is the store
  * every window shares, which a test writes as another window.
  */
-type World = { clock: MockClock; logs: string[]; store: Map<string, unknown>; answer?: (label: string) => void }
+type World = { clock: MockClock; logs: string[]; store: Map<string, unknown>; answer?: (label: string) => void; answerOnRead?: string }
 
 function world(on: On, store: Record<string, unknown> = {}): World {
   const w: World = { clock: mock.clock(on), logs: [], store: new Map(Object.entries(store)) }
-  on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
+  on('store.get', (_, e) => {
+    // The person answers while the mod reads its settings once the wait ran out.
+    if (w.answerOnRead !== undefined) w.answer?.(w.answerOnRead)
+    return { value: w.store.get(e.key) }
+  })
   on('store.set', (_, e) => {
     w.store.set(e.key, e.value)
     return { value: undefined }
@@ -76,6 +80,20 @@ describe('ask-autopick', () => {
     w.answer?.('Kırmızı')
     expect(((await call) as Answered).result?.answers).toEqual({ 'Renk?': 'Kırmızı' })
     await w.clock.advance(5 * 60_000)
+    expect(w.logs).toEqual([])
+  })
+
+  test('an answer that lands as the wait runs out is the person\'s, not the pick', async ($, on) => {
+    const w = world(on, { enabled: true, minutes: 2 })
+    await started($)
+    const call = ask($, [COLOR])
+    await w.clock.advance(60_000)
+    w.answerOnRead = 'Kırmızı'
+    await w.clock.advance(60_000)
+    const r = (await call) as Answered
+    await w.clock.settle()
+    expect(r.result?.answers).toEqual({ 'Renk?': 'Kırmızı' })
+    expect(r.context).toBe(undefined)
     expect(w.logs).toEqual([])
   })
 

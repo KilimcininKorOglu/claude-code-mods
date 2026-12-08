@@ -32,25 +32,31 @@ async function toPerson($: EngineInterface, key: string, line: Line): Promise<vo
 /**
  * The person's answer, or the recommended options once the wait ran out. The dialog waits in `pending`; a
  * pick answers the call in its place, and the engine closes the dialog and settles `pending` as rejected
- * (measured on 2.1.282).
+ * (measured on 2.1.339).
  */
 async function answerOrPick($: EngineInterface, state: State, questions: Question[], answers: Record<string, string>, pending: Promise<ToolCallResult>): Promise<ToolCallResult> {
   const minutes = state.minutes
+  let answered: ToolCallResult | undefined
+  // Records the person's answer for the look after the settings read; a rejection reaches the call
+  // through the race or the return below, not through this branch.
+  pending.then(r => { answered = r }, () => undefined)
   let timer: { cancel: () => void } | undefined
   const expired = new Promise<'expired'>(resolve => {
     timer = $.clock.after(minutes * 60_000, () => resolve('expired'))
   })
-  const first = await Promise.race([pending, expired])
-  if (first !== 'expired') {
-    timer?.cancel()
-    return first
-  }
+  // Cancelled on every way out, also when a dismissed dialog rejects `pending`.
+  const first = await Promise.race([pending, expired]).finally(() => timer?.cancel())
+  if (first !== 'expired') return first
   // Turned off in another window during the wait: the question stays for the person.
   await readSettings($, state)
+  // An answer that landed while the settings were read is the person's.
+  if (answered !== undefined) return answered
   if (!state.enabled) return pending
   // The abandoned dialog settles on its own; its result is not the call's any more.
   pending.catch(() => undefined)
-  await toPerson($, 'picked', pickedLine(minutes, answers))
+  // The entry goes out on a timer, so no await stands between the last look at the dialog and the pick.
+  const line = pickedLine(minutes, answers)
+  $.clock.after(0, () => { void toPerson($, 'picked', line) })
   return { result: { questions, answers, annotations: {} }, context: [pickedNote(minutes)] } as never
 }
 
