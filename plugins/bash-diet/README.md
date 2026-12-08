@@ -23,7 +23,7 @@ Most of what a Bash command prints is noise to the model: progress bars, a hundr
 
        [full output: /var/folders/.../bash-diet/3fa9c1b2d4e5.log]
 
-   The file is the engine's own copy when the engine already cut the result, otherwise one under `$TMPDIR/bash-diet/`. That directory keeps at most 200 files, for 30 days. A failed command's text reaches the hook already cut by Claude Code at 10,000 characters, and its middle is written nowhere. In that case the file holds only what arrived, and the line says so:
+   The path line counts against the saving: a result that the line makes too long stays as it was. The file is the engine's own copy when the engine already cut the result, otherwise one under `$TMPDIR/bash-diet/`. That directory keeps at most 200 files, for 30 days. A failed command's text reaches the hook already cut by Claude Code at 10,000 characters, and its middle is written nowhere. In that case the file holds only what arrived, and the line says so:
 
        [output cut by Claude Code at 10000 characters; the middle is lost: /var/folders/.../bash-diet/3fa9c1b2d4e5.log]
 7. A failed command stays an error with its exit code: the model reads `Exit code 1` and the filtered text as a tool error.
@@ -164,7 +164,7 @@ A file with a mistake still keeps its good rules, and one transcript line names 
 
 - `gain` reads the records in `~/.claude/bash-diet/gain/`, one file per session and day, kept for 90 days. Each report gives the measured characters before and after. The token figure is an estimate at four characters per token; `history` and `graph` give characters only.
 - `cost` prices the tokens kept out of the context at the model's list prices of November 2026: once at the cache write rate, and again at the cache read rate for each later request. Haiku 5.5 bills a prompt over 100,000 tokens higher, and the mod does not know each request's size, so it names both amounts for it.
-- `discover` and `learn` read this project's transcripts of the last 30 days by default. `discover all` reads every project's; it answers at once, and its report follows as a transcript line.
+- `discover` and `learn` read this project's transcripts of the last 30 days by default. `discover all` reads every project's; it answers at once, and its report follows in the log, one entry per line.
 - `learn` counts only a single command that failed on an unknown flag, a missing command, a missing argument or a syntax error, followed within three calls by a similar command that worked. `learn write` writes the pairs to `.claude/rules/cli-corrections.md` in the repository, which the model reads in later sessions. A command that may carry a credential is never written.
 
 ## Install
@@ -185,13 +185,13 @@ Function hooks are early access. Claude Code loads them by default, so there is 
 Validated with `claude plugin validate`:
 
     ❯ ./register.ts hooks: session.start, classic.SessionStart, command.run{command=bash-diet}, tool.call{tool=Bash}, tool.call{tool=?}
-    ❯ ./register.ts calls: $.clock.now (via gainCommand, pruneGain, pruneRecall, recordGain, transcriptsOf), $.command.register, $.env.get (via locate, recallDir), $.fs.exists (via gainFiles, refreshFile, transcriptDirs), $.fs.list (via gainFiles, pruneRecall, transcriptDirs, transcriptsOf), $.fs.read (via gainCommand, refreshFile, seedGain, wholeText), $.fs.stat (via pruneRecall, refreshFile, transcriptsOf), $.fs.write (via keepFull, recordGain, writeLearned), $.process.run (via locate, pruneGain, pruneRecall, recallDir, recordGain, writeLearned), $.process.spawn (via callsIn), $.session.id, $.session.model (via costCommand), $.session.root (via locate), $.session.usage (via costCommand)
+    ❯ ./register.ts calls: $.clock.after (via discoverAll), $.clock.now (via gainCommand, pruneGain, pruneRecall, recordGain, transcriptsOf), $.command.register, $.env.get (via locate, recallDir), $.fs.exists (via gainFiles, pruneRecall, refreshFile, removeAll, transcriptDirs), $.fs.list (via gainFiles, pruneRecall, transcriptDirs, transcriptsOf), $.fs.read (via gainCommand, refreshFile, seedGain, wholeText), $.fs.remove (via removeAll), $.fs.rename (via writeWhole), $.fs.stat (via refreshFile), $.fs.write (via writeWhole), $.process.run (via topLevelOf), $.process.spawn (via callsIn), $.session.id, $.session.model (via costCommand), $.session.root (via locate), $.session.usage (via costCommand)
     ❯ ./register.ts calls: $.sidebar.set (via showGain), $.store.get (via readSettings), $.store.set (via setEnabled, setExcludes, setTrusted), $.tool.check (via withPlanFlags), $.ui.log (via activeRules, discoverAll, refreshFile, report), $.ui.status (via showGain)
 
 Reach L2: it writes files and runs processes.
 
     1. Reads:    each Bash command and its output; the result of each Playwright MCP browser tool; the two filters.json files; this session's model, spend and id; the transcripts under ~/.claude/projects for discover and learn
-    2. Runs:     the model's own Bash command, with a flag that shortens its output added when the permission check allows it; git rev-parse, mkdir, rm (of its own files only) and cat (of transcripts)
+    2. Runs:     the model's own Bash command, with a flag that shortens its output added when the permission check allows it; git rev-parse and cat (of transcripts); it deletes only its own files
     3. Sends:    the filtered result to the model in place of the output, and each Playwright result without its code echo; nothing leaves the machine
     4. Persists: full outputs in $TMPDIR/bash-diet (200 files, 30 days); saving records in ~/.claude/bash-diet/gain (90 days); .claude/rules/cli-corrections.md on learn write; in $.store, on/off, the excludes and the trusted rule file hashes
     5. Hostile input: a command's output only passes through regexes and JSON.parse, and is never run; a project rule file runs only after /bash-diet trust and only while its SHA-256 matches; env values of credential-like names are masked

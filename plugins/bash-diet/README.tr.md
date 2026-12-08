@@ -23,7 +23,7 @@ Bir Bash komutunun çıktısının büyük kısmı model için gereksizdir: prog
 
        [full output: /var/folders/.../bash-diet/3fa9c1b2d4e5.log]
 
-   Engine sonucu zaten kestiyse dosya engine'in kendi kopyasıdır. Kesmediyse `$TMPDIR/bash-diet/` altındaki bir dosyadır. Bu dizin en fazla 200 dosyayı 30 gün boyunca tutar. Claude Code, başarısız bir komutun metnini hook'a ulaşmadan önce 10.000 karakterde keser. Metnin ortası hiçbir yere yazılmaz. Bu durumda dosya sadece hook'a ulaşan kısmı içerir. Satır da bunu gösterir:
+   Path satırı da kazanca sayılır. Bu satır sonucu fazla uzatırsa sonuç olduğu gibi kalır. Engine sonucu zaten kestiyse dosya engine'in kendi kopyasıdır. Kesmediyse `$TMPDIR/bash-diet/` altındaki bir dosyadır. Bu dizin en fazla 200 dosyayı 30 gün boyunca tutar. Claude Code, başarısız bir komutun metnini hook'a ulaşmadan önce 10.000 karakterde keser. Metnin ortası hiçbir yere yazılmaz. Bu durumda dosya sadece hook'a ulaşan kısmı içerir. Satır da bunu gösterir:
 
        [output cut by Claude Code at 10000 characters; the middle is lost: /var/folders/.../bash-diet/3fa9c1b2d4e5.log]
 7. Başarısız bir komut, exit code'uyla birlikte hata olarak kalır: model `Exit code 1` değerini ve filtrelenmiş metni bir tool hatası olarak okur.
@@ -164,7 +164,7 @@ Hatalı bir dosyanın doğru kuralları yine çalışır. Tek bir transcript sat
 
 - `gain`, `~/.claude/bash-diet/gain/` içindeki kayıtları okur: her session ve gün için bir dosya, 90 gün boyunca saklanır. Her rapor, ölçülen karakter sayısını öncesi ve sonrası olarak verir. Token değeri, token başına dört karakter kabul edilerek yapılan bir tahmindir. `history` ve `graph` sadece karakter sayısını verir.
 - `cost`, context'e girmeyen token'ları Kasım 2026 model liste fiyatlarıyla hesaplar: bir kez cache write fiyatıyla ve sonraki her istek için bir kez cache read fiyatıyla. Haiku 5.5, 100.000 token'ı aşan bir prompt'u daha yüksek fiyatla faturalandırır. Mod her isteğin boyutunu bilmez. Bu yüzden bu model için iki tutarı da yazar.
-- `discover` ve `learn`, varsayılan olarak bu projenin son 30 günlük transcript'lerini okur. `discover all` her projenin transcript'lerini okur. Komut hemen cevap verir ve rapor ardından bir transcript satırı olarak gelir.
+- `discover` ve `learn`, varsayılan olarak bu projenin son 30 günlük transcript'lerini okur. `discover all` her projenin transcript'lerini okur. Komut hemen cevap verir. Rapor ardından log'a gelir: her satır ayrı bir kayıttır.
 - `learn` sadece şunları sayar: bilinmeyen bir flag, bulunamayan bir komut, eksik bir argüman ya da bir syntax hatası yüzünden başarısız olan tek bir komut ve bunu üç çağrı içinde izleyen, başarılı çalışan benzer bir komut. `learn write` bu çiftleri repository'deki `.claude/rules/cli-corrections.md` dosyasına yazar. Model bu dosyayı sonraki session'larda okur. Credential içerebilecek bir komut hiçbir zaman yazılmaz.
 
 ## Kurulum
@@ -185,13 +185,13 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 `claude plugin validate` ile doğrulandı:
 
     ❯ ./register.ts hooks: session.start, classic.SessionStart, command.run{command=bash-diet}, tool.call{tool=Bash}, tool.call{tool=?}
-    ❯ ./register.ts calls: $.clock.now (via gainCommand, pruneGain, pruneRecall, recordGain, transcriptsOf), $.command.register, $.env.get (via locate, recallDir), $.fs.exists (via gainFiles, refreshFile, transcriptDirs), $.fs.list (via gainFiles, pruneRecall, transcriptDirs, transcriptsOf), $.fs.read (via gainCommand, refreshFile, seedGain, wholeText), $.fs.stat (via pruneRecall, refreshFile, transcriptsOf), $.fs.write (via keepFull, recordGain, writeLearned), $.process.run (via locate, pruneGain, pruneRecall, recallDir, recordGain, writeLearned), $.process.spawn (via callsIn), $.session.id, $.session.model (via costCommand), $.session.root (via locate), $.session.usage (via costCommand)
+    ❯ ./register.ts calls: $.clock.after (via discoverAll), $.clock.now (via gainCommand, pruneGain, pruneRecall, recordGain, transcriptsOf), $.command.register, $.env.get (via locate, recallDir), $.fs.exists (via gainFiles, pruneRecall, refreshFile, removeAll, transcriptDirs), $.fs.list (via gainFiles, pruneRecall, transcriptDirs, transcriptsOf), $.fs.read (via gainCommand, refreshFile, seedGain, wholeText), $.fs.remove (via removeAll), $.fs.rename (via writeWhole), $.fs.stat (via refreshFile), $.fs.write (via writeWhole), $.process.run (via topLevelOf), $.process.spawn (via callsIn), $.session.id, $.session.model (via costCommand), $.session.root (via locate), $.session.usage (via costCommand)
     ❯ ./register.ts calls: $.sidebar.set (via showGain), $.store.get (via readSettings), $.store.set (via setEnabled, setExcludes, setTrusted), $.tool.check (via withPlanFlags), $.ui.log (via activeRules, discoverAll, refreshFile, report), $.ui.status (via showGain)
 
 Reach L2: dosya yazar ve process çalıştırır.
 
     1. Okur:         her Bash komutunu ve çıktısını; her Playwright MCP browser tool'unun sonucunu; iki filters.json dosyasını; bu session'ın modelini, harcamasını ve id'sini; discover ve learn için ~/.claude/projects altındaki transcript'leri
-    2. Çalıştırır:   modelin kendi Bash komutunu, permission kontrolü izin verdiğinde çıktısını kısaltan bir flag ekleyerek; git rev-parse, mkdir, rm (sadece kendi dosyalarını) ve cat (transcript'leri okumak için)
+    2. Çalıştırır:   modelin kendi Bash komutunu, permission kontrolü izin verdiğinde çıktısını kısaltan bir flag ekleyerek; git rev-parse ve cat (transcript'leri okumak için); sadece kendi dosyalarını siler
     3. Gönderir:     çıktının yerine filtrelenmiş sonucu ve kod tekrarı kaldırılmış her Playwright sonucunu modele; makineden dışarı hiçbir şey çıkmaz
     4. Saklar:       tam çıktıları $TMPDIR/bash-diet altında (200 dosya, 30 gün); kazanç kayıtlarını ~/.claude/bash-diet/gain altında (90 gün); learn write ile .claude/rules/cli-corrections.md dosyasını; $.store içinde açık/kapalı ayarını, exclude'ları ve güvenilen kural dosyalarının hash'lerini
     5. Düşman girdi: bir komutun çıktısı sadece regex'lerden ve JSON.parse'tan geçer, hiçbir zaman çalıştırılmaz; bir proje kural dosyası sadece /bash-diet trust komutundan sonra ve SHA-256 değeri eşleştiği sürece çalışır; credential'a benzer adlara sahip env değerleri maskelenir
