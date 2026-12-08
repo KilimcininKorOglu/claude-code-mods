@@ -1,5 +1,7 @@
 # gemini-core
 
+![](.claude-plugin/icon.png)
+
 Several mods ask Gemini. When each keeps its own key, tier and model, a new key means one change per mod. This mod keeps the Gemini settings of every Gemini mod in one place: the key and the tier for all of them, and the model and the thinking level for each. It adds `$.gemini` to the engine interface; `gemini-compact`, `gemini-advisor`, `gemini-review` and `gemini-plan-review` depend on it and build their Gemini requests through it. `council` uses it when it is installed, without depending on it.
 
 ## What it does

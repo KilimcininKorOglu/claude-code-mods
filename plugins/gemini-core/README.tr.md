@@ -1,5 +1,7 @@
 # gemini-core
 
+![](.claude-plugin/icon.png)
+
 Birden çok mod Gemini'ye istek gönderir. Her mod kendi key'ini, tier'ını ve modelini tutarsa yeni bir key, her mod için ayrı bir ayar değişikliği gerektirir. Bu mod, bütün Gemini modlarının Gemini ayarlarını tek bir yerde tutar: hepsi için key ve tier, her biri için model ve thinking seviyesi. Mod, engine arayüzüne `$.gemini` ekler. `gemini-compact`, `gemini-advisor`, `gemini-review` ve `gemini-plan-review` bu moda bağlıdır ve Gemini isteklerini bu mod ile oluşturur. `council` yüklüyse bu modu kullanır, ancak ona bağlı değildir.
 
 ## Ne yapar
