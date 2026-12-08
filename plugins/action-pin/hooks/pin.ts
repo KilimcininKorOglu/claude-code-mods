@@ -147,8 +147,12 @@ export function openRefs(before: readonly string[] | undefined, uses: readonly U
   return [...new Set([...(before ?? []), ...uses.map(refOf)])]
 }
 
-/** The global flags git takes before the subcommand, so `git -c user.name=x commit` is still a commit. */
-const GIT_FLAG = String.raw`(?:\s+-[cC]\s+\S+|\s+--(?:git-dir|work-tree|namespace)=\S+|\s+--(?:no-pager|no-replace-objects|bare|literal-pathspecs|paginate))`
+/**
+ * Any of git's own options before the subcommand, from git(1): the ones that take the next word as their value
+ * (`-c x=y`, `--git-dir ../x`), and every other short or long option, with or without `=value`. So
+ * `git -P commit` and `git --no-optional-locks merge` are still a commit and a merge.
+ */
+const GIT_FLAG = String.raw`(?:\s+-[cC]\s+\S+|\s+--(?:git-dir|work-tree|namespace|config-env|attr-source)\s+\S+|\s+-{1,2}[A-Za-z][\w-]*(?:=\S+)?)`
 
 /** A `git commit`, `git push` or `git merge` the gate stops while a finding is open. */
 const GUARDED = new RegExp(String.raw`(^|[\s;&|(])git(?:${GIT_FLAG})*\s+(commit|push|merge)\b`)

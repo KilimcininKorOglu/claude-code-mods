@@ -86,6 +86,10 @@ describe('pin', () => {
 
   test('the gate stops a commit, a push and a merge, and says why', () => {
     for (const command of ['git commit -m x', 'git push origin main', 'git merge main']) expect(isGuarded(command), command).toBe(true)
+    // git(1): any of git's own options may come before the subcommand, a value either after `=` or as the next word.
+    for (const command of ['git -P commit -m x', 'git --no-optional-locks merge main', 'git --git-dir ../other/.git commit -m x', 'git --work-tree /w push', 'git --config-env a=B commit -m x', 'git --exec-path=/x push']) {
+      expect(isGuarded(command), command).toBe(true)
+    }
     for (const command of ['git status', 'git push --dry-run', 'git log']) expect(isGuarded(command), command).toBe(false)
     expect(modeOf('note')).toBe('note')
   })
