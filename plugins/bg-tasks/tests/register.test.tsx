@@ -34,10 +34,24 @@ type World = {
   agentMessages: { role: string; text: string }[]
   /** The store every window shares, which a test writes as another window. */
   store: Map<string, unknown>
+  /** Why the engine places no pane, as a surface that draws none answers `$.ui.open`; undefined places it. */
+  paneRefused?: string
+  /** Whether a foreground Bash call hits its timeout and the engine moves it to the background. */
+  timesOut: boolean
+}
+
+/** The Bash result a call gets: a task id when it runs in the background, by the model's ask or on a timeout. */
+function bashResult(w: World, e: { run_in_background?: boolean }): Record<string, unknown> {
+  const bg = e.run_in_background === true
+  const result: Record<string, unknown> = { stdout: '', stderr: '', interrupted: false }
+  if (bg || w.timesOut) result.backgroundTaskId = `b${++w.next}`
+  if (!bg && w.timesOut) result.timedOutAfterMs = 120_000
+  if (bg && w.endsWithAgent) result.backgroundEndsWithFinalResponse = true
+  return result
 }
 
 function world(on: On): World {
-  const w: World = { clock: mock.clock(on, { now: Date.parse('2026-09-19T10:00:00Z') }), statuses: [], panes: [], stopped: [], consents: [], stopFails: false, next: 0, endsWithAgent: false, agentMessages: [], store: new Map() }
+  const w: World = { clock: mock.clock(on, { now: Date.parse('2026-09-19T10:00:00Z') }), statuses: [], panes: [], stopped: [], consents: [], stopFails: false, next: 0, endsWithAgent: false, agentMessages: [], store: new Map(), timesOut: false }
   on('session.messages', () => ({ value: w.agentMessages }) as never)
   on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
   on('store.set', (_, e) => {
@@ -48,15 +62,14 @@ function world(on: On): World {
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('ui.status', (_, e) => { w.statuses.push(e.text); return { value: undefined } })
   on('ui.panes', () => ({ value: w.panes }))
-  on('ui.open', (_, e) => { w.panes.push({ id: e.id, title: e.title ?? e.id, isShown: true, isFocused: true, isPlaced: true }); return { value: { isPlaced: true as const } } })
+  on('ui.open', (_, e) => {
+    const placed = w.paneRefused === undefined
+    w.panes.push({ id: e.id, title: e.title ?? e.id, isShown: placed, isFocused: placed, isPlaced: placed })
+    return { value: placed ? { isPlaced: true as const } : { isPlaced: false as const, reason: w.paneRefused ?? '' } }
+  })
   on('ui.close', (_, e) => { w.panes = w.panes.filter(p => p.id !== e.id); return { value: undefined } })
   on('prompt.submit', (_, e) => ({ text: e.text }) as never)
-  on('tool.call', { tool: 'Bash' }, (_, e) => {
-    const bg = (e as { run_in_background?: boolean }).run_in_background === true
-    const ends = bg && w.endsWithAgent ? { backgroundEndsWithFinalResponse: true } : {}
-    const result = { stdout: '', stderr: '', interrupted: false, ...(bg ? { backgroundTaskId: `b${++w.next}` } : {}), ...ends }
-    return { result, text: 'ok' } as never
-  })
+  on('tool.call', { tool: 'Bash' }, (_, e) => ({ result: bashResult(w, e as { run_in_background?: boolean }), text: 'ok' }) as never)
   on('tool.call', { tool: 'TaskStop' }, (_, e) => {
     if (w.stopFails) return { result: 'Error', text: 'No task found', isError: true } as never
     w.stopped.push(e.task_id ?? '')
