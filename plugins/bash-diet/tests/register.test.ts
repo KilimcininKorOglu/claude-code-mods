@@ -23,6 +23,8 @@ type World = {
   writes: string[]
   /** A path prefix where a write rejects, as a hook or a permission rule refuses it. */
   refused?: string
+  /** Whether a rename rejects, as when something else holds the target. */
+  renameRefused?: true
   /** Removes that reject: `gone` as another window removed the file first, `stuck` with the file still there. */
   removeFails: Map<string, 'gone' | 'stuck'>
   logs: string[]
@@ -77,6 +79,7 @@ function world(on: On): World {
   on('fs.rename', (_, e) => {
     const text = w.files.get(e.from)
     if (text === undefined) throw new Error(`ENOENT ${e.from}`)
+    if (w.renameRefused === true) throw new Error(`EBUSY ${e.to}`)
     w.files.delete(e.from)
     put(w, e.to, text)
     return { value: undefined }
@@ -432,6 +435,12 @@ describe('bash-diet', () => {
     w.refused = '/Users/u/app/.claude/rules/'
     expect((await $.command.run(run('learn write'))).text).toMatch(/^\/Users\/u\/app\/\.claude\/rules\/cli-corrections\.md was not written: /)
     expect(w.files.get('/Users/u/app/.claude/rules/cli-corrections.md')).toBe(before)
+    // A rename that fails after the write leaves the earlier file as it was, and takes its temporary file away.
+    w.refused = undefined
+    w.renameRefused = true
+    expect((await $.command.run(run('learn write'))).text).toMatch(/^\/Users\/u\/app\/\.claude\/rules\/cli-corrections\.md was not written: /)
+    expect(w.files.get('/Users/u/app/.claude/rules/cli-corrections.md')).toBe(before)
+    expect([...w.files.keys()].filter(k => k.endsWith('.tmp'))).toEqual([])
     expect((await $.command.run(run('learn 0'))).text).toBe('learn expects a number of days from 1 to 365')
   })
 
