@@ -1,5 +1,7 @@
 # probe-runner
 
+![](.claude-plugin/icon.png)
+
 Mod geliştirme aracıdır. Plugin'lerin canlı kontrolünü tmux içinde yeni bir Claude Code session'ında çalıştırır. Adımları tek tek yazar, pane'i ve transcript'i toplar. Ardından geçici dizini, bu dizinin transcript'lerini ve inline store dosyalarını siler.
 
 > **Bu mod günlük kullanım için değil, geliştirme için yazıldı.** Amacı bu repository'nin modlarını geliştirirken canlı kontrol yapmaktır. Model, sadece test edilen plugin'lerin yüklü olduğu gerçek bir Claude Code session'ı başlatır, içine prompt'lar ve slash command'lar yazar ve sonucu okur.

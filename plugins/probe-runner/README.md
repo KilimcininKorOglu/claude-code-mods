@@ -1,5 +1,7 @@
 # probe-runner
 
+![](.claude-plugin/icon.png)
+
 For mod development: runs a live check of plugins in a fresh Claude Code session in tmux, types the steps one by one, collects the pane and the transcript, then deletes the temp directory, its transcripts and the inline store files.
 
 > **A development tool, not an everyday mod.** It was written to check the mods of this repository live while they are built: the model starts a real Claude Code session with only the plugins under test, types prompts and slash commands into it, and reads what happened. Each probe is a real session on your account, so it spends tokens, and the steps it types can run tools in a scratch repository. Install it on your own development machine while you work on mods, and disable it (`claude plugin disable probe-runner@kilimcininkoroglu-mods`) when you do not.
