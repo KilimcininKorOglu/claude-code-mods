@@ -146,6 +146,16 @@ describe('bash-diet', () => {
     expect((await $.command.run(run(''))).text).toBe('on · no Bash result shrunk yet')
   })
 
+  test('the lines of a file read with cat or sed reach the model as they are', async ($, on) => {
+    const w = world(on)
+    await started($)
+    // Repeated rows and blank lines are the file's own content; the cleanup would fold them.
+    w.stdout = `id,name\n${'1,a\n'.repeat(40)}\n\n\nend\n`
+    expect(stdoutOf(await bash($, 'cat data.csv'))).toBe(w.stdout)
+    expect(stdoutOf(await bash($, 'sed -n 1,60p data.csv'))).toBe(w.stdout)
+    expect((await $.command.run(run(''))).text).toBe('on · no Bash result shrunk yet')
+  })
+
   test('the raw variable, an opaque command, off and an exclude leave the output alone', async ($, on) => {
     const w = world(on)
     await started($)

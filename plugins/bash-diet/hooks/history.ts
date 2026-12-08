@@ -4,8 +4,8 @@
  */
 
 import { read } from './command'
-import { planFor } from './pipeline'
-import { classify } from './rules'
+import { planFor, readsFile } from './pipeline'
+import { baseName, classify } from './rules'
 import { parse } from './shell'
 import { fmtTokens, tokensOf } from './text'
 
@@ -89,14 +89,23 @@ export function finish(s: Scanner): BashCall[] {
 
 type Tally = { calls: number; chars: number }
 
+type Kind = { group: 'filtered' | 'unfiltered' | 'chain' | 'file' | 'raw' | 'opaque'; key: string }
+
 /** Where a call falls: its filter's family, or why no filter reads it. */
-function kindOf(command: string): { group: 'filtered' | 'unfiltered' | 'chain' | 'raw' | 'opaque'; key: string } {
+function kindOf(command: string): Kind {
   const reading = read(command)
   if (reading.kind === 'raw' || reading.kind === 'opaque') return { group: reading.kind, key: reading.kind }
+  if (reading.kind === 'mixed') return { group: 'chain', key: 'chain' }
+  return targetKind(command, reading.target.words)
+}
+
+/** Where one command falls: a file's lines, its filter's family, or the tool no filter reads. */
+function targetKind(command: string, words: string[]): Kind {
+  if (readsFile(words)) return { group: 'file', key: baseName(words[0] ?? '') }
   const plan = planFor(command)
-  if (reading.kind === 'mixed' || plan === undefined) return { group: 'chain', key: 'chain' }
+  if (plan === undefined) return { group: 'chain', key: 'chain' }
   if (plan.family !== 'other') return { group: 'filtered', key: plan.family }
-  const c = classify(reading.target.words)
+  const c = classify(words)
   return { group: 'unfiltered', key: c === undefined || c.sub === '' ? (c?.tool ?? 'other') : `${c.tool} ${c.sub}` }
 }
 
@@ -129,6 +138,7 @@ export function discoverText(calls: BashCall[], sessions: number, days: number):
     ...section('unfiltered', 'no filter reads these (a rule in .bash-diet/filters.json can):'),
     ...section('filtered', 'a filter reads these:'),
     ...section('chain', 'chains of several commands (the generic cleanup reads them):'),
+    ...section('file', 'file lines the model chose (left as they are):'),
     ...section('opaque', 'left alone (substitution, heredoc or a redirect to a file):'),
     ...section('raw', `left raw on purpose (BASH_DIET_RAW=1):`),
   ].join('\n')

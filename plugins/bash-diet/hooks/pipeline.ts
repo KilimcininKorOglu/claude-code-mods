@@ -4,7 +4,7 @@ import { applyRule, ruleFor, type Rule } from './dsl'
 import type { Filter, FilterResult } from './filters/common'
 import { GENERIC } from './filters/generic'
 import { filterFor } from './filters/index'
-import { classify, type Classified } from './rules'
+import { baseName, classify, type Classified } from './rules'
 
 /** What to do with one Bash call: which filter reads its output, and the flags it asks for. */
 export type Plan = {
@@ -21,8 +21,18 @@ export type Plan = {
 const OTHER = (args: string[] = []): Plan => ({ family: 'other', filter: GENERIC, args, flags: [], nameEnd: -1 })
 
 /**
- * The plan for a command: undefined for one that is left alone (raw, opaque), the generic cleanup for a
- * chain, else the first of: the person's rules, the command's own filter, a built-in rule, the cleanup.
+ * Commands that print the lines of a file the model chose: their output is the file's own text, so even
+ * the cleanup, which folds repeated and blank lines, would change what the model reads.
+ */
+const FILE_READERS = new Set(['cat', 'head', 'tail', 'awk', 'sed'])
+
+/** Whether a command's words print a file's lines: `cat`, `head`, `tail`, `awk` or `sed`, by its base name. */
+export const readsFile = (words: readonly string[]): boolean => FILE_READERS.has(baseName(words[0] ?? ''))
+
+/**
+ * The plan for a command: undefined for one that is left alone (raw, opaque, a file's lines), the generic
+ * cleanup for a chain, else the first of: the person's rules, the command's own filter, a built-in rule,
+ * the cleanup.
  */
 export function planFor(command: string, rules: readonly Rule[] = []): Plan | undefined {
   const reading = read(command)
@@ -36,10 +46,14 @@ function rulePlan(rule: Rule, target: Target): Plan {
   return { family: `${rule.source} rule ${rule.name}`, filter: { run: input => applyRule(rule, input.text) }, args: target.words.slice(1), flags: [], target, nameEnd: -1 }
 }
 
-/** The plan for one command: the person's rule, its table's filter and flags, a built-in rule, or the cleanup. */
-function targetPlan(target: Target, rules: readonly Rule[]): Plan {
+/**
+ * The plan for one command: the person's rule, none for a file's lines, its table's filter and flags, a
+ * built-in rule, or the cleanup.
+ */
+function targetPlan(target: Target, rules: readonly Rule[]): Plan | undefined {
   const own = ruleFor(rules, target.words)
   if (own !== undefined) return rulePlan(own, target)
+  if (readsFile(target.words)) return undefined
   const c = classify(target.words)
   const filter = c === undefined ? undefined : filterFor(c)
   if (c !== undefined && filter !== undefined) return tablePlan(c, filter, target)

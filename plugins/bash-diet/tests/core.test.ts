@@ -1,6 +1,7 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 
 import { read, withFlags } from '../hooks/command'
+import { ruleOf } from '../hooks/dsl'
 import { cleanup } from '../hooks/filters/generic'
 import { capped, collapseRepeats, stripAnsi } from '../hooks/filters/common'
 import { failureOf, joined, persistedPathOf, planFor, replaces } from '../hooks/pipeline'
@@ -86,6 +87,18 @@ describe('filter plumbing', () => {
     expect(planFor('echo $(ls)')).toBe(undefined)
     expect(planFor('git status && git diff')?.family).toBe('other')
     expect(planFor('./weird-tool --x')?.family).toBe('other')
+  })
+
+  test('a file the model reads with cat, head, tail, awk or sed is left as it is, unless a rule of the person names it', () => {
+    for (const cmd of ['cat data.csv', 'head -50 data.csv', 'tail -n 20 app.log', "awk '{print $1}' data.csv", 'sed -n 1,60p data.csv', '/usr/bin/sed -n 1p a', 'sudo cat /etc/hosts', 'FOO=1 cat a']) {
+      expect(planFor(cmd), cmd).toBe(undefined)
+    }
+    // A reader that only cuts another command's output leaves that command's filter in place.
+    expect(planFor('cargo test 2>&1 | tail -20')?.family).toBe('cargo test')
+    expect(planFor('cat app.log | grep error')?.family).toBe('grep')
+    const own = ruleOf('mine', 'global', { match_command: '^cat ' }).rule
+    if (own === undefined) throw new Error('the rule did not compile')
+    expect(planFor('cat data.csv', [own])?.family).toBe('global rule mine')
   })
 
   test('reads failures, persisted output, and when the filtered text replaces the raw one', () => {
