@@ -50,7 +50,7 @@ Sidebar kapalıysa koşunun sonunda tek bir satır görürsünüz:
     /council members reset                 varsayılan üyeler
     /council <soru>                        kurulu hemen toplar; mod kapalıyken de çalışır
 
-`/council <soru>` hemen `convened: 5 members` cevabını verir. Üyeler ve başkan cevap verince mod kararı `/council:send` ile modele iletir. Model kararı sizin mesajınız olarak okur. Ardından karardan ne çıkardığını size anlatır. O sırada çalışan bir turn varsa karar, turn bitene kadar bekler. Bu davranış ölçüldü.
+`/council <soru>` hemen `convened: 5 members` cevabını verir. Üyeler ve başkan cevap verince mod kararı `$.prompt.submit({ text, asUser: true })` ile modele iletir. Model kararı sizin mesajınız olarak okur. `The council plugin sent a message:` çerçevesi yoktur. Ardından model karardan ne çıkardığını size anlatır. O sırada çalışan bir turn varsa karar, turn bitene kadar bekler. Engine kararı düşürürse ya da reddederse bunu tek bir satır söyler.
 
 ## Maliyet
 
@@ -87,7 +87,7 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 `claude plugin validate` ile doğrulandı:
 
     ❯ ./register.ts hooks: session.start, turn.start, classic.SessionStart, command.run{command=council}, prompt.section{name=env_info_simple}, tool.describe{tool=/"^mcp__council__convene$"/}, tool.call{tool=/"^mcp__council__convene$"/}, turn.step
-    ❯ ./register.ts calls: $.clock.after (via runManual), $.clock.now (via askClaude, askGemini, askGeminiModel, convene, drawRun, ended, verdictOf), $.command.register, $.command.run (via send), $.gemini.enroll (via enrollGemini), $.gemini.read (via askGeminiModel), $.gemini.request (via askGeminiModel), $.gemini.settings (via geminiReach), $.http.fetch (via askGeminiModel), $.model.complete (via askChair, askClaude), $.model.fork (via askChair, askClaude), $.prompt.submit (via send), $.session.messages (via contextOf), $.sidebar.set (via drawRun), $.store.delete (via runCommand), $.store.get (via isEnabled, membersNow), $.store.set (via runCommand, storeEnabled), $.tool.register (via declareTool)
+    ❯ ./register.ts calls: $.clock.after (via runManual), $.clock.now (via askClaude, askGemini, askGeminiModel, convene, drawRun, ended, verdictOf), $.command.register, $.gemini.enroll (via enrollGemini), $.gemini.read (via askGeminiModel), $.gemini.request (via askGeminiModel), $.gemini.settings (via geminiReach), $.http.fetch (via askGeminiModel), $.model.complete (via askChair, askClaude), $.model.fork (via askChair, askClaude), $.prompt.submit (via send), $.session.messages (via contextOf), $.sidebar.set (via drawRun), $.store.delete (via runCommand), $.store.get (via isEnabled, membersNow), $.store.set (via runCommand, storeEnabled), $.tool.register (via declareTool)
     ❯ ./register.ts calls: $.ui.log (via enrollGemini, runManual, send, toPerson)
 
 Reach L3: mod her üye için bir, başkan için bir istek gönderir.

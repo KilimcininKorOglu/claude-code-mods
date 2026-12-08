@@ -50,7 +50,7 @@ With the sidebar closed, you get one line at the end:
     /council members reset                 the default members
     /council <question>                    runs the council now, also while it is off
 
-`/council <question>` answers `convened: 5 members` at once. When the members and the chair have answered, the mod hands the verdict to the model through `/council:send`, so the model reads it as your message and tells you what it takes from it. A turn that is running meanwhile holds it until the turn ends. That behaviour was measured.
+`/council <question>` answers `convened: 5 members` at once. When the members and the chair have answered, the mod hands the verdict to the model with `$.prompt.submit({ text, asUser: true })`, so the model reads it as your message, without the `The council plugin sent a message:` frame, and tells you what it takes from it. A turn that is running meanwhile holds it until the turn ends. A verdict the engine drops or refuses is reported with one line.
 
 ## Cost
 
@@ -87,7 +87,7 @@ Function hooks are early access. Claude Code loads them by default, so there is 
 Validated with `claude plugin validate`:
 
     ❯ ./register.ts hooks: session.start, turn.start, classic.SessionStart, command.run{command=council}, prompt.section{name=env_info_simple}, tool.describe{tool=/"^mcp__council__convene$"/}, tool.call{tool=/"^mcp__council__convene$"/}, turn.step
-    ❯ ./register.ts calls: $.clock.after (via runManual), $.clock.now (via askClaude, askGemini, askGeminiModel, convene, drawRun, ended, verdictOf), $.command.register, $.command.run (via send), $.gemini.enroll (via enrollGemini), $.gemini.read (via askGeminiModel), $.gemini.request (via askGeminiModel), $.gemini.settings (via geminiReach), $.http.fetch (via askGeminiModel), $.model.complete (via askChair, askClaude), $.model.fork (via askChair, askClaude), $.prompt.submit (via send), $.session.messages (via contextOf), $.sidebar.set (via drawRun), $.store.delete (via runCommand), $.store.get (via isEnabled, membersNow), $.store.set (via runCommand, storeEnabled), $.tool.register (via declareTool)
+    ❯ ./register.ts calls: $.clock.after (via runManual), $.clock.now (via askClaude, askGemini, askGeminiModel, convene, drawRun, ended, verdictOf), $.command.register, $.gemini.enroll (via enrollGemini), $.gemini.read (via askGeminiModel), $.gemini.request (via askGeminiModel), $.gemini.settings (via geminiReach), $.http.fetch (via askGeminiModel), $.model.complete (via askChair, askClaude), $.model.fork (via askChair, askClaude), $.prompt.submit (via send), $.session.messages (via contextOf), $.sidebar.set (via drawRun), $.store.delete (via runCommand), $.store.get (via isEnabled, membersNow), $.store.set (via runCommand, storeEnabled), $.tool.register (via declareTool)
     ❯ ./register.ts calls: $.ui.log (via enrollGemini, runManual, send, toPerson)
 
 Reach L3: one request per member and one for the chair.
