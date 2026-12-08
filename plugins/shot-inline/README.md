@@ -1,5 +1,7 @@
 # shot-inline
 
+![](.claude-plugin/icon.png)
+
 The model takes a screenshot or reads a picture, draws a conclusion from it, and you see only a file path. To check what it looked at you open the file yourself. This mod draws each PNG or JPG the model saves or reads under its tool row, so you see the screenshot the model looked at without opening the file.
 
 ## What it does

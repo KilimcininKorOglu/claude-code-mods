@@ -1,5 +1,7 @@
 # shot-inline
 
+![](.claude-plugin/icon.png)
+
 Model bir screenshot alır ya da bir resmi okur ve bundan bir sonuç çıkarır. Siz ise sadece bir dosya path'i görürsünüz. Modelin neye baktığını kontrol etmek için dosyayı kendiniz açmanız gerekir. Bu mod, modelin kaydettiği ya da okuduğu her PNG ve JPG dosyasını tool satırının altına çizer. Böylece modelin baktığı screenshot'u dosyayı açmadan görürsünüz.
 
 ## Ne yapar
