@@ -1,5 +1,7 @@
 # cache-warm
 
+![](.claude-plugin/icon.png)
+
 Claude Code konuşmanızı bir saat boyunca prompt cache'te tutar. Daha uzun ara verirseniz sonraki mesaj bütün context'i cache write fiyatıyla yeniden yazar. Claude Fable 5.2'de bu, 200k token için $3,20'dir. Aynı token'ları sıcak bir cache'ten okumak ise $0,04'tür. Bu mod, cache'i seçtiğiniz süre boyunca sıcak tutar. Soğuk bir cache'in maliyetini de gösterir.
 
 Mod, Karan Bansal'ın cache-tax modunun (karanb192/claude-code-mods) davranışını izler. Ancak onun mesaj gönderme kontrolünü içermez. Kod yeni yazıldı.

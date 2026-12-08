@@ -1,5 +1,7 @@
 # cache-warm
 
+![](.claude-plugin/icon.png)
+
 Claude Code keeps your conversation in a prompt cache for one hour. Step away for longer, and the next message re-writes the whole context at the cache-write rate: on Claude Fable 5.2 that is $3.20 for 200k tokens, against $0.04 to read the same tokens from a warm cache. This mod keeps the cache warm for a window you choose, and shows you what a cold cache would cost.
 
 It follows the behaviour of the cache-tax mod by Karan Bansal (karanb192/claude-code-mods), without its send guard. The code is new.
