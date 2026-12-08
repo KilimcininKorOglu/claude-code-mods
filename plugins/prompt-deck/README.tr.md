@@ -17,11 +17,11 @@
 
    Her proje için en fazla 200 prompt tutulur. Sınır aşıldığında en az kullanılan ve en eski prompt önce silinir.
 
-Bir tuşa basıldığında mod kendi markdown komutunu çalıştırır: `/prompt-deck:send <prompt>`. Bu komutun gövdesi sadece argümanlarından oluşur. Transcript bu komut satırını gösterir. Model prompt'u, elle yazılmış bir slash komutunu okuduğu gibi, yazıldığı hâliyle okur (ölçüldü).
+Bir tuşa basıldığında prompt, `$.prompt.submit({ text, asUser: true })` ile gönderilir. Model prompt'u sizin yazdığınız bir mesaj gibi okur. Bir plugin prompt'unun taşıdığı `The prompt-deck plugin sent a message:` çerçevesi yoktur. Ekran prompt'u `Prompt from the prompt-deck plugin` etiketiyle gösterir. Prompt, session boşa çıkana kadar bekler.
 
-`&& /<ad>` içeren bir prompt bu yolla bir komut zinciri olarak okunurdu. Bu yüzden böyle bir prompt plugin prompt'u olarak gönderilir. Engine komutu reddederse prompt yine plugin prompt'u olarak gönderilir ve bunu söyleyen bir satır yazılır. Model bir plugin prompt'unu `The prompt-deck plugin sent a message:` çerçevesi içinde okur.
+`&& /<ad>` içeren bir prompt yazıldığı gibi gönderilir, çünkü gönderilen bir prompt bir komutun argümanı değildir. Engine prompt'u düşürürse ya da reddederse bunu tek bir satır söyler.
 
-Canlı testte sabitlenen `Yalnız tamam kelimesini yaz.` prompt'u bantta `1: Yalnız tamam kelimesini yaz.` olarak göründü. `1` tuşu prompt'u `/prompt-deck:send Yalnız tamam kelimesini yaz.` olarak gönderdi. Model prompt'u çerçevesiz okudu ve `tamam` cevabını verdi.
+Canlı testte sabitlenen `Yalnız tamam kelimesini yaz.` prompt'u bantta `1: Yalnız tamam kelimesini yaz.` olarak göründü. `1` tuşu prompt'u gönderdi. Transcript prompt'u düz bir kullanıcı satırı olarak tuttu. Model `tamam` cevabını verdi.
 
 ## Komut
 
@@ -31,9 +31,6 @@ Canlı testte sabitlenen `Yalnız tamam kelimesini yaz.` prompt'u bantta `1: Yal
     /prompt-deck remove <n>     listenin n. sırasındaki prompt'u siler, sabitlenmiş ya da sayılmış
     /prompt-deck clear          bütün prompt'ları siler
     /prompt-deck on | off       varsayılan açık; kapalıyken sayımlar korunur
-    /prompt-deck:send <prompt>  bir tuşa basıldığında çalışan komut; elle yazılırsa prompt'u yazıldığı gibi gönderir
-
-`/prompt-deck:send` modun ikinci komutudur ve "her mod için tek komut" kuralının istisnasıdır. Bunun nedeni, modele plugin çerçevesi olmadan prompt vermenin tek yolunun bir markdown komutu olmasıdır.
 
 ## Kurulum
 
@@ -51,13 +48,13 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 `claude plugin validate` ile doğrulandı:
 
     ❯ ./register.tsx hooks: session.start, command.run{command=prompt-deck}, prompt.submit, ui.render{component=AbovePrompt} (default matcher key: plugin)
-    ❯ ./register.tsx calls: $.clock.after (via sendPrompt), $.clock.now (via countUse), $.command.register, $.command.run (via sendPrompt), $.process.run (via resolveRoot), $.prompt.submit (via submitPrompt), $.session.cwd (via resolveRoot), $.store.get (via countUse, loadDeck), $.store.set (via saveCounts, savePins, setEnabled), $.ui.invalidate, $.ui.log (via sendPrompt, submitPrompt), $.ui.resolve
+    ❯ ./register.tsx calls: $.clock.after (via sendPrompt), $.clock.now (via countUse), $.command.register, $.process.run (via resolveRoot), $.prompt.submit (via sendPrompt), $.session.cwd (via resolveRoot), $.store.get (via countUse, loadDeck), $.store.set (via saveCounts, savePins, setEnabled), $.ui.invalidate, $.ui.log (via sendPrompt), $.ui.resolve
 
 Reach L2: mod git çalıştırır ve bir tuşa basıldığında Claude'a prompt gönderir.
 
     1. Okur:         gönderilen her prompt'un metnini ve kaynağını; session'ın çalışma dizinini
     2. Çalıştırır:   projenin kökünü bulmak için her session'da bir kez git rev-parse --show-toplevel
-    3. Gönderir:     saklanan bir prompt'u /prompt-deck:send ile kullanıcı turn'ü olarak, sadece siz bastığınızda; makineden dışarı hiçbir şey çıkmaz
+    3. Gönderir:     saklanan bir prompt'u sizin mesajınız gibi, kullanıcı turn'ü olarak, sadece siz bastığınızda; makineden dışarı hiçbir şey çıkmaz
     4. Saklar:       $.store içinde, her proje için kullanım sayıları ve son kullanım zamanlarıyla en fazla 200 kısa prompt, en fazla 5 sabitlenmiş prompt; açık/kapalı ayarı
     5. Düşman girdi: sadece composer'dan ya da Remote Control'den gelen prompt'lar sayılır ve bir prompt'u sadece elle yazılmış bir /prompt-deck add sabitler; bu yüzden bir notification, bir peer ya da bir plugin banda prompt ekleyemez
 
