@@ -15,6 +15,10 @@ type World = {
   persisted?: string
   files: Map<string, string>
   ran: string[]
+  /** The argv of each process the mod ran. */
+  procs: string[][]
+  /** A path prefix where a write rejects, as a hook or a permission rule refuses it. */
+  refused?: string
   logs: string[]
   statuses: (string | undefined)[]
   decisions: Record<string, 'allow' | 'ask' | 'deny'>
@@ -30,7 +34,7 @@ type World = {
 }
 
 function world(on: On): World {
-  const w: World = { stdout: '', stderr: '', exitCode: 0, files: new Map(), ran: [], logs: [], statuses: [], decisions: {}, mtimes: new Map(), registered: false, clock: mock.clock(on, { now: new Date(2026, 8, 25, 14, 30).getTime() }), store: new Map() }
+  const w: World = { stdout: '', stderr: '', exitCode: 0, files: new Map(), ran: [], procs: [], logs: [], statuses: [], decisions: {}, mtimes: new Map(), registered: false, clock: mock.clock(on, { now: new Date(2026, 8, 25, 14, 30).getTime() }), store: new Map() }
   on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
   on('store.set', (_, e) => {
     w.store.set(e.key, e.value)
@@ -52,12 +56,17 @@ function world(on: On): World {
     return { value: { code: text === undefined ? 1 : 0, signal: null } }
   })
   on('process.run', (_, e) => {
+    w.procs.push(e.argv)
     if (w.gitDown === true && e.argv[0] === 'git') throw new Error('git did not finish in time')
     return { value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: e.argv.includes('--show-toplevel') ? '/Users/u/app\n' : '', stderr: '' } }
   })
   on('fs.exists', (_, e) => ({ value: w.files.has(e.path) || [...w.files.keys()].some(k => k.startsWith(`${e.path}/`)) }))
   on('fs.stat', (_, e) => ({ value: { kind: 'file', size: w.files.get(e.path)?.length ?? 0, mtimeMs: w.mtimes.get(e.path) ?? 1, isLink: false } }))
-  on('fs.write', (_, e) => { put(w, e.path, e.text); return { value: undefined } })
+  on('fs.write', (_, e) => {
+    if (w.refused !== undefined && e.path.startsWith(w.refused)) throw new Error(`EACCES ${e.path}`)
+    put(w, e.path, e.text)
+    return { value: undefined }
+  })
   on('fs.read', (_, e) => {
     const text = w.files.get(e.path)
     if (text === undefined) throw new Error(`ENOENT ${e.path}`)
@@ -201,6 +210,9 @@ describe('bash-diet', () => {
     expect(r.deny).toMatch(new RegExp(`^Exit code 2\\n${'x'.repeat(600)}\\nagain \\(×30\\)\\n\\[full output: ${DIR}/[0-9a-f]{12}\\.log\\]$`))
     const path = /\[full output: (.+)\]/.exec(r.deny ?? '')?.[1] ?? ''
     expect(w.files.get(path)).toBe(w.stdout)
+    // A file write makes its own directories, so no process runs for them.
+    expect([...w.files.keys()].some(k => k.startsWith('/Users/u/.claude/bash-diet/gain/'))).toBe(true)
+    expect(w.procs.filter(a => a[0] === 'mkdir')).toEqual([])
   })
 
   // The line naming the full output file is part of what the model reads, so the saving is measured with
@@ -348,6 +360,12 @@ describe('bash-diet', () => {
     expect((await $.command.run(run('learn'))).text).toBe('1 corrected command(s) in 2 session(s) of the last 30 days:\n- `git log --onelin -5` failed (unknown flag); `git log --oneline -5` worked.')
     expect((await $.command.run(run('learn write'))).text).toBe('wrote 1 correction(s) to .claude/rules/cli-corrections.md')
     expect(w.files.get('/Users/u/app/.claude/rules/cli-corrections.md')).toContain('`git log --oneline -5` worked.')
+    expect(w.procs.filter(a => a[0] === 'mkdir')).toEqual([])
+    // A refused write answers in the command's own reply and leaves the earlier file as it was.
+    const before = w.files.get('/Users/u/app/.claude/rules/cli-corrections.md')
+    w.refused = '/Users/u/app/.claude/rules/'
+    expect((await $.command.run(run('learn write'))).text).toMatch(/^\/Users\/u\/app\/\.claude\/rules\/cli-corrections\.md was not written: /)
+    expect(w.files.get('/Users/u/app/.claude/rules/cli-corrections.md')).toBe(before)
     expect((await $.command.run(run('learn 0'))).text).toBe('learn expects a number of days from 1 to 365')
   })
 

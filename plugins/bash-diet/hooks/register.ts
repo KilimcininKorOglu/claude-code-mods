@@ -33,7 +33,7 @@ type State = {
   files: RuleFile[]
   trusted: Record<string, string>
   /** Where the saving records go, this session's id and project, and its records so far. */
-  gain?: { dir: string; sessionId: string; project: string; ready: boolean }
+  gain?: { dir: string; sessionId: string; project: string }
   records: GainRecord[]
   places?: Places
 }
@@ -88,12 +88,10 @@ async function showGain($: EngineInterface, state: State): Promise<void> {
   $.ui.status(state.calls === 0 ? undefined : text)
 }
 
-/** The directory the full-output files go in, made when it is missing. */
+/** The directory the full-output files go in; the first write there makes it. */
 async function recallDir($: EngineInterface, state: State): Promise<string> {
   if (state.dir !== undefined) return state.dir
   const dir = `${((await $.env.get('TMPDIR')) ?? '/tmp').replace(/\/+$/, '')}/bash-diet`
-  const made = await $.process.run(['mkdir', '-p', dir], { timeoutMs: 5_000 })
-  if (made.exitCode !== 0) throw new Error(`mkdir ${dir} failed: ${made.stderr.trim()}`)
   state.dir = dir
   return dir
 }
@@ -102,6 +100,7 @@ async function recallDir($: EngineInterface, state: State): Promise<string> {
 async function pruneRecall($: EngineInterface, state: State): Promise<void> {
   try {
     const dir = await recallDir($, state)
+    if (!(await $.fs.exists(dir))) return
     const names = (await $.fs.list(dir)).filter(f => f.kind === 'file').map(f => f.name)
     const files = await Promise.all(names.map(async name => ({ name, mtimeMs: (await $.fs.stat(`${dir}/${name}`)).mtimeMs })))
     const stale = staleFiles(files, await $.clock.now())
@@ -279,11 +278,6 @@ async function recordGain($: EngineInterface, state: State, family: string, raw:
   try {
     const at = await $.clock.now()
     state.records.push({ at, project: g.project, family, raw, shown })
-    if (!g.ready) {
-      const made = await $.process.run(['mkdir', '-p', g.dir], { timeoutMs: 5_000 })
-      if (made.exitCode !== 0) throw new Error(`mkdir ${g.dir} failed: ${made.stderr.trim()}`)
-      g.ready = true
-    }
     await $.fs.write(`${g.dir}/${gainFileName(at, g.sessionId)}`, linesOfRecords(state.records.filter(r => dayOf(r.at) === dayOf(at))))
   } catch (err) {
     report($, state, 'the saving was not recorded', err)
@@ -379,10 +373,12 @@ async function callsIn($: EngineInterface, files: string[]): Promise<BashCall[]>
 async function writeLearned($: EngineInterface, state: State, calls: BashCall[]): Promise<string> {
   const corrections = correctionsOf(calls)
   if (corrections.length === 0) return 'no corrected command to write'
-  const dir = `${state.places?.repo ?? ''}/.claude/rules`
-  const made = await $.process.run(['mkdir', '-p', dir], { timeoutMs: 5_000 })
-  if (made.exitCode !== 0) return `mkdir ${dir} failed: ${made.stderr.trim()}`
-  await $.fs.write(`${dir}/cli-corrections.md`, learnFile(corrections))
+  const path = `${state.places?.repo ?? ''}/.claude/rules/cli-corrections.md`
+  try {
+    await $.fs.write(path, learnFile(corrections))
+  } catch (err) {
+    return `${path} was not written: ${err instanceof Error ? err.message : String(err)}`
+  }
   return `wrote ${corrections.length} correction(s) to .claude/rules/cli-corrections.md`
 }
 
@@ -559,7 +555,7 @@ export const register: Register = on => {
     const places = await locate($)
     state.places = places
     state.files = ruleFilesOf(places)
-    state.gain = { dir: `${places.config}/bash-diet/gain`, sessionId: await $.session.id(), project: places.repo.split('/').pop() ?? places.repo, ready: false }
+    state.gain = { dir: `${places.config}/bash-diet/gain`, sessionId: await $.session.id(), project: places.repo.split('/').pop() ?? places.repo }
     await $.command.register({
       name: 'bash-diet',
       description: 'Filters Bash results: status, on, off, exclude, include, filters, trust, gain, discover, learn, cost (bash-diet)',
