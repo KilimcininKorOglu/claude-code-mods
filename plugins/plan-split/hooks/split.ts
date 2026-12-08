@@ -42,9 +42,6 @@ export function routeFor(mode: string | undefined, route: Route): string | undef
   return resolved(mode === 'plan' ? route.plan : route.code, route.env)
 }
 
-/** The slash command whose argument is a message the person wrote; it is how a deck sends a prompt. */
-export const MESSAGE_COMMAND = 'prompt-deck:send'
-
 /** The note the model reads beside a prompt that started plan mode, because the engine's own note comes a request later. */
 export const PLAN_NOTE = 'plan-split entered plan mode for this prompt because it starts with "planla". Plan mode is on: do not edit files or run any command that changes the system, only read and research, then write the plan.'
 
@@ -52,12 +49,11 @@ export const PLAN_NOTE = 'plan-split entered plan mode for this prompt because i
 const PLAN_WORD = /^\s*planla(?![\p{L}\p{N}_])/iu
 
 /**
- * The text a trigger reads: the prompt as typed, or the argument of the message command. Any other slash
- * command carries none, so what it holds never starts plan mode.
+ * The text a trigger reads: the prompt as written. A slash command carries none, so what its argument holds
+ * never starts plan mode.
  */
 export function planTriggerText(text: string, command: { name: string; args: string } | undefined): string | undefined {
-  if (command === undefined) return text
-  return command.name === MESSAGE_COMMAND ? command.args : undefined
+  return command === undefined ? text : undefined
 }
 
 /** Whether a text starts with the word `planla`, any case, after leading space. */

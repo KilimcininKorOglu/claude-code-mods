@@ -264,12 +264,14 @@ describe('the planla trigger (a prompt that starts with the word planla enters p
     expect(w.calls).toEqual(ENTER)
   })
 
-  test('only the message command carries a prompt: /prompt-deck:send plans, every other command does not', async ($, on) => {
+  test('a deck press plans as a typed prompt does, and no slash command plans, whatever its argument says', async ($, on) => {
     const w = world(on)
     await started($)
-    await submit($, '/prompt-deck:send planla x', { command: { name: 'prompt-deck:send', args: 'planla x' } })
     await submit($, '/council planla x', { command: { name: 'council', args: 'planla x' } })
-    await submit($, '/prompt-deck:send bunu planla', { command: { name: 'prompt-deck:send', args: 'bunu planla' } })
+    await submit($, '/prompt-deck:send planla x', { command: { name: 'prompt-deck:send', args: 'planla x' } })
+    expect(w.calls).toEqual([])
+    // prompt-deck sends a press as the person's own words: plain text, no command.
+    await submit($, 'planla x', { origin: { kind: 'plugin', name: 'prompt-deck', asUser: true } })
     expect(w.calls).toEqual(ENTER)
   })
 
@@ -353,10 +355,9 @@ describe('the planla trigger text', () => {
     for (const text of ['', 'planlama', 'planlaş', 'planlaçok', 'planla_', 'planla1', 'a planla', 'plan la']) expect(startsWithPlanla(text)).toBe(false)
   })
 
-  test('a plain prompt reads as typed, the message command reads its argument, any other command reads none', () => {
+  test('a plain prompt reads as typed, and a slash command reads none', () => {
     expect(planTriggerText('planla x', undefined)).toBe('planla x')
-    expect(planTriggerText('/prompt-deck:send planla x', { name: 'prompt-deck:send', args: 'planla x' })).toBe('planla x')
+    expect(planTriggerText('/prompt-deck:send planla x', { name: 'prompt-deck:send', args: 'planla x' })).toBe(undefined)
     expect(planTriggerText('/council planla x', { name: 'council', args: 'planla x' })).toBe(undefined)
-    expect(planTriggerText('/prompt-deck:sendx planla x', { name: 'prompt-deck:sendx', args: 'planla x' })).toBe(undefined)
   })
 })
