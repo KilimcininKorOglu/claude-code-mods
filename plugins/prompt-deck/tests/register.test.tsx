@@ -12,15 +12,15 @@ const typed = (text: string, origin: PromptOrigin = { kind: 'composer' }): Promp
 const BAND = { hasSurvey: false, isWorking: false, maxRows: 10, bodyColumns: 100, scroll: { offset: 0 }, view: {} } as unknown as RenderPropsOf['AbovePrompt']
 
 /**
- * What reached the engine beneath the plugin, by the way it went (a typed or plugin prompt, or the mod's
- * `send` command), the lines it logged, and what it kept in the store.
+ * The prompts that reached the engine beneath the plugin, with their origin, the lines it logged, and
+ * what it kept in the store. `drop` makes the engine drop a submitted prompt with that reason.
  */
 type World = {
-  entered: { text: string; origin?: PromptOrigin; via: 'prompt' | 'send' }[]
+  entered: { text: string; origin?: PromptOrigin }[]
   logs: string[]
   store: Record<string, unknown>
   gitFails?: true
-  sendFails?: true
+  drop?: string
   root: string
   clock: MockClock
 }
@@ -46,13 +46,8 @@ function world(on: On, store: Record<string, unknown> = {}): World {
     return <Text>{''}</Text>
   })
   on('prompt.submit', (_, e) => {
-    w.entered.push({ text: e.text, origin: e.origin, via: 'prompt' })
-    return { text: e.text, origin: e.origin }
-  })
-  on('command.run', { command: 'prompt-deck:send' }, (_, e) => {
-    if (w.sendFails === true) throw new Error('unknown command')
-    w.entered.push({ text: e.args, origin: e.origin, via: 'send' })
-    return {}
+    w.entered.push({ text: e.text, origin: e.origin })
+    return w.drop === undefined ? { text: e.text, origin: e.origin } : { drop: w.drop }
   })
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   return w
@@ -78,7 +73,8 @@ describe('prompt-deck', () => {
     expect((await $.command.run(run('list'))).text).toBe('on · project app\n1. commitle (3)')
     await ui.press({ key: 'deck:1' })
     await w.clock.settle()
-    expect(w.entered.at(-1)).toEqual({ text: 'commitle', origin: { kind: 'plugin', name: 'prompt-deck' }, via: 'send' })
+    // The press goes out as the person's own words, so the model reads it without the plugin frame.
+    expect(w.entered.at(-1)).toEqual({ text: 'commitle', origin: { kind: 'plugin', name: 'prompt-deck', asUser: true } })
     expect((await $.command.run(run('list'))).text).toBe('on · project app\n1. commitle (4)')
   })
 
@@ -171,7 +167,7 @@ describe('prompt-deck', () => {
     expect((await $.command.run(run('list'))).text).toBe('on · project app\n1. commitle (pinned)\n2. devam et (3)\n3. başka bir şey (1)')
   })
 
-  test('a prompt that reads as a command chain, and a send the engine refuses, go out as a plugin prompt', async ($, on) => {
+  test('a prompt that reads as a command chain goes out as written, and a dropped prompt is logged', async ($, on) => {
     const w = world(on)
     await started($)
     const chain = 'testleri çalıştır && /commit'
@@ -180,13 +176,12 @@ describe('prompt-deck', () => {
     const ui = await band($)
     await ui.press({ key: 'deck:1' })
     await w.clock.settle()
-    expect(w.entered.at(-1)?.text).toBe(chain)
-    expect(w.entered.at(-1)?.via).toBe('prompt')
-    w.sendFails = true
+    // A submitted prompt is never a command's arguments, so slash-chain reads no chain in it.
+    expect(w.entered.at(-1)).toEqual({ text: chain, origin: { kind: 'plugin', name: 'prompt-deck', asUser: true } })
+    w.drop = 'a stop is pending'
     await ui.press({ key: 'deck:2' })
     await w.clock.settle()
     expect(w.entered.at(-1)?.text).toBe('devam et')
-    expect(w.entered.at(-1)?.via).toBe('prompt')
-    expect(w.logs.at(-1)).toContain('the send command did not run, the prompt goes out as a plugin prompt')
+    expect(w.logs.at(-1)).toBe('the prompt was dropped: a stop is pending')
   })
 })
