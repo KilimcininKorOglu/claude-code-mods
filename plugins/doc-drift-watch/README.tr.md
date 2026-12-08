@@ -1,5 +1,7 @@
 # doc-drift-watch
 
+![](.claude-plugin/icon.png)
+
 Model bir dosyayı siler ya da bir fonksiyonun adını değiştirir ve commit eder. Ancak bir yerdeki README hâlâ `other.go:3` referansını gösterir. Bir okuyucu bu referansı izleyene kadar hata fark edilmez. Bu mod bu hatayı commit anında yakalar. Modelin çalıştırdığı her `git commit` komutundan sonra [ripwire](https://github.com/redhat-et/ripwire)'a hangi markdown anchor'larının artık doğru olmadığını sorar. Commit'in bozduğu anchor'lar commit'in sonucuna eklenir.
 
 ## Ne yapar

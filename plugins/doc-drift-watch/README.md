@@ -1,5 +1,7 @@
 # doc-drift-watch
 
+![](.claude-plugin/icon.png)
+
 The model deletes a file or renames a function, commits, and a README somewhere still points at `other.go:3`. Nobody notices until a reader follows the link. This mod catches it at the commit: after each `git commit` the model runs, it asks [ripwire](https://github.com/redhat-et/ripwire) which markdown anchors no longer hold, and adds the ones the commit broke to the commit's result.
 
 ## What it does
