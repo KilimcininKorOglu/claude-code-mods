@@ -64,7 +64,7 @@ Reach L3: network'e erişir.
     2. Çalıştırır:   session başında bir kez git rev-parse --show-toplevel (workflow'ları repository köküne göre göstermek için); deny modunda bir commit sırasında açık her workflow için bir kez git diff --cached --name-only -z -- <workflow> (commit'in o workflow'u içerip içermediğini okumak için)
     3. Gönderir:     herkese açık action adını ve ref'ini (örneğin actions/checkout ve v4) api.github.com'a; her düzenleme için en fazla 10 tane, her biri session başına bir kez; token, repository içeriği ya da dosya path'i göndermez
     4. Saklar:       açık/kapalı ayarını ve modu $.store içinde; çözülen SHA'lar session boyunca bellekte kalır
-    5. Düşman girdi: cevap sadece 40 hex karakterden oluşuyorsa kullanılır ve sadece notun içine yazılır; mod hiçbir dosyayı düzenlemez
+    5. Düşman girdi: owner veya repository adı GitHub'ın ad kurallarına uymayan bir action (`a/..`, `a/b?x`) hiç gönderilmez; cevap sadece 40 hex karakterden oluşuyorsa kullanılır ve sadece notun içine yazılır; mod hiçbir dosyayı düzenlemez
 
 ## Sınırlar
 

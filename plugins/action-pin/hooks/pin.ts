@@ -59,10 +59,19 @@ export function unpinnedUses(before: string, after: string): Unpinned[] {
   return out
 }
 
-/** The GitHub API URL that answers the commit a ref points at. */
-export function commitUrl(action: string, ref: string): string {
+/** A GitHub owner: 1 to 39 letters, digits or hyphens, not starting with a hyphen. */
+const OWNER = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/
+/** A GitHub repository: 1 to 100 letters, digits, `.`, `_` or `-`; `.` and `..` are no names. */
+const REPO = /^[A-Za-z0-9._-]{1,100}$/
+
+/**
+ * The GitHub API URL that answers the commit a ref points at, or undefined when the action names no GitHub
+ * repository; a name outside GitHub's rules (`a/..`, `a/b?x`) would reach another API path.
+ */
+export function commitUrl(action: string, ref: string): string | undefined {
   // A path inside a repository (`owner/repo/sub/action`) belongs to the repository's two first parts.
   const [owner = '', repo = ''] = action.split('/')
+  if (!OWNER.test(owner) || !REPO.test(repo) || repo === '.' || repo === '..') return undefined
   return `https://api.github.com/repos/${owner}/${repo}/commits/${encodeURIComponent(ref)}`
 }
 

@@ -38,6 +38,11 @@ describe('pin', () => {
   test('builds the commit URL from the repository, not the path inside it', async () => {
     expect(commitUrl('actions/checkout', 'v4')).toBe('https://api.github.com/repos/actions/checkout/commits/v4')
     expect(commitUrl('owner/repo/sub/action', 'v1.2.3')).toBe('https://api.github.com/repos/owner/repo/commits/v1.2.3')
+    expect(commitUrl('my-org/repo.name_x', 'v1')).toBe('https://api.github.com/repos/my-org/repo.name_x/commits/v1')
+    // GitHub: an owner is 1 to 39 letters, digits or hyphens, not starting with a hyphen; a repository is 1 to 100
+    // letters, digits, `.`, `_` or `-`, and never `.` or `..`. Anything else would reach another API path.
+    const notRepositories = ['a/..', 'a/.', '../a/b', 'a/b?x=1', 'a/b%2F..', 'example.com/x', '-a/b', 'a', `${'a'.repeat(40)}/b`, `a/${'b'.repeat(101)}`]
+    for (const action of notRepositories) expect(commitUrl(action, 'v1'), action).toBe(undefined)
   })
 
   test('the note names the SHA to write, and says so without one', async () => {

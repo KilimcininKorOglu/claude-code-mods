@@ -33,10 +33,10 @@ const run = (args: string): CommandRunInput => ({
 })
 
 /**
- * `fails` makes api.github.com answer HTTP 403; `urls` holds every URL asked; `store` is the store every
- * window shares, which a test writes as another window.
+ * `fails` makes api.github.com answer HTTP 403; `body`, when set, is the text of its 200 answer; `urls` holds
+ * every URL asked; `store` is the store every window shares, which a test writes as another window.
  */
-type World = { urls: string[]; logs: string[]; fails: boolean; readFails: boolean; storeFails: boolean; files: Map<string, string>; store: Map<string, unknown> }
+type World = { urls: string[]; logs: string[]; fails: boolean; body?: string; readFails: boolean; storeFails: boolean; files: Map<string, string>; store: Map<string, unknown> }
 
 function world(on: On): World {
   const w: World = { urls: [], logs: [], fails: false, readFails: false, storeFails: false, files: new Map(), store: new Map() }
@@ -53,7 +53,7 @@ function world(on: On): World {
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('http.fetch', (_, e) => {
     w.urls.push(e.url)
-    const answer = w.fails ? { status: 403, ok: false, text: 'rate limit exceeded' } : { status: 200, ok: true, text: `${SHA}\n` }
+    const answer = w.fails ? { status: 403, ok: false, text: 'rate limit exceeded' } : { status: 200, ok: true, text: w.body ?? `${SHA}\n` }
     return { value: { ...answer, headers: {}, url: e.url } } as never
   })
   on('fs.exists', (_, e) => ({ value: w.files.has(e.path) }))
@@ -295,5 +295,26 @@ describe('action-pin', () => {
     await edit($, WORKFLOW, '', '  - uses: actions/cache@main')
     const failures = w.logs.filter(l => l.startsWith('a commit SHA was not resolved'))
     expect(failures).toEqual(['a commit SHA was not resolved: api.github.com answered HTTP 403 for actions/cache@main'])
+  })
+
+  test('a 200 answer that is not one commit SHA is not taken as the commit', async ($, on) => {
+    const w = world(on)
+    await started($)
+    for (const body of ['<html>Sign in</html>', `${SHA}a`, `${SHA}\n${SHA}`]) {
+      w.body = body
+      const ref = `v${w.urls.length + 1}`
+      const r = await edit($, WORKFLOW, '', `  - uses: actions/cache@${ref}`)
+      expect(r.context?.[0], body).not.toContain(SHA)
+      expect(w.logs, body).toContain(`a commit SHA was not resolved: api.github.com answered no commit for actions/cache@${ref}`)
+    }
+  })
+
+  test('an action that names no GitHub repository is never asked of the API', async ($, on) => {
+    const w = world(on)
+    await started($)
+    const r = await edit($, WORKFLOW, '', '  - uses: evil/..@v1')
+    expect(w.urls).toEqual([])
+    expect(r.context?.[0]).toContain('evil/..@v1')
+    expect(w.logs).toContain('a commit SHA was not resolved: evil/..@v1 does not name a GitHub repository')
   })
 })
