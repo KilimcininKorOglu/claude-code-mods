@@ -1,5 +1,7 @@
 # prompt-offload
 
+![](.claude-plugin/icon.png)
+
 You paste a long log, a stack trace or a whole file into the prompt, and all of it stays in the context for the rest of the session, also when the model needed one part of it. This mod writes a long pasted prompt to a file and sends the model its first lines with the path, so one paste does not fill the context.
 
 ## What it does

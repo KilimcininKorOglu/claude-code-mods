@@ -1,5 +1,7 @@
 # prompt-offload
 
+![](.claude-plugin/icon.png)
+
 Prompt'a uzun bir log, bir stack trace ya da bütün bir dosya yapıştırdığınızda metnin tamamı session sonuna kadar context'te kalır. Model bu metnin sadece bir kısmına ihtiyaç duysa bile durum değişmez. Bu mod uzun bir prompt'u bir dosyaya yazar ve modele sadece ilk satırlarını, dosyanın path'iyle birlikte gönderir. Böylece tek bir yapıştırma context'i doldurmaz.
 
 ## Ne yapar
