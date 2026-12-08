@@ -36,11 +36,14 @@ const run = (args: string): CommandRunInput => ({
  * `fails` makes api.github.com answer HTTP 403; `urls` holds every URL asked; `store` is the store every
  * window shares, which a test writes as another window.
  */
-type World = { urls: string[]; logs: string[]; fails: boolean; readFails: boolean; files: Map<string, string>; store: Map<string, unknown> }
+type World = { urls: string[]; logs: string[]; fails: boolean; readFails: boolean; storeFails: boolean; files: Map<string, string>; store: Map<string, unknown> }
 
 function world(on: On): World {
-  const w: World = { urls: [], logs: [], fails: false, readFails: false, files: new Map(), store: new Map() }
-  on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
+  const w: World = { urls: [], logs: [], fails: false, readFails: false, storeFails: false, files: new Map(), store: new Map() }
+  on('store.get', (_, e) => {
+    if (w.storeFails) throw new Error('the store is not readable')
+    return { value: w.store.get(e.key) }
+  })
   on('store.set', (_, e) => {
     w.store.set(e.key, e.value)
     return { value: undefined }
@@ -231,6 +234,24 @@ describe('action-pin', () => {
     expect(w.logs.at(-1)).toBe(`every action of ${WORKFLOW} is pinned to a commit now: actions/checkout@v4`)
     await prompt('fourth')
     expect(notes[3]).toEqual([])
+  })
+
+  test('a gate hook that fails stops the command in deny mode, and an edit whose check fails says so', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await edit($, WORKFLOW, '', '  - uses: actions/checkout@v4')
+    await $.command.run(run('mode deny'))
+    w.files.set(`${ROOT}/${WORKFLOW}`, '  - uses: actions/checkout@v4\n')
+    // The settings cannot be read: the gate cannot measure, so the guarded command waits instead of running.
+    w.storeFails = true
+    const denied = await $.tool.call({ tool: 'Bash', command: 'git commit -m x' } as never)
+    expect(denied.deny).toMatch(/^stopped: the gate could not measure the open workflows \(.+\)\. Run the command again; there is no way around this gate\.$/)
+    // A command the gate does not guard still runs.
+    expect((await $.tool.call({ tool: 'Bash', command: 'git status' } as never)).result).toBe('ok')
+    // The edit itself stands; the person reads that it was not checked.
+    const r = await edit($, '.github/workflows/release.yml', '', '  - uses: actions/cache@v4')
+    expect(r.result).toBe('ok')
+    expect(w.logs.at(-1)).toMatch(/^the edit was not checked: /)
   })
 
   test('a failed lookup keeps the note without the SHA and is logged once', async ($, on) => {

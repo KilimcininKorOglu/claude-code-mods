@@ -224,6 +224,18 @@ async function setMode($: EngineInterface, state: State, word: string): Promise<
   return mode === 'deny' ? 'mode deny: git commit, push and merge stop while an action is used by a moving ref' : 'mode note: the actions are only reported'
 }
 
+/**
+ * Whether a guarded command waits when the gate itself failed: by the settings and findings the last
+ * read left, because the failure may be the store, and an unmeasured gate must not let the command run.
+ */
+function failsClosed(state: State, command: string): boolean {
+  return state.enabled && state.mode === 'deny' && state.open.size > 0 && isGuarded(command)
+}
+
+function failureText(error: { message?: string }): string {
+  return error.message ?? 'it took too long'
+}
+
 function statusText(state: State): string {
   const open = state.open.size === 0 ? 'no workflow is open' : `${state.open.size} workflow(s) still use a moving ref`
   return `${state.enabled ? 'on' : 'off'} · mode ${state.mode} · ${open}`
@@ -277,13 +289,24 @@ export const register: Register = on => {
     const note = openNote(state.owed)
     state.owed = []
     return next({ ...e, context: [...(e.context ?? []), note] })
-  })
+  }).catch((_, e, next) => next(e))
 
+  // The engine skips a failed hook and runs the command, so a failed gate answers here: closed in deny mode.
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     const stop = await gate($, state, e.command)
     return stop === undefined ? next(e) : { deny: stop }
+  }).catch(($, e, next) => {
+    if (next.called || !failsClosed(state, e.command)) return next(e)
+    return { deny: `stopped: the gate could not measure the open workflows (${failureText(next.error)}). Run the command again; there is no way around this gate.` }
   })
 
-  on('tool.call', { tool: 'Edit' }, async ($, e, next) => afterEdit($, state, e.file_path, e.old_string, e.new_string, await next(e)))
-  on('tool.call', { tool: 'Write' }, async ($, e, next) => afterEdit($, state, e.file_path, '', e.content, await next(e)))
+  // An edit the tool made stands when its check fails; the person reads that it was not checked.
+  on('tool.call', { tool: 'Edit' }, async ($, e, next) => afterEdit($, state, e.file_path, e.old_string, e.new_string, await next(e))).catch(async ($, e, next) => {
+    $.ui.log(`the edit was not checked: ${failureText(next.error)}`)
+    return next(e)
+  })
+  on('tool.call', { tool: 'Write' }, async ($, e, next) => afterEdit($, state, e.file_path, '', e.content, await next(e))).catch(async ($, e, next) => {
+    $.ui.log(`the edit was not checked: ${failureText(next.error)}`)
+    return next(e)
+  })
 }
