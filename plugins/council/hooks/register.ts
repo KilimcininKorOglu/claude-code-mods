@@ -12,8 +12,6 @@ import { renderTranscript } from './transcript'
 const CONSUMER = 'council'
 const GEMINI_ENROLL_MODEL = 'gemini-4-hydrogen'
 
-const SEND_COMMAND = 'council:send'
-
 const SECTION = { consumer: 'council', key: 'run' }
 
 /**
@@ -308,15 +306,17 @@ async function onToolCall($: EngineInterface, state: State, config: Config, inpu
 }
 
 /**
- * Hands the result to the model through the mod's own `send` command, so the model reads the text alone,
- * as the person would type it. A turn that runs meanwhile holds it until its end (measured on 2.1.283).
- * A run the engine refuses sends it as a plugin prompt instead.
+ * Hands the result to the model as the person's own words (`asUser`), so the model reads the text alone,
+ * without the `The council plugin sent a message:` frame. It waits for the session to be idle, so a turn
+ * that runs meanwhile holds it until its end. A dropped or failed submit is logged.
  */
 function send($: EngineInterface, text: string): void {
-  $.command.run({ command: SEND_COMMAND, args: text }).catch((err: unknown) => {
-    $.ui.log(`the send command did not run, the verdict goes out as a plugin prompt: ${errorText(err)}`)
-    $.prompt.submit({ text }).catch((e: unknown) => $.ui.log(`the verdict was not sent: ${errorText(e)}`))
-  })
+  $.prompt.submit({ text, asUser: true }).then(
+    res => {
+      if (res.drop !== undefined) $.ui.log(`the verdict was dropped: ${res.drop}`)
+    },
+    (err: unknown) => $.ui.log(`the verdict was not sent: ${errorText(err)}`),
+  )
 }
 
 /** /council <question>: the run starts from a timer, because the engine refuses `$.command.run` inside the hook the command waits on. */

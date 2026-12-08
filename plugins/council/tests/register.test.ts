@@ -60,7 +60,10 @@ type World = {
   statuses: number[]
   enrolled: unknown[]
   tools: ToolSpec[]
+  /** The texts council submitted as the person's own words (`asUser`). */
   sent: string[]
+  /** The engine drops every submitted prompt with this reason. */
+  drop?: string
   logs: string[]
 }
 
@@ -109,7 +112,7 @@ function seatModels(on: On, w: World): void {
   })
 }
 
-// Beneath the plugin: a store, the transcript, the models, gemini-core when the test loads it, and the send command.
+// Beneath the plugin: a store, the transcript, the models, gemini-core when the test loads it, and the prompt queue.
 function world(on: On, opts: { enabled?: boolean; key?: string | null; core?: boolean } = {}): World {
   const w: World = {
     clock: mock.clock(on, { now: Date.parse('2026-09-26T10:00:00Z') }),
@@ -125,7 +128,12 @@ function world(on: On, opts: { enabled?: boolean; key?: string | null; core?: bo
   on('session.messages', () => ({ value: MESSAGES }))
   on('tool.register', (_, e) => { w.tools.push(e); return { value: { tool: `mcp__council__${e.name}` } } })
   on('command.register', (_, e) => ({ value: { command: e.name } }))
-  on('command.run', { command: 'council:send' }, (_, e) => { w.sent.push(String(e.args)); return { text: '' } })
+  on('prompt.submit', (_, e) => {
+    const origin = e.origin as { kind?: string; name?: string; asUser?: boolean } | undefined
+    if (w.drop !== undefined) return { drop: w.drop }
+    if (origin?.kind === 'plugin' && origin.name === 'council' && origin.asUser === true) w.sent.push(e.text)
+    return { text: e.text }
+  })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   return w
@@ -312,7 +320,18 @@ describe('/council', () => {
     ].join('\n'))
   })
 
-  it('a question runs the council while it is off, and the verdict reaches the model through /council:send', async ($, on) => {
+  it('a verdict the engine drops is logged, and nothing is sent again', async ($, on) => {
+    const w = world(on)
+    answerSteps(on)
+    await step($)
+    w.drop = 'a stop is pending'
+    await $.command.run(run('Is the timeout the cause?'))
+    await w.clock.settle()
+    expect(w.sent).toEqual([])
+    expect(w.logs.at(-1)).toBe('the verdict was dropped: a stop is pending')
+  })
+
+  it('a question runs the council while it is off, and the verdict reaches the model as the person\'s own words', async ($, on) => {
     const w = world(on, { enabled: false })
     answerSteps(on)
     await step($)
