@@ -34,16 +34,25 @@ export function isRecommended(label: string): boolean {
  * question that takes several answers or has no such option.
  */
 function pickOf(q: Question): string | undefined {
-  const [first, ...rest] = q.options ?? []
+  // The input is the model's: a question or its options outside the tool's schema get no pick.
+  if (typeof q !== 'object' || q === null || !Array.isArray(q.options)) return undefined
+  const [first, ...rest] = q.options
   if (q.multiSelect === true || first === undefined || !isRecommended(first.label)) return undefined
   return rest.some(o => isRecommended(o.label)) ? undefined : first.label
 }
 
+/** The call's questions when they are a list with at least one, as the tool's schema asks; else undefined. */
+export function questionsOf(input: unknown): Question[] | undefined {
+  const questions = (input as { questions?: unknown }).questions
+  return Array.isArray(questions) && questions.length > 0 ? questions : undefined
+}
+
 /**
  * The answers a pick gives, one recommended label per question, or undefined when a question has none:
- * such a question keeps waiting on the person.
+ * such a question keeps waiting on the person. A call with no question has nothing to pick.
  */
 export function picksOf(questions: readonly Question[]): Record<string, string> | undefined {
+  if (questions.length === 0) return undefined
   const answers: Record<string, string> = {}
   for (const q of questions) {
     const label = pickOf(q)

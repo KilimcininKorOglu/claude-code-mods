@@ -1,6 +1,6 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
-import { DEFAULT_MINUTES, minutesOf, pickedLine, pickedNote, picksOf, statusText, USAGE, waitsLine, type Line, type Question } from './pick'
+import { DEFAULT_MINUTES, minutesOf, pickedLine, pickedNote, picksOf, questionsOf, statusText, USAGE, waitsLine, type Line, type Question } from './pick'
 
 const ENABLED_KEY = 'enabled'
 const MINUTES_KEY = 'minutes'
@@ -101,7 +101,9 @@ export const register: Register = on => {
     if (next.origin.plugin !== 'engine') return next(e)
     await readSettings($, state)
     if (!state.enabled) return next(e)
-    const questions = (e as unknown as { questions?: Question[] }).questions ?? []
+    // A call outside the tool's schema is the engine's to refuse, with no entry from this mod.
+    const questions = questionsOf(e)
+    if (questions === undefined) return next(e)
     const answers = picksOf(questions)
     if (answers === undefined) {
       await toPerson($, 'waits', waitsLine(state.minutes))

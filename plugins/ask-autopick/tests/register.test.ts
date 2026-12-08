@@ -120,6 +120,16 @@ describe('ask-autopick', () => {
     expect(w.logs).toEqual([])
   })
 
+  test('a call with no question is never answered with an empty pick', async ($, on) => {
+    const w = world(on, { enabled: true, minutes: 1 })
+    await started($)
+    const call = ask($, [])
+    await w.clock.advance(30 * 60_000)
+    w.answer?.('Kırmızı')
+    expect(((await call) as Answered).context).toBe(undefined)
+    expect(w.logs).toEqual([])
+  })
+
   test('a question with no single recommended option waits, and says so', async ($, on) => {
     const w = world(on, { enabled: true })
     await started($)
@@ -176,6 +186,13 @@ describe('picks', () => {
     expect(picksOf([{ ...COLOR, multiSelect: true }])).toBe(undefined)
     expect(picksOf([{ question: 'x', options: [{ label: 'a (Recommended)' }, { label: 'b (Önerilen)' }] }])).toBe(undefined)
     expect(picksOf([{ question: 'x' }])).toBe(undefined)
+  })
+
+  test('a call outside the tool\'s schema gets no pick: no question, or options that are no list', () => {
+    expect(picksOf([])).toBe(undefined)
+    for (const options of ['Mavi (Recommended)', { 0: { label: 'Mavi (Recommended)' } }, null]) {
+      expect(picksOf([{ question: 'q', options } as never]), JSON.stringify(options)).toBe(undefined)
+    }
   })
 
   test('the recommended option is the first one, marked at its end in any known language', () => {

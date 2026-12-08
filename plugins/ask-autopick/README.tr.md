@@ -51,7 +51,7 @@ Reach L2: mod bir soruyu sizin yerinize cevaplayabilir.
     2. Çalıştırır:   hiçbir şey
     3. Gönderir:     önerilen seçeneklerin adlarını çağrının cevabı olarak ve modele tek bir not; sadece süre dolduktan sonra ve sadece mod açıkken
     4. Saklar:       açık/kapalı ayarını ve bekleme süresini $.store içinde
-    5. Düşman girdi: bir seçenek sadece modelin yazdığı öneri işaretini taşıyorsa seçilir; mod cevaba kendisi hiçbir metin eklemez
+    5. Düşman girdi: bir seçenek sadece modelin yazdığı öneri işaretini taşıyorsa seçilir; tool'un şemasına uymayan bir çağrı (soru listesi yok, seçenekler liste değil) için seçim yapılmaz ve kayıt yazılmaz; mod cevaba kendisi hiçbir metin eklemez
 
 ## Sınırlar
 
