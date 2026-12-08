@@ -1,5 +1,7 @@
 # git-commit
 
+![](.claude-plugin/icon.png)
+
 Bir commit skill'i modele nasıl commit yapacağını söyler: path'ler tek tek yazılır, AI imzası eklenmez, kimsenin istemediği bir push yapılmaz. Model skill'i okur. Ancak bazen skill'i hiç açmadan Bash'te doğrudan `git commit` çalıştırır. Bu mod commit skill'ini kendi içinde taşır ve her Bash git komutunu bu skill'in kurallarına bağlar. Şu komutlar git çalışmadan önce durdurulur:
 
 - skill açılmadan yapılan bir commit,
