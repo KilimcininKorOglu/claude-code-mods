@@ -1,5 +1,7 @@
 # sql-concat-watch
 
+![](.claude-plugin/icon.png)
+
 The model writes `` db.query(`SELECT * FROM users WHERE id = ${id}`) ``, the query works in the test, and an SQL injection hole goes into the code. This mod tells the model when an edit builds SQL by joining strings instead of passing query parameters. The note comes with the Edit's result and names each line, so the model rewrites the query in the same turn. By default nothing is stopped; in `deny` mode a commit, a push and a merge stop while a file still joins SQL.
 
 ## What it does

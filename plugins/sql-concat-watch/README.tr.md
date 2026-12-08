@@ -1,5 +1,7 @@
 # sql-concat-watch
 
+![](.claude-plugin/icon.png)
+
 Model `` db.query(`SELECT * FROM users WHERE id = ${id}`) `` yazar. Sorgu testte çalışır, ancak koda bir SQL injection açığı girer. Bu mod, bir düzenleme query parameter kullanmak yerine string'leri birleştirerek SQL oluşturduğunda bunu modele söyler. Not, Edit çağrısının sonucuyla birlikte gelir ve her satırı gösterir. Böylece model sorguyu aynı turn'de yeniden yazar. Varsayılan modda hiçbir işlem durdurulmaz. `deny` modunda bir dosya hâlâ SQL birleştirdiği sürece commit, push ve merge durdurulur.
 
 ## Ne yapar
