@@ -69,7 +69,7 @@ Reach L3: it reaches the network.
 ## Limits
 
 - The check is lexical: a `uses:` line inside a block comment or a YAML string still counts.
-- A workflow already in the repository is not checked; only the lines an edit adds are.
+- A workflow already in the repository is not checked; only the lines an edit adds are. A Write sends the whole new text and no earlier one, so every line of it counts as added: rewriting a workflow reports each moving ref it holds.
 - An action that the anonymous rate limit or a private repository hides gets the note without a SHA.
 - A SHA resolved once is kept for the session, so a tag moved during the session keeps its first answer.
 - A finding closes only when the workflow no longer uses those actions by a ref. A file that cannot be read keeps it open.

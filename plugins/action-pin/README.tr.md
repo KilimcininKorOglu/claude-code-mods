@@ -69,7 +69,7 @@ Reach L3: network'e erişir.
 ## Sınırlar
 
 - Kontrol metin üzerinden yapılır. Bir block comment ya da bir YAML string içindeki `uses:` satırı da sayılır.
-- Repository'de zaten bulunan workflow'lar kontrol edilmez. Sadece bir düzenlemenin eklediği satırlar kontrol edilir.
+- Repository'de zaten bulunan workflow'lar kontrol edilmez. Sadece bir düzenlemenin eklediği satırlar kontrol edilir. Write ise yeni metnin tamamını gönderir, eski metni göndermez. Bu yüzden Write'taki her satır eklenmiş sayılır: yeniden yazılan bir workflow'daki her değişken ref bildirilir.
 - Bir action anonim rate limit'e takılırsa ya da private bir repository'deyse not SHA olmadan gönderilir.
 - Bir kez çözülen SHA session boyunca saklanır. Bu yüzden session sırasında taşınan bir tag için ilk cevap kullanılır.
 - Sorun, workflow bu action'ları bir ref ile kullanmayı bıraktığında kapanır. Okunamayan bir dosya sorunu açık tutar.
