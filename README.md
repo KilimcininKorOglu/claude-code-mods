@@ -103,7 +103,6 @@ plugins/<mod>/                    one directory per mod
   hooks/register.ts               exports register(on, options); register.tsx in a mod that draws
   hooks/<pure>.ts                 parsers, text builders and state types, with no $
   types/index.d.ts                a noun or tool input the mod declares, when it has one
-  commands/send.md                a mod that hands the model a prompt runs it as /<mod>:send
   skills/<name>/SKILL.md          a skill the mod ships (git-commit)
   daemon/                         a long-lived Node process the hooks reach over a Unix socket (sage-memory)
   tests/register.test.ts          tests with claude-code/testing
