@@ -335,6 +335,19 @@ describe('bg-tasks', () => {
     expect(w.statuses.at(-1)).toBe(undefined)
   })
 
+  // The pane shows each task's age, so the 30-second redraw that ages the status line must age the pane too.
+  test('an open pane ages its rows with the status line', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await background($, 'npm run dev')
+    await $.command.run(run(''))
+    const ui = await pane($)
+    expect((await ui.find({ type: 'Button', key: 'stop:b1' }))?.props.label).toBe('[ stop ]    <1m  model  npm run dev')
+    await w.clock.advance(12 * MINUTE)
+    expect(w.statuses.at(-1)).toBe('1 running · oldest 12m (npm run dev)')
+    expect((await ui.find({ type: 'Button', key: 'stop:b1' }))?.props.label).toBe('[ stop ]    12m  model  npm run dev')
+  })
+
   // Another window's `off` must take the list out of this window's sidebar at once, as `off` here does.
   withSidebar('a mod another window turned off leaves the sidebar at the next hook that reads the setting', async ($, on) => {
     const w = world(on)

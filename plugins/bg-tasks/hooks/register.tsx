@@ -212,7 +212,8 @@ export const register: Register = on => {
     const r = await next(e)
     await $.command.register({ name: 'bg-tasks', description: 'Background shell tasks: the pane with stop buttons, list, stop <id>, on, off (bg-tasks)', argumentHint: '[list | stop <id> | on | off]' })
     await readSettings($, state)
-    $.clock.every(TICK_MS, () => void readSettings($, state).then(() => showStatus($, state)))
+    // The pane draws the ages too, so the tick redraws it with the status line and the sidebar.
+    $.clock.every(TICK_MS, () => void readSettings($, state).then(() => changed($, state)))
     return r
   })
 
