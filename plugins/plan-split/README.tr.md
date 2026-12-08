@@ -1,5 +1,7 @@
 # plan-split
 
+![](.claude-plugin/icon.png)
+
 Ana loop'u plan modunda bir modelle, diğer bütün modlarda başka bir modelle çalıştırır. Geçiş otomatik yapılır. Ayarlar `/plan-split` ile değiştirilir. Mod, `/plan-split on` çalıştırılana kadar kapalıdır.
 
 Planı daha derin düşünen bir modelle, kodu başka bir modelle yazabilirsiniz. Varsayılan olarak plan modu Fable ile, diğer bütün modlar Opus ile çalışır. Plan moduna girerken ya da plan modundan çıkarken modeli elle seçmeniz gerekmez. Mod, ana loop'un her isteğinin modelini o anki permission mode'a göre değiştirir.
