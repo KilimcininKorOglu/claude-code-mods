@@ -27,8 +27,8 @@ You leave the model working, and when you come back the session sits idle with `
 
 6. A prompt of your own resets the count, so the next failure starts from 1 again: from the composer, the bridge, the SDK or Slack, the follow-up Claude Code sends after an action of yours in its UI, or a key you press on the prompt-deck band. A prompt another plugin sends does not.
 7. With the [sidebar](../sidebar) open, these lines go into its stream instead, and the transcript stays clean. There `API error` and the usage limit's name are red, the count is faint (yellow once it is within 10% of the limit), and the stop line is red. Without the sidebar, the lines land in the transcript as above.
-8. The prompt runs the mod's own markdown command `/error-poke:send <prompt>`, whose body is its arguments alone. The transcript shows that command line, and the model reads the prompt exactly as written, as it reads a typed slash command; a `$.prompt.submit` text would reach it inside a `The error-poke plugin sent a message:` frame. When the engine refuses the command, one line says so and the prompt goes out as a plugin prompt, with that frame.
-9. A plugin prompt the engine refuses (the session is busy, a stop is pending) is reported as well, and no count is lost.
+8. The prompt goes out with `$.prompt.submit({ text, asUser: true })`: the model reads it as your own words, without the `The error-poke plugin sent a message:` frame a plugin prompt carries. The pane still labels it as the mod's prompt, and every hook still sees it as one.
+9. A prompt the engine drops or refuses (the session is busy, a stop is pending) is reported with one line, and nothing is sent again until the next failure.
 
 What the mod reads is the engine's own `reason` value, and `/error-poke` prints how the last turn ended. If a failure you saw got no prompt, that line tells you which value the engine reported.
 
@@ -37,9 +37,6 @@ What the mod reads is the engine's own `reason` value, and `/error-poke` prints 
     /error-poke            on or off, the count, and how the last turn ended
     /error-poke on | off   on by default
     /error-poke limit <n>  at most n continue prompts in a row; 1 to 999, 99 by default, kept across sessions
-    /error-poke:send <prompt>  the command a continue prompt runs; typed, it sends the prompt as written
-
-`/error-poke:send` is the mod's second command, the one exception to one command per mod, because only a markdown command hands the model a prompt without the plugin frame.
 
 ## Install
 
@@ -57,13 +54,13 @@ Function hooks are early access. Claude Code loads them by default, so there is 
 Validated with `claude plugin validate`:
 
     ❯ ./register.ts hooks: session.start, command.run{command=error-poke}, prompt.submit, turn.complete
-    ❯ ./register.ts calls: $.clock.after (via afterTurn), $.clock.now (via afterTurn), $.command.register, $.command.run (via sendPoke), $.prompt.submit (via submitPoke), $.session.messages (via readLimitWait), $.session.usage (via readLimitWait), $.sidebar.set (via toPerson), $.store.get (via readLimit, readSettings), $.store.set, $.ui.log (via toPerson)
+    ❯ ./register.ts calls: $.clock.after (via afterTurn), $.clock.now (via afterTurn), $.command.register, $.prompt.submit (via sendPoke), $.session.messages (via readLimitWait), $.session.usage (via readLimitWait), $.sidebar.set (via toPerson), $.store.get (via readLimit, readSettings), $.store.set, $.ui.log (via toPerson)
 
 Reach L2: it drives Claude.
 
     1. Reads:    how each main-loop turn ended, and the origin of each prompt; after a turn an API error ended, the session's usage limits and the last assistant text; no file, no command
     2. Runs:     nothing
-    3. Sends:    one fixed continue prompt to your own session, and one line to the transcript; nothing leaves the machine
+    3. Sends:    one fixed continue prompt to your own session, as your own words, and one line to the transcript; nothing leaves the machine
     4. Persists: in $.store, the on/off setting and the limit; the count lives in memory for one stretch of failures
     5. Hostile input: the prompt text is a constant in the mod; no transcript or API text is copied into it
 

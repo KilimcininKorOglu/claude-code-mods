@@ -32,8 +32,8 @@ Modeli çalışır hâlde bırakırsınız. Döndüğünüzde session `API Error
 
 6. Kendi prompt'unuz sayacı sıfırlar. Böylece bir sonraki hata yeniden 1'den başlar. Bu prompt composer'dan, bridge'den, SDK'dan ya da Slack'ten gelebilir. Claude Code'un arayüzde yaptığınız bir işlemden sonra gönderdiği devam prompt'u ve prompt-deck bandında bastığınız bir tuş da sayılır. Başka bir plugin'in gönderdiği prompt sayacı sıfırlamaz.
 7. [sidebar](../sidebar) açıksa bu satırlar transcript yerine sidebar'ın stream'ine yazılır ve transcript temiz kalır. Sidebar'da `API error` ve kullanım limitinin adı kırmızı, sayı gri renktedir. Sayı sınırın %10 yakınına gelince sarıya döner. Durma satırı da kırmızıdır. Sidebar yoksa satırlar yukarıdaki gibi transcript'e yazılır.
-8. Prompt, modun kendi markdown komutu `/error-poke:send <prompt>` ile gönderilir. Bu komutun gövdesi sadece argümanlarından oluşur. Transcript bu komut satırını gösterir. Model prompt'u, elle yazılmış bir slash komutu gibi, yazıldığı hâliyle okur. Bir `$.prompt.submit` metni ise modele `The error-poke plugin sent a message:` çerçevesi içinde ulaşırdı. Engine komutu reddederse bu durum tek bir satırla gösterilir. Prompt da bu çerçeveyle, plugin prompt'u olarak gönderilir.
-9. Engine bir plugin prompt'unu reddederse (session meşgulse ya da bekleyen bir durdurma varsa) bu durum da gösterilir. Sayaçtan hiçbir sayı kaybolmaz.
+8. Prompt, `$.prompt.submit({ text, asUser: true })` ile gönderilir. Model prompt'u sizin yazdığınız bir mesaj gibi okur. Bir plugin prompt'unun taşıdığı `The error-poke plugin sent a message:` çerçevesi yoktur. Ekran prompt'u yine modun prompt'u olarak etiketler. Hook'lar da onu modun prompt'u olarak görür.
+9. Engine prompt'u düşürürse ya da reddederse (session meşgulse ya da bekleyen bir durdurma varsa) bu durum tek bir satırla gösterilir. Bir sonraki hataya kadar yeniden prompt gönderilmez.
 
 Mod engine'in kendi `reason` değerini okur. `/error-poke` da son turn'ün nasıl bittiğini yazar. Gördüğünüz bir hata için prompt gönderilmediyse bu satır, engine'in hangi değeri verdiğini gösterir.
 
@@ -42,9 +42,6 @@ Mod engine'in kendi `reason` değerini okur. `/error-poke` da son turn'ün nası
     /error-poke            açık mı kapalı mı, sayı ve son turn'ün nasıl bittiği
     /error-poke on | off   varsayılan açık
     /error-poke limit <n>  art arda en fazla n devam prompt'u; 1 ile 999 arası, varsayılan 99, session'lar arasında korunur
-    /error-poke:send <prompt>  bir devam prompt'unun çalıştırdığı komut; elle yazılırsa prompt'u yazıldığı gibi gönderir
-
-`/error-poke:send` modun ikinci komutudur ve "her mod için tek komut" kuralının istisnasıdır. Bunun nedeni, modele plugin çerçevesi olmadan prompt vermenin tek yolunun bir markdown komutu olmasıdır.
 
 ## Kurulum
 
@@ -62,13 +59,13 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 `claude plugin validate` ile doğrulandı:
 
     ❯ ./register.ts hooks: session.start, command.run{command=error-poke}, prompt.submit, turn.complete
-    ❯ ./register.ts calls: $.clock.after (via afterTurn), $.clock.now (via afterTurn), $.command.register, $.command.run (via sendPoke), $.prompt.submit (via submitPoke), $.session.messages (via readLimitWait), $.session.usage (via readLimitWait), $.sidebar.set (via toPerson), $.store.get (via readLimit, readSettings), $.store.set, $.ui.log (via toPerson)
+    ❯ ./register.ts calls: $.clock.after (via afterTurn), $.clock.now (via afterTurn), $.command.register, $.prompt.submit (via sendPoke), $.session.messages (via readLimitWait), $.session.usage (via readLimitWait), $.sidebar.set (via toPerson), $.store.get (via readLimit, readSettings), $.store.set, $.ui.log (via toPerson)
 
 Reach L2: mod Claude'a prompt gönderir.
 
     1. Okur:         her ana loop turn'ünün nasıl bittiğini ve her prompt'un kaynağını; bir API hatasıyla biten turn'den sonra session'ın kullanım limitlerini ve son asistan metnini; hiçbir dosyayı ve komutu okumaz
     2. Çalıştırır:   hiçbir şey
-    3. Gönderir:     kendi session'ına sabit tek bir devam prompt'u; transcript'e bir satır; makineden dışarı hiçbir şey çıkmaz
+    3. Gönderir:     kendi session'ına, sizin mesajınız gibi, sabit tek bir devam prompt'u; transcript'e bir satır; makineden dışarı hiçbir şey çıkmaz
     4. Saklar:       açık/kapalı ayarını ve sınırı $.store içinde; sayaç bir hata dizisi boyunca bellekte tutulur
     5. Düşman girdi: prompt metni modun içinde sabittir; prompt'a hiçbir transcript ya da API metni kopyalanmaz
 
