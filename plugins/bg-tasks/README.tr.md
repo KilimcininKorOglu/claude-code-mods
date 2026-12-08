@@ -1,5 +1,7 @@
 # bg-tasks
 
+![](.claude-plugin/icon.png)
+
 Model arka planda bir dev server ya da dosya izleyici başlatır. Sonra işine devam eder ve bu process'i unutur. Bir saat sonra process hâlâ çalışır ve onu neyin başlattığını bilmezsiniz. Bu mod, session'daki her arka plan shell task'ını bitene kadar görünür tutar. İstediğiniz task'ı tek tuşla durdurabilirsiniz.
 
 ## Ne yapar

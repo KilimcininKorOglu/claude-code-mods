@@ -1,5 +1,7 @@
 # bg-tasks
 
+![](.claude-plugin/icon.png)
+
 The model starts a dev server or a file watcher in the background, moves on, and forgets about it. An hour later it is still running and you have no idea where it came from. This mod keeps every background shell task of the session in sight until it ends, and lets you stop any of them with one press.
 
 ## What it does
