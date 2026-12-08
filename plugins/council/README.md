@@ -1,5 +1,7 @@
 # council
 
+![](.claude-plugin/icon.png)
+
 Some problems do not yield to one more attempt: the same error survives every fix, or two designs each look right. A second opinion helps, and several independent ones help more. This mod asks a council of models about the problem: each member answers the same question on its own, and the session's own model, as the chair, turns their answers into one verdict. The model calls it through a tool when it is stuck, and you can run it yourself with `/council <question>`.
 
 ## What it does

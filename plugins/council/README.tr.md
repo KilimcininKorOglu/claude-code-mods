@@ -1,5 +1,7 @@
 # council
 
+![](.claude-plugin/icon.png)
+
 Bazı sorunlar bir kez daha denemekle çözülmez. Aynı hata her düzeltmeden sonra yine çıkar ya da iki tasarımın ikisi de doğru görünür. Böyle durumlarda ikinci bir görüş yardımcı olur. Birbirinden bağımsız birkaç görüş daha da çok yardımcı olur. Bu mod sorunu bir model kuruluna sorar. Kurulun her üyesi aynı soruyu kendi başına cevaplar. Session'ın kendi modeli de başkan olarak bu cevaplardan tek bir karar çıkarır. Model takıldığında kurulu bir tool ile çağırır. Siz de kurulu `/council <soru>` ile kendiniz toplayabilirsiniz.
 
 ## Ne yapar
