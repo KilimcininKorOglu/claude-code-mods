@@ -88,6 +88,14 @@ describe('test runners', () => {
     expect(r.text).toBe('FAIL /tmp/p/test/v.test.ts > breaks\n  AssertionError: expected { a: 1 } to deeply equal { a: 2 }\n  at /tmp/p/test/v.test.ts:3:39\nvitest: 2 passed, 1 failed (1 file)')
   })
 
+  // The lines a failure leaves out stay only in the full output file, so the result must name it.
+  test('a JSON report that leaves message lines or stack frames out marks the result', () => {
+    const long = Array.from({ length: 20 }, (_, i) => `line ${i}`).join('\n')
+    expect(run('vitest', report(long), ['run', '--reporter=json'], 1).elided).toBe(true)
+    expect(run('vitest', report(VITEST_FAILURE), ['run', '--reporter=json'], 1).elided).toBe(true)
+    expect(run('vitest', report('AssertionError: no\n    at /tmp/p/test/v.test.ts:3:39'), ['run', '--reporter=json'], 1).elided).toBe(false)
+  })
+
   test('the text report keeps failures and the counts', () => {
     const r = run('vitest', VITEST_TEXT, ['run'], 1)
     expect(r.text).not.toContain('✓ adds')

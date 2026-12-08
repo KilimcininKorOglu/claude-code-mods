@@ -55,28 +55,37 @@ function reportOf(text: string): Report | undefined {
   }
 }
 
-/** A failure message up to its stack, and the first frame outside node_modules. */
-function failureLines(message: string): string[] {
+type Failure = { lines: string[]; cut: boolean }
+
+const nonBlank = (lines: readonly string[]): number => lines.filter(l => l.trim() !== '').length
+
+/** A failure message up to its stack, and the first frame outside node_modules; `cut` when lines were left out. */
+function failureLines(message: string): Failure {
   const lines = message.split('\n')
   const stackAt = lines.findIndex(l => /^\s+at /.test(l))
   const head = (stackAt < 0 ? lines : lines.slice(0, stackAt)).slice(0, FAILURE_LINES)
   const frame = lines.slice(Math.max(stackAt, 0)).find(l => /^\s+at /.test(l) && !/node_modules|node:internal|<anonymous>\)?$/.test(l))
-  return [...head, ...(frame === undefined ? [] : [frame.trim()])].map(l => `  ${l}`)
+  const kept = [...head, ...(frame === undefined ? [] : [frame.trim()])]
+  return { lines: kept.map(l => `  ${l}`), cut: nonBlank(kept) < nonBlank(lines) }
 }
 
-function suiteFailures(s: Suite): string[] {
+function withName(name: string, f: Failure): Failure {
+  return { lines: [name, ...f.lines], cut: f.cut }
+}
+
+function suiteFailures(s: Suite): Failure[] {
   const failed = (s.assertionResults ?? []).filter(a => a.status === 'failed')
-  if (failed.length === 0 && s.status === 'failed' && s.message) return [`FAIL ${s.name ?? ''}`, ...failureLines(s.message)]
-  return failed.flatMap(a => [`FAIL ${s.name ?? ''} > ${a.fullName ?? a.title ?? ''}`, ...failureLines((a.failureMessages ?? []).join('\n'))])
+  if (failed.length === 0 && s.status === 'failed' && s.message) return [withName(`FAIL ${s.name ?? ''}`, failureLines(s.message))]
+  return failed.map(a => withName(`FAIL ${s.name ?? ''} > ${a.fullName ?? a.title ?? ''}`, failureLines((a.failureMessages ?? []).join('\n'))))
 }
 
 /** A JSON report as each failed test with its message, and one counting line. */
 function fromReport(tool: string, r: Report): FilterResult {
   const failures = (r.testResults ?? []).flatMap(suiteFailures)
-  const c = capped(failures, CAP_ERRORS * FAILURE_LINES, 'lines')
+  const c = capped(failures.flatMap(f => f.lines), CAP_ERRORS * FAILURE_LINES, 'lines')
   const pending = (r.numPendingTests ?? 0) > 0 ? `, ${r.numPendingTests} skipped` : ''
   const summary = `${tool}: ${r.numPassedTests ?? 0} passed, ${r.numFailedTests ?? 0} failed${pending} (${plural(r.numTotalTestSuites ?? (r.testResults ?? []).length, 'file')})`
-  return { text: [...c.lines, summary].join('\n'), elided: c.elided }
+  return { text: [...c.lines, summary].join('\n'), elided: c.elided || failures.some(f => f.cut) }
 }
 
 /** A test runner's text report: passing lines go; failure blocks and the summary stay. */
