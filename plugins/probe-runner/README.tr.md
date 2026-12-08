@@ -62,7 +62,7 @@ Tool çağrısı probe'un bitmesini bekler ve raporu döndürür. Siz probe'u ş
 
     /probe-runner [--model <model>] <plugin>[,<plugin>...] <adım> ;; <adım> ;; ...
 
-Komut hemen `started` cevabını verir. Probe bittiğinde rapor `/probe-runner:send` ile modele kendi prompt'u olarak gönderilir. Engine bu komutu reddederse bu durum tek bir satıra yazılır ve rapor plugin prompt'u olarak gönderilir. Başarısız olan bir probe rapor yerine exit kodunu ve hata metnini döndürür.
+Komut hemen `started` cevabını verir. Probe bittiğinde rapor `$.prompt.submit({ text, asUser: true })` ile modele kendi prompt'u olarak gönderilir. Model raporu plugin çerçevesi olmadan, sizin yazdığınız bir mesaj gibi okur. Engine raporu düşürürse ya da reddederse bunu tek bir satır söyler. Başarısız olan bir probe rapor yerine exit kodunu ve hata metnini döndürür.
 
 Bir plugin, session'ın repository'sindeki `plugins/` dizini altındaki bir ad ya da bir path'tir (mutlak, `~/...` ya da session'ın dizinine göre göreli). `.claude-plugin/plugin.json` dosyası olmayan bir plugin, hiçbir şey çalıştırılmadan reddedilir. Model belirtilmezse `sonnet` kullanılır.
 
@@ -86,7 +86,7 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 `claude plugin validate` ile doğrulandı:
 
     ❯ ./register.ts hooks: session.start, tool.describe{tool=/"^mcp__probe-runner__probe$"/}, tool.call{tool=/"^mcp__probe-runner__probe$"/}, command.run{command=probe-runner}
-    ❯ ./register.ts calls: $.clock.after (via runInBackground), $.command.register, $.command.run (via runInBackground), $.env.get (via pluginDirs), $.fs.exists (via pluginDirs), $.process.run (via runProbe), $.prompt.submit (via runInBackground), $.session.cwd (via pluginDirs), $.session.repo (via pluginDirs), $.tool.register, $.ui.log (via runInBackground)
+    ❯ ./register.ts calls: $.clock.after (via runInBackground), $.command.register, $.env.get (via pluginDirs), $.fs.exists (via pluginDirs), $.process.run (via runProbe), $.prompt.submit (via runInBackground), $.session.cwd (via pluginDirs), $.session.repo (via pluginDirs), $.tool.register, $.ui.log (via runInBackground)
     ❯ ./register.ts env writes: nothing
     ❯ ./register.ts env reads: HOME
 
