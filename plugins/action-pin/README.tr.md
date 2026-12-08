@@ -31,7 +31,7 @@ GitHub Actions'ta `actions/checkout@v4` olarak yazılan bir adım, workflow'un �
        action-pin: 1 action(s) are still used by a moving ref: actions/checkout@v4. Pin each to the commit SHA of that ref, or take the step out.
 
    Bu not her prompt'ta değil, her turn'de bir kez gönderilir. Bu not olmasaydı sorun sadece düzenleme anında bir kez söylenirdi. Sonra pane'de kalırdı ve model onu unuturdu. Size yeni bir satır gösterilmez, çünkü pane aynı sorunu zaten gösterir.
-9. `deny` modunda bir workflow değişken bir ref ile action kullandığı sürece mod `git commit`, `git push` ve `git merge` komutlarını durdurur. Mod bir komutu durdurmadan önce açık bütün workflow'ları yeniden okur. Model dosyayı sabitlediyse gate otomatik olarak açılır. Bir `git commit` sadece kendi dosyalarından sorumludur. Mod bunun için index'i okur (`git diff --cached --name-only -z`). Commit açık workflow'ların hiçbirini içermiyorsa çalışır. Kaç sorunun hâlâ açık olduğu size tek bir satırla gösterilir. `push` ve `merge` için okunacak bir index yoktur. Bu yüzden bu komutlarda bütün sorunlar geçerlidir. Gate'i atlamanın bir yolu yoktur. Gate'i sadece siz `/action-pin mode note` ile kapatabilirsiniz. Varsayılan mod `note` modudur ve hiçbir işlemi durdurmaz.
+9. `deny` modunda bir workflow değişken bir ref ile action kullandığı sürece mod `git commit`, `git push` ve `git merge` komutlarını durdurur. Mod bir komutu durdurmadan önce açık bütün workflow'ları yeniden okur. Model dosyayı sabitlediyse gate otomatik olarak açılır. Bir `git commit` sadece kendi dosyalarından sorumludur. Mod bunun için açık her workflow'u index'e sorar (`git diff --cached --name-only -z -- <workflow>`). Böylece sembolik linkli bir dizin üzerinden yazılan path'i git kendisi çözer. Commit açık workflow'ların hiçbirini içermiyorsa çalışır. Kaç sorunun hâlâ açık olduğu size tek bir satırla gösterilir. `push` ve `merge` için okunacak bir index yoktur. Bu yüzden bu komutlarda bütün sorunlar geçerlidir. Gate'i atlamanın bir yolu yoktur. Gate'i sadece siz `/action-pin mode note` ile kapatabilirsiniz. Varsayılan mod `note` modudur ve hiçbir işlemi durdurmaz.
 
 ## Komut
 
@@ -61,7 +61,7 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 Reach L3: network'e erişir.
 
     1. Okur:         her Edit ve Write çağrısının path'ini ve eklediği metni; Bash komutunun metnini; sorun açık kaldığı sürece ve turn sonunda açık her workflow'u yeniden
-    2. Çalıştırır:   session başında bir kez git rev-parse --show-toplevel (workflow'ları repository köküne göre göstermek için); deny modunda bir commit sırasında git rev-parse --show-toplevel ve git diff --cached --name-only -z (commit'in hangi dosyaları içerdiğini okumak için)
+    2. Çalıştırır:   session başında bir kez git rev-parse --show-toplevel (workflow'ları repository köküne göre göstermek için); deny modunda bir commit sırasında açık her workflow için bir kez git diff --cached --name-only -z -- <workflow> (commit'in o workflow'u içerip içermediğini okumak için)
     3. Gönderir:     herkese açık action adını ve ref'ini (örneğin actions/checkout ve v4) api.github.com'a; her düzenleme için en fazla 10 tane, her biri session başına bir kez; token, repository içeriği ya da dosya path'i göndermez
     4. Saklar:       açık/kapalı ayarını ve modu $.store içinde; çözülen SHA'lar session boyunca bellekte kalır
     5. Düşman girdi: cevap sadece 40 hex karakterden oluşuyorsa kullanılır ve sadece notun içine yazılır; mod hiçbir dosyayı düzenlemez

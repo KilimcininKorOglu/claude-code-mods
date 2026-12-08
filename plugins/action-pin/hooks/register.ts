@@ -169,17 +169,27 @@ async function afterEdit($: EngineInterface, state: State, path: string, before:
 }
 
 /**
- * The files this commit holds, by absolute path, or undefined when git did not answer. Read before the
+ * Whether the index holds the workflow, asked of git with the workflow's own path, so git resolves how the
+ * path is spelled (a symlinked directory names one repository two ways). A path outside the repository is
+ * not held; any other failure throws.
+ */
+async function isStaged($: EngineInterface, cwd: string, path: string): Promise<boolean> {
+  const r = await $.process.run(['git', 'diff', '--cached', '--name-only', '-z', '--', path], { cwd })
+  if (r.exitCode === 0) return r.stdout !== ''
+  if (r.stderr.includes('outside repository')) return false
+  throw new Error(r.stderr.trim() || `git diff exited ${r.exitCode}`)
+}
+
+/**
+ * The findings of workflows this commit holds, or undefined when git did not answer. Read before the
  * command runs, so it is the index as the commit will take it.
  */
-async function stagedPaths($: EngineInterface): Promise<Set<string> | undefined> {
+async function heldByIndex($: EngineInterface, left: readonly Left[]): Promise<Left[] | undefined> {
   try {
     const cwd = await $.session.cwd()
-    const top = await $.process.run(['git', 'rev-parse', '--show-toplevel'], { cwd })
-    const staged = await $.process.run(['git', 'diff', '--cached', '--name-only', '-z'], { cwd })
-    if (top.exitCode !== 0 || staged.exitCode !== 0) return undefined
-    const base = top.stdout.trim()
-    return new Set(staged.stdout.split('\0').filter(Boolean).map(p => `${base}/${p}`))
+    const held: Left[] = []
+    for (const l of left) if (await isStaged($, cwd, l.path)) held.push(l)
+    return held
   } catch {
     // No git here, or the command did not run: the findings are not narrowed.
     return undefined
@@ -193,8 +203,7 @@ async function stagedPaths($: EngineInterface): Promise<Set<string> | undefined>
  */
 async function scopeOf($: EngineInterface, left: readonly Left[], command: string): Promise<Left[]> {
   if (!isCommit(command) || !isNarrowable(command)) return [...left]
-  const staged = await stagedPaths($)
-  return staged === undefined ? [...left] : left.filter(l => staged.has(l.path))
+  return (await heldByIndex($, left)) ?? [...left]
 }
 
 /**

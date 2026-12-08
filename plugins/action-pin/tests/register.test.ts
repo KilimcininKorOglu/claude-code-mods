@@ -69,6 +69,24 @@ function world(on: On): World {
   return w
 }
 
+/**
+ * What git answers a `git diff --cached --name-only -z` with: the staged paths, from the repository's top;
+ * given a path after `--`, only that path when it is staged, and exit 128 for a path outside the repository.
+ */
+function stagedAnswer(argv: readonly string[], staged: readonly string[]): { exitCode: number; stdout: string; stderr: string } {
+  const at = argv.indexOf('--')
+  if (at < 0) return { exitCode: 0, stdout: staged.join('\0'), stderr: '' }
+  const path = argv[at + 1] ?? ''
+  if (!path.startsWith(`${ROOT}/`)) return { exitCode: 128, stdout: '', stderr: `fatal: ${path}: '${path}' is outside repository at '${ROOT}'` }
+  return { exitCode: 0, stdout: staged.filter(p => path === `${ROOT}/${p}`).map(p => `${p}\0`).join(''), stderr: '' }
+}
+
+/** git as the gate asks it, its repository top spelled `top` (git follows a symlinked directory to its target). */
+function gitAnswer(argv: readonly string[], staged: readonly string[], top: string) {
+  const answer = argv.includes('--show-toplevel') ? { exitCode: 0, stdout: `${top}\n`, stderr: '' } : stagedAnswer(argv, staged)
+  return { value: { isStdoutTruncated: false, isStderrTruncated: false, ...answer } }
+}
+
 async function started($: Engine): Promise<void> {
   await $.session.start({ surface: null, isInteractive: true, cwd: ROOT })
 }
@@ -186,10 +204,7 @@ describe('action-pin', () => {
     const w = world(on)
     const staged: string[] = ['src/main.ts']
     on('session.cwd', () => ({ value: ROOT }))
-    on('process.run', (_, e) => {
-      const out = e.argv.includes('--show-toplevel') ? `${ROOT}\n` : staged.join('\0')
-      return { value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: out, stderr: '' } }
-    })
+    on('process.run', (_, e) => gitAnswer(e.argv, staged, ROOT))
     await started($)
     await edit($, WORKFLOW, '', '  - uses: actions/checkout@v4')
     w.files.set(`${ROOT}/${WORKFLOW}`, '  - uses: actions/checkout@v4\n')
@@ -205,6 +220,18 @@ describe('action-pin', () => {
     // A `git commit -a` stages as it runs, so the index does not say what it holds and nothing is narrowed.
     staged[0] = 'src/main.ts'
     expect((await $.tool.call({ tool: 'Bash', command: 'git commit -am wip' } as never)).deny).toContain('actions/checkout@v4')
+  })
+
+  test('a commit that holds the workflow stops when git spells the repository root another way', async ($, on) => {
+    const w = world(on)
+    on('session.cwd', () => ({ value: ROOT }))
+    // macOS keeps /tmp as a link to /private/tmp: git answers the root the link leads to, the edit names the link.
+    on('process.run', (_, e) => gitAnswer(e.argv, [WORKFLOW], `/private${ROOT}`))
+    await started($)
+    await edit($, WORKFLOW, '', '  - uses: actions/checkout@v4')
+    w.files.set(`${ROOT}/${WORKFLOW}`, '  - uses: actions/checkout@v4\n')
+    await $.command.run(run('mode deny'))
+    expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m ci' } as never)).deny).toContain('actions/checkout@v4')
   })
 
   test('the turn end reads the open workflow again and the next prompt carries the note', async ($, on) => {

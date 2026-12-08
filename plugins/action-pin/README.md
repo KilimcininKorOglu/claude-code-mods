@@ -31,7 +31,7 @@ A GitHub Actions step written as `actions/checkout@v4` runs whatever code that t
        action-pin: 1 action(s) are still used by a moving ref: actions/checkout@v4. Pin each to the commit SHA of that ref, or take the step out.
 
    One note per turn, not one per prompt. Without it the finding would be said once, at the edit, and then stand in the pane while the model forgot it. You read nothing new, because the pane already shows the same finding.
-9. In `deny` mode the mod also stops `git commit`, `git push` and `git merge` while a workflow still uses an action by a moving ref. Before it stops one it reads each open workflow again, so a file the model pinned opens the gate by itself. A `git commit` answers for its own files alone: the mod reads the index (`git diff --cached --name-only -z`) and lets the commit run when it holds none of the open workflows, with one line to you saying how many still stand. A `push` and a `merge` have no index to read, so every finding stands there. There is no bypass; only you turn the gate off, with `/action-pin mode note`. `note` mode is the default and stops nothing.
+9. In `deny` mode the mod also stops `git commit`, `git push` and `git merge` while a workflow still uses an action by a moving ref. Before it stops one it reads each open workflow again, so a file the model pinned opens the gate by itself. A `git commit` answers for its own files alone: the mod asks the index about each open workflow (`git diff --cached --name-only -z -- <workflow>`, so git itself resolves a path spelled through a symlinked directory) and lets the commit run when it holds none of them, with one line to you saying how many still stand. A `push` and a `merge` have no index to read, so every finding stands there. There is no bypass; only you turn the gate off, with `/action-pin mode note`. `note` mode is the default and stops nothing.
 
 ## Command
 
@@ -61,7 +61,7 @@ Validated with `claude plugin validate`:
 Reach L3: it reaches the network.
 
     1. Reads:    the path and the new text of each Edit and Write; the Bash command text; each open workflow again while a finding stands, also at the turn's end
-    2. Runs:     git rev-parse --show-toplevel once at the session's start, to show workflows against the repository root; git rev-parse --show-toplevel and git diff --cached --name-only -z, at a commit in deny mode, to read which files the commit holds
+    2. Runs:     git rev-parse --show-toplevel once at the session's start, to show workflows against the repository root; git diff --cached --name-only -z -- <workflow>, once per open workflow at a commit in deny mode, to read whether the commit holds it
     3. Sends:    the public action name and its ref (for example actions/checkout and v4) to api.github.com, at most 10 per edit, once each per session; no token, no repository content, no file path
     4. Persists: in $.store, the on/off setting and the mode; the resolved SHAs live in memory for one session
     5. Hostile input: the answer is used only when it is 40 hex characters, and it is written into the note alone; the mod never edits a file
