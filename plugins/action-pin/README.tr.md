@@ -75,7 +75,7 @@ Reach L3: network'e erişir.
 - Sorun, workflow bu action'ları bir ref ile kullanmayı bıraktığında kapanır. Okunamayan bir dosya sorunu açık tutar.
 - `deny` modunu atlamanın bir yolu yoktur. Bir sorun düzeltilemiyorsa gate'i `/action-pin mode note` ile siz kapatırsınız.
 - Gate komutun metnini okur. `git commit` komutunu gizleyen bir script ya da alias ile yapılan commit durdurulmaz.
-- `git commit -a`, `-am` ve `--` işaretinden sonra pathspec verilen commit'ler index'e göre daraltılmaz. Bu komutlar index'te henüz olmayan dosyaları da commit eder. Bu yüzden bu commit'lerde açık sorunların hepsi geçerlidir.
+- Yalnız session'ın repository'sinde çalışan tek ve düz bir `git commit` komutu index'e göre daraltılır. `-a`, `-i`, `-o`, `-p`, `--pathspec-from-file` veya pathspec verilen bir commit, index'te henüz olmayan dosyaları da commit eder. Zincirlenmiş bir komut (`git add x && git commit`) commit'ten önce dosya ekler. Bu yüzden önceden okunan index, commit'in kullandığı index değildir. `-C`, `--git-dir`, `--work-tree`, `GIT_DIR` veya `GIT_INDEX_FILE` ile çalışan bir commit başka bir index kullanır. Bu commit'lerde açık sorunların hepsi geçerlidir.
 - Index, session'ın kendi dizinindeki repository'den okunur. Başka bir repository'deki bir workflow'un sorunu bu index ile eşleşmez. Bu yüzden böyle bir commit çalışır.
 
 ## Geliştirme

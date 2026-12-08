@@ -1,6 +1,6 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 
-import { commitUrl, denyText, doneLines, isGuarded, isWorkflow, logText, modeOf, noteText, openRefs, refOf, shownPath, sidebarLines, unpinnedUse, unpinnedUses } from '../hooks/pin'
+import { commitUrl, denyText, doneLines, isGuarded, isNarrowable, isWorkflow, logText, modeOf, noteText, openRefs, refOf, shownPath, sidebarLines, unpinnedUse, unpinnedUses } from '../hooks/pin'
 
 tier('user')
 
@@ -61,6 +61,27 @@ describe('pin', () => {
     const many = Array.from({ length: 12 }, (_, i) => ({ action: `a/b${i}`, ref: 'v1' }))
     expect(sidebarLines('ci.yml', many).at(-1)).toEqual({ text: '2 more', kind: 'dim' })
     expect(doneLines('ci.yml', ['a/b@v1'])).toEqual([{ text: 'ci.yml', kind: 'ok' }, { text: 'a/b@v1', kind: 'ok' }])
+  })
+
+  test('only a git commit that takes the index alone is narrowed to it', () => {
+    // git-commit(1): with no pathspec and no -a, -i, -o or --pathspec-from-file, a commit records the index.
+    const heredoc = `git commit -m "$(cat <<'EOF'\nfix(ci): pin the checkout\n\nIt's the "release" job.\nEOF\n)"`
+    for (const command of ['git commit -m x', 'git commit -q -m "fix: a b"', 'git commit -qm x', 'git commit -mx', 'git commit -F msg.txt', 'git commit --author "A <a@example.com>" -m x', 'git commit --message=x --no-verify', 'GIT_EDITOR=true git commit -m x', 'git -c user.name=x commit -m x', heredoc]) {
+      expect(isNarrowable(command), command).toBe(true)
+    }
+    const takesMore = [
+      // The index the gate read is older than the one the commit takes.
+      'git add .github/workflows/ci.yml && git commit -m ci', 'git add x; git commit -m x', 'git commit -m x\ngit push',
+      // A pathspec commits files from the working tree, staged or not.
+      'git commit -m x .github/workflows/ci.yml', 'git commit -m x -- .github/workflows/ci.yml', 'git commit --only -m x ci.yml', 'git commit -o ci.yml -m x', 'git commit -i ci.yml -m x', 'git commit --pathspec-from-file=list -m x',
+      // -a stages every tracked file as it runs; -p picks hunks into the index.
+      'git commit -am x', 'git commit -a -m x', 'git commit --all -m x', 'git commit -p',
+      // Another repository, work tree or index file (git(1) ENVIRONMENT VARIABLES).
+      'git -C ../other commit -m x', 'git --git-dir=../other/.git commit -m x', 'git --work-tree ../other commit -m x', 'GIT_INDEX_FILE=/tmp/idx git commit -m x', 'GIT_DIR=../other/.git git commit -m x',
+      // Quotes that do not close prove nothing.
+      'git commit -m "x',
+    ]
+    for (const command of takesMore) expect(isNarrowable(command), command).toBe(false)
   })
 
   test('the gate stops a commit, a push and a merge, and says why', () => {

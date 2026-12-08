@@ -163,13 +163,161 @@ export function isCommit(command: string): boolean {
   return GUARDED.exec(command)?.[2] === 'commit'
 }
 
+/** A shell reading position: the words so far, the one being read, and the quote it is inside. */
+type Scan = { words: string[]; word: string; started: boolean; quote: '' | "'" | '"'; depth: number }
+
+/** Characters that end a simple command or start another one outside quotes. */
+const BREAKS = new Set([';', '&', '|', '\n', '`', '(', ')', '<', '>'])
+
 /**
- * Whether the index alone says what this commit holds. A `-a` or `-am` commit stages the tracked files
- * as it runs, and a pathspec after `--` commits paths the index does not hold, so neither is narrowed.
+ * One character inside quotes. A `$(` inside double quotes opens a substitution the word holds up to its
+ * matching `)`, so a quote inside it (a heredoc message) does not close the word.
+ */
+function stepQuoted(s: Scan, c: string, next: string | undefined): number {
+  const pair = stepPair(s, c, next)
+  if (pair > 0) return pair
+  if (s.depth > 0 && (c === '(' || c === ')')) s.depth += c === '(' ? 1 : -1
+  if (c === s.quote && s.depth === 0) s.quote = ''
+  else s.word += c
+  return 1
+}
+
+/** Inside double quotes, a `\` escape or a `$(` opening read as two characters; 0 when it is neither. */
+function stepPair(s: Scan, c: string, next: string | undefined): number {
+  if (s.quote !== '"' || next === undefined) return 0
+  if (c === '\\') s.word += next
+  else if (c === '$' && next === '(') {
+    s.depth++
+    s.word += '$('
+  } else return 0
+  return 2
+}
+
+/** Whitespace outside quotes: the word being read, when one started, ends. */
+function endWord(s: Scan): number {
+  if (s.started) s.words.push(s.word)
+  s.word = ''
+  s.started = false
+  return 1
+}
+
+/** One character outside quotes, or undefined when it ends the simple command. */
+function stepBare(s: Scan, c: string, next: string | undefined): number | undefined {
+  if (c === '\\' && next !== undefined) {
+    if (next !== '\n') s.word += next
+    s.started = true
+    return 2
+  }
+  if ((c === '$' && next === '(') || BREAKS.has(c)) return undefined
+  if (/\s/.test(c)) return endWord(s)
+  if (c === "'" || c === '"') s.quote = c
+  else s.word += c
+  s.started = true
+  return 1
+}
+
+/**
+ * The words of the command as a shell splits them, quotes removed, or undefined when the text is more than
+ * one simple command (a `;`, `&&`, `|`, a newline, a subshell or a redirection outside quotes) or its quotes
+ * do not close. A quoted `$(cat <<'EOF' … EOF)` message stays one word, whatever quotes it holds.
+ */
+export function soleWords(command: string): string[] | undefined {
+  const s: Scan = { words: [], word: '', started: false, quote: '', depth: 0 }
+  const text = command.trim()
+  for (let i = 0; i < text.length;) {
+    const c = text[i] ?? ''
+    const step = s.quote === '' ? stepBare(s, c, text[i + 1]) : stepQuoted(s, c, text[i + 1])
+    if (step === undefined) return undefined
+    i += step
+  }
+  if (s.quote !== '') return undefined
+  if (s.started) s.words.push(s.word)
+  return s.words
+}
+
+/** git's own options that take the next word as their value, from git(1). */
+const GIT_VALUE = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--config-env', '--attr-source'])
+/** git's own options that point it at another repository or work tree than the session's. */
+const ELSEWHERE = /^(?:-C|--git-dir|--work-tree)(?:=|$)/
+/** Environment variables that point git at another repository, work tree or index file, from git(1). */
+const ELSEWHERE_ENV = /^GIT_(?:DIR|WORK_TREE|INDEX_FILE|COMMON_DIR)=/
+
+/** A git invocation: its subcommand, the words after it, and whether it runs on another repository. */
+export type GitCall = { sub: string; args: string[]; isElsewhere: boolean }
+
+/** Where a run of words of one kind ends, and whether one of them points git elsewhere. */
+type Past = { at: number; isElsewhere: boolean }
+
+/** Past the leading `NAME=value` assignments. */
+function pastAssignments(words: readonly string[]): Past {
+  let at = 0
+  let isElsewhere = false
+  for (; /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[at] ?? ''); at++) {
+    if (ELSEWHERE_ENV.test(words[at] ?? '')) isElsewhere = true
+  }
+  return { at, isElsewhere }
+}
+
+/** Past git's own options, from the word after `git`; an option in GIT_VALUE takes the next word too. */
+function pastGitOptions(words: readonly string[], from: number): Past {
+  let at = from
+  let isElsewhere = false
+  for (; (words[at] ?? '').startsWith('-'); at++) {
+    const w = words[at] ?? ''
+    if (ELSEWHERE.test(w)) isElsewhere = true
+    if (GIT_VALUE.has(w)) at++
+  }
+  return { at, isElsewhere }
+}
+
+/** The git invocation the words make, past leading `NAME=value` assignments and git's own options. */
+export function gitCall(words: readonly string[]): GitCall | undefined {
+  const env = pastAssignments(words)
+  if (!/(?:^|\/)git$/.test(words[env.at] ?? '')) return undefined
+  const options = pastGitOptions(words, env.at + 1)
+  const sub = words[options.at]
+  return sub === undefined ? undefined : { sub, args: words.slice(options.at + 1), isElsewhere: env.isElsewhere || options.isElsewhere }
+}
+
+/** git commit's long options that take the next word as their value, from git-commit(1). */
+const COMMIT_VALUE = new Set(['--message', '--file', '--reuse-message', '--reedit-message', '--template', '--author', '--date', '--fixup', '--squash', '--trailer', '--cleanup'])
+/** Long options that make the commit take files the index does not hold. */
+const TAKES_FILES = /^(?:--all|--include|--only|--interactive|--patch|--pathspec-from-file(?:=.*)?|--)$/
+
+/**
+ * For a cluster of short options: undefined when one makes the commit take files (`-a`, `-i`, `-o`, `-p`),
+ * else whether its value is the next word (`-m`, `-F`, `-C`, `-c`, `-t` with nothing after it).
+ */
+function shortTakesNext(word: string): boolean | undefined {
+  for (let i = 1; i < word.length; i++) {
+    const c = word[i] ?? ''
+    if ('aiop'.includes(c)) return undefined
+    if ('mFCct'.includes(c)) return i === word.length - 1
+  }
+  return false
+}
+
+/** Whether a commit with these arguments records the index alone: no pathspec and no option that adds files. */
+function commitsIndexAlone(args: readonly string[]): boolean {
+  for (let i = 0; i < args.length; i++) {
+    const w = args[i] ?? ''
+    if (TAKES_FILES.test(w) || !w.startsWith('-')) return false
+    const takesNext = w.startsWith('--') ? COMMIT_VALUE.has(w) : shortTakesNext(w)
+    if (takesNext === undefined) return false
+    if (takesNext) i++
+  }
+  return true
+}
+
+/**
+ * Whether the index alone says what this commit holds: the command is one `git commit` on the session's
+ * repository, with no pathspec and no option that stages as it runs. A chained command may stage first
+ * (`git add x && git commit`), so the index read before it runs is not the one it takes.
  */
 export function isNarrowable(command: string): boolean {
-  const words = command.split(/\s+/)
-  return !words.includes('--') && !words.some(w => w === '--all' || /^-[A-Za-z]*a/.test(w))
+  const words = soleWords(command)
+  const call = words === undefined ? undefined : gitCall(words)
+  return call !== undefined && call.sub === 'commit' && !call.isElsewhere && commitsIndexAlone(call.args)
 }
 
 /** The mode of the mod: a note only, or a note and a gate on git commit, push and merge. */

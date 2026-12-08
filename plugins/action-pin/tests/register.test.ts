@@ -214,6 +214,10 @@ describe('action-pin', () => {
     expect(w.logs.at(-1)).toBe('1 workflow(s) still use a moving ref, and this command holds none of them')
     // A push holds no index, so every finding stands there.
     expect((await $.tool.call({ tool: 'Bash', command: 'git push' } as never)).deny).toContain('actions/checkout@v4')
+    // The command stages the workflow before it commits: the index read now is not the one the commit takes.
+    expect((await $.tool.call({ tool: 'Bash', command: `git add ${WORKFLOW} && git commit -m ci` } as never)).deny).toContain('actions/checkout@v4')
+    // A pathspec commits the workflow from the working tree although the index does not hold it.
+    expect((await $.tool.call({ tool: 'Bash', command: `git commit -m ci ${WORKFLOW}` } as never)).deny).toContain('actions/checkout@v4')
     // The index holds the workflow now: the commit stops.
     staged[0] = WORKFLOW
     expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m ci' } as never)).deny).toContain('actions/checkout@v4')

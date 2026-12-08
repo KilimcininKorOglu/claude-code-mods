@@ -75,7 +75,7 @@ Reach L3: it reaches the network.
 - A finding closes only when the workflow no longer uses those actions by a ref. A file that cannot be read keeps it open.
 - The `deny` mode has no bypass. When a finding cannot be fixed, you turn the gate off with `/action-pin mode note`.
 - The gate reads the command text. A commit through a script or an alias that hides `git commit` is not stopped.
-- A `git commit -a`, a `-am` and a commit with a pathspec after `--` are not narrowed to the index, because they commit files the index does not hold yet. Every open finding stands for those.
+- Only a command that is one plain `git commit` on the session's repository is narrowed to the index. A commit with `-a`, `-i`, `-o`, `-p`, `--pathspec-from-file` or a pathspec commits files the index does not hold yet. A chained command (`git add x && git commit`) stages before it commits, so the index read first is not the one it takes. A commit with `-C`, `--git-dir`, `--work-tree`, `GIT_DIR` or `GIT_INDEX_FILE` uses another index. Every open finding stands for those.
 - The index is read in the repository of the session's own directory. A finding of a workflow in another repository never matches it, so such a commit runs.
 
 ## Development
