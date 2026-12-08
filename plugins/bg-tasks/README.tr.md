@@ -8,7 +8,7 @@ Model arka planda bir dev server ya da dosya izleyici başlatır. Sonra işine d
 
 1. Mod Bash tool'unu izler. `backgroundTaskId` döndüren her çağrı listeye eklenir. Bunlar modelin `run_in_background` ile başlattığı task'lar, sizin Ctrl+B ile arka plana gönderdiğiniz task'lar ve engine'in kendisinin arka plana aldığı task'lardır. Engine bir komutu süresi dolduğunda, bir turn durdurulduğunda ya da sıradaki bir mesajı modele ulaştırmak için arka plana alır. `who` sütunu hangisi olduğunu gösterir: `model`, `you` ya da `auto`.
 2. Bir task şu durumlarda listeden çıkar:
-   - Task'ın bildirimi geldiğinde. Bu bildirim, `<task-id>` içeren ve status'u `running` olmayan bir `<task-notification>`'dır. Main loop bu bildirimi bir prompt olarak okur. Hâlâ çalışan bir subagent bildirimi kendi loop'unda sıraya alınmış bir mesaj olarak okur. Cevabını vermiş bir subagent bu bildirimle yeniden başlatılır. Mod bu durumda o agent'ın mesajlarını turn'ünün sonunda okur.
+   - Task'ın bildirimi geldiğinde. Bu bildirim, `<task-id>` içeren ve status'u `running` olmayan bir `<task-notification>`'dır. Main loop bu bildirimi bir prompt olarak okur. Hâlâ çalışan bir subagent bildirimi kendi loop'unda sıraya alınmış bir mesaj olarak okur. Cevabını vermiş bir subagent bu bildirimle yeniden başlatılır. Mod bu durumda o agent'ın mesajlarını turn'ünün sonunda okur. Bu iki subagent yolunda blok, task'ı başlatan Bash çağrısının `<tool-use-id>` değerini de taşımalıdır. Bunun nedeni, oraya bir kişinin ya da başka bir session'ın da mesaj koyabilmesidir.
    - Foreground'da çalışan bir subagent cevap verdiğinde. Engine, o agent'ın arka plan task'larını cevapla birlikte sonlandırır ve bildirim göndermez. Mod da bu task'ları `killed` olarak kapatır.
    - Model task'ı TaskStop tool'uyla durdurduğunda.
    - Siz task'ı pane'den durdurduğunuzda.
@@ -72,7 +72,7 @@ Reach L2: mod bir tool çağırır.
     2. Çalıştırır:   engine'in TaskStop tool'unu; sadece siz pane'de tuşa bastığınızda ya da sidebar butonuna tıkladığınızda
     3. Gönderir:     modele hiçbir şey; status line ve pane sadece sizin için çizilir
     4. Saklar:       açık/kapalı ayarını $.store içinde; task listesini session boyunca bellekte
-    5. Düşman girdi: TaskStop'a gönderilen task id sadece engine'in kendi Bash sonuçlarından oluşan listeden gelir; listedeki bir id'yi içeren bir <task-notification> bloğu taşıyan sıradaki bir mesaj ya da bir subagent mesajı o task'ı listeden düşürür, process ise çalışmaya devam eder, çünkü engine sıradaki mesajlardan hangisinin kendi bildirimi olduğunu işaretlemez
+    5. Düşman girdi: TaskStop'a gönderilen task id sadece engine'in kendi Bash sonuçlarından oluşan listeden gelir; sıradaki bir mesaj ya da bir subagent mesajı, bir task'ı yalnız <task-notification> bloğu o task'ı başlatan Bash çağrısının id'sini taşıyorsa kapatır; engine'in kendi bildirimi bu id'yi taşır (ölçülen 2111 bildirimin 2111'i), elle yazılmış metin ise bilmez; bu id oturumun transcript dosyasında durur, bu yüzden o dosyayı okuyabilen biri bir task'ı hâlâ listeden düşürebilir, process ise çalışmaya devam eder
 
 ## Sınırlar
 

@@ -8,7 +8,7 @@ The model starts a dev server or a file watcher in the background, moves on, and
 
 1. It watches the Bash tool. Any call that returns a `backgroundTaskId` goes on the list: one the model started with `run_in_background`, one you sent to the background with Ctrl+B, or one the engine moved there on its own (at the command's timeout, at a turn abort, or so that a queued message could reach the model). The `who` column says which: `model`, `you` or `auto`.
 2. A task leaves the list when:
-   - its notification arrives (`<task-notification>` with a `<task-id>` and a status other than `running`). The main loop reads it as a prompt. A subagent that is still running reads it as a queued message inside its own loop. A subagent that had already answered is resumed with it, and the mod then reads that agent's messages at the end of its turn;
+   - its notification arrives (`<task-notification>` with a `<task-id>` and a status other than `running`). The main loop reads it as a prompt. A subagent that is still running reads it as a queued message inside its own loop. A subagent that had already answered is resumed with it, and the mod then reads that agent's messages at the end of its turn. On these two subagent paths the block must also carry the `<tool-use-id>` of the Bash call that started the task, because a person or another session can queue a message there too;
    - a subagent that ran in the foreground answers. The engine ends that agent's background tasks along with its answer and sends no notification, so the mod closes them as `killed`;
    - the model stops it with the TaskStop tool;
    - you stop it in the pane.
@@ -72,7 +72,7 @@ Reach L2: it calls a tool.
     2. Runs:     the engine's TaskStop tool, only on your press in the pane or on the sidebar's button
     3. Sends:    nothing to the model; the status line and the pane are drawn for you only
     4. Persists: in $.store, the on/off setting; the task list lives in memory for the session
-    5. Hostile input: a task id reaches TaskStop only from the list the engine's own Bash results built; a queued message or a subagent's message that holds a <task-notification> block naming a listed id takes that task off the list while its process keeps running, because the engine marks no queued message as its own notification
+    5. Hostile input: a task id reaches TaskStop only from the list the engine's own Bash results built; a queued message or a subagent's message closes a task only when its <task-notification> block names the id of the Bash call that started the task, which the engine's own notification carries (2111 of 2111 measured) and typed text does not know; that id is in the session's transcript file, so a writer who reads the file can still take a task off the list, though its process keeps running
 
 ## Limits
 
