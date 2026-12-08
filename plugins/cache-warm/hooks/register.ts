@@ -289,9 +289,10 @@ async function settlePing($: EngineInterface, s: State, usage: Usage, now: numbe
   await keepLastRead($, s, { kind: 'ping', read: usage.cache_read_input_tokens, write: usage.cache_creation_input_tokens, usd, at: now })
   await toStream($, pingLine({ kind: isWarmPing(usage) ? 'sent' : 'cold', usage, usd }))
   if (!isWarmPing(usage)) {
-    if (!s.endless) return stop($, s, coldPingText(usage, usd))
+    // The write this ping paid is a cold write of the session, whether the window stops or runs on.
     const write = usage.cache_creation_input_tokens
     s.coldWrites.push({ tokens: write, usd })
+    if (!s.endless) return stop($, s, coldPingText(usage, usd))
     await logEvent($, s, `the ping found the cache gone and re-wrote ${fmtTok(write)} tokens (${fmtUsd(usd)}); always keeps the loop running. /cache-warm off stops it.`, coldWriteShort(write, usd))
   }
   s.lastRequestAt = now

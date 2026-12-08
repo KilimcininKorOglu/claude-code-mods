@@ -237,7 +237,8 @@ describe('keep warm', () => {
     await w.clock.advance(50 * MIN)
     expect(bar.sections.at(-1)?.lines).toEqual(['stopped: the ping read 0 and wrote 180k tokens ($3.60), the cache was already gone'])
     await $.turn.complete(turn())
-    expect(bar.sections.at(-1)?.lines).toEqual(['off · no cold write · context 315k tokens'])
+    // The write the cold ping paid is a cold write of this session like any other.
+    expect(bar.sections.at(-1)?.lines).toEqual(['off · 1 cold write paid $3.60 · context 315k tokens'])
     expect(w.logs).toEqual([])
   })
 
@@ -310,6 +311,7 @@ describe('keep warm', () => {
     await w.clock.advance(2 * HOUR)
     expect(w.forks).toBe(1)
     expect((await $.command.run(run('cache-warm', 'status'))).text).toMatch(/^stopped: /)
+    expect((await $.command.run(run('cache-status'))).text).toMatch(/session     1 cold write paid, \$3\.60/)
   })
 
   test('a ping\'s own small write passes, a partial re-write stops the loop', async ($, on) => {
