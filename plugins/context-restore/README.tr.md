@@ -1,5 +1,7 @@
 # context-restore
 
+![](.claude-plugin/icon.png)
+
 Session'ın ortasında bir skill'i, bir komutu ya da bir rules dosyasını düzeltirsiniz ve yeniden çağırırsınız. Ancak model hâlâ eski metne göre davranır. Claude Code bu dosyaları bir kez yükler. Session'ın geri kalanında hep bu ilk kopyayı kullanır. Bu mod, böyle bir dosyanın diskte değiştiğini fark eder. Ardından modelin güncel metni almasını sağlar.
 
 ## Ne yapar

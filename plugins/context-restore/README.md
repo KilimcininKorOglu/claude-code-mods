@@ -1,5 +1,7 @@
 # context-restore
 
+![](.claude-plugin/icon.png)
+
 You fix a skill, a command or a rules file in the middle of a session, call it again, and the model keeps following the old text. Claude Code loads these files once and hands out that first copy for the rest of the session. This mod notices when such a file changed on disk and makes sure the model gets the current text.
 
 ## What it does
