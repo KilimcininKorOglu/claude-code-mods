@@ -3,7 +3,7 @@
 Model sekiz adımlık bir task listesi yazar, üç adımı bitirir ve turn'ünü bir özetle kapatır. Ardından session, siz "devam et" yazana kadar boşta bekler. Bu mod bu işi sizin yerinize yapar. Bir ana loop turn'ü bittiğinde task listesinde hâlâ pending ya da in-progress task varsa bir devam prompt'u gönderilir.
 
 - Mod, engine'in kendi task listesini session başında okur. Bu yüzden bugün resume ettiğiniz bir session'da haftalar önce açılmış bir liste, task'lar oluşturulurken mod yüklü olsun ya da olmasın, ilk turn'den itibaren sayılır.
-- Mod şu durumlarda durur: art arda 99 poke'tan sonra, `/task-poke limit <n>` ile ayarladığınız sınırdan sonra ya da hiçbir şeyi ilerletmeyen üç poke'tan sonra.
+- Mod şu durumlarda durur: art arda 99 poke'tan sonra, `/task-poke limit <n>` ile ayarladığınız sınırdan sonra ya da hiçbir şeyi ilerletmeyen bir poke'tan sonra.
 - Sizin gönderdiğiniz bir prompt (composer'dan, bridge'den ya da SDK'dan) sayacı sıfırlar.
 
 Mod iki task formatını da okur:
@@ -59,17 +59,19 @@ Claude Code task takip tool'larını sadece Claude 3.x, Opus 4.0 ile 4.7, Sonnet
 - Sadece `poke N/M` kısmı renklidir: son poke'tan önce yeşil, son poke'ta sarı, poke'lar durduktan sonra kırmızı. Bitmemiş task'lar varsayılan renkte kalır.
 - Bitmemiş hiçbir task kalmadığında section kaldırılır.
 - Uyarılar ise stream'e yazılır. Baştaki ifade kırmızı, `: ` işaretinden sonraki ayrıntı varsayılan renktedir. Böylece sonraki sayım uyarıları pane'den kaldırmaz.
-- Uyarılar şunlardır: poke sınırında durma, hiçbir şeyi ilerletmeyen üç poke'tan sonra durma, engine'in iptal ettiği bir poke ve modun okuyamadığı bir task listesi.
+- Uyarılar şunlardır: poke sınırında durma, hiçbir şeyi ilerletmeyen bir poke'tan sonra durma, engine'in iptal ettiği bir poke ve modun okuyamadığı bir task listesi.
 
 Sidebar kapalıysa ya da yüklü değilse transcript'e sadece poke gönderen bir turn satır yazar. Uyarılar da önceden olduğu gibi transcript satırı olarak yazılır.
 
 ## Bir poke hiçbir şeyi ilerletmediğinde
 
-Her poke modele bir turn daha verir. Bu turn hiçbir task'ın status'unu değiştirmediyse ve hiçbir tool çalıştırmadıysa poke hiçbir şeyi ilerletmemiştir: model sadece sözle cevap vermiştir ve sonraki poke da aynı cevabı alır. Art arda üç böyle poke'tan sonra mod durur ve bunu kırmızı bir kayıtla gösterir:
+Her poke modele bir turn daha verir. Bu turn hiçbir task'ın status'unu değiştirmediyse ve hiçbir tool çalıştırmadıysa poke hiçbir şeyi ilerletmemiştir: model sadece sözle cevap vermiştir ve sonraki poke da aynı cevabı alır. Böyle tek bir poke'tan sonra mod durur ve bunu kırmızı bir kayıtla gösterir:
 
-    task-poke: stopped after 3 pokes that moved nothing: no task changed status and no tool ran. Send a prompt to start again.
+    task-poke: stopped after a poke that moved nothing: no task changed status and no tool ran. Send a prompt to start again.
 
-Sayaç, bir şeyi ilerleten ilk turn'de sıfırlanır. Bu yüzden uzun bir task üzerinde çalışan bir model bu kural yüzünden hiçbir zaman durdurulmaz. Bir sonraki prompt'unuz poke'ları yeniden başlatır.
+Poke metni, bir task engelliyse ya da sizin kararınızı bekliyorsa modelden bunu söyleyip durmasını ister. Bu yüzden poke'tan sonra sadece sözden oluşan bir turn, bu isteğin cevabıdır. Eski üç poke sınırıyla ölçüldü: sizin onayınızı bekleyen bir task üç poke aldı ve model üçüne de beklediğini söyledi.
+
+Yalnız okuma yapan task tool'ları iş sayılmaz: sadece `TaskList`, `TaskGet` ya da `ToolSearch` çalıştıran bir turn hiçbir şeyi ilerletmemiştir. Diğer her tool iş sayılır. Bu yüzden uzun bir task üzerinde çalışan bir model bu kural yüzünden hiçbir zaman durdurulmaz. Bir sonraki prompt'unuz poke'ları yeniden başlatır.
 
 ## Ne zaman poke gönderilmez
 
@@ -77,10 +79,10 @@ Sayaç, bir şeyi ilerleten ilk turn'de sıfırlanır. Bu yüzden uzun bir task 
 - Turn bir subagent'ta çalıştıysa.
 - Son asistan mesajı `AskUserQuestion` çağırdıysa.
 - Son prompt'unuzdan beri poke sınırı kadar poke gönderildiyse. Durma, kırmızı bir kayıtla gösterilir.
-- Art arda üç poke, yukarıda anlatıldığı gibi hiçbir şeyi ilerletmediyse.
+- Son poke, yukarıda anlatıldığı gibi hiçbir şeyi ilerletmediyse.
 - Arka planda hâlâ çalışan bir iş varsa: turn'ün `Stop` input'u bir background task ya da agent listeliyorsa.
   - Model bu durumda sadece bu işi bekler. Bu yüzden bir poke sadece sözden oluşan bir turn üretirdi.
-  - Böyle bir turn poke göndermez ve hiçbir şeyi ilerletmeyen üç poke'a sayılmaz. Background iş olmadan biten ilk turn yeniden poke gönderir.
+  - Böyle bir turn poke göndermez ve hiçbir şeyi ilerletmeyen bir poke sayılmaz. Background iş olmadan biten ilk turn yeniden poke gönderir.
   - Bu kontrol eklenmeden önce ölçüldü: iki background agent bekleyen bir session art arda üç devam prompt'u aldı ve her birine tek bir cümleyle cevap verdi.
 - `/task-poke off` ayarlıysa.
 
@@ -121,7 +123,7 @@ Claude Code'u yeniden başlatın. Mod task tool'larını session başında açar
 Reach L2: mod Claude'a devam prompt'u gönderir, transcript'i okur ve bir environment variable yazar.
 
     1. Okur:         transcript'i $.session.messages ile (TodoWrite, TaskCreate, TaskUpdate, TaskList ve AskUserQuestion tool adlarını, input'larını ve sonuçlarını); session başında tek bir $.tool.call ile engine'in task listesini; her prompt'un kaynak türünü, hiçbir zaman metnini değil; her turn'ün Stop input'undaki background task sayısını; CLAUDE_CODE_ENABLE_TODO_TOOLS
-    2. Çalıştırır:   session başında ve /task-poke on sırasında salt okunur bir TaskList çağrısı; bitmemiş task'larla biten her ana loop turn'ü için bir /task-poke:send çalıştırması, art arda en fazla 99 ya da ayarladığınız sınır kadar ve hiçbir şeyi ilerletmeyen art arda en fazla 3 tane; tanımlı değilse her session'da bir kez CLAUDE_CODE_ENABLE_TODO_TOOLS=1 ayarlar
+    2. Çalıştırır:   session başında ve /task-poke on sırasında salt okunur bir TaskList çağrısı; bitmemiş task'larla biten her ana loop turn'ü için bir /task-poke:send çalıştırması, art arda en fazla 99 ya da ayarladığınız sınır kadar ve hiçbir şeyi ilerletmeyen bir poke'tan sonra hiç; tanımlı değilse her session'da bir kez CLAUDE_CODE_ENABLE_TODO_TOOLS=1 ayarlar
     3. Gönderir:     sadece sabit poke prompt'unu, normal bir turn olarak
     4. Saklar:       $.store içinde bir boolean (enabled) ve poke sınırını; environment variable sadece process süresince geçerlidir
     5. Düşman girdi: transcript'ten hiçbir metin poke prompt'una girmez; bilinmeyen bir task status'u, task.id içermeyen bir TaskCreate sonucu ya da id içermeyen bir TaskList satırı poke'ları durdurur ve bir satır, hata değişene kadar hatayı gösterir
