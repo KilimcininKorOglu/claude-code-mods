@@ -11,7 +11,7 @@ import type {
 } from 'claude-code'
 
 import { DEFAULT_MAX_POKES, MAX_STALLS, limitOf } from '../hooks/register'
-import { countLine, countText, streamLine, tasksOfList } from '../hooks/tasks'
+import { countLine, countText, isPersonOrigin, streamLine, tasksOfList } from '../hooks/tasks'
 
 test('an empty TaskList answer is the empty list, so a task the engine deleted leaves the count', () => {
   expect(tasksOfList('No tasks found')).toEqual(new Map())
@@ -333,6 +333,36 @@ describe('task-poke', () => {
     await $.turn.complete(turn())
     await w.clock.settle()
     expect(w.submitted.filter(t => t !== 'go on')).toHaveLength(DEFAULT_MAX_POKES + 1)
+  })
+
+  test('only a prompt of the person counts: typed, bridge, SDK, Slack ping, UI follow-up or a prompt-deck press', () => {
+    for (const kind of ['composer', 'bridge', 'sdk', 'slack-ping', 'auto-continuation']) expect(isPersonOrigin({ kind }), kind).toBe(true)
+    expect(isPersonOrigin({ kind: 'plugin', name: 'prompt-deck' })).toBe(true)
+    for (const name of ['cache-warm', 'self-command', 'task-poke', 'prompt-deckx', 'Prompt-Deck', '']) expect(isPersonOrigin({ kind: 'plugin', name }), name).toBe(false)
+    expect(isPersonOrigin({ kind: 'plugin' })).toBe(false)
+    for (const kind of ['peer', 'peer-send-message', 'task-notification', 'scheduled-trigger', 'coordinator', 'observer', 'channel', 'unclassified', '']) expect(isPersonOrigin({ kind }), kind).toBe(false)
+    expect(isPersonOrigin({})).toBe(false)
+    expect(isPersonOrigin(undefined)).toBe(false)
+  })
+
+  test('a prompt-deck press starts the count again, a prompt another plugin sent does not', async ($, on) => {
+    const w = world(on, {}, { limit: 1 })
+    w.setMessages(working(todoWrite('pending')))
+    await $.session.start(session)
+    const stretch = async (): Promise<void> => {
+      for (let i = 0; i < 2; i += 1) {
+        await $.turn.complete(turn())
+        await w.clock.settle()
+      }
+    }
+    await stretch()
+    expect(w.submitted).toHaveLength(1)
+    await $.prompt.submit({ text: 'warm', wait: false, origin: { kind: 'plugin', name: 'cache-warm' } })
+    await stretch()
+    expect(w.submitted.filter(t => t !== 'warm')).toHaveLength(1)
+    await $.prompt.submit({ text: 'devam et', wait: false, origin: { kind: 'plugin', name: 'prompt-deck' } })
+    await stretch()
+    expect(w.submitted.filter(t => t !== 'warm' && t !== 'devam et')).toHaveLength(2)
   })
 
   test('the limit the person sets holds, and an argument it cannot read changes nothing', async ($, on) => {

@@ -59,6 +59,22 @@ export function signatureOf(tasks: Tasks | null): string {
   return [...tasks].map(([id, status]) => `${id}:${status}`).sort().join(',')
 }
 
+/** Prompt origins the person sends: typed, over the bridge or the SDK, a Slack ping, or a follow-up to their UI action. */
+const PERSON_KINDS: readonly string[] = ['composer', 'bridge', 'sdk', 'slack-ping', 'auto-continuation']
+
+/** Plugins whose prompt is a press the person made on the plugin's own band. */
+const PERSON_PLUGINS: readonly string[] = ['prompt-deck']
+
+/**
+ * Whether a prompt came from the person, which starts the count again. A plugin's prompt counts only
+ * from a plugin listed here by its exact name; an origin with no kind is no person's.
+ */
+export function isPersonOrigin(origin: { kind?: string; name?: string } | undefined): boolean {
+  if (origin?.kind === undefined) return false
+  if (origin.kind === 'plugin') return origin.name !== undefined && PERSON_PLUGINS.includes(origin.name)
+  return PERSON_KINDS.includes(origin.kind)
+}
+
 /**
  * Tools that only read the task list, or load a tool to read it with. A turn that ran these alone
  * looked at the blocked task again and moved nothing (measured: a model called TaskList on a poke and

@@ -1,6 +1,6 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register } from 'claude-code'
-import { countLine, countText, readTurn, signatureOf, streamLine, tasksOfList, workedThisTurn, type Tasks } from './tasks'
+import { countLine, countText, isPersonOrigin, readTurn, signatureOf, streamLine, tasksOfList, workedThisTurn, type Tasks } from './tasks'
 
 /** Pokes sent for one stretch of unfinished tasks, until the person sets another limit. */
 export const DEFAULT_MAX_POKES = 99
@@ -19,7 +19,6 @@ const MAX_LIMIT = 999
 const ENABLED_KEY = 'enabled'
 const LIMIT_KEY = 'limit'
 const USAGE = 'expects nothing (the status), on, off or limit <n>'
-const USER_ORIGINS: readonly string[] = ['composer', 'bridge', 'sdk']
 const POKE_TEXT =
   'The task list still has unfinished tasks. Continue with the next pending or in-progress task. ' +
   'If a task is blocked or needs a decision from me, say so and stop.'
@@ -312,7 +311,7 @@ export const register: Register = on => {
   // Only the origin is read. The prompt text passes through untouched. This hook never sees its own pokes.
   on('prompt.submit', async (_, e, next) => {
     const r = await next(e)
-    if (USER_ORIGINS.includes(e.origin.kind)) resetCount(state)
+    if (isPersonOrigin(e.origin)) resetCount(state)
     return r
   })
 
