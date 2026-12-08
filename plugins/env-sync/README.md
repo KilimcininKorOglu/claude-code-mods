@@ -1,5 +1,7 @@
 # env-sync
 
+![](.claude-plugin/icon.png)
+
 The model adds `process.env.STRIPE_KEY` to the code, commits, and `.env.example` still does not mention it. The next person who clones the repository starts the app and wonders why payments fail. This mod checks each commit: after every `git commit` the model runs, it reads the lines the commit added, and adds the env variables the reference file does not list to the commit's result. The commit itself is never stopped.
 
 ## What it does

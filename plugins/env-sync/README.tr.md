@@ -1,5 +1,7 @@
 # env-sync
 
+![](.claude-plugin/icon.png)
+
 Model koda `process.env.STRIPE_KEY` ekler ve commit eder. Ancak `.env.example` dosyası bu değişkeni hâlâ içermez. Repository'yi clone'layan bir sonraki kişi uygulamayı başlatır ve ödemelerin neden çalışmadığını anlamaz. Bu mod her commit'i kontrol eder. Modelin çalıştırdığı her `git commit` komutundan sonra commit'in eklediği satırları okur. Referans dosyasında listelenmeyen env değişkenleri commit'in sonucuna eklenir. Commit'in kendisi hiçbir zaman durdurulmaz.
 
 ## Ne yapar
