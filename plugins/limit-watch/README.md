@@ -1,5 +1,7 @@
 # limit-watch
 
+![](.claude-plugin/icon.png)
+
 A Claude subscription has a 5-hour limit, a 7-day limit and per-model weekly limits such as Fable's, and a Claude gateway can add a spend limit. Claude Code shows them only in a notice when a limit is almost full, so you learn where you stand when it is already late. This mod keeps them on screen for the whole session, counts down to each reset, forecasts when the current pace fills a limit, gives the model a tool that reads them, and logs a warning when a limit passes 80% and 95%. `/limit-watch off` stops all of it until `/limit-watch on` starts it again.
 
 ## What it shows

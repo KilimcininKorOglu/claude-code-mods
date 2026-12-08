@@ -1,5 +1,7 @@
 # limit-watch
 
+![](.claude-plugin/icon.png)
+
 Bir Claude aboneliğinin 5 saatlik bir limiti, 7 günlük bir limiti ve Fable gibi modellerin haftalık limitleri vardır. Bir Claude gateway'i de bir spend limit ekleyebilir. Claude Code bu limitleri sadece bir limit dolmak üzereyken bir bildirimle gösterir. Bu yüzden limitlerin durumunu ancak iş işten geçtiğinde öğrenirsiniz.
 
 Bu mod limitleri session boyunca ekranda tutar ve her reset'e kalan süreyi gösterir. Ayrıca şu anki hızla bir limitin ne zaman dolacağını hesaplar. Modele limitleri okuyan bir tool verir. Bir limit %80 ile %95'i geçtiğinde bir uyarı yazar. `/limit-watch off` bunların hepsini durdurur. `/limit-watch on` hepsini yeniden başlatır.
