@@ -59,6 +59,7 @@ Reach L2: it drives Claude, because a pick answers a question for you.
 - A question in a language whose word is not on the list waits for you.
 - Waits of 10 minutes or more were not measured live; 1 and 5 minutes were.
 - If you turn the mod off in another window during the wait, the question keeps waiting for you.
+- Claude Code's own `CLAUDE_AFK_TIMEOUT_MS` closes a question with no answer at all. When it is set shorter than the mod's wait, it closes the question first, and the mod picks nothing.
 
 ## Development
 

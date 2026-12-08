@@ -59,6 +59,7 @@ Reach L2: mod bir soruyu sizin yerinize cevaplayabilir.
 - Öneri kelimesi listede olmayan bir dilde sorulan soru sizi beklemeye devam eder.
 - 10 dakika ve daha uzun bekleme süreleri canlı olarak ölçülmedi. 1 ve 5 dakikalık süreler ölçüldü.
 - Bekleme sırasında modu başka bir pencereden kapatırsanız soru sizi beklemeye devam eder.
+- Claude Code'un kendi `CLAUDE_AFK_TIMEOUT_MS` ayarı soruyu hiç cevap vermeden kapatır. Bu ayar mod'un bekleme süresinden kısaysa soruyu önce o kapatır ve mod hiçbir seçenek seçmez.
 
 ## Geliştirme
 
