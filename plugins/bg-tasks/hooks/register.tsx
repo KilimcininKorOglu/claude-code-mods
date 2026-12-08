@@ -241,7 +241,7 @@ export const register: Register = on => {
     if (started === undefined) return r
     await syncSettings($, state)
     if (!state.enabled) return r
-    const agentId = (e as { agentId?: string }).agentId
+    const agentId = e.agentId
     state.tasks.set(started.id, { ...started, label: labelOf(e.command), startedAt: await $.clock.now(), ...(agentId === undefined ? {} : { agentId }) })
     await changed($, state)
     return r
