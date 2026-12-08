@@ -1,5 +1,7 @@
 # sidebar
 
+![](.claude-plugin/icon.png)
+
 Bir düzine mod sorunlarını transcript satırı ve status line olarak yazdığında transcript, konuşmaya ait olmayan satırlarla dolar. Bir sorun da siz okumadan yukarı kayar. Bu mod transcript'in yanında ortak bir pane açar ve diğer bütün modların bu pane'e yazdıklarını çizer. Her mod için ayrı bir pane yoktur, tek bir sidebar vardır: bir mod, satırlardan ve button'lardan oluşan bir section ile `$.sidebar.set(...)` çağırır ve bu mod section'ı çizer.
 
 ## Ne yapar
