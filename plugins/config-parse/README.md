@@ -1,5 +1,7 @@
 # config-parse
 
+![](.claude-plugin/icon.png)
+
 A missing comma in `package.json` or a bad indent in a YAML file costs nothing at the moment it is made; you find out at the next build, or when a service refuses to start, often far from the edit that caused it. This mod parses every JSON, YAML, TOML or `.env` file right after an Edit or Write touches it, and tells the model about a parse error on the spot.
 
 ## What it does

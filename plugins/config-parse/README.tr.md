@@ -1,5 +1,7 @@
 # config-parse
 
+![](.claude-plugin/icon.png)
+
 `package.json` dosyasında unutulan bir virgül ya da bir YAML dosyasında kayan bir girinti, yapıldığı anda hiçbir sorun çıkarmaz. Hata bir sonraki build'de ya da bir servis açılmadığında fark edilir. Bu çoğu zaman hatayı yapan düzenlemeden çok sonra olur. Bu mod, bir Edit ya da Write çağrısının değiştirdiği her JSON, YAML, TOML ya da `.env` dosyasını hemen parse eder. Bir parse hatası varsa modele bunu o anda söyler.
 
 ## Ne yapar
