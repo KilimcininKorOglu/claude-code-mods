@@ -33,28 +33,27 @@ const run = (args: string): CommandRunInput => ({
 })
 
 /**
- * `fails` makes api.github.com answer HTTP 403; `body`, when set, is the text of its 200 answer; `delayTurns`
- * holds each answer back that many microtask turns, and `maxInFlight` counts the most requests open at once;
- * `urls` holds every URL asked; `store` is the store every window shares, which a test writes as another window.
+ * `fails` makes api.github.com answer HTTP 403; `body`, when set, is the text of its 200 answer; `holdUntil`
+ * holds every answer until that many requests are open at once, then lets them all go; `urls` holds every URL
+ * asked; `store` is the store every window shares, which a test writes as another window.
  */
 type World = {
-  urls: string[]; logs: string[]; fails: boolean; body?: string; delayTurns: number; inFlight: number; maxInFlight: number
+  urls: string[]; logs: string[]; fails: boolean; body?: string; holdUntil: number; held: (() => void)[]
   readFails: boolean; storeFails: boolean; files: Map<string, string>; store: Map<string, unknown>
 }
 
-/** api.github.com as the world answers it, after `delayTurns`. */
+/** api.github.com as the world answers it, once `holdUntil` requests are open at once. */
 async function githubAnswer(w: World, url: string) {
   w.urls.push(url)
-  w.inFlight++
-  w.maxInFlight = Math.max(w.maxInFlight, w.inFlight)
-  for (let turn = 0; turn < w.delayTurns; turn++) await Promise.resolve()
-  w.inFlight--
+  const open = new Promise<void>(resolve => w.held.push(resolve))
+  if (w.held.length >= w.holdUntil) for (const go of w.held.splice(0)) go()
+  await open
   const answer = w.fails ? { status: 403, ok: false, text: 'rate limit exceeded' } : { status: 200, ok: true, text: w.body ?? `${SHA}\n` }
   return { value: { ...answer, headers: {}, url } } as never
 }
 
 function world(on: On): World {
-  const w: World = { urls: [], logs: [], fails: false, delayTurns: 0, inFlight: 0, maxInFlight: 0, readFails: false, storeFails: false, files: new Map(), store: new Map() }
+  const w: World = { urls: [], logs: [], fails: false, holdUntil: 1, held: [], readFails: false, storeFails: false, files: new Map(), store: new Map() }
   on('store.get', (_, e) => {
     if (w.storeFails) throw new Error('the store is not readable')
     return { value: w.store.get(e.key) }
@@ -322,11 +321,11 @@ describe('action-pin', () => {
 
   test('the lookups of one edit run at the same time, and each failure is reported in the order of the file', async ($, on) => {
     const w = world(on)
-    w.delayTurns = 50
+    // The API answers only once both lookups are open at once: one after the other, the first waits forever.
+    w.holdUntil = 2
     await started($)
     const r = await edit($, WORKFLOW, '', '  - uses: actions/checkout@v4\n  - uses: bad/..@v1\n  - uses: actions/cache@v4\n  - uses: also/..@v2')
-    // A slow API holds the edit for one answer's time, not one per action.
-    expect(w.maxInFlight).toBe(2)
+    expect(w.urls).toHaveLength(2)
     expect(r.context?.[0]).toContain(`actions/checkout@v4 → ${SHA}`)
     expect(r.context?.[0]).toContain(`actions/cache@v4 → ${SHA}`)
     const failures = w.logs.filter(l => l.startsWith('a commit SHA was not resolved'))
