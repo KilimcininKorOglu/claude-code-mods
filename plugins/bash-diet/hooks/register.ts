@@ -96,6 +96,20 @@ async function recallDir($: EngineInterface, state: State): Promise<string> {
   return dir
 }
 
+/**
+ * Removes each file. One that is gone when its removal rejects was removed first by another window
+ * pruning the same directory; any other refusal rejects.
+ */
+async function removeAll($: EngineInterface, paths: string[]): Promise<void> {
+  await Promise.all(paths.map(async path => {
+    try {
+      await $.fs.remove(path)
+    } catch (err) {
+      if (await $.fs.exists(path)) throw err
+    }
+  }))
+}
+
 /** Deletes the full-output files past the age and count limits; a failure is logged once. */
 async function pruneRecall($: EngineInterface, state: State): Promise<void> {
   try {
@@ -103,8 +117,7 @@ async function pruneRecall($: EngineInterface, state: State): Promise<void> {
     if (!(await $.fs.exists(dir))) return
     const names = (await $.fs.list(dir)).filter(f => f.kind === 'file').map(f => f.name)
     const files = await Promise.all(names.map(async name => ({ name, mtimeMs: (await $.fs.stat(`${dir}/${name}`)).mtimeMs })))
-    const stale = staleFiles(files, await $.clock.now())
-    if (stale.length > 0) await $.process.run(['rm', '-f', ...stale.map(n => `${dir}/${n}`)], { timeoutMs: 10_000 })
+    await removeAll($, staleFiles(files, await $.clock.now()).map(n => `${dir}/${n}`))
   } catch (err) {
     report($, state, 'old full-output files were not pruned', err)
   }
@@ -313,8 +326,7 @@ async function pruneGain($: EngineInterface, state: State): Promise<void> {
   if (state.gain === undefined) return
   const dir = state.gain.dir
   try {
-    const stale = staleGainFiles(await gainFiles($, dir), await $.clock.now())
-    if (stale.length > 0) await $.process.run(['rm', '-f', ...stale.map(n => `${dir}/${n}`)], { timeoutMs: 10_000 })
+    await removeAll($, staleGainFiles(await gainFiles($, dir), await $.clock.now()).map(n => `${dir}/${n}`))
   } catch (err) {
     report($, state, 'old saving records were not pruned', err)
   }

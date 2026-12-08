@@ -19,6 +19,8 @@ type World = {
   procs: string[][]
   /** A path prefix where a write rejects, as a hook or a permission rule refuses it. */
   refused?: string
+  /** Removes that reject: `gone` as another window removed the file first, `stuck` with the file still there. */
+  removeFails: Map<string, 'gone' | 'stuck'>
   logs: string[]
   statuses: (string | undefined)[]
   decisions: Record<string, 'allow' | 'ask' | 'deny'>
@@ -34,7 +36,7 @@ type World = {
 }
 
 function world(on: On): World {
-  const w: World = { stdout: '', stderr: '', exitCode: 0, files: new Map(), ran: [], procs: [], logs: [], statuses: [], decisions: {}, mtimes: new Map(), registered: false, clock: mock.clock(on, { now: new Date(2026, 8, 25, 14, 30).getTime() }), store: new Map() }
+  const w: World = { stdout: '', stderr: '', exitCode: 0, files: new Map(), ran: [], procs: [], removeFails: new Map(), logs: [], statuses: [], decisions: {}, mtimes: new Map(), registered: false, clock: mock.clock(on, { now: new Date(2026, 8, 25, 14, 30).getTime() }), store: new Map() }
   on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
   on('store.set', (_, e) => {
     w.store.set(e.key, e.value)
@@ -65,6 +67,13 @@ function world(on: On): World {
   on('fs.write', (_, e) => {
     if (w.refused !== undefined && e.path.startsWith(w.refused)) throw new Error(`EACCES ${e.path}`)
     put(w, e.path, e.text)
+    return { value: undefined }
+  })
+  on('fs.remove', (_, e) => {
+    const fails = w.removeFails.get(e.path)
+    if (fails === 'gone') w.files.delete(e.path)
+    if (fails !== undefined || !w.files.has(e.path)) throw new Error(`ENOENT ${e.path}`)
+    w.files.delete(e.path)
     return { value: undefined }
   })
   on('fs.read', (_, e) => {
@@ -104,6 +113,7 @@ function put(w: World, path: string, text: string): void {
   w.mtimes.set(path, (w.mtimes.get(path) ?? 1) + 1)
 }
 
+const GAIN_DIR = '/Users/u/.claude/bash-diet/gain'
 const PROJECT_RULES = '/Users/u/app/.bash-diet/filters.json'
 const GLOBAL_RULES = '/Users/u/.claude/bash-diet/filters.json'
 
@@ -199,6 +209,39 @@ describe('bash-diet', () => {
     w.store.set('enabled', false)
     expect(stdoutOf(await bash($, './other.sh'))).toBe(NOISY)
     expect((await $.command.run(run(''))).text).toMatch(/^off/)
+  })
+
+  // The README: the full-output directory keeps files for 30 days, the saving records for 90 days.
+  test('a session start prunes full outputs past 30 days and saving records past 90 days, with no rm process', async ($, on) => {
+    const w = world(on)
+    const day = 24 * 60 * 60 * 1000
+    const aged = (path: string, age: number): void => { put(w, path, 'x'); w.mtimes.set(path, w.clock.now() - age) }
+    aged(`${DIR}/old.log`, 31 * day)
+    aged(`${DIR}/new.log`, 60_000)
+    put(w, `${GAIN_DIR}/2026-06-01-s0.jsonl`, '')
+    put(w, `${GAIN_DIR}/2026-09-20-s0.jsonl`, '')
+    await started($)
+    expect([...w.files.keys()].filter(k => k.startsWith(DIR) || k.startsWith(GAIN_DIR)).sort()).toEqual([`${GAIN_DIR}/2026-09-20-s0.jsonl`, `${DIR}/new.log`])
+    expect(w.procs.filter(a => a[0] === 'rm')).toEqual([])
+    expect(w.logs).toEqual([])
+  })
+
+  // Two windows prune the same directories at their start: a file the other one removed first is no failure.
+  test('a file another window pruned first is no failure, and one that cannot be removed is reported', async ($, on) => {
+    const w = world(on)
+    put(w, `${GAIN_DIR}/2026-06-01-s0.jsonl`, '')
+    put(w, `${GAIN_DIR}/2026-06-02-s0.jsonl`, '')
+    w.removeFails.set(`${GAIN_DIR}/2026-06-01-s0.jsonl`, 'gone')
+    await started($)
+    expect(w.files.has(`${GAIN_DIR}/2026-06-02-s0.jsonl`)).toBe(false)
+    expect(w.logs).toEqual([])
+    put(w, `${GAIN_DIR}/2026-06-03-s0.jsonl`, '')
+    w.removeFails.set(`${GAIN_DIR}/2026-06-03-s0.jsonl`, 'stuck')
+    await started($)
+    expect(w.files.has(`${GAIN_DIR}/2026-06-03-s0.jsonl`)).toBe(true)
+    // A world hook that throws reaches the mod as `no implementation for fs.remove`, not as its message.
+    expect(w.logs).toHaveLength(1)
+    expect(w.logs[0]).toMatch(/^old saving records were not pruned: /)
   })
 
   test('a failed run stays an error with its exit code, and its full output is kept in a file', async ($, on) => {
