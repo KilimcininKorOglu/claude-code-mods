@@ -648,6 +648,21 @@ describe('always', () => {
     expect(w.store.has('deadline:S1')).toBe(false)
   })
 
+  test('a window armed under always runs out on time and gives way to the endless loop, not to a renewal', async ($, on) => {
+    const w = world(on, [warm, warm, warm], { store: [['always', true]] })
+    await $.session.start(session)
+    await $.command.run(run('cache-warm', '3m every 1m'))
+    expect(w.statuses.at(-1)).toBe('3m left · waiting for the first turn')
+    await $.turn.complete(turn())
+    await w.clock.advance(10 * MIN)
+    // Pings at 1m and 2m; the window ends at 3m, and the endless loop pings 50 minutes after the last one.
+    expect(w.forks).toBe(2)
+    expect(w.statuses.at(-1)).toMatch(/^always · ping in 42m · last ping read 200k/)
+    expect([w.store.has('deadline:S1'), w.store.has('every:S1'), w.store.has('window:S1'), w.store.get('always')]).toEqual([false, false, false, true])
+    await $.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'composer' } })
+    expect(w.store.has('deadline:S1')).toBe(false)
+  })
+
   test("another session's off ends this session's endless loop within the minute, and no ping is paid", async ($, on) => {
     const w = world(on, [warm, warm], { store: [['always', true]] })
     await $.session.start(session)

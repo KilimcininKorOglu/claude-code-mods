@@ -260,6 +260,8 @@ async function arm($: EngineInterface, s: State): Promise<void> {
   disarm(s)
   const now = await $.clock.now()
   if (isOver(s, now)) {
+    // Under always, a window that ran out gives way to the endless loop, its test period forgotten.
+    if (await readAlways($, s)) return startEndless($, s)
     // A window that ran out of time is armed again by the next message, as long as this one was. A
     // window the ping stopped is not: the cache is gone there, and the cold write of the next message
     // arms its own window. The endless loop never reaches this.
@@ -355,6 +357,8 @@ async function runPing($: EngineInterface, s: State): Promise<void> {
 }
 
 async function startWindow($: EngineInterface, s: State, windowMs: number, every: number): Promise<void> {
+  // A window armed under always replaces the endless loop until it runs out, so it has an end.
+  s.endless = false
   s.every = every
   s.window = windowMs
   s.renew = null
