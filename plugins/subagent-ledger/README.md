@@ -1,5 +1,7 @@
 # subagent-ledger
 
+![](.claude-plugin/icon.png)
+
 You fan a task out to five subagents, and afterwards `/cost` gives one total: which agent read the whole repository, and which one ran for four minutes, stays hidden. This mod shows what each subagent of the session spent: its turns, its wall-clock time and its tokens, one row per agent, the costliest first.
 
 ## What it does

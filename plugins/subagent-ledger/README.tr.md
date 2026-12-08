@@ -1,5 +1,7 @@
 # subagent-ledger
 
+![](.claude-plugin/icon.png)
+
 Bir işi beş subagent'a dağıttığınızda `/cost` sonunda tek bir toplam gösterir. Hangi agent'ın bütün repository'yi okuduğu ya da hangisinin dört dakika çalıştığı görünmez. Bu mod, session'daki her subagent'ın harcadığını gösterir: turn sayısı, geçen gerçek süre ve token'lar. Her agent için bir satır vardır ve en pahalı agent en üsttedir.
 
 ## Ne yapar
