@@ -1,5 +1,7 @@
 # ask-autopick
 
+![](.claude-plugin/icon.png)
+
 You start a long task, walk away, and come back an hour later to find the session stuck on a question the model asked in the first minute. This mod keeps that from happening: when a question has waited unanswered for a set time, it picks the option the model itself recommended and lets the work go on. It is off until you turn it on.
 
 ## What it does

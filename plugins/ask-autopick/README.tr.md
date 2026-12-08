@@ -1,5 +1,7 @@
 # ask-autopick
 
+![](.claude-plugin/icon.png)
+
 Uzun bir işi başlatıp bilgisayarın başından ayrıldığınızı düşünün. Bir saat sonra döndüğünüzde session'ın, modelin ilk dakikada sorduğu bir soruda beklediğini görürsünüz. Bu mod bu durumu önler. Bir soru belirlediğiniz süre boyunca cevapsız kalırsa mod, modelin kendi önerdiği seçeneği seçer ve iş devam eder. Mod, siz açana kadar kapalıdır.
 
 ## Ne yapar
