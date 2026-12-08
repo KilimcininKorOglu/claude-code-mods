@@ -1,5 +1,7 @@
 # ua-fallback
 
+![](.claude-plugin/icon.png)
+
 Some sites turn away `curl` and `wget` just because they look like bots, and the model then tends to give up on a perfectly good URL. This mod catches that moment: when a request is refused by a bot filter, it tells the model to try once more with a browser User-Agent, and it also tells it the two cases where it must not.
 
 ## What it does

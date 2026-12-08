@@ -1,5 +1,7 @@
 # ua-fallback
 
+![](.claude-plugin/icon.png)
+
 Bazı siteler `curl` ve `wget` isteklerini sadece bot gibi göründükleri için reddeder. Bu durumda model çalışan bir URL'den vazgeçer ve başka bir yol arar. Bu mod bu anı tespit eder. İstek bir bot filtresine takıldığında modelden isteği bir kez browser User-Agent'ıyla tekrarlamasını ister. Ayrıca bunu yapmaması gereken iki durumu da modele söyler.
 
 ## Ne yapar
