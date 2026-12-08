@@ -1,5 +1,7 @@
 # prompt-time
 
+![](.claude-plugin/icon.png)
+
 The transcript shows no time: when you scroll back through a long session you cannot tell when a message was sent or how long the model worked on it. This mod draws a time in a dim line under each of your messages and under each text block of the model's replies in the transcript. A resumed session shows the times of its old messages too, when its transcript file is 4 MiB or smaller.
 
 ## What it shows

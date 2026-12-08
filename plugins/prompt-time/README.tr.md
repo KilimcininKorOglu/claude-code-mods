@@ -1,5 +1,7 @@
 # prompt-time
 
+![](.claude-plugin/icon.png)
+
 Transcript saat göstermez. Uzun bir session'da geriye kaydırdığınızda bir mesajın ne zaman gönderildiğini ya da modelin onun üzerinde ne kadar çalıştığını göremezsiniz. Bu mod, transcript'te her mesajınızın ve modelin cevaplarındaki her metin bloğunun altına gri bir satırla saati yazar. Resume edilen bir session'da, transcript dosyası 4 MiB ya da daha küçükse eski mesajların saatleri de gösterilir.
 
 ## Ne gösterir
