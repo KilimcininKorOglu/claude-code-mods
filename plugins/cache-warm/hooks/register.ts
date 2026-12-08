@@ -39,8 +39,6 @@ import {
 } from './warm'
 
 const PING_PROMPT = 'Reply with the single word: warm'
-/** The mod's own markdown command, whose body is its arguments alone, so the model reads the text as it is written. */
-const SEND_COMMAND = 'cache-warm:send'
 /** How long after a resume the keep-warm message waits, so the session is idle and a quick prompt of the person's goes first. */
 const KEEP_WARM_AFTER_MS = 3000
 const KEY_ALWAYS = 'always'
@@ -528,7 +526,8 @@ async function seedLastRequest($: EngineInterface, s: State, now: number): Promi
  * Sends the keep-warm message after a resume. The resumed process has no reply to fork, so no ping can
  * go before one comes, and the cache would lapse an hour after the last request while the person wrote
  * nothing. The message is a real turn: it reads the cache, and its end arms the ping again. It runs from
- * a timer through the mod's own markdown command; a run the engine refuses goes out as a plugin prompt.
+ * a timer as the person's own words (`asUser`), so the model reads it without the plugin frame; a dropped
+ * or failed submit is reported.
  */
 async function keepWarmAfterResume($: EngineInterface, s: State): Promise<void> {
   await followAlways($, s)
@@ -536,11 +535,10 @@ async function keepWarmAfterResume($: EngineInterface, s: State): Promise<void> 
   if (!wantsKeepWarm(s, now)) return
   await toStream($, keepWarmLine(s, now))
   try {
-    await $.command.run({ command: SEND_COMMAND, args: KEEP_WARM_TEXT })
-  } catch (err) {
-    await toStream($, pingLine({ kind: 'unsent', reason: `the send command did not run, the keep-warm message goes out as a plugin prompt: ${errorText(err)}` }))
-    const res = await $.prompt.submit({ text: KEEP_WARM_TEXT })
+    const res = await $.prompt.submit({ text: KEEP_WARM_TEXT, asUser: true })
     if (res.drop !== undefined) await toStream($, pingLine({ kind: 'failed', reason: `the keep-warm message was dropped: ${res.drop}` }))
+  } catch (err) {
+    await toStream($, pingLine({ kind: 'failed', reason: `the keep-warm message was not sent: ${errorText(err)}` }))
   }
 }
 

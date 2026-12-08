@@ -74,6 +74,10 @@ type World = {
   transcripts: Map<string, number>
   /** The directory the session started in, which a shell `cd` does not move. */
   root: string
+  /** Each text the mod submitted as the person's own words (`asUser`) that the engine took. */
+  sent: string[]
+  /** The engine drops every submitted prompt with this reason. */
+  drop?: string
 }
 
 // The engine beneath the mod: the store, the session, and a fork that answers
@@ -89,6 +93,7 @@ function world(on: On, answers: ForkAnswer[], opts: { store?: [string, unknown][
     settings: {},
     transcripts: new Map(),
     root: '/work',
+    sent: [],
   }
   on('session.root', () => ({ value: w.root }))
   on('settings.read', () => ({ value: w.settings }))
@@ -108,7 +113,12 @@ function world(on: On, answers: ForkAnswer[], opts: { store?: [string, unknown][
   on('turn.step', async function* (_, e) {
     return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn' as const, usage: usage() }
   })
-  on('prompt.submit', (_, e) => ({ text: e.text }))
+  on('prompt.submit', (_, e) => {
+    if (w.drop !== undefined) return { drop: w.drop }
+    const origin = e.origin as { kind?: string; name?: string; asUser?: boolean } | undefined
+    if (origin?.kind === 'plugin' && origin.name === 'cache-warm' && origin.asUser === true) w.sent.push(e.text)
+    return { text: e.text }
+  })
   on('session.compact', (_, e) => ({ messages: e.messages }))
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('ui.status', (_, e) => { w.statuses.push(e.text); return { value: undefined } })
@@ -837,14 +847,9 @@ describe('store per session', () => {
 const resumed = (seconds: number, tokens = 300_000) =>
   ({ session_id: 'S1', transcript_path: '/t', cwd: '/work', hook_event_name: 'SessionStart', source: 'resume', context_tokens: tokens, seconds_since_last_response: seconds, prompt_cache_likely_expired: seconds >= 3600 }) as never
 
-/** A world that also answers the send command the keep-warm message runs, and records each run. */
-function resumeWorld(on: On, store: [string, unknown][]): World & { sent: { command: string; args?: string }[] } {
-  // The world's hooks count into the object they made, so the send list is added to that object, not to a copy.
-  const w = Object.assign(world(on, [warm], { store: [['always', true], ...store] }), { sent: [] as { command: string; args?: string }[] })
-  on('command.run', (_, e) => {
-    w.sent.push({ command: e.command, args: e.args === undefined ? undefined : String(e.args) })
-    return { text: '' }
-  })
+/** A world for a resumed session with a context worth keeping. */
+function resumeWorld(on: On, store: [string, unknown][]): World {
+  const w = world(on, [warm], { store: [['always', true], ...store] })
   on('classic.SessionStart', () => ({}))
   w.live.tokens = 300_000
   return w
@@ -856,7 +861,7 @@ describe('keep warm after a resume', () => {
     await $.session.start(session)
     await $.classic.SessionStart(resumed(30 * 60))
     await w.clock.advance(3000)
-    expect(w.sent).toEqual([{ command: 'cache-warm:send', args: KEEP_WARM_TEXT }])
+    expect(w.sent).toEqual([KEEP_WARM_TEXT])
     expect(w.logs.at(-1)).toMatch(/^keep-warm message sent: the session was resumed and its cache holds until (?:\d+ \w{3} )?\d\d:\d\d; a resumed session pings only after a reply$/)
     // The message is a turn; its end arms the ping as any turn does, and no fork was tried before it.
     expect(w.forks).toBe(0)
@@ -874,7 +879,7 @@ describe('keep warm after a resume', () => {
     expect(w.sent).toEqual([])
     await $.session.start(session)
     await w.clock.advance(3000)
-    expect(w.sent).toEqual([{ command: 'cache-warm:send', args: KEEP_WARM_TEXT }])
+    expect(w.sent).toEqual([KEEP_WARM_TEXT])
     await w.clock.advance(3000)
     expect(w.sent).toHaveLength(1)
   })
@@ -890,6 +895,16 @@ describe('keep warm after a resume', () => {
     await step($)
     await w.clock.advance(3000)
     expect(w.sent).toEqual([])
+  })
+
+  test('a keep-warm message the engine drops is reported as a failed ping', async ($, on) => {
+    const w = resumeWorld(on, [['request:S1', START - 30 * MIN]])
+    w.drop = 'a stop is pending'
+    await $.session.start(session)
+    await $.classic.SessionStart(resumed(30 * 60))
+    await w.clock.advance(3000)
+    expect(w.sent).toEqual([])
+    expect(w.logs.at(-1)).toBe('ping failed: the keep-warm message was dropped: a stop is pending')
   })
 
   test('a headless resume sends nothing', async ($, on) => {
