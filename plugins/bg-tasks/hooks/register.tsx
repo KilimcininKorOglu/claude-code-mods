@@ -19,10 +19,18 @@ type State = { tasks: Map<string, Task>; enabled: boolean; message?: string }
 /**
  * Reads the on/off setting from the store, which every window shares, so a change made in another
  * window applies here at the next hook that acts on it. A mod turned off drops its list, as `off` does.
+ * Answers whether the setting changed since the last read.
  */
-async function readSettings($: EngineInterface, state: State): Promise<void> {
+async function readSettings($: EngineInterface, state: State): Promise<boolean> {
+  const was = state.enabled
   state.enabled = (await $.store.get(ENABLED_KEY)) !== false
   if (!state.enabled) state.tasks.clear()
+  return state.enabled !== was
+}
+
+/** Reads the setting, and redraws as this window's own `on` or `off` would when another window changed it. */
+async function syncSettings($: EngineInterface, state: State): Promise<void> {
+  if (await readSettings($, state)) await changed($, state)
 }
 
 /**
@@ -170,7 +178,7 @@ async function stopById($: EngineInterface, state: State, id: string): Promise<s
 async function runCommand($: EngineInterface, state: State, args: string): Promise<string> {
   const word = args.trim()
   // The pane, a stop and the list start from the setting as the store holds it.
-  await readSettings($, state)
+  await syncSettings($, state)
   if (word.startsWith('stop ')) return stopById($, state, word.slice(5).trim())
   if (word === 'on' || word === 'off') {
     await $.store.set(ENABLED_KEY, word === 'on')
@@ -215,7 +223,7 @@ export const register: Register = on => {
     const r = await next(e)
     const started = startedTask(r)
     if (started === undefined) return r
-    await readSettings($, state)
+    await syncSettings($, state)
     if (!state.enabled) return r
     const agentId = (e as { agentId?: string }).agentId
     state.tasks.set(started.id, { ...started, label: labelOf(e.command), startedAt: await $.clock.now(), ...(agentId === undefined ? {} : { agentId }) })

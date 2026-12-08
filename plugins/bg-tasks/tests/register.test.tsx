@@ -334,4 +334,25 @@ describe('bg-tasks', () => {
     expect(w.stopped).toEqual(['b1'])
     expect(w.statuses.at(-1)).toBe(undefined)
   })
+
+  // Another window's `off` must take the list out of this window's sidebar at once, as `off` here does.
+  withSidebar('a mod another window turned off leaves the sidebar at the next hook that reads the setting', async ($, on) => {
+    const w = world(on)
+    const bar: Bar = { open: true, sections: [], clears: 0 }
+    seatSidebar(on, bar)
+    await started($)
+    await background($, 'sleep 600')
+    expect(bar.sections.at(-1)?.title).toBe('1 running')
+    expect(bar.clears).toBe(0)
+    w.store.set('enabled', false)
+    await background($, 'sleep 700')
+    expect(bar.clears).toBe(1)
+    w.store.set('enabled', true)
+    await background($, 'npm run dev')
+    expect(bar.sections.at(-1)?.title).toBe('1 running')
+    const before = bar.clears
+    w.store.set('enabled', false)
+    expect((await $.command.run(run('list'))).text).toBe('off\nno background shell task is running')
+    expect(bar.clears).toBe(before + 1)
+  })
 })
