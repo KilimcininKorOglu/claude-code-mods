@@ -1,6 +1,6 @@
 import type {} from '../types/sidebar'
-import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
-import { byAge, doneLine, doneTitle, endedTasks, endingWith, hasAgentTask, labelOf, listText, rowText, sectionKey, sidebarLines, statusText, type Task } from './tasks'
+import type { BuiltinToolResults, EngineInterface, Register, ToolCallResult } from 'claude-code'
+import { byAge, doneLine, doneTitle, endedTasks, endingWith, hasAgentTask, labelOf, listText, rowText, sectionKey, sidebarLines, statusText, type Task, type Who } from './tasks'
 
 type Elements = ReturnType<EngineInterface['ui']['resolve']>
 
@@ -33,14 +33,27 @@ async function syncSettings($: EngineInterface, state: State): Promise<void> {
   if (await readSettings($, state)) await changed($, state)
 }
 
+type BashResult = BuiltinToolResults['Bash']
+
 /**
- * The background task a Bash call started, by the model's `run_in_background` or the person's Ctrl+B,
- * and whether the engine ends it with the final answer of the subagent that started it.
+ * Who moved the command to the background. Each field the engine sets when it moved the command on its
+ * own (a timeout, a turn abort, a plugin, a message that had to reach the model) reads as `auto`.
  */
-function startedTask(r: ToolCallResult<'Bash'>): { id: string; byUser: boolean; endsWithAgent: boolean } | undefined {
+function whoMoved(b: BashResult): Who {
+  if (b.backgroundedByUser === true) return 'you'
+  const byEngine = b.timedOutAfterMs !== undefined || b.backgroundedByTurnAbort === true || b.backgroundedByPlugin === true
+    || b.backgroundedToDeliverMessage === true || b.backgroundedForAgentReport === true
+  return byEngine ? 'auto' : 'model'
+}
+
+/**
+ * The background task a Bash call started, who moved it there, and whether the engine ends it with the
+ * final answer of the subagent that started it.
+ */
+function startedTask(r: ToolCallResult<'Bash'>): { id: string; by: Who; endsWithAgent: boolean } | undefined {
   if (r.deny !== undefined || r.isError === true) return undefined
   const id = r.result.backgroundTaskId
-  return id === undefined ? undefined : { id, byUser: r.result.backgroundedByUser === true, endsWithAgent: r.result.backgroundEndsWithFinalResponse === true }
+  return id === undefined ? undefined : { id, by: whoMoved(r.result), endsWithAgent: r.result.backgroundEndsWithFinalResponse === true }
 }
 
 function errorText(err: unknown): string {

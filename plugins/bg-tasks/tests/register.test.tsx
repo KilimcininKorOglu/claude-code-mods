@@ -122,7 +122,7 @@ describe('tasks', () => {
   })
 
   test('an ended task is named and coloured by its status, only the status word coloured', () => {
-    const task = { id: 'a', label: 'npm test', startedAt: 0, byUser: false }
+    const task = { id: 'a', label: 'npm test', startedAt: 0, by: 'model' as const }
     expect(['completed', 'failed', 'killed'].map(doneTitle)).toEqual(['task finished', 'task failed', 'task killed'])
     expect(doneLine(task, 'failed', 3 * MINUTE)).toEqual({
       text: 'npm test · failed after 3m',
@@ -130,7 +130,7 @@ describe('tasks', () => {
     })
     expect(doneLine(task, 'completed', 3 * MINUTE).parts?.[1]).toEqual({ text: 'finished', kind: 'ok' })
     expect(doneLine(task, 'killed', 3 * MINUTE).parts?.[1]).toEqual({ text: 'killed', kind: 'warn' })
-    expect(statusText([{ id: 'b', label: 'sleep 9', startedAt: 5 * MINUTE, byUser: false }, { id: 'a', label: 'npm run dev', startedAt: 0, byUser: true }], 12 * MINUTE)).toBe('2 running · oldest 12m (npm run dev)')
+    expect(statusText([{ id: 'b', label: 'sleep 9', startedAt: 5 * MINUTE, by: 'model' }, { id: 'a', label: 'npm run dev', startedAt: 0, by: 'you' }], 12 * MINUTE)).toBe('2 running · oldest 12m (npm run dev)')
   })
 })
 
@@ -333,6 +333,17 @@ describe('bg-tasks', () => {
     expect((await $.command.run(run('stop b1'))).text).toBe('stopped: sleep 600')
     expect(w.stopped).toEqual(['b1'])
     expect(w.statuses.at(-1)).toBe(undefined)
+  })
+
+  // A command the engine moved to the background on its own (here at its timeout) was neither the person's Ctrl+B nor the model's ask.
+  test('a command the engine moved to the background on its own reads as auto', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.timesOut = true
+    await $.tool.call({ tool: 'Bash', command: 'make test' } as never)
+    w.timesOut = false
+    await background($, 'npm run dev')
+    expect((await $.command.run(run('list'))).text).toBe('on\nb1     <1m  auto   make test\nb2     <1m  model  npm run dev')
   })
 
   // `$.ui.open` answers `isPlaced: false` where no surface draws panes; the person must not read "pane open" there.

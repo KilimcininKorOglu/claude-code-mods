@@ -1,10 +1,16 @@
 /** The background shell tasks the session started, and their texts on the status line and in the pane. */
 
 /**
- * One background shell: its task id, what it runs, when it started and whether the person backgrounded
- * it; for a subagent's, the agent's id, and whether the engine ends it with the agent's final answer.
+ * Who moved a command to the background: the person with Ctrl+B, the model with `run_in_background`, or
+ * the engine on its own (a timeout, a turn abort, a message that had to reach the model).
  */
-export type Task = { id: string; label: string; startedAt: number; byUser: boolean; agentId?: string; endsWithAgent?: boolean }
+export type Who = 'you' | 'model' | 'auto'
+
+/**
+ * One background shell: its task id, what it runs, when it started and who backgrounded it; for a
+ * subagent's, the agent's id, and whether the engine ends it with the agent's final answer.
+ */
+export type Task = { id: string; label: string; startedAt: number; by: Who; agentId?: string; endsWithAgent?: boolean }
 
 /** The tasks an agent started that the engine ends with that agent's final answer. */
 export function endingWith(tasks: Iterable<Task>, agentId: string): Task[] {
@@ -68,7 +74,7 @@ export function statusText(tasks: readonly Task[], now: number): string | undefi
 
 /** One pane or list row: age, who backgrounded it, the command. */
 export function rowText(task: Task, now: number): string {
-  return `${durationText(now - task.startedAt).padStart(6)}  ${task.byUser ? 'you  ' : 'model'}  ${task.label}`
+  return `${durationText(now - task.startedAt).padStart(6)}  ${task.by.padEnd(5)}  ${task.label}`
 }
 
 /** A task that has run this long draws its age in yellow, so a runaway one stands out. */
@@ -83,7 +89,7 @@ function rowLine(task: Task, now: number): Line {
   const parts: Part[] = [
     { text: durationText(age).padStart(6), kind: age >= LONG_MS ? 'warn' : 'dim' },
     { text: '  ' },
-    { text: task.byUser ? 'you  ' : 'model', kind: 'dim' },
+    { text: task.by.padEnd(5), kind: 'dim' },
     { text: `  ${task.label}` },
   ]
   return { text: parts.map(p => p.text).join(''), parts, button: { label: 'stop', command: 'bg-tasks', args: `stop ${task.id}` } }
