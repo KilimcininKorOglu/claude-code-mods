@@ -239,8 +239,9 @@ describe('task-poke', () => {
     await w.clock.settle()
     expect(w.logs.at(-1)).toContain('1 unfinished task, poke 1/99')
 
-    // The window moved past the TaskCreate: only the list of the last reading holds that task.
-    w.setMessages([])
+    // The window moved past the TaskCreate: only the list of the last reading holds that task. The turn
+    // did work, so the poke it got is no stall.
+    w.setMessages(working())
     await $.turn.complete(turn())
     await w.clock.settle()
     expect(w.logs.at(-1)).toContain('1 unfinished task, poke 2/99')
@@ -454,7 +455,7 @@ describe('task-poke', () => {
     expect(bar.cleared).toEqual(['pokes'])
   })
 
-  test('stops after three pokes that moved nothing, and a prompt starts it again', async ($, on) => {
+  test('stops after one poke that moved nothing, and a prompt starts it again', async ($, on) => {
     const w = world(on)
     // The same list, and no tool after the prompt: every poke buys the same answer again.
     w.setMessages([todoWrite('pending'), prompted()])
@@ -463,16 +464,16 @@ describe('task-poke', () => {
       await $.turn.complete(turn())
       await w.clock.settle()
     }
-    expect(w.submitted).toHaveLength(MAX_STALLS)
-    const stopped = w.logs.filter(l => l.includes('moved nothing'))
-    expect(stopped).toHaveLength(1)
-    expect(stopped[0]).toContain('no task changed status and no tool ran')
+    expect(w.submitted).toHaveLength(1)
+    expect(w.logs.filter(l => l.includes('moved nothing'))).toEqual([
+      'stopped after a poke that moved nothing: no task changed status and no tool ran. Send a prompt to start again.',
+    ])
 
     await $.prompt.submit(typed())
     w.setMessages(working(todoWrite('pending')))
     await $.turn.complete(turn())
     await w.clock.settle()
-    expect(w.submitted.filter(t => t !== 'go on')).toHaveLength(MAX_STALLS + 1)
+    expect(w.submitted.filter(t => t !== 'go on')).toHaveLength(2)
   })
 
   test('sends no poke and counts no stall while background work runs, and pokes once it ended', async ($, on) => {
@@ -590,7 +591,7 @@ describe('task-poke', () => {
     await w.clock.settle()
     const lists = w.listCalls
     // A compaction leaves a window that no longer holds the TaskCreate; the list of the last reading does.
-    w.setMessages([])
+    w.setMessages(working())
     await $.classic.SessionStart(sessionSwitch('compact'))
     await $.classic.SessionStart(sessionSwitch('clear', 'a1'))
     await $.turn.complete(turn())

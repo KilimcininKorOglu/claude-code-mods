@@ -5,8 +5,12 @@ import { countLine, countText, readTurn, signatureOf, streamLine, tasksOfList, w
 /** Pokes sent for one stretch of unfinished tasks, until the person sets another limit. */
 export const DEFAULT_MAX_POKES = 99
 
-/** Pokes in a row that moved nothing before the mod stops: no status changed and no tool ran. */
-export const MAX_STALLS = 3
+/**
+ * Pokes in a row that moved nothing before the mod stops: no status changed and no tool ran. One, because
+ * the poke asks the model to say so and stop when a task is blocked, and a second poke buys the same answer
+ * (measured: three pokes on a task waiting for the person bought three replies that it waits).
+ */
+export const MAX_STALLS = 1
 
 /** The band `/task-poke limit <n>` takes; a value outside it is refused, never clamped. */
 const MIN_LIMIT = 1
@@ -152,7 +156,7 @@ async function atStall($: EngineInterface, state: State, open: number): Promise<
   await toCount($, open, state.pokes, state.max, false)
   if (state.stallLogged) return
   state.stallLogged = true
-  await toStream($, 'stall', 'pokes stopped', `stopped after ${MAX_STALLS} pokes that moved nothing: no task changed status and no tool ran. Send a prompt to start again.`)
+  await toStream($, 'stall', 'pokes stopped', 'stopped after a poke that moved nothing: no task changed status and no tool ran. Send a prompt to start again.')
 }
 
 /** Writes the limit the person set; it holds across sessions, because it lives in $.store. */
