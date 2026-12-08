@@ -335,6 +335,16 @@ describe('bg-tasks', () => {
     expect(w.statuses.at(-1)).toBe(undefined)
   })
 
+  // `$.ui.open` answers `isPlaced: false` where no surface draws panes; the person must not read "pane open" there.
+  test('a pane the engine does not place says why, and names the commands that work without it', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await background($, 'npm run dev')
+    w.paneRefused = 'no-surface: no attached surface places panes'
+    expect((await $.command.run(run(''))).text).toBe('pane not shown: no-surface: no attached surface places panes; list and stop <id> work without it')
+    expect((await $.command.run(run('list'))).text).toBe('on\nb1     <1m  model  npm run dev')
+  })
+
   // The pane shows each task's age, so the 30-second redraw that ages the status line must age the pane too.
   test('an open pane ages its rows with the status line', async ($, on) => {
     const w = world(on)

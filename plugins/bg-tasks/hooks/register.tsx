@@ -163,7 +163,9 @@ async function togglePane($: EngineInterface, state: State): Promise<string> {
   }
   state.message = undefined
   const rows = Math.min(state.tasks.size + 4, 20)
-  await $.ui.open({ id: PANE_ID, title: 'Background tasks', focus: true, closeOnEscape: true, holdToasts: true, rows })
+  const opened = await $.ui.open({ id: PANE_ID, title: 'Background tasks', focus: true, closeOnEscape: true, holdToasts: true, rows })
+  // Where no surface draws panes the engine places none, and the text commands are the way left.
+  if (!opened.isPlaced) return `pane not shown: ${opened.reason}; list and stop <id> work without it`
   return 'pane open: Enter on a row stops it, Esc closes'
 }
 
