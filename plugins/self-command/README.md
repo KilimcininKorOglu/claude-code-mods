@@ -1,5 +1,7 @@
 # self-command
 
+![](.claude-plugin/icon.png)
+
 For mod development: lets the model run a slash command in its own session, such as `/reload-plugins` after a plugin update, and read the output as the next prompt.
 
 > **A development tool, not an everyday mod.** It was written to build and test the mods of this repository: the model updates a mod, runs `/reload-plugins` itself and checks the result in the same turn chain. It gives the model every slash command of the session (except the seven below), with your permissions, so a prompt injection that reaches the model can run a command that deletes or sends data. Install it on your own development machine while you work on mods, and disable it (`claude plugin disable self-command@kilimcininkoroglu-mods`) when you do not.

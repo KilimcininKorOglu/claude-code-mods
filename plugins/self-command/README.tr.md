@@ -1,5 +1,7 @@
 # self-command
 
+![](.claude-plugin/icon.png)
+
 Mod geliştirme aracıdır. Model kendi session'ında bir slash command çalıştırır ve komutun çıktısını bir sonraki prompt olarak okur. Örnek: bir plugin güncellemesinden sonra `/reload-plugins`.
 
 > **Bu mod günlük kullanım için değil, geliştirme için yazıldı.** Amacı bu repository'nin modlarını geliştirmek ve test etmektir: model bir modu günceller, `/reload-plugins` komutunu kendisi çalıştırır ve sonucu aynı turn zincirinde kontrol eder.
