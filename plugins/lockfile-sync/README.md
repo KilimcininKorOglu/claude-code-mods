@@ -1,5 +1,7 @@
 # lockfile-sync
 
+![](.claude-plugin/icon.png)
+
 The model adds a dependency to `package.json`, commits that file alone, and the lockfile stays behind. The next `npm ci` fails in CI, or a teammate installs a different version than the one you tested. This mod tells the model when a commit changes the dependencies of a manifest but not its lockfile. After each `git commit` the model runs, the mod adds the manifests whose lockfile the commit left out to the commit's result. The commit itself is never stopped.
 
 ## What it does

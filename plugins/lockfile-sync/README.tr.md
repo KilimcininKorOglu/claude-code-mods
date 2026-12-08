@@ -1,5 +1,7 @@
 # lockfile-sync
 
+![](.claude-plugin/icon.png)
+
 Model `package.json` dosyasına bir dependency ekler ve sadece bu dosyayı commit eder. Lockfile ise eski hâlinde kalır. Sonraki `npm ci` CI'da başarısız olur ya da bir ekip arkadaşınız sizin denediğinizden farklı bir sürüm yükler. Bu mod, bir commit bir manifest'in dependency'lerini değiştirip lockfile'ını değiştirmediğinde bunu modele söyler. Modelin çalıştırdığı her `git commit` komutundan sonra, commit'in lockfile'ını dışarıda bıraktığı manifest'ler commit'in sonucuna eklenir. Commit'in kendisi hiçbir zaman durdurulmaz.
 
 ## Ne yapar
