@@ -56,7 +56,7 @@ Function hooks are early access. Claude Code loads them by default, so there is 
 Validated with `claude plugin validate`:
 
     ❯ ./register.ts hooks: session.start, command.run{command=action-pin}, turn.complete, prompt.submit, tool.call{tool=Bash}, tool.call{tool=Edit}, tool.call{tool=Write}
-    ❯ ./register.ts calls: $.command.register, $.fs.exists (via isThere), $.fs.read (via stillMoving), $.http.fetch (via resolveSha), $.process.run (via shownRootOf, stagedPaths), $.session.cwd (via stagedPaths), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via gate, report, toPerson)
+    ❯ ./register.ts calls: $.command.register, $.fs.exists (via isThere), $.fs.read (via stillMoving), $.http.fetch (via resolveSha), $.process.run (via isStaged, shownRootOf), $.session.cwd (via heldByIndex), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log
 
 Reach L3: it reaches the network.
 
@@ -74,6 +74,7 @@ Reach L3: it reaches the network.
 - A SHA resolved once is kept for the session, so a tag moved during the session keeps its first answer.
 - A finding closes only when the workflow no longer uses those actions by a ref. A file that cannot be read keeps it open.
 - The `deny` mode has no bypass. When a finding cannot be fixed, you turn the gate off with `/action-pin mode note`.
+- A gate that fails (an error, or its hook runs out of time) stops the command in `deny` mode with `stopped: the gate could not measure the open workflows (<reason>)`; running the command again measures again. An Edit or Write whose check fails stands, and you read `the edit was not checked: <reason>`.
 - The gate reads the command text. A commit through a script or an alias that hides `git commit` is not stopped.
 - Only a command that is one plain `git commit` on the session's repository is narrowed to the index. A commit with `-a`, `-i`, `-o`, `-p`, `--pathspec-from-file` or a pathspec commits files the index does not hold yet. A chained command (`git add x && git commit`) stages before it commits, so the index read first is not the one it takes. A commit with `-C`, `--git-dir`, `--work-tree`, `GIT_DIR` or `GIT_INDEX_FILE` uses another index. Every open finding stands for those.
 - A `git commit`, `git push` or `git merge` with its own `--dry-run`, `--help` or `-h` option runs in `deny` mode, because it changes nothing. This holds only when the command is that one git call; the same word in a chained command, in a quoted message, as an option's value or after `--` does not open the gate.
