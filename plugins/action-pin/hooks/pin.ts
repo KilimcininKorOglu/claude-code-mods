@@ -152,10 +152,17 @@ const GIT_FLAG = String.raw`(?:\s+-[cC]\s+\S+|\s+--(?:git-dir|work-tree|namespac
 
 /** A `git commit`, `git push` or `git merge` the gate stops while a finding is open. */
 const GUARDED = new RegExp(String.raw`(^|[\s;&|(])git(?:${GIT_FLAG})*\s+(commit|push|merge)\b`)
-const ASKING = /\s(--dry-run|--help|-h)(\s|$)/
 
+/**
+ * Whether the gate stops the command. A dry run or a help request changes nothing, so it runs, but only when
+ * the command is that one git call and the word is its own option; a chained command, or the word as another
+ * command's argument, an option's value, a quoted message or a path, proves nothing.
+ */
 export function isGuarded(command: string): boolean {
-  return GUARDED.test(command) && !ASKING.test(command)
+  if (!GUARDED.test(command)) return false
+  const words = soleWords(command)
+  const call = words === undefined ? undefined : gitCall(words)
+  return call === undefined || !isAsking(call)
 }
 
 /** Whether the command is a `git commit`, the one guarded command whose own files can be measured. */
@@ -318,6 +325,41 @@ export function isNarrowable(command: string): boolean {
   const words = soleWords(command)
   const call = words === undefined ? undefined : gitCall(words)
   return call !== undefined && call.sub === 'commit' && !call.isElsewhere && commitsIndexAlone(call.args)
+}
+
+/** A guarded subcommand's options that take the next word as their value: long ones, and short letters. */
+type ValueOptions = { long: ReadonlySet<string>; short: string }
+
+/** From git-commit(1), git-merge(1) and git-push(1). */
+const VALUE_OPTIONS: Readonly<Record<string, ValueOptions>> = {
+  commit: { long: COMMIT_VALUE, short: 'mFCct' },
+  merge: { long: new Set(['--message', '--file', '--strategy', '--strategy-option', '--into-name', '--cleanup']), short: 'mFsX' },
+  push: { long: new Set(['--push-option', '--repo', '--receive-pack', '--exec']), short: 'o' },
+}
+
+/** The options with which a guarded git command changes nothing. */
+const ASKING = new Set(['--dry-run', '--help', '-h'])
+
+/** Whether the option takes the next word as its value; a short cluster does when its value letter ends it. */
+function takesValue(word: string, options: ValueOptions): boolean {
+  if (word.startsWith('--')) return options.long.has(word)
+  for (let i = 1; i < word.length; i++) {
+    if (options.short.includes(word[i] ?? '')) return i === word.length - 1
+  }
+  return false
+}
+
+/** Whether the git call names a dry run or help as an option of its own, before `--` and not as a value. */
+function isAsking(call: GitCall): boolean {
+  const options = VALUE_OPTIONS[call.sub]
+  if (options === undefined) return false
+  for (let i = 0; i < call.args.length; i++) {
+    const w = call.args[i] ?? ''
+    if (w === '--') return false
+    if (ASKING.has(w)) return true
+    if (w.startsWith('-') && takesValue(w, options)) i++
+  }
+  return false
 }
 
 /** The mode of the mod: a note only, or a note and a gate on git commit, push and merge. */

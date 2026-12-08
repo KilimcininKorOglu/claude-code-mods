@@ -76,6 +76,7 @@ Reach L3: it reaches the network.
 - The `deny` mode has no bypass. When a finding cannot be fixed, you turn the gate off with `/action-pin mode note`.
 - The gate reads the command text. A commit through a script or an alias that hides `git commit` is not stopped.
 - Only a command that is one plain `git commit` on the session's repository is narrowed to the index. A commit with `-a`, `-i`, `-o`, `-p`, `--pathspec-from-file` or a pathspec commits files the index does not hold yet. A chained command (`git add x && git commit`) stages before it commits, so the index read first is not the one it takes. A commit with `-C`, `--git-dir`, `--work-tree`, `GIT_DIR` or `GIT_INDEX_FILE` uses another index. Every open finding stands for those.
+- A `git commit`, `git push` or `git merge` with its own `--dry-run`, `--help` or `-h` option runs in `deny` mode, because it changes nothing. This holds only when the command is that one git call; the same word in a chained command, in a quoted message, as an option's value or after `--` does not open the gate.
 - The index is read in the repository of the session's own directory. A finding of a workflow in another repository never matches it, so such a commit runs.
 
 ## Development

@@ -88,6 +88,17 @@ describe('pin', () => {
     for (const command of ['git commit -m x', 'git push origin main', 'git merge main']) expect(isGuarded(command), command).toBe(true)
     for (const command of ['git status', 'git push --dry-run', 'git log']) expect(isGuarded(command), command).toBe(false)
     expect(modeOf('note')).toBe('note')
+  })
+
+  test('only an option of the guarded git command itself makes it a dry run or a help request', () => {
+    // git-commit(1), git-merge(1), git-push(1): --dry-run, --help and -h change nothing in the repository.
+    for (const command of ['git push --dry-run', 'git push origin main --dry-run', 'git commit --help', 'git merge -h', 'git -c a=b commit --dry-run', 'git push -o ci.skip --dry-run']) {
+      expect(isGuarded(command), command).toBe(false)
+    }
+    // The word belongs to another command, to a quoted message, to an option's value or to a path: the git command runs.
+    for (const command of ['git commit -m x && ls -h', 'git push; echo --dry-run', 'git commit -m "x --help y"', 'git commit -m --dry-run', 'git merge -m -h main', 'git push -o --dry-run origin', 'git commit -- --help']) {
+      expect(isGuarded(command), command).toBe(true)
+    }
     expect(modeOf('')).toBe(undefined)
     expect(refOf({ action: 'actions/checkout', ref: 'v4', sha: SHA })).toBe('actions/checkout@v4')
     expect(openRefs(['a@1'], [{ action: 'a', ref: '1' }, { action: 'b', ref: '2' }])).toEqual(['a@1', 'b@2'])
