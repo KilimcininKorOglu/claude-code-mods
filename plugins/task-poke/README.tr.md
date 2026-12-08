@@ -4,7 +4,7 @@ Model sekiz adımlık bir task listesi yazar, üç adımı bitirir ve turn'ünü
 
 - Mod, engine'in kendi task listesini session başında okur. Bu yüzden bugün resume ettiğiniz bir session'da haftalar önce açılmış bir liste, task'lar oluşturulurken mod yüklü olsun ya da olmasın, ilk turn'den itibaren sayılır.
 - Mod şu durumlarda durur: art arda 99 poke'tan sonra, `/task-poke limit <n>` ile ayarladığınız sınırdan sonra ya da hiçbir şeyi ilerletmeyen bir poke'tan sonra.
-- Sizin gönderdiğiniz bir prompt (composer'dan, bridge'den ya da SDK'dan) sayacı sıfırlar.
+- Sizin gönderdiğiniz bir prompt sayacı sıfırlar. Bu prompt composer'dan, bridge'den, SDK'dan ya da Slack'ten gelebilir. Claude Code'un arayüzde yaptığınız bir işlemden sonra gönderdiği devam prompt'u ve prompt-deck bandında bastığınız bir tuş da sayılır. Başka bir plugin'in gönderdiği prompt sayacı sıfırlamaz.
 
 Mod iki task formatını da okur:
 
