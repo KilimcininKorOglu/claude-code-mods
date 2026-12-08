@@ -1,5 +1,7 @@
 # storage-guard
 
+![](.claude-plugin/icon.png)
+
 The model keeps a login token in `localStorage` because it is the shortest way, and any script on the page can now read it. This mod tells the model when an edit stores browser data with `localStorage` or `sessionStorage` instead of a cookie. The note comes with the Edit's result and names each line, so the model moves the data to a cookie in the same turn. By default nothing is stopped; in `deny` mode a commit, a push and a merge stop while a file still uses the storage.
 
 ## What it does

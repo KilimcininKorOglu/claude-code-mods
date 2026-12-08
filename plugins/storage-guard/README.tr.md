@@ -1,5 +1,7 @@
 # storage-guard
 
+![](.claude-plugin/icon.png)
+
 Model bir login token'ını en kısa yol olduğu için `localStorage`'a yazar. Bu durumda sayfadaki her script bu token'ı okuyabilir. Bu mod, bir düzenleme browser verisini cookie yerine `localStorage` ya da `sessionStorage` ile sakladığında bunu modele söyler. Not, Edit çağrısının sonucuyla birlikte gelir ve her satırı gösterir. Böylece model veriyi aynı turn'de bir cookie'ye taşır. Varsayılan modda hiçbir işlem durdurulmaz. `deny` modunda bir dosya storage'ı kullandığı sürece commit, push ve merge durdurulur.
 
 ## Ne yapar
