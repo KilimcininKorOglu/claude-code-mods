@@ -56,7 +56,7 @@ These are all the commands the mod has a filter of its own for. A command marked
 
 - A command started through a runner counts as the command it starts: `npx`, `bunx`, `pnpx`, `pnpm exec` and `dlx`, `npm exec` and `x`, `uv run`, `poetry run`, `pipenv run`, `bundle exec`, `python -m`, `python3 -m`, `php artisan`. An absolute path (`/usr/bin/git`) counts as its base name, and `git -C <dir>` as `git`.
 - Every other command gets the generic cleanup: colour codes, carriage-return redraws and repeated lines go.
-- `cat`, `head` and `tail` of a file are never filtered, because the model asked for exactly those lines.
+- The lines of a file printed by `cat`, `head`, `tail`, `awk` or `sed` are never filtered, not even by the generic cleanup, because the model asked for exactly those lines. Only a rule of your own changes them. `discover` lists these calls in a group of their own.
 
 ## Measured saving
 

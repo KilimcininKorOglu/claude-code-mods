@@ -56,7 +56,7 @@ Modun kendi filtresinin olduğu bütün komutlar aşağıdadır. `*` ile işaret
 
 - Bir runner ile başlatılan bir komut, başlattığı komut olarak sayılır: `npx`, `bunx`, `pnpx`, `pnpm exec` ve `dlx`, `npm exec` ve `x`, `uv run`, `poetry run`, `pipenv run`, `bundle exec`, `python -m`, `python3 -m`, `php artisan`. Tam bir path (`/usr/bin/git`) temel adıyla, `git -C <dizin>` ise `git` olarak sayılır.
 - Diğer bütün komutlar genel temizlikten geçer: renk kodları, carriage return ile yeniden çizilen satırlar ve tekrarlanan satırlar kaldırılır.
-- Bir dosyanın `cat`, `head` ve `tail` çıktısı hiçbir zaman filtrelenmez, çünkü model tam olarak bu satırları istedi.
+- `cat`, `head`, `tail`, `awk` veya `sed` ile okunan dosya satırları hiçbir zaman filtrelenmez, genel temizlikten de geçmez, çünkü model tam olarak bu satırları istedi. Bu satırları yalnızca sizin kendi kuralınız değiştirir. `discover` bu çağrıları ayrı bir grupta gösterir.
 
 ## Ölçülen kazanç
 
