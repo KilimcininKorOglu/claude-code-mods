@@ -80,9 +80,11 @@ type World = {
   sent: string[]
   /** The engine drops every submitted prompt with this reason. */
   drop?: string
-  /** Every store read fails, as a store file the engine cannot read. */
+  /** Every store read and write fails, as a store file the engine cannot read or write. */
   failStore?: boolean
 }
+
+const storeFailure = () => new Error('the store cannot be read')
 
 // The engine beneath the mod: the store, the session, and a fork that answers
 // from a script, so each test decides what the cache looked like.
@@ -104,11 +106,19 @@ function world(on: On, answers: ForkAnswer[], opts: { store?: [string, unknown][
   on('fs.exists', (_, e) => ({ value: w.transcripts.has(e.path) }))
   on('fs.stat', (_, e) => ({ value: { kind: 'file' as const, size: 1, mtimeMs: w.transcripts.get(e.path) ?? 0, isLink: false } }))
   on('store.get', (_, e) => {
-    if (w.failStore === true) throw new Error('the store cannot be read')
+    if (w.failStore === true) throw storeFailure()
     return { value: w.store.get(e.key) }
   })
-  on('store.set', (_, e) => { w.store.set(e.key, e.value); return { value: undefined } })
-  on('store.delete', (_, e) => { w.store.delete(e.key); return { value: undefined } })
+  on('store.set', (_, e) => {
+    if (w.failStore === true) throw storeFailure()
+    w.store.set(e.key, e.value)
+    return { value: undefined }
+  })
+  on('store.delete', (_, e) => {
+    if (w.failStore === true) throw storeFailure()
+    w.store.delete(e.key)
+    return { value: undefined }
+  })
   on('store.keys', () => ({ value: [...w.store.keys()] }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.id', () => ({ value: opts.sid ?? 'S1' }))
@@ -615,12 +625,26 @@ describe('always', () => {
     expect(w.forks).toBe(0)
   })
 
-  test("a store read that fails in the minute's redraw is reported, not lost", async ($, on) => {
+  test("a store that stays unreadable is reported once by the minute's redraw, and again after it recovered", async ($, on) => {
     const w = world(on, [], { store: [['always', true]] })
     await $.session.start(session)
     w.failStore = true
-    await w.clock.advance(MIN)
+    await w.clock.advance(3 * MIN)
     expect(w.logs).toEqual([expect.stringMatching(/^the minute's redraw failed, /)])
+    w.failStore = false
+    await w.clock.advance(MIN)
+    w.failStore = true
+    await w.clock.advance(MIN)
+    expect(w.logs).toEqual([expect.stringMatching(/^the minute's redraw failed, /), expect.stringMatching(/^the minute's redraw failed, /)])
+  })
+
+  test('a ping step whose stop fails as well is reported, not lost', async ($, on) => {
+    const w = world(on, [warm], { store: [['always', true]] })
+    await $.session.start({ ...session, isInteractive: false })
+    await $.turn.complete(turn())
+    w.failStore = true
+    await w.clock.advance(50 * MIN)
+    expect(w.logs.at(-1)).toMatch(/^the ping step failed, /)
   })
 
   test('the endless loop keeps pinging past six hours', async ($, on) => {

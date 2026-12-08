@@ -85,7 +85,6 @@ async function keepLastRead($: EngineInterface, s: State, record: PingRecord): P
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
-
 function disarm(s: State): void {
   s.pending?.cancel()
   s.pending = null
@@ -264,6 +263,20 @@ async function guarded($: EngineInterface, failure: string, work: () => Promise<
 /** The minute's redraw of a running window, which first ends a loop another session turned off. */
 async function redraw($: EngineInterface, s: State): Promise<void> {
   if (!(await endedElsewhere($, s))) await showStatus($, s)
+}
+
+/**
+ * Reports the first failure of a streak only: a store that stays unreadable fails the redraw every minute,
+ * and a line per minute would bury the transcript. A redraw that runs through ends the streak.
+ */
+async function redrawEachMinute($: EngineInterface, s: State): Promise<void> {
+  try {
+    await redraw($, s)
+    s.redrawFailing = false
+  } catch (err) {
+    if (!s.redrawFailing) $.ui.log(`the minute's redraw failed, ${errorText(err)}`)
+    s.redrawFailing = true
+  }
 }
 
 /** Schedules the next ping one period after the last request. */
@@ -631,7 +644,7 @@ export const register: Register = on => {
     if (s.always) await startEndless($, s)
     await registerCommands($)
     // A -p run draws nothing, so only an interactive session redraws on a timer, and only while a window runs.
-    if (e.isInteractive) $.clock.every(REDRAW_MS, () => { if (hasWindow(s)) void guarded($, "the minute's redraw failed", () => redraw($, s)) })
+    if (e.isInteractive) $.clock.every(REDRAW_MS, () => { if (hasWindow(s)) void redrawEachMinute($, s) })
     await showStatus($, s)
     s.started = true
     scheduleKeepWarm($, s)

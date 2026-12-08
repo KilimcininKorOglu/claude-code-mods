@@ -86,6 +86,8 @@ export interface State {
   started: boolean
   /** A resume waits to send the keep-warm message until session.start has run too. */
   keepWarmDue: boolean
+  /** The minute's redraw failed and has not run through since, so its next failure says nothing new. */
+  redrawFailing: boolean
 }
 
 /** The rates the session bills now: its model, at fast mode rates while the setting says so. */
@@ -97,7 +99,7 @@ export function freshState(): State {
   return {
     sid: '', deadline: 0, endless: false, window: 0, renew: null, every: PING_AFTER_MS, always: false, lastRequestAt: 0, model: null, fast: false, ctx: 0,
     compacted: false, coldWrites: [], pending: null, lastRead: null, stopped: null, pinging: false, waitingReply: false, interactive: false, resumedAt: 0,
-    started: false, keepWarmDue: false,
+    started: false, keepWarmDue: false, redrawFailing: false,
   }
 }
 
