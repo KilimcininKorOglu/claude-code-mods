@@ -232,8 +232,12 @@ describe('bash-diet', () => {
     aged(`${DIR}/new.log`, 60_000)
     put(w, `${GAIN_DIR}/2026-06-01-s0.jsonl`, '')
     put(w, `${GAIN_DIR}/2026-09-20-s0.jsonl`, '')
+    // A window killed between the write and the rename leaves its temporary file; it ages out like the rest.
+    aged(`${DIR}/old.log.u1.tmp`, 31 * day)
+    put(w, `${GAIN_DIR}/2026-06-01-s0.jsonl.u2.tmp`, '')
+    put(w, `${GAIN_DIR}/2026-09-20-s0.jsonl.u3.tmp`, '')
     await started($)
-    expect([...w.files.keys()].filter(k => k.startsWith(DIR) || k.startsWith(GAIN_DIR)).sort()).toEqual([`${GAIN_DIR}/2026-09-20-s0.jsonl`, `${DIR}/new.log`])
+    expect([...w.files.keys()].filter(k => k.startsWith(DIR) || k.startsWith(GAIN_DIR)).sort()).toEqual([`${GAIN_DIR}/2026-09-20-s0.jsonl`, `${GAIN_DIR}/2026-09-20-s0.jsonl.u3.tmp`, `${DIR}/new.log`])
     expect(w.procs.filter(a => a[0] === 'rm')).toEqual([])
     expect(w.logs).toEqual([])
     // The listing carries each file's time, so no file is looked up again.

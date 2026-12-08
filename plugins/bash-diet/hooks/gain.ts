@@ -24,10 +24,13 @@ export function dayOf(at: number): string {
 /** The file one session's records of one day go in. */
 export const gainFileName = (at: number, sessionId: string): string => `${dayOf(at)}-${sessionId}.jsonl`
 
-/** The gain files older than the retention, by the day in their name. */
+/**
+ * The gain files older than the retention, by the day in their name, with the `<file>.<id>.tmp` a write
+ * stopped before its rename left behind.
+ */
 export function staleGainFiles(names: string[], now: number): string[] {
   const oldest = dayOf(now - RETENTION_DAYS * DAY_MS)
-  return names.filter(n => /^\d{4}-\d\d-\d\d-.+\.jsonl$/.test(n) && n.slice(0, 10) < oldest)
+  return names.filter(n => /^\d{4}-\d\d-\d\d-.+\.jsonl(\.[^./]+\.tmp)?$/.test(n) && n.slice(0, 10) < oldest)
 }
 
 const isRecord = (v: unknown): v is GainRecord => {

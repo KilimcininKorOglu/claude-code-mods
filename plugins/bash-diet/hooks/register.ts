@@ -312,11 +312,14 @@ async function recordGain($: EngineInterface, state: State, family: string, raw:
   }
 }
 
-/** The gain files in the directory; none when it does not exist yet. */
-async function gainFiles($: EngineInterface, dir: string): Promise<string[]> {
+/** The files in the directory; none when it does not exist yet. */
+async function filesIn($: EngineInterface, dir: string): Promise<string[]> {
   if (!(await $.fs.exists(dir))) return []
-  return (await $.fs.list(dir)).filter(f => f.kind === 'file' && f.name.endsWith('.jsonl')).map(f => f.name)
+  return (await $.fs.list(dir)).filter(f => f.kind === 'file').map(f => f.name)
 }
+
+/** The gain files in the directory, without a temporary file a write left behind. */
+const gainFiles = async ($: EngineInterface, dir: string): Promise<string[]> => (await filesIn($, dir)).filter(n => n.endsWith('.jsonl'))
 
 /**
  * Takes back this session's records and counts from its gain files, so a reloaded module (an edit, an
@@ -341,7 +344,7 @@ async function pruneGain($: EngineInterface, state: State): Promise<void> {
   if (state.gain === undefined) return
   const dir = state.gain.dir
   try {
-    await removeAll($, staleGainFiles(await gainFiles($, dir), await $.clock.now()).map(n => `${dir}/${n}`))
+    await removeAll($, staleGainFiles(await filesIn($, dir), await $.clock.now()).map(n => `${dir}/${n}`))
   } catch (err) {
     report($, state, 'old saving records were not pruned', err)
   }

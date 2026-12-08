@@ -17,6 +17,11 @@ describe('gain records', () => {
     expect(staleGainFiles(['2026-06-26-a.jsonl', '2026-06-27-b.jsonl', '2026-09-25-c.jsonl', 'notes.txt'], NOW)).toEqual(['2026-06-26-a.jsonl'])
   })
 
+  // A window killed between the write and the rename leaves `<file>.<uuid>.tmp`; it ages out with its day.
+  test('a temporary file left by an unfinished write goes by the day in its name too', () => {
+    expect(staleGainFiles(['2026-06-26-a.jsonl.5f0c.tmp', '2026-09-25-c.jsonl.77ab.tmp', '2026-06-26-a.tmp'], NOW)).toEqual(['2026-06-26-a.jsonl.5f0c.tmp'])
+  })
+
   test('a line that is not a record is counted, not read', () => {
     const r = recordsOf(`${JSON.stringify(rec(25, 'git status', 800, 200))}\n{"at":1}\n\nnope\n`)
     expect(r.records).toHaveLength(1)
