@@ -26,7 +26,7 @@ Mod geliştirme aracıdır. Model kendi session'ında bir slash command çalış
 
 1. Engine bir plugin'in komutunu sadece session boştayken çalıştırır. Turn'ün beklediği bir hook'tan gelen komut reddedilir. Bu yüzden tool komutu sıraya alır ve hemen cevap verir: `queued: /reload-plugins runs once this turn ends ... do not report its outcome before that output arrives`. Tool açıklaması, modelden tool'u bir turn'ün son adımı olarak çağırmasını ister.
 2. Engine bir timer'ı onu kuran hook'a bağlar ve bir `tool.call` hook'unun kurduğu timer'dan gelen komutu reddeder. Bu yüzden timer'ı main loop'un `turn.complete` hook'u kurar. Bu `$.clock.after(0)` timer'ı sıradaki komutları sırayla `$.command.run` ile çalıştırır. Bir subagent'ın `turn.complete` olayı hiçbir komut çalıştırmaz.
-3. Mod çıktıyı kendi markdown komutu `/self-command:send` ile geri verir. Bu komutun gövdesi sadece argümanlarından oluşur. Bu sayede model metni bir plugin mesajı çerçevesinde değil, normal bir prompt olarak okur. Gönderim reddedilirse çıktı, tek bir log satırıyla birlikte plugin prompt'u olarak gönderilir. Rapor hiçbir zaman slash ile başlamaz, çünkü engine slash ile başlayan bir plugin prompt'unu reddeder.
+3. Mod çıktıyı `$.prompt.submit({ text, asUser: true })` ile geri verir. Bu sayede model metni bir plugin mesajı çerçevesinde değil, sizin yazdığınız bir mesaj gibi okur. Engine raporu düşürürse ya da reddederse bunu tek bir log satırı söyler. Sıradaki komut yine çalışır. Rapor hiçbir zaman slash ile başlamaz, çünkü engine slash ile başlayan bir plugin prompt'unu reddeder.
 4. `/model` komutu "Switch model?" onay ekranında durur ve sıradaki bütün komutlar onu bekler. Bu yüzden bir `classic.PreModelSwitch` hook'u, sadece modun kendi çalıştırdığı değişikliğe `allow` cevabı verir. Bunun için üç koşul gerekir: komut o anda çalışıyordur, kaynak `command` değeridir ve istenen model sıradaki argümanla aynıdır. Sizin başlattığınız bir değişikliğe dokunulmaz. Alttaki bir hook'un verdiği `deny` cevabı da geçerli kalır.
 
 Sonnet 5 ile canlı ölçüldü:
@@ -56,7 +56,7 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 `claude plugin validate` ile doğrulandı:
 
     ❯ ./register.ts hooks: turn.complete, classic.PreModelSwitch, session.start, tool.describe{tool=/"^mcp__self-command__run$"/}, tool.call{tool=/"^mcp__self-command__run$"/}
-    ❯ ./register.ts calls: $.clock.after (via runQueued), $.command.list, $.command.run (via runAndReport, send), $.prompt.submit (via send), $.tool.register, $.ui.log (via send)
+    ❯ ./register.ts calls: $.clock.after (via runQueued), $.command.list, $.command.run (via runAndReport), $.prompt.submit (via send), $.tool.register, $.ui.log (via send)
 
 Reach L2: mod, Claude'un kendi session'ında slash command çalıştırır.
 
