@@ -1,5 +1,7 @@
 # gemini-advisor
 
+![](.claude-plugin/icon.png)
+
 The model makes a plan, picks one of two approaches or says the work is done, and nobody looks at it a second time. This mod gives the model a Gemini advisor it calls by itself. The model writes what it did or is about to do and its question; Gemini reads the conversation so far, tool calls and outputs included, and its second opinion comes back as the tool result. A conversation over `maxInputChars` (2,000,000 by default) is cut in the middle, and a subagent's call sends its message only.
 
 The idea follows the advisor tool of the Claude API, where the executor model calls a stronger model that reads its transcript. Here Gemini answers, and the model also sends a message of its own.

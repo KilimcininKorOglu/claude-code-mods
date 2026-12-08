@@ -1,5 +1,7 @@
 # gemini-advisor
 
+![](.claude-plugin/icon.png)
+
 Model bir plan yapar, iki yaklaşımdan birini seçer ya da işin bittiğini söyler. Bu karara ikinci kez bakan olmaz. Bu mod modele, kendi başına çağırdığı bir Gemini danışmanı verir. Model ne yaptığını ya da ne yapacağını ve sorusunu yazar. Gemini o ana kadarki konuşmayı, tool çağrıları ve çıktılarıyla birlikte okur. Gemini'nin ikinci görüşü tool sonucu olarak geri gelir. `maxInputChars` sınırını (varsayılan 2.000.000) aşan bir konuşmanın orta kısmı kesilir. Bir subagent'ın çağrısında sadece subagent'ın mesajı gönderilir.
 
 Fikir, Claude API'nin advisor tool'undan alındı. Orada işi yapan model, kendi transcript'ini okuyan daha güçlü bir modeli çağırır. Burada cevabı Gemini verir ve model kendi mesajını da gönderir.
