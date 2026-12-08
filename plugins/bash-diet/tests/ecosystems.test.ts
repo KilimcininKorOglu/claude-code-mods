@@ -232,6 +232,16 @@ describe('php', () => {
     expect(run('phpstan analyse', JSON.stringify(report, null, 2)).text).toBe('Models/User.php (2):\n  15 Property User::$id (int) does not accept null. [property.nonObject]\n  45 Method User::find() has no return type specified. [missingType.return]\nHttp/Kernel.php (1):\n  56 Variable $user might not be defined. [variable.undefined]\nphpstan: 3 errors in 2 files under /var/www/app/')
     expect(run('phpstan analyse', JSON.stringify({ totals: { errors: 0, file_errors: 0 }, files: {}, errors: [] })).text).toBe('phpstan: no errors')
   })
+
+  // General errors past the cap stay only in the full output file, so the result counts them and names it.
+  test('a phpstan JSON report with more general errors than shown counts the rest and marks the result', () => {
+    const general = (n: number): string => JSON.stringify({ totals: { errors: n, file_errors: 0 }, files: {}, errors: Array.from({ length: n }, (_, i) => `general error ${i}`) })
+    const r = run('phpstan analyse', general(25))
+    expect(r.text).toContain('general error 19\n… +5 more errors')
+    expect(r.text).not.toContain('general error 20')
+    expect(r.elided).toBe(true)
+    expect(run('phpstan analyse', general(3)).elided).toBe(false)
+  })
 })
 
 // Captured from `dotnet test` and `dotnet build` with .NET 10 and xUnit on this machine; the project directory is shortened to /w.

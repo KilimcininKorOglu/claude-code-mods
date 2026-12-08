@@ -170,8 +170,9 @@ function phpstanJson(report: PhpstanReport): FilterResult {
   const rows = files.flatMap(([path, f]) => fileErrors(path.slice(base.length), f.messages ?? []))
   const c = capped(rows, CAP_INVENTORY, 'lines')
   const general = report.errors ?? []
+  const g = capped(general, CAP_ERRORS, 'more errors')
   const head = headOf((report.totals?.file_errors ?? 0) + general.length, files.length, base)
-  return { text: [...general.slice(0, CAP_ERRORS), ...c.lines, head].join('\n'), elided: c.elided || files.some(([, f]) => (f.messages?.length ?? 0) > CAP_WARNINGS) }
+  return { text: [...g.lines, ...c.lines, head].join('\n'), elided: g.elided || c.elided || files.some(([, f]) => (f.messages?.length ?? 0) > CAP_WARNINGS) }
 }
 
 /** `phpstan: 3 errors in 2 files under /var/www/app/`, or that there are none. */
