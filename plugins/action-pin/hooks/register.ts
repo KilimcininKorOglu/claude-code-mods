@@ -68,18 +68,22 @@ function report($: EngineInterface, state: State, err: unknown): void {
   state.lastError = text
 }
 
-/** Each action with its commit; one that GitHub does not answer keeps its ref alone. */
+/**
+ * Each action with its commit; one that GitHub does not answer keeps its ref alone. The lookups run at once,
+ * so a slow API holds the edit for one answer's time; their results are taken in the order of the file.
+ */
 async function withShas($: EngineInterface, state: State, uses: readonly Unpinned[]): Promise<Unpinned[]> {
-  const out: Unpinned[] = []
-  for (const use of uses.slice(0, MAX_NAMED)) {
-    try {
-      out.push({ ...use, sha: await resolveSha($, state, use) })
+  const named = uses.slice(0, MAX_NAMED)
+  const settled = await Promise.allSettled(named.map(use => resolveSha($, state, use)))
+  const out = named.map((use, i) => {
+    const r = settled[i]
+    if (r?.status === 'fulfilled') {
       state.lastError = undefined
-    } catch (err) {
-      report($, state, err)
-      out.push(use)
+      return { ...use, sha: r.value }
     }
-  }
+    report($, state, r?.reason)
+    return use
+  })
   return [...out, ...uses.slice(MAX_NAMED)]
 }
 
