@@ -1,5 +1,7 @@
 # slash-chain
 
+![](.claude-plugin/icon.png)
+
 `/init && /initialize` yazdığınızda ikinci komutun da çalışmasını beklersiniz. Ancak engine sadece ilk komutu çalıştırır ve geri kalanını hiçbir uyarı vermeden atar. Bu mod, `&&` ile birleştirilmiş slash komutlarını bir shell gibi sırayla çalıştırır: `/tiny && /context` yazdığınızda `/tiny` başarıyla bittikten sonra `/context` çalışır.
 
 ## Ne yapar

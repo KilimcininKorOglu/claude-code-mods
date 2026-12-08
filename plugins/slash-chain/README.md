@@ -1,5 +1,7 @@
 # slash-chain
 
+![](.claude-plugin/icon.png)
+
 You type `/init && /initialize` and expect the second to run too; the engine runs the first command alone and drops the rest without a word. This mod runs slash commands joined with `&&` one after another, as a shell does: `/tiny && /context` runs `/context` once `/tiny` ended well.
 
 ## What it does
