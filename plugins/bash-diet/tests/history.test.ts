@@ -27,6 +27,13 @@ describe('transcript scan', () => {
     expect(s.bad).toBe(0)
   })
 
+  // A failed result the mod itself shrank answers as a refusal, which the transcript keeps wrapped.
+  test('a failed result kept in a tool_use_error wrapper is read with its exit code', () => {
+    const s = scannerOf('s1')
+    scan(s, callRows('d', 'git status --shortt', "<tool_use_error>Exit code 129\nerror: unknown option `shortt'</tool_use_error>", true).join('\n'))
+    expect(finish(s)).toEqual([call('git status --shortt', "Exit code 129\nerror: unknown option `shortt'", 129)])
+  })
+
   test('a result given as text parts is read whole', () => {
     const s = scannerOf('s1')
     scan(s, `${JSON.stringify({ message: { content: [{ type: 'tool_use', id: 'a', name: 'Bash', input: { command: 'ls' } }] } })}\n`)

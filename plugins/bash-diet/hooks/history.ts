@@ -43,7 +43,8 @@ function takeItem(s: Scanner, item: Item): void {
   const command = id === undefined ? undefined : s.pending.get(id)
   if (id === undefined || command === undefined) return
   s.pending.delete(id)
-  const output = textOf(item.content)
+  // A failed result a hook answered in the engine's place, as this mod does, is kept inside this wrapper.
+  const output = textOf(item.content).replace(/^<tool_use_error>([\s\S]*)<\/tool_use_error>$/, '$1')
   const exit = /^Exit code (\d+)\n/.exec(output)
   s.calls.push({ session: s.session, command, output, exitCode: exit === null ? undefined : Number(exit[1]) })
 }
