@@ -31,23 +31,16 @@ const run = (args: string): CommandRunInput => ({
 })
 
 /**
- * The prompts that reached the engine (through the mod's `send` command, or submitted), how many went
- * through `send`, the logged lines, `sendFails` to make the engine refuse that command, `drop` to make it
- * refuse a submitted prompt, the clock, and the store every window shares, which a test writes as another
- * window.
+ * The prompts submitted to the engine, how many the mod sent as the person's own words (`asUser`), the
+ * logged lines, `drop` to make the engine drop a submitted prompt, `submitFails` to make it throw, the
+ * clock, and the store every window shares, which a test writes as another window.
  */
-type World = { sent: string[]; sends: number; logs: string[]; sendFails?: true; drop?: string; clock: MockClock; limits: SessionRateLimit[]; lastText: string; store: Map<string, unknown> }
+type World = { sent: string[]; asUser: number; logs: string[]; drop?: string; submitFails?: true; clock: MockClock; limits: SessionRateLimit[]; lastText: string; store: Map<string, unknown> }
 
 function world(on: On): World {
-  const w: World = { sent: [], sends: 0, logs: [], clock: mock.clock(on), limits: [], lastText: 'API Error: 529 Overloaded.', store: new Map() }
+  const w: World = { sent: [], asUser: 0, logs: [], clock: mock.clock(on), limits: [], lastText: 'API Error: 529 Overloaded.', store: new Map() }
   on('session.usage', () => ({ value: { startedAt: 0, context: { window: 200_000 }, rateLimits: w.limits } }))
   on('session.messages', () => ({ value: [{ role: 'assistant', text: w.lastText, toolUses: [] }] }) as never)
-  on('command.run', { command: 'error-poke:send' }, (_, e) => {
-    if (w.sendFails === true) throw new Error('unknown command')
-    w.sent.push(e.args)
-    w.sends += 1
-    return {}
-  })
   on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
   on('store.set', (_, e) => {
     w.store.set(e.key, e.value)
@@ -58,7 +51,9 @@ function world(on: On): World {
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
   on('prompt.submit', (_, e) => {
+    if (w.submitFails === true) throw new Error('the engine refused the prompt')
     w.sent.push(e.text)
+    if (e.origin.kind === 'plugin' && e.origin.name === 'error-poke' && e.origin.asUser === true) w.asUser += 1
     return w.drop === undefined ? { text: e.text } : { drop: w.drop }
   })
   return w
@@ -128,7 +123,8 @@ describe('error-poke', () => {
     await started($)
     await ended($, w, 'error')
     expect(w.sent).toEqual([POKE_TEXT])
-    expect(w.sends).toBe(1)
+    // The prompt goes out as the person's own words, so the model reads it without the plugin frame.
+    expect(w.asUser).toBe(1)
     expect(w.logs).toEqual(['the turn died on an API error, continuing in 5 s (1/99)'])
     expect((await $.command.run(run(''))).text).toBe('on · 1/99 continue prompts since your last prompt · last turn: error')
   })
@@ -265,18 +261,18 @@ describe('error-poke', () => {
     expect((await $.command.run(run(''))).text).toContain('2/2 continue prompts')
   })
 
-  test('a send command the engine refuses goes out as a plugin prompt, and a dropped one is reported', async ($, on) => {
+  test('a continue prompt the engine drops or refuses is reported, and nothing is sent again', async ($, on) => {
     const w = world(on)
-    w.sendFails = true
     w.drop = 'the session is busy'
     await started($)
     await ended($, w, 'error')
-    expect(w.sends).toBe(0)
     expect(w.sent).toEqual([POKE_TEXT])
-    expect(w.logs.slice(1)).toEqual([
-      'the send command did not run, the continue prompt goes out as a plugin prompt: HooksError: no implementation for command.run',
-      'the continue prompt was dropped: the session is busy',
-    ])
+    expect(w.logs.at(-1)).toBe('the continue prompt was dropped: the session is busy')
+    w.drop = undefined
+    w.submitFails = true
+    await ended($, w, 'error', 't2')
+    expect(w.sent).toEqual([POKE_TEXT])
+    expect(w.logs.at(-1)).toMatch(/^the continue prompt was not submitted: /)
   })
 
   withSidebar('an open sidebar takes the lines and the transcript stays clean', async ($, on) => {

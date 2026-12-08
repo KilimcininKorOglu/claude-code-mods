@@ -7,9 +7,6 @@ const LIMIT_KEY = 'limit'
 
 const USAGE = 'expects nothing (the status), on, off or limit <n>'
 
-/** The mod's markdown command (`commands/send.md`), whose body is its arguments alone. */
-const SEND_COMMAND = 'error-poke:send'
-
 /**
  * The on/off setting, the limit, the prompts sent since the last prompt of the person, how the last turn
  * ended, and the continue prompt waiting on its timer, so a prompt of the person or `off` can cancel it.
@@ -29,9 +26,13 @@ async function toPerson($: EngineInterface, key: string, title: string, lines: L
   $.ui.log(lines.map(l => l.text).join('\n'))
 }
 
-/** The continue prompt as a plugin prompt, which the model reads inside a `The error-poke plugin sent a message:` frame. */
-function submitPoke($: EngineInterface): void {
-  void $.prompt.submit({ text: POKE_TEXT }).then(
+/**
+ * Sends the continue prompt as the person's own words (`asUser`), so the model reads the text alone,
+ * without the `The error-poke plugin sent a message:` frame. It runs from the delay's timer. A dropped or
+ * failed submit is reported, never retried.
+ */
+function sendPoke($: EngineInterface): void {
+  void $.prompt.submit({ text: POKE_TEXT, asUser: true }).then(
     res => {
       if (res.drop !== undefined) void toPerson($, 'dropped', 'continue prompt dropped', eventLines('the continue prompt was dropped', res.drop))
     },
@@ -39,18 +40,6 @@ function submitPoke($: EngineInterface): void {
       void toPerson($, 'failed', 'continue prompt not sent', eventLines('the continue prompt was not submitted', String(err)))
     },
   )
-}
-
-/**
- * Sends the continue prompt through the mod's own `send` command, so the model reads the text alone, as
- * a typed prompt. It runs from the delay's timer, where the engine takes `$.command.run`; a run the
- * engine refuses sends the prompt as a plugin prompt instead.
- */
-function sendPoke($: EngineInterface): void {
-  $.command.run({ command: SEND_COMMAND, args: POKE_TEXT }).catch((err: unknown) => {
-    void toPerson($, 'unsent', 'continue prompt sent as a plugin prompt', eventLines('the send command did not run, the continue prompt goes out as a plugin prompt', String(err)))
-    submitPoke($)
-  })
 }
 
 /**
