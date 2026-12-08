@@ -278,7 +278,8 @@ export const register: Register = on => {
       await $.env.set('CLAUDE_CODE_ENABLE_TODO_TOOLS', '1')
     }
     const r = await next(e)
-    resetCount(state)
+    // A reload runs this hook again over the same conversation, so the count stands: only the person, the
+    // switch and a new conversation start it again. A first start begins at zero anyway.
     if (state.enabled) await seedTasks($, state)
     await $.command.register({
       name: 'task-poke',

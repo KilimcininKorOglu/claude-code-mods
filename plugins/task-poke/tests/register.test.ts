@@ -495,6 +495,38 @@ describe('task-poke', () => {
     expect(w.submitted).toHaveLength(1)
   })
 
+  test('a reload keeps the stop: only a prompt starts the pokes again', async ($, on) => {
+    const w = world(on)
+    w.setMessages([todoWrite('pending'), prompted()])
+    await $.session.start(session)
+    for (let i = 0; i < MAX_STALLS + 1; i += 1) {
+      await $.turn.complete(turn())
+      await w.clock.settle()
+    }
+    expect(w.submitted).toHaveLength(MAX_STALLS)
+    // A reload runs session.start again over the same conversation.
+    await $.session.start(session)
+    await $.turn.complete(turn())
+    await w.clock.settle()
+    expect(w.submitted).toHaveLength(MAX_STALLS)
+  })
+
+  test('a reload keeps the count, so the limit still stands', async ($, on) => {
+    const w = world(on, {}, { limit: 2 })
+    w.setMessages(working(todoWrite('pending')))
+    await $.session.start(session)
+    for (let i = 0; i < 3; i += 1) {
+      await $.turn.complete(turn())
+      await w.clock.settle()
+    }
+    expect(w.submitted).toHaveLength(2)
+    await $.session.start(session)
+    await $.turn.complete(turn())
+    await w.clock.settle()
+    expect(w.submitted).toHaveLength(2)
+    expect((await $.command.run(run(''))).text).toBe('on · 2/2 pokes since your last prompt')
+  })
+
   test('a /clear drops the old conversation, so an empty new one gets no poke', async ($, on) => {
     const w = world(on)
     on('classic.SessionStart', () => ({}))
