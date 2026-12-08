@@ -193,6 +193,8 @@ describe('picks', () => {
     for (const options of ['Mavi (Recommended)', { 0: { label: 'Mavi (Recommended)' } }, null]) {
       expect(picksOf([{ question: 'q', options } as never]), JSON.stringify(options)).toBe(undefined)
     }
+    // A question that is no object at all.
+    expect(picksOf([null as never])).toBe(undefined)
   })
 
   test('the recommended option is the first one, marked at its end in any known language', () => {
