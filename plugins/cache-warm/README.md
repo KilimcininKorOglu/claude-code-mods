@@ -97,7 +97,7 @@ Under the window the section holds a second, faint line: the last transcript lin
 
 **One transcript line**, not sent to the model, when a cold write arms the window or a resume starts cold. While the watcher is off (no window, `always` off), the line goes to the sidebar's stream instead and writes nothing to the transcript; a closed sidebar drops it. The line a running watcher writes is unchanged.
 
-**One transcript line when timed work fails**: the ping step, the minute's redraw or the keep-warm message, with the error, as `the minute's redraw failed, <error>`.
+**One transcript line when timed work or a hook fails**: the ping step, the keep-warm message, or the session start, prompt or compaction step, with the error, as `the prompt step failed, <error>`. A failed hook does not stop its event: the message, the resume or the compaction still goes on. The minute's redraw writes its line, `the minute's redraw failed, <error>`, once per failure streak, and again only after a redraw that ran through.
 
 ## Prices
 
@@ -132,10 +132,10 @@ To load it from a local checkout for one session:
 Validated with `claude plugin validate`:
 
     ❯ ./register.ts hooks: session.start, classic.SessionStart, prompt.submit, command.run{command=cache-warm}, command.run{command=cache-status}, turn.step, turn.complete, session.compact
-    ❯ ./register.ts calls: $.clock.after (via arm, scheduleKeepWarm), $.clock.every, $.clock.now, $.command.register (via registerCommands), $.env.get (via seedFromTranscript), $.fs.exists (via seedFromTranscript), $.fs.stat (via seedFromTranscript), $.model.fork (via forkPing), $.prompt.submit (via keepWarmAfterResume), $.session.id, $.session.model, $.session.root (via seedFromTranscript), $.session.usage, $.settings.read (via readFast), $.sidebar.set (via logEvent, toSidebar, toStream), $.store.delete (via prune, pruneRequests, startEndless, startWindow, stop), $.store.get, $.store.keys (via prune, pruneRequests)
-    ❯ ./register.ts calls: $.store.set (via afterTurn, keepLastRead, startWindow, warmCommand), $.ui.log (via logEvent, seedFromTranscript, toStream), $.ui.status (via showStatusAt)
-    ❯ ./register.ts env writes: nothing
-    ❯ ./register.ts env reads: CLAUDE_CONFIG_DIR, HOME
+    ❯ ./register.ts gating hook with .catch: classic.SessionStart
+    ❯ ./register.ts gating hook with .catch: prompt.submit
+    ❯ ./register.ts gating hook with .catch: session.compact
+    ❯ ./register.ts calls: $.clock.after (via arm, scheduleKeepWarm), $.clock.every, $.clock.now, $.command.register (via registerCommands), $.fs.exists (via seedFromTranscript), $.fs.stat (via seedFromTranscript), $.model.fork (via forkPing), $.prompt.submit (via keepWarmAfterResume), $.session.id, $.session.info (via seedFromTranscript), $.session.model, $.session.usage, $.settings.read (via readFast), $.sidebar.set (via logEvent, toSidebar, toStream), $.store.delete (via prune, pruneRequests, startEndless, startWindow, stop), $.store.get, $.store.keys (via prune, pruneRequests), $.store.set (via afterTurn, keepLastRead, startWindow, warmCommand), $.ui.log, $.ui.status (via showStatusAt)
 
 Reach L2: it drives Claude.
 
