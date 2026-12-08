@@ -1,5 +1,7 @@
 # output-flood
 
+![](.claude-plugin/icon.png)
+
 Model tek bir cevap için `pytest tests/ -v` ya da `find .` çalıştırır. Onlarca KB'lık çıktı context'e girer ve session sonuna kadar orada kalır. Sonraki her istek bu yükü taşır ve model bunun maliyetini bilmez.
 
 Bu mod her Bash komutunun context'ten ne kadar yer kapladığını ölçer. Bir komutun çıktısı bir boyut sınırını aşarsa modele bu çıktının maliyeti söylenir. Aynı soruyu cevaplayacak daha dar bir komut da önerilir.

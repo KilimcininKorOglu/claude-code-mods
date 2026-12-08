@@ -1,5 +1,7 @@
 # output-flood
 
+![](.claude-plugin/icon.png)
+
 The model runs `pytest tests/ -v` or `find .` for one answer, and tens of KB of output land in the context and stay there for the rest of the session. The next requests carry that weight, and the model does not know what it cost. This mod measures how much of your context each Bash command spent. When a command's output passes a size limit, it tells the model what it cost and which narrower command would have answered the same question.
 
 ## What it does
