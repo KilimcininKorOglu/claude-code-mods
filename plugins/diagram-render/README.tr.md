@@ -1,5 +1,7 @@
 # diagram-render
 
+![](.claude-plugin/icon.png)
+
 Model bir akışı ya da bir mimariyi anlatırken çoğu zaman bir mermaid diyagramı yazar. Ancak terminalde sadece diyagramın kaynak kodu görünür. Bu mod her mermaid bloğunu bilgisayarınızda yüklü `mmdc` ile resme çevirir. Resmi cevabın altına yerleştirir. Blok cevapta metin olarak kalır, resim bloğun altında görünür.
 
 ## Ne yapar

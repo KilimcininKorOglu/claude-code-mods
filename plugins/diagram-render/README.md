@@ -1,5 +1,7 @@
 # diagram-render
 
+![](.claude-plugin/icon.png)
+
 When the model explains a flow or an architecture, it often writes a mermaid diagram, and in the terminal you only see the source code of that diagram. This mod renders each mermaid block with an installed `mmdc` and draws the picture under its reply. The block stays in the reply as text; the picture comes beneath it.
 
 ## What it does
