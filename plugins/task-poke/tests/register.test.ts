@@ -66,11 +66,13 @@ const listed = (...rows: { id: string; status: string }[]): ToolUseSummary =>
 
 type Row = { id: string; status: string }
 type World = {
-  /** Every prompt that reached the engine: a poke through the mod's `send` command, or a submitted prompt. */
+  /** Every prompt submitted to the engine: the mod's pokes and the prompts a test sends. */
   submitted: string[]
-  /** The pokes that went through the `send` command; `sendFails` makes the engine refuse that command. */
-  sends: number
-  sendFails?: true
+  /** The submitted prompts that went out as the person's own words (`asUser`). */
+  asUser: number
+  /** `drop` makes the engine drop a submitted prompt with that reason; `submitFails` makes it throw. */
+  drop?: string
+  submitFails?: true
   /** The mod sends its poke from a timer, so a test settles this clock before it reads what was sent. */
   clock: MockClock
   logs: string[]
@@ -86,7 +88,7 @@ type World = {
 }
 
 function world(on: On, env: Record<string, string> = {}, store: Record<string, unknown> = {}): World {
-  const w: World = { submitted: [], sends: 0, clock: mock.clock(on), logs: [], envSets: [], listCalls: 0, taskRows: [], setMessages: () => undefined, store: new Map(Object.entries(store)) }
+  const w: World = { submitted: [], asUser: 0, clock: mock.clock(on), logs: [], envSets: [], listCalls: 0, taskRows: [], setMessages: () => undefined, store: new Map(Object.entries(store)) }
   let messages: SessionMessage[] = []
   w.setMessages = m => {
     messages = m
@@ -115,14 +117,10 @@ function world(on: On, env: Record<string, string> = {}, store: Record<string, u
     return { value: undefined }
   })
   on('prompt.submit', (_, e) => {
+    if (w.submitFails === true) throw new Error('the engine refused the prompt')
     w.submitted.push(e.text)
-    return { text: e.text }
-  })
-  on('command.run', { command: 'task-poke:send' }, (_, e) => {
-    if (w.sendFails === true) throw new Error('unknown command')
-    w.submitted.push(e.args)
-    w.sends += 1
-    return {}
+    if (e.origin.kind === 'plugin' && e.origin.name === 'task-poke' && e.origin.asUser === true) w.asUser += 1
+    return w.drop === undefined ? { text: e.text } : { drop: w.drop }
   })
   on('turn.complete', (_, e) => ({ text: e.answer }))
   return w
@@ -164,7 +162,8 @@ describe('task-poke', () => {
     await $.turn.complete(turn())
     await w.clock.settle()
     expect(w.submitted).toHaveLength(1)
-    expect(w.sends).toBe(1)
+    // The poke goes out as the person's own words, so the model reads it without the plugin frame.
+    expect(w.asUser).toBe(1)
     expect(w.submitted[0]).toContain('Continue with the next pending or in-progress task.')
     expect(w.logs.at(-1)).toContain('2 unfinished tasks, poke 1/99')
   })
@@ -196,16 +195,22 @@ describe('task-poke', () => {
     expect((await $.command.run(run(''))).text).toBe('off · 0/1 pokes since your last prompt')
   })
 
-  test('a send command the engine refuses sends the poke as a plugin prompt and says so', async ($, on) => {
+  test('a poke the engine drops or refuses is reported, and nothing is sent again', async ($, on) => {
     const w = world(on)
-    w.sendFails = true
+    w.drop = 'a turn is running'
     w.setMessages([todoWrite('pending')])
     await $.session.start(session)
     await $.turn.complete(turn())
     await w.clock.settle()
-    expect(w.sends).toBe(0)
     expect(w.submitted).toHaveLength(1)
-    expect(w.logs.at(-1)).toContain('the send command did not run, the poke goes out as a plugin prompt')
+    expect(w.logs.at(-1)).toBe('the poke was dropped: a turn is running')
+    w.drop = undefined
+    w.submitFails = true
+    w.setMessages(working(todoWrite('pending')))
+    await $.turn.complete(turn())
+    await w.clock.settle()
+    expect(w.submitted).toHaveLength(1)
+    expect(w.logs.at(-1)).toMatch(/^the poke was not submitted: /)
   })
 
   test('stays idle when every TodoWrite task is completed', async ($, on) => {

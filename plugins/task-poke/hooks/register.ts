@@ -23,9 +23,6 @@ const POKE_TEXT =
   'The task list still has unfinished tasks. Continue with the next pending or in-progress task. ' +
   'If a task is blocked or needs a decision from me, say so and stop.'
 
-/** The mod's markdown command (`commands/send.md`), whose body is its arguments alone. */
-const SEND_COMMAND = 'task-poke:send'
-
 /** The section this mod owns in the shared sidebar: the count of the running stretch. */
 const SECTION = { consumer: 'task-poke', key: 'pokes' }
 
@@ -105,30 +102,21 @@ async function toStream($: EngineInterface, key: string, title: string, text: st
   $.ui.log(text)
 }
 
-/** The poke as a plugin prompt, which the model reads inside a `The task-poke plugin sent a message:` frame. */
-function submitPoke($: EngineInterface): void {
-  void $.prompt.submit({ text: POKE_TEXT }).then(
-    res => {
-      if (res.drop !== undefined) void toStream($, 'dropped', 'poke dropped', `the poke was dropped: ${res.drop}`)
-    },
-    (err: unknown) => {
-      void toStream($, 'failed', 'poke not sent', `the poke was not submitted: ${String(err)}`)
-    },
-  )
-}
-
 /**
- * Sends the poke through the mod's own `send` command, so the model reads the text alone, as a typed
- * prompt. The command runs once the session is idle, from a timer, because the engine refuses
- * `$.command.run` inside the `turn.complete` hook the turn waits on. A run the engine refuses sends the
- * poke as a plugin prompt instead.
+ * Sends the poke as the person's own words (`asUser`), so the model reads the text alone, without the
+ * `The task-poke plugin sent a message:` frame. It goes out from a timer, once the `turn.complete` hook
+ * the turn waits on has returned. A dropped or failed submit is reported, never retried.
  */
 function sendPoke($: EngineInterface): void {
   $.clock.after(0, () => {
-    $.command.run({ command: SEND_COMMAND, args: POKE_TEXT }).catch((err: unknown) => {
-      void toStream($, 'unsent', 'poke sent as a plugin prompt', `the send command did not run, the poke goes out as a plugin prompt: ${String(err)}`)
-      submitPoke($)
-    })
+    void $.prompt.submit({ text: POKE_TEXT, asUser: true }).then(
+      res => {
+        if (res.drop !== undefined) void toStream($, 'dropped', 'poke dropped', `the poke was dropped: ${res.drop}`)
+      },
+      (err: unknown) => {
+        void toStream($, 'failed', 'poke not sent', `the poke was not submitted: ${String(err)}`)
+      },
+    )
   })
 }
 
