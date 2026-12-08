@@ -96,6 +96,16 @@ describe('test runners', () => {
     expect(run('vitest', report('AssertionError: no\n    at /tmp/p/test/v.test.ts:3:39'), ['run', '--reporter=json'], 1).elided).toBe(false)
   })
 
+  // The route table holds each route's size; counted away, it stays only in the full output file.
+  test('next build counts the route table away and marks the result, so the table stays in a file', () => {
+    const build = (table: string): string => `   ▲ Next.js 15.0.0\n\n   Creating an optimized production build ...\n ✓ Compiled successfully\n   Collecting page data ...\n${table}`
+    const r = run('next build', build('\nRoute (app)                Size     First Load JS\n┌ ○ /                      5.4 kB         110 kB\n└ ƒ /api/x                 0 B              0 B\n+ First Load JS shared by all            100 kB\n\n○  (Static)   prerendered as static content\n'))
+    expect(r.text).toContain('✓ Compiled successfully')
+    expect(r.text).toMatch(/\(\d+ route lines left out\)$/)
+    expect(r.elided).toBe(true)
+    expect(run('next build', build('')).elided).toBe(false)
+  })
+
   test('the text report keeps failures and the counts', () => {
     const r = run('vitest', VITEST_TEXT, ['run'], 1)
     expect(r.text).not.toContain('✓ adds')

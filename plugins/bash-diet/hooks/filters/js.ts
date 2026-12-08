@@ -164,7 +164,8 @@ function nextBuild(input: { text: string }): FilterResult {
   const lines = linesOf(input.text).filter(l => !NPM_NOISE.test(l))
   const routes = lines.filter(l => /^[┌├└│]\s|^[○ƒ●◐λ]\s/.test(l.trim()))
   const kept = lines.filter(l => !routes.includes(l) && !/^\s*(Collecting page data|Generating static pages|Finalizing page optimization|Collecting build traces|Creating an optimized production build|Linting and checking validity)/.test(l.trim()) && !/^\s*\+ First Load JS shared/.test(l))
-  return whole([...kept.filter(l => l.trim() !== ''), ...(routes.length > 0 ? [`(${plural(routes.length, 'route line')} left out)`] : [])])
+  const count = routes.length > 0 ? [`(${plural(routes.length, 'route line')} left out)`] : []
+  return { text: [...kept.filter(l => l.trim() !== ''), ...count].join('\n'), elided: routes.length > 0 }
 }
 
 /** Prisma's boxed tips and update notices go; what it generated or migrated stays. */
