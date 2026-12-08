@@ -1,5 +1,7 @@
 # i18n-watch
 
+![](.claude-plugin/icon.png)
+
 Model bir component'e `t('checkout.total')` ekler. Ancak bu key hiçbir locale dosyasında yoktur ya da sadece İngilizce dosyada vardır. Bu durumda sayfa ham key'i ya da Türkçe sayfada İngilizce metni gösterir. Bu hatayı bir kullanıcı görene kadar kimse fark etmez. Bu mod, bir düzenleme bir ya da birden çok locale dosyasında olmayan çeviri key'leri kullanınca bunu modele söyler. Not, Edit çağrısının sonucuyla birlikte gelir. Böylece model key'leri aynı turn'de ekler. Varsayılan modda hiçbir işlem durdurulmaz. `deny` modunda bir key eksik kaldığı sürece commit, push ve merge durdurulur.
 
 ## Ne yapar

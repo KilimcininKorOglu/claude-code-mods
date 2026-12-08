@@ -1,5 +1,7 @@
 # i18n-watch
 
+![](.claude-plugin/icon.png)
+
 The model adds `t('checkout.total')` to a component, and the key exists in no locale file, or in English only. The page then shows the raw key, or English on the Turkish page, and nobody notices until a user does. This mod tells the model when an edit uses translation keys that one or more locale files lack. The note comes with the Edit's result, so the model adds the keys in the same turn. By default nothing is stopped; in `deny` mode a commit, a push and a merge stop while a key is missing.
 
 ## What it does
