@@ -616,6 +616,35 @@ describe('task-poke', () => {
     expect(w.submitted).toHaveLength(6)
   })
 
+  test('a turn that only read the task list, or only loaded a tool, moved nothing', async ($, on) => {
+    const w = world(on)
+    const readers: ToolUseSummary[] = [listed({ id: '1', status: 'pending' }), use('TaskGet', { taskId: '1' }), use('ToolSearch', { query: 'select:TaskList' })]
+    await $.session.start(session)
+    for (const reader of readers) {
+      await $.prompt.submit(typed())
+      w.setMessages([assistant(created('1')), prompted(), assistant(reader)])
+      const before = w.submitted.length
+      for (let i = 0; i < 3; i += 1) {
+        await $.turn.complete(turn())
+        await w.clock.settle()
+      }
+      // The first turn after the prompt gets its poke; the turn after it read and moved nothing.
+      expect(w.submitted.length - before, reader.tool).toBe(1)
+    }
+  })
+
+  test('a task read beside a tool that works counts as work', async ($, on) => {
+    const w = world(on)
+    w.setMessages([assistant(created('1')), prompted(), assistant(listed({ id: '1', status: 'pending' }), use('Edit', { file_path: '/x' }))])
+    await $.session.start(session)
+    for (let i = 0; i < 3; i += 1) {
+      await $.turn.complete(turn())
+      await w.clock.settle()
+    }
+    expect(w.submitted).toHaveLength(3)
+    expect(w.logs.some(l => l.includes('moved nothing'))).toBe(false)
+  })
+
   test('a task that changed status counts as progress, with no tool in the turn', async ($, on) => {
     const w = world(on)
     w.setMessages([todoWrite('pending', 'pending'), prompted()])

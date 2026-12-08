@@ -60,15 +60,22 @@ export function signatureOf(tasks: Tasks | null): string {
 }
 
 /**
- * True when a tool ran in the turn that just ended: the messages after the newest prompt, the user
- * message that started it. A tool result is a user message too, so a user message that carries tool
- * results is not a prompt. A turn that only wrote words did no work, and a poke that buys another
- * such turn buys the same answer again.
+ * Tools that only read the task list, or load a tool to read it with. A turn that ran these alone
+ * looked at the blocked task again and moved nothing (measured: a model called TaskList on a poke and
+ * answered that the task still waits).
+ */
+const READ_ONLY_TOOLS: ReadonlySet<string> = new Set(['TaskList', 'TaskGet', 'ToolSearch'])
+
+/**
+ * True when a tool that does work ran in the turn that just ended: the messages after the newest
+ * prompt, the user message that started it. A tool result is a user message too, so a user message
+ * that carries tool results is not a prompt. A turn that only wrote words, or only read the task list,
+ * did no work, and a poke that buys another such turn buys the same answer again.
  */
 export function workedThisTurn(messages: readonly SessionMessage[]): boolean {
   const prompt = messages.findLastIndex(m => m.role === 'user' && (m.toolResults ?? []).length === 0)
   if (prompt === -1) return false
-  return messages.slice(prompt + 1).some(m => m.toolUses.length > 0)
+  return messages.slice(prompt + 1).some(m => m.toolUses.some(u => !READ_ONLY_TOOLS.has(u.tool)))
 }
 
 /** True when the last assistant message asked the user a question through AskUserQuestion. */
