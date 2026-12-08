@@ -1,5 +1,7 @@
 # gemini-compact
 
+![](.claude-plugin/icon.png)
+
 Context dolduğunda Claude onu bir Claude isteği daha göndererek sıkıştırır. Bu istek bütün context'i okur ve bir özet yazar. Bu istek de Claude kullanımınızdan düşer. Bu mod bu işi Gemini'ye verir. Modun iki modu vardır:
 
 - **summary** (varsayılan): Gemini, konuşmanın en yeni 6 mesajdan önceki kısmını özetler. Bu 6 mesaj, özetten sonra kelimesi kelimesine kalır. Claude özet yazmaz. Engine'in yerleşik özeti sadece Gemini başarısız olunca çalışır.
