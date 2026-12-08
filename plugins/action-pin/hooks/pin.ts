@@ -384,10 +384,15 @@ export function modeOf(arg: string): Mode | undefined {
 }
 
 /** The deny text both the model and the person read: which refs still move, and the one way out. */
-export function denyText(refs: readonly string[]): string {
+export function denyText(refs: readonly string[], isWholeCommit = false): string {
   const rows = refs.slice(0, MAX_NAMED)
   if (refs.length > MAX_NAMED) rows.push(`${refs.length - MAX_NAMED} more`)
-  return `stopped: ${refs.length} action(s) are used by a moving ref: ${rows.join(' · ')}. Pin each to the commit SHA of that ref, with the ref as a trailing comment, then run the command again; there is no way around this gate.`
+  // A commit that stages or names paths as it runs was held to every finding; the model reads how a commit
+  // answers for its own files alone, which is no way around the gate.
+  const whole = isWholeCommit
+    ? ' This commit stages or names files as it runs, so it answered for every open workflow: stage the files first, then run `git commit` alone, and it answers for the files it holds.'
+    : ''
+  return `stopped: ${refs.length} action(s) are used by a moving ref: ${rows.join(' · ')}.${whole} Pin each to the commit SHA of that ref, with the ref as a trailing comment, then run the command again; there is no way around this gate.`
 }
 
 /**

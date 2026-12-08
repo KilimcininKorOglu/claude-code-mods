@@ -225,7 +225,11 @@ describe('action-pin', () => {
     // A push holds no index, so every finding stands there.
     expect((await $.tool.call({ tool: 'Bash', command: 'git push' } as never)).deny).toContain('actions/checkout@v4')
     // The command stages the workflow before it commits: the index read now is not the one the commit takes.
-    expect((await $.tool.call({ tool: 'Bash', command: `git add ${WORKFLOW} && git commit -m ci` } as never)).deny).toContain('actions/checkout@v4')
+    const chained = (await $.tool.call({ tool: 'Bash', command: `git add ${WORKFLOW} && git commit -m ci` } as never)).deny
+    expect(chained).toContain('actions/checkout@v4')
+    // The model reads how a commit answers for its own files alone: stage first, then commit with nothing else.
+    expect(chained).toContain('stage the files first, then run `git commit` alone')
+    expect(chained).toMatch(/there is no way around this gate\.$/)
     // A pathspec commits the workflow from the working tree although the index does not hold it.
     expect((await $.tool.call({ tool: 'Bash', command: `git commit -m ci ${WORKFLOW}` } as never)).deny).toContain('actions/checkout@v4')
     // The index holds the workflow now: the commit stops.
@@ -245,7 +249,10 @@ describe('action-pin', () => {
     await edit($, WORKFLOW, '', '  - uses: actions/checkout@v4')
     w.files.set(`${ROOT}/${WORKFLOW}`, '  - uses: actions/checkout@v4\n')
     await $.command.run(run('mode deny'))
-    expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m ci' } as never)).deny).toContain('actions/checkout@v4')
+    const held = (await $.tool.call({ tool: 'Bash', command: 'git commit -m ci' } as never)).deny
+    expect(held).toContain('actions/checkout@v4')
+    // A lone commit was already measured by its own files: no hint to narrow it.
+    expect(held).not.toContain('alone')
   })
 
   test('the turn end reads the open workflow again and the next prompt carries the note', async ($, on) => {

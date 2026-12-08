@@ -228,7 +228,7 @@ async function gate($: EngineInterface, state: State, command: string): Promise<
     $.ui.log(`${left.length} workflow(s) still use a moving ref, and this command holds none of them`)
     return undefined
   }
-  return denyText(scoped.flatMap(l => l.refs))
+  return denyText(scoped.flatMap(l => l.refs), isCommit(command) && !isNarrowable(command))
 }
 
 async function setMode($: EngineInterface, state: State, word: string): Promise<string> {
