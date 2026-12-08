@@ -1,5 +1,7 @@
 # bash-diet
 
+![](.claude-plugin/icon.png)
+
 Bir Bash komutunun çıktısının büyük kısmı model için gereksizdir: progress bar'lar, yüzlerce başarılı test satırı, iki kez gelen aynı uyarı, renk kodları. Bunların hepsi context'e girer. Sonraki her istekte bunların maliyeti ödenir. Bu mod, her Bash sonucunu model okumadan önce kısaltır. Bilinen komutlar kendi filtrelerinden geçer: git, test runner'ları, linter'lar, derleyiciler, package manager'lar, container'lar, dosya listeleme ve arama. Diğer bütün komutlar genel bir temizlikten geçer. Bir filtre çıktının bir kısmını atarsa tam çıktı bir dosyada saklanır. Model bu dosyayı açabilir.
 
 ## Ne yapar
