@@ -30,7 +30,7 @@ Modeli çalışır hâlde bırakırsınız. Döndüğünüzde session `API Error
 
        error-poke: stopped after 99 continue prompts; the API keeps failing. Send a prompt to reset the count.
 
-6. Kendi prompt'unuz (composer'dan, bridge'den ya da SDK'dan) sayacı sıfırlar. Böylece bir sonraki hata yeniden 1'den başlar.
+6. Kendi prompt'unuz sayacı sıfırlar. Böylece bir sonraki hata yeniden 1'den başlar. Bu prompt composer'dan, bridge'den, SDK'dan ya da Slack'ten gelebilir. Claude Code'un arayüzde yaptığınız bir işlemden sonra gönderdiği devam prompt'u ve prompt-deck bandında bastığınız bir tuş da sayılır. Başka bir plugin'in gönderdiği prompt sayacı sıfırlamaz.
 7. [sidebar](../sidebar) açıksa bu satırlar transcript yerine sidebar'ın stream'ine yazılır ve transcript temiz kalır. Sidebar'da `API error` ve kullanım limitinin adı kırmızı, sayı gri renktedir. Sayı sınırın %10 yakınına gelince sarıya döner. Durma satırı da kırmızıdır. Sidebar yoksa satırlar yukarıdaki gibi transcript'e yazılır.
 8. Prompt, modun kendi markdown komutu `/error-poke:send <prompt>` ile gönderilir. Bu komutun gövdesi sadece argümanlarından oluşur. Transcript bu komut satırını gösterir. Model prompt'u, elle yazılmış bir slash komutu gibi, yazıldığı hâliyle okur. Bir `$.prompt.submit` metni ise modele `The error-poke plugin sent a message:` çerçevesi içinde ulaşırdı. Engine komutu reddederse bu durum tek bir satırla gösterilir. Prompt da bu çerçeveyle, plugin prompt'u olarak gönderilir.
 9. Engine bir plugin prompt'unu reddederse (session meşgulse ya da bekleyen bir durdurma varsa) bu durum da gösterilir. Sayaçtan hiçbir sayı kaybolmaz.

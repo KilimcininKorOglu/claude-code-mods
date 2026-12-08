@@ -25,7 +25,7 @@ You leave the model working, and when you come back the session sits idle with `
 
        error-poke: stopped after 99 continue prompts; the API keeps failing. Send a prompt to reset the count.
 
-6. A prompt of your own (from the composer, the bridge or the SDK) resets the count, so the next failure starts from 1 again.
+6. A prompt of your own resets the count, so the next failure starts from 1 again: from the composer, the bridge, the SDK or Slack, the follow-up Claude Code sends after an action of yours in its UI, or a key you press on the prompt-deck band. A prompt another plugin sends does not.
 7. With the [sidebar](../sidebar) open, these lines go into its stream instead, and the transcript stays clean. There `API error` and the usage limit's name are red, the count is faint (yellow once it is within 10% of the limit), and the stop line is red. Without the sidebar, the lines land in the transcript as above.
 8. The prompt runs the mod's own markdown command `/error-poke:send <prompt>`, whose body is its arguments alone. The transcript shows that command line, and the model reads the prompt exactly as written, as it reads a typed slash command; a `$.prompt.submit` text would reach it inside a `The error-poke plugin sent a message:` frame. When the engine refuses the command, one line says so and the prompt goes out as a plugin prompt, with that frame.
 9. A plugin prompt the engine refuses (the session is busy, a stop is pending) is reported as well, and no count is lost.
