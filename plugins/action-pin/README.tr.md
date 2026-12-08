@@ -1,5 +1,7 @@
 # action-pin
 
+![](.claude-plugin/icon.png)
+
 GitHub Actions'ta `actions/checkout@v4` olarak yazılan bir adım, workflow'un çalıştığı gün bu tag'in gösterdiği kodu çalıştırır. Bir tag ya da branch, siz adımı inceledikten sonra başka bir koda taşınabilir. Bu mod, modelin düzenlediği workflow'ları izler. Bir düzenleme değişken bir ref'e bağlı bir adım eklerse mod, modele bunun yerine yazacağı commit SHA'sını verir. Varsayılan modda hiçbir işlem durdurulmaz. `deny` modunda ise bütün ref'ler sabitlenene kadar commit, push ve merge durdurulur.
 
 ## Ne yapar

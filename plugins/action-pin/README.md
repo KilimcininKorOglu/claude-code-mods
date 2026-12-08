@@ -1,5 +1,7 @@
 # action-pin
 
+![](.claude-plugin/icon.png)
+
 A GitHub Actions step written as `actions/checkout@v4` runs whatever code that tag points at on the day the workflow runs, and a tag or a branch can be moved after you reviewed it. This mod watches the workflows the model edits: when an edit adds a step pinned to a moving ref, it tells the model the commit SHA to write instead. By default it stops nothing; in `deny` mode a commit, a push and a merge wait until every ref is pinned.
 
 ## What it does
