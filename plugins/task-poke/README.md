@@ -1,5 +1,7 @@
 # task-poke
 
+![](.claude-plugin/icon.png)
+
 The model writes a task list of eight steps, finishes three, and ends its turn with a summary; the session then sits idle until you type "go on". This mod does that for you: when a main-loop turn ends and the task list still has pending or in-progress tasks, it submits a continue prompt. It reads the engine's own task list at the session's start, so a list opened weeks ago in a session you resume today is counted from the first turn, whether or not the mod was installed when those tasks were made. It stops after 99 consecutive pokes, after the limit you set with `/task-poke limit <n>`, or after a poke that moved nothing. A prompt you send resets the count: from the composer, the bridge, the SDK or Slack, the follow-up Claude Code sends after an action of yours in its UI, or a key you press on the prompt-deck band. A prompt another plugin sends does not.
 
 It reads both task formats:
