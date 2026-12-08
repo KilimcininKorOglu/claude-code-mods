@@ -1,4 +1,4 @@
-import { describe, expect, mock, test, tier, type Engine, type MockClock } from 'claude-code/testing'
+import { describe, expect, mock, test, tier, type Engine, type MockClock, type Plugin } from 'claude-code/testing'
 import type { CommandRunInput, On } from 'claude-code'
 
 import { minutesOf, pickedLine, picksOf, waitsLine, waitsLog } from '../hooks/pick'
@@ -10,6 +10,19 @@ const run = (args: string): CommandRunInput => ({
 })
 
 const COLOR = { question: 'Renk?', options: [{ label: 'Mavi (Recommended)' }, { label: 'Kırmızı' }] }
+
+/**
+ * Another mod that asks the person with `$.ui.ask`, which raises an AskUserQuestion `tool.call`: `/asker`
+ * writes the label it got. Its hook runs apart from this file, so the question is spelled out here again.
+ */
+const ASKER: Plugin = {
+  name: 'asker',
+  register(on) {
+    on('command.run', { command: 'asker' }, async $ => {
+      return { text: await $.ui.ask('Renk?', ['Mavi (Recommended)', 'Kırmızı']) }
+    })
+  },
+}
 const SIZE = { question: 'Boyut?', options: [{ label: 'Büyük (Önerilen)' }, { label: 'Küçük' }] }
 
 /**
@@ -94,6 +107,16 @@ describe('ask-autopick', () => {
     await w.clock.settle()
     expect(r.result?.answers).toEqual({ 'Renk?': 'Kırmızı' })
     expect(r.context).toBe(undefined)
+    expect(w.logs).toEqual([])
+  })
+
+  test('a question another mod asks waits for the person, also while on', { plugins: [ASKER] }, async ($, on) => {
+    const w = world(on, { enabled: true, minutes: 1 })
+    await started($)
+    const call = $.command.run({ ...run(''), command: 'asker' })
+    await w.clock.advance(30 * 60_000)
+    w.answer?.('Kırmızı')
+    expect((await call).text).toBe('Kırmızı')
     expect(w.logs).toEqual([])
   })
 

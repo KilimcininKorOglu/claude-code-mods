@@ -47,7 +47,7 @@ Validated with `claude plugin validate`:
 
 Reach L2: it drives Claude, because a pick answers a question for you.
 
-    1. Reads:    the questions and option labels of each AskUserQuestion call
+    1. Reads:    the questions and option labels of each AskUserQuestion call the model makes
     2. Runs:     nothing
     3. Sends:    the recommended labels as the call's answer, with one note to the model, only after the wait ran out and only while on
     4. Persists: in $.store, the on/off setting and the wait

@@ -47,7 +47,7 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 
 Reach L2: mod bir soruyu sizin yerinize cevaplayabilir.
 
-    1. Okur:         her AskUserQuestion çağrısının sorularını ve seçeneklerin adlarını
+    1. Okur:         modelin yaptığı her AskUserQuestion çağrısının sorularını ve seçeneklerin adlarını
     2. Çalıştırır:   hiçbir şey
     3. Gönderir:     önerilen seçeneklerin adlarını çağrının cevabı olarak ve modele tek bir not; sadece süre dolduktan sonra ve sadece mod açıkken
     4. Saklar:       açık/kapalı ayarını ve bekleme süresini $.store içinde

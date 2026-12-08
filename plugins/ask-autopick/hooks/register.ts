@@ -96,6 +96,9 @@ export const register: Register = on => {
 
   // A RegExp literal, because a headless /plugin-types lists no AskUserQuestion, so a string matcher does not type.
   on('tool.call', { tool: /^AskUserQuestion$/ }, async ($, e, next) => {
+    // Only the model's own question is the engine's to raise; a plugin's `$.ui.ask` waits for the person,
+    // because its recommended mark is not one the model wrote.
+    if (next.origin.plugin !== 'engine') return next(e)
     await readSettings($, state)
     if (!state.enabled) return next(e)
     const questions = (e as unknown as { questions?: Question[] }).questions ?? []
