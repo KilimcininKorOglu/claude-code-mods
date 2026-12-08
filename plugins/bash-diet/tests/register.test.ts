@@ -203,6 +203,19 @@ describe('bash-diet', () => {
     expect(w.files.get(path)).toBe(w.stdout)
   })
 
+  // The line naming the full output file is part of what the model reads, so the saving is measured with
+  // it: a small cut it eats up changes the output for no gain, and the file it would name is not written.
+  test('a cut whose full-output line eats the saving leaves the output as it is, and keeps no file', async ($, on) => {
+    const w = world(on)
+    put(w, GLOBAL_RULES, JSON.stringify({ filters: { cut: { match_command: '^mytool', truncate_lines_at: 100 } } }))
+    await started($)
+    w.stdout = `${'a'.repeat(150)}\nok\n`
+    expect(stdoutOf(await bash($, 'mytool'))).toBe(w.stdout)
+    expect([...w.files.keys()].filter(k => k.startsWith(DIR))).toEqual([])
+    w.stdout = `${'a'.repeat(400)}\nok\n`
+    expect(stdoutOf(await bash($, 'mytool'))).toMatch(new RegExp(`^a{99}…\\nok\\n\\[full output: ${DIR}/[0-9a-f]{12}\\.log\\]$`))
+  })
+
   test('a failed run the engine cut at 10000 characters says the middle is lost, and names the file of what arrived', async ($, on) => {
     const w = world(on)
     await started($)

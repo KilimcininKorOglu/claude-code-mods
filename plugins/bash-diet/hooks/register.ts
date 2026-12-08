@@ -111,16 +111,26 @@ async function pruneRecall($: EngineInterface, state: State): Promise<void> {
   }
 }
 
-/** The path of the call's full output: the engine's own file, else a new one; undefined when writing failed. */
-async function keepFull($: EngineInterface, state: State, command: string, out: Output): Promise<string | undefined> {
+/** The path for the call's full output: the engine's own file, else a new one; undefined when none can be made. */
+async function fullPath($: EngineInterface, state: State, command: string, out: Output): Promise<string | undefined> {
   if (out.persisted !== undefined) return out.persisted
   try {
-    const path = `${await recallDir($, state)}/${await hashOf(command, out.text)}.log`
-    await $.fs.write(path, out.text)
-    return path
+    return `${await recallDir($, state)}/${await hashOf(command, out.text)}.log`
   } catch (err) {
     report($, state, 'the full output was not kept', err)
     return undefined
+  }
+}
+
+/** Writes the call's full output to its path, unless the engine kept it there; false when writing failed. */
+async function keepFull($: EngineInterface, state: State, path: string, out: Output): Promise<boolean> {
+  if (path === out.persisted) return true
+  try {
+    await $.fs.write(path, out.text)
+    return true
+  } catch (err) {
+    report($, state, 'the full output was not kept', err)
+    return false
   }
 }
 
@@ -174,12 +184,25 @@ function unfiltered(r: ToolCallResult<'Bash'>, out: Output): string {
 }
 
 /**
- * The path of the call's full output when the filter left something out, else undefined. A masked
- * result gets none, because that file would hold the credential values the filter masked.
+ * The path of the call's full output when the filter left something out, else undefined; nothing is
+ * written yet. A masked result gets none, because that file would hold the credential values the filter
+ * masked.
  */
 async function fullPathOf($: EngineInterface, state: State, command: string, out: Output, filtered: FilterResult): Promise<string | undefined> {
   if (filtered.redacted === true || !needsFile(filtered.elided, out.exitCode, out.text.length)) return undefined
-  return keepFull($, state, command, out)
+  return fullPath($, state, command, out)
+}
+
+/**
+ * The text the model reads, with the line naming the full output file; undefined when that line eats the
+ * saving, because it is part of what the model reads. The file is written only for a text that replaces.
+ */
+async function withFullLine($: EngineInterface, state: State, command: string, out: Output, filtered: FilterResult, forced: boolean): Promise<string | undefined> {
+  const path = await fullPathOf($, state, command, out, filtered)
+  if (path === undefined) return filtered.text
+  const text = `${filtered.text}\n${fullOutputLine(path, out.isError && isCut(out.text))}`
+  if (!replaces(out.text, text, forced)) return undefined
+  return (await keepFull($, state, path, out)) ? text : filtered.text
 }
 
 /**
@@ -194,9 +217,10 @@ async function shrink($: EngineInterface, state: State, command: string, plan: P
   const out = await outputOf($, r)
   if (out === undefined) return r
   const filtered = runFilter(plan, out.text, out.exitCode, flagged)
-  if (!replaces(out.text, filtered.text, flagged || filtered.redacted === true)) return r
-  const full = await fullPathOf($, state, command, out, filtered)
-  const text = full === undefined ? filtered.text : `${filtered.text}\n${fullOutputLine(full, out.isError && isCut(out.text))}`
+  const forced = flagged || filtered.redacted === true
+  if (!replaces(out.text, filtered.text, forced)) return r
+  const text = await withFullLine($, state, command, out, filtered, forced)
+  if (text === undefined) return r
   const before = unfiltered(r, out)
   if (previewStays(out, filtered, text, before)) return r
   state.calls += 1
