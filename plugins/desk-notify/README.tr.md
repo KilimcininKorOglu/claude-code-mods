@@ -1,5 +1,7 @@
 # desk-notify
 
+![](.claude-plugin/icon.png)
+
 Bir session'ı bir pencerede çalışır hâlde bırakıp başka bir pencereye geçtiğinizi düşünün. Bu sırada model size bir soru sorar, plan onayınızı bekler ya da turn'ünü bitirir. Ancak size bunu haber veren bir şey yoktur. Bu mod bu anlarda bir masaüstü bildirimi gönderir. Böylece hiçbir session siz fark etmeden beklemez.
 
 ## Ne yapar

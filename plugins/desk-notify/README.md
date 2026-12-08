@@ -1,5 +1,7 @@
 # desk-notify
 
+![](.claude-plugin/icon.png)
+
 You leave a session working in one window and switch to another. Meanwhile the model asks you a question, waits for your plan approval, or finishes its turn, and nothing tells you. This mod sends a desktop notification at those moments, so a session never waits unseen.
 
 ## What it does
