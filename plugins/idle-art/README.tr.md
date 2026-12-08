@@ -1,5 +1,7 @@
 # idle-art
 
+![](.claude-plugin/icon.png)
+
 Uzun bir turn'ü beklerken prompt'un üstünde sadece dönen bir spinner görünür. Bu mod, model çalışırken bu alana ASCII bir animasyon çizer. Dört sahne modla birlikte gelir: matrix yağmuru, ateş, akvaryum ve bir kedi. Kendi animasyonlarınızı da ekleyebilirsiniz: `/idle-art import` bir GIF'i karakterlerden oluşan bir klibe çevirir ve bütün projelerde kullanmak için saklar. Mod sadece görüntü çizer ve modele hiçbir şey göndermez. Bu yüzden mod token harcamaz ve prompt cache'i değiştirmez.
 
 ## Ne gösterir
