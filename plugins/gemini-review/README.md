@@ -1,5 +1,7 @@
 # gemini-review
 
+![](.claude-plugin/icon.png)
+
 The model writes code, commits it, and nobody reads the diff before it lands: a hardcoded key, a bug the change brings in, or a change that is not what you asked for goes into history. This mod has Gemini review every commit the model makes. Before a Bash `git commit` runs, Gemini reads the change the commit records and the conversation. A blocking finding stops the commit and the model reads why; a minor finding lets the commit run and the model reads it after the result.
 
 ## What it does

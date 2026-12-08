@@ -1,5 +1,7 @@
 # gemini-review
 
+![](.claude-plugin/icon.png)
+
 Model kod yazar ve commit eder. Diff'i kimse okumadan commit history'ye girer. Böylece koda yazılmış bir key, değişikliğin getirdiği bir bug ya da sizin istemediğiniz bir değişiklik history'ye girer. Bu mod, modelin yaptığı her commit'i Gemini'ye inceletir. Bir Bash `git commit` komutu çalışmadan önce Gemini, commit'in kaydedeceği değişikliği ve konuşmayı okur. Engelleyici bir sorun commit'i durdurur ve model nedenini okur. Minor bir sorun commit'in çalışmasına izin verir ve model bu sorunu sonuçtan sonra okur.
 
 ## Ne yapar
