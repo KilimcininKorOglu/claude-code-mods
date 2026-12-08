@@ -7,10 +7,11 @@
 export type Who = 'you' | 'model' | 'auto'
 
 /**
- * One background shell: its task id, what it runs, when it started and who backgrounded it; for a
- * subagent's, the agent's id, and whether the engine ends it with the agent's final answer.
+ * One background shell: its task id, what it runs, when it started and who backgrounded it; the id of
+ * the Bash call that started it, which the engine's notification names; for a subagent's, the agent's
+ * id, and whether the engine ends it with the agent's final answer.
  */
-export type Task = { id: string; label: string; startedAt: number; by: Who; agentId?: string; endsWithAgent?: boolean }
+export type Task = { id: string; label: string; startedAt: number; by: Who; toolUseId?: string; agentId?: string; endsWithAgent?: boolean }
 
 /** The tasks an agent started that the engine ends with that agent's final answer. */
 export function endingWith(tasks: Iterable<Task>, agentId: string): Task[] {
@@ -43,21 +44,38 @@ export function durationText(ms: number): string {
   return `${Math.floor(hours / 24)}d ${hours % 24}h`
 }
 
-/** A task a notification reports as ended, with the status it ended in. */
-export type Ended = { id: string; status: string }
+/** A task a notification reports as ended, with the status it ended in and the call it names. */
+export type Ended = { id: string; status: string; toolUseId?: string }
 
 /**
  * The tasks a notification reports as ended. The engine sends
- * `<task-notification><task-id>ID</task-id>…<status>completed</status>…` (measured on 2.1.278).
+ * `<task-notification><task-id>ID</task-id><tool-use-id>CALL</tool-use-id>…<status>completed</status>…`.
  */
 export function endedTasks(text: string): Ended[] {
-  const ended: Ended[] = []
-  for (const block of text.matchAll(/<task-notification>([\s\S]*?)<\/task-notification>/g)) {
-    const id = /<task-id>([^<]+)<\/task-id>/.exec(block[1] ?? '')?.[1]
-    const status = /<status>([^<]+)<\/status>/.exec(block[1] ?? '')?.[1]?.trim() ?? 'ended'
-    if (id !== undefined && status !== 'running') ended.push({ id: id.trim(), status })
-  }
-  return ended
+  return [...text.matchAll(/<task-notification>([\s\S]*?)<\/task-notification>/g)].flatMap(block => endedOf(block[1] ?? ''))
+}
+
+/** One notification block's task, when it reports one that ended. */
+function endedOf(body: string): Ended[] {
+  const id = tagText(body, 'task-id')
+  const status = tagText(body, 'status') ?? 'ended'
+  const toolUseId = tagText(body, 'tool-use-id')
+  if (id === undefined || status === 'running') return []
+  return [{ id, status, ...(toolUseId === undefined ? {} : { toolUseId }) }]
+}
+
+/** The trimmed text of the first `<name>…</name>` in a block. */
+function tagText(body: string, name: string): string | undefined {
+  return new RegExp(`<${name}>([^<]+)</${name}>`).exec(body)?.[1]?.trim()
+}
+
+/**
+ * Whether a notification names the Bash call that started the task. Every shell notification in 2111
+ * measured pairs named that call's id, and text a person or a peer typed cannot know it in advance. A
+ * task recorded without a call id is matched by its task id alone.
+ */
+export function namesItsCall(task: Task, ended: Ended): boolean {
+  return task.toolUseId === undefined || ended.toolUseId === task.toolUseId
 }
 
 /** Tasks from the oldest to the newest. */
