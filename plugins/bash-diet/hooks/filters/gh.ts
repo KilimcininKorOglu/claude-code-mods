@@ -1,4 +1,4 @@
-import { CAP_LIST, capped, collapseBlanks, cutLine, hasArg, linesOf, type FilterResult, type FilterTable } from './common'
+import { anyLonger, CAP_LIST, capped, collapseBlanks, cutLine, hasArg, linesOf, type FilterResult, type FilterTable } from './common'
 import { cleanup } from './generic'
 
 /** Options after which gh prints the fields the caller asked for; the filter leaves them alone. */
@@ -58,6 +58,9 @@ function view(input: { args: string[]; text: string }): FilterResult {
 
 type Row = string[]
 
+/** How long one row of a list may be. */
+const LIST_LINE = 140
+
 const rowsOf = (text: string): Row[] => linesOf(text).filter(l => l.trim() !== '').map(l => l.split('\t'))
 
 function list(format: (r: Row) => string) {
@@ -65,8 +68,9 @@ function list(format: (r: Row) => string) {
     if (hasArg(input.args, ...OWN_FORMAT)) return cleanup(input.text)
     const rows = rowsOf(input.text)
     if (rows.some(r => r.length < 3)) return cleanup(input.text)
-    const c = capped(rows.map(r => cutLine(format(r), 140)), CAP_LIST)
-    return { text: c.lines.join('\n'), elided: c.elided }
+    const lines = rows.map(format)
+    const c = capped(lines.map(l => cutLine(l, LIST_LINE)), CAP_LIST)
+    return { text: c.lines.join('\n'), elided: c.elided || anyLonger(lines.slice(0, CAP_LIST), LIST_LINE) }
   }
 }
 

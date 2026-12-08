@@ -177,6 +177,13 @@ describe('gh', () => {
     expect(r.elided).toBe(true)
   })
 
+  // A title cut short leaves part of it out, so the full output must stay in a file.
+  test('a list row cut short marks the result', () => {
+    const rows = (title: string): string => `1\t${title}\tfix-1\tOPEN\t2026-09-20T10:00:00Z\n2\tFix\tfix-2\tOPEN\t2026-09-20T10:00:00Z\n`
+    expect(run('gh pr', rows('x'.repeat(200)), ['list']).elided).toBe(true)
+    expect(run('gh pr', rows('Fix thing'), ['list']).elided).toBe(false)
+  })
+
   test('pr view keeps the fields that say something and a body without its noise', () => {
     const text = 'title:\tAdd a mod\nstate:\tOPEN\nauthor:\tkerem\nlabels:\t\nassignees:\t\nreviewers:\t\nprojects:\t\nmilestone:\t\nnumber:\t42\nurl:\thttps://github.com/o/r/pull/42\nadditions:\t10\ndeletions:\t2\nauto-merge:\tdisabled\n--\n<!-- template -->\n[![ci](https://x/b.svg)](https://x)\n\n## Summary\n\nDoes a thing.\n\n---\n\n```\n<!-- kept -->\n```\n'
     expect(run('gh pr', text, ['view', '42']).text).toBe('title: Add a mod\nstate: OPEN\nauthor: kerem\nnumber: 42\nurl: https://github.com/o/r/pull/42\nadditions: 10\ndeletions: 2\n\n## Summary\n\nDoes a thing.\n\n```\n<!-- kept -->\n```')
