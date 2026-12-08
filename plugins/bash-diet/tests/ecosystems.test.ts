@@ -255,6 +255,12 @@ describe('dotnet', () => {
     expect(saving(DOTNET_BUILD, r.text)).toBeGreaterThanOrEqual(60)
   })
 
+  // The runtime frames it drops stay only in the full output file, as js, ruby and the bundlers mark theirs.
+  test('dotnet marks the result when it drops runtime frames, and not when it drops only noise', () => {
+    expect(run('dotnet test', DOTNET_TEST, [], 0).elided).toBe(true)
+    expect(run('dotnet build', DOTNET_BUILD, [], 1).elided).toBe(false)
+  })
+
   test('dotnet test keeps the failed test, its message and project frame, and the result', () => {
     expect(run('dotnet test', DOTNET_TEST, [], 1).text).toBe("/w/Smoke/Warn.cs(2,98): warning CS8602: Dereference of a possibly null reference.\n  Failed Smoke.UnitTest1.Test3 [6 ms]\n  Error Message:\n   Assert.Contains() Failure: Sub-string not found\nString: \"abc\"\nNot found: \"x\"\n  Stack Trace:\n     at Smoke.UnitTest1.Test3() in /w/Smoke/UnitTest1.cs:line 20\nFailed!  - Failed: 1, Passed: 2, Skipped: 0, Total: 3, Duration: 29 ms - Smoke.dll (net10.0)")
   })

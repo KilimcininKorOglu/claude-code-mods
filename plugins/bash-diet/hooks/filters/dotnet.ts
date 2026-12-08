@@ -43,7 +43,8 @@ function dotnet(input: { text: string; exitCode: number }): FilterResult {
   const verdict = lines.some(l => l.trim() === 'Build FAILED.') ? 'build failed' : lines.some(l => l.trim() === 'Build succeeded.') ? 'build succeeded' : undefined
   const counts = verdict === undefined ? [] : [`${verdict}: ${plural(d.errors, 'error')}, ${plural(d.warnings, 'warning')}`]
   const tail = t.over > 0 ? [`… +${t.over} more failed tests`] : []
-  return { text: [...d.lines, ...t.lines, ...tail, ...counts].join('\n'), elided: d.elided || t.over > 0 }
+  const framesDropped = lines.some(l => FRAMEWORK_FRAME.test(l))
+  return { text: [...d.lines, ...t.lines, ...tail, ...counts].join('\n'), elided: d.elided || t.over > 0 || framesDropped }
 }
 
 export const DOTNET: FilterTable = {
