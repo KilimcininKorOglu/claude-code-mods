@@ -1,5 +1,7 @@
 # session-watch
 
+![](.claude-plugin/icon.png)
+
 How full the context is, what the session cost, which effort the last request went out with and what state the branch is in are spread over `/context`, `/cost`, `/model` and a git call, and none of them stays on screen. This mod keeps this session's state in the [sidebar](../sidebar): context fill, token totals, cost, model and effort, the Claude Code version, the other sessions of this machine, and the git branch and status.
 
 ## What it shows

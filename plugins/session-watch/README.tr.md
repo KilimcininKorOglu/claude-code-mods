@@ -1,5 +1,7 @@
 # session-watch
 
+![](.claude-plugin/icon.png)
+
 Context'in ne kadar dolu olduğu, session'ın maliyeti, son isteğin hangi effort ile gönderildiği ve branch'in durumu farklı yerlerde görünür: `/context`, `/cost`, `/model` ve bir git komutu. Bunların hiçbiri ekranda kalmaz. Bu mod, bu session'ın durumunu [sidebar](../sidebar)'da tutar:
 
 - context doluluğu,
