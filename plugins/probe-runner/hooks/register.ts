@@ -24,15 +24,20 @@ async function runProbe($: EngineInterface, probe: Probe): Promise<string> {
   return r.exitCode === 0 ? r.stdout : `the probe failed (exit ${r.exitCode}): ${r.stderr.trim() || r.stdout.trim()}`
 }
 
-/** The person's probe runs in the background; its report reaches the model as a prompt of its own. */
+const messageOf = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+
+/**
+ * The person's probe runs in the background; its report reaches the model as the person's own words
+ * (`asUser`), without the plugin frame. A dropped or failed submit is logged.
+ */
 function runInBackground($: EngineInterface, probe: Probe): void {
   $.clock.after(0, async () => {
-    const report = await runProbe($, probe)
+    const report = await runProbe($, probe).catch((err: unknown) => `the probe did not run: ${messageOf(err)}`)
     try {
-      await $.command.run({ command: 'probe-runner:send', args: report })
+      const res = await $.prompt.submit({ text: report, asUser: true })
+      if (res.drop !== undefined) $.ui.log(`the report was dropped: ${res.drop}`)
     } catch (err) {
-      $.ui.log(`the report could not be sent (${err instanceof Error ? err.message : String(err)}), so it went as a plugin prompt`)
-      await $.prompt.submit({ text: report })
+      $.ui.log(`the report was not sent: ${messageOf(err)}`)
     }
   })
 }

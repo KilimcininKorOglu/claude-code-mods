@@ -1,4 +1,4 @@
-import { describe, expect, test, tier } from 'claude-code/testing'
+import { describe, expect, mock, test, tier, type MockClock } from 'claude-code/testing'
 import type { CommandRunInput, On } from 'claude-code'
 
 import { parseArgs, pluginDir, probeOf, scriptArgv, TOOL_DESCRIPTION, USAGE } from '../hooks/probe'
@@ -9,11 +9,15 @@ const run = (args: string): CommandRunInput => ({
   command: 'probe-runner', args, origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 },
 })
 
-/** `argv` holds each process the mod ran; `exists` the manifests on disk; `tools` the declared tools. */
-type World = { argv: string[][]; exists: Set<string>; tools: string[] }
+/**
+ * `argv` holds each process the mod ran; `exists` the manifests on disk; `tools` the declared tools;
+ * `prompts` each prompt that entered, `prompt <text>` when sent as the person's own words, `plain <text>`
+ * with the plugin frame; `drop` makes the engine drop every prompt with that reason.
+ */
+type World = { clock: MockClock; argv: string[][]; exists: Set<string>; tools: string[]; prompts: string[]; logs: string[]; drop?: string }
 
 function world(on: On): World {
-  const w: World = { argv: [], exists: new Set(['/repo/plugins/pin-note/.claude-plugin/plugin.json']), tools: [] }
+  const w: World = { clock: mock.clock(on), argv: [], exists: new Set(['/repo/plugins/pin-note/.claude-plugin/plugin.json']), tools: [], prompts: [], logs: [] }
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.cwd', () => ({ value: '/repo/sub' }))
   on('session.repo', () => ({ value: { root: '/repo', remote: null, internal: false, name: 'repo' } }))
@@ -22,8 +26,18 @@ function world(on: On): World {
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('tool.register', (_, e) => { w.tools.push(e.name); return { value: { tool: `mcp__probe-runner__${e.name}` } } })
   on('process.run', (_, e) => { w.argv.push([...e.argv]); return { value: { exitCode: 0, stdout: '# probe report', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } })
+  on('prompt.submit', (_, e) => {
+    if (w.drop !== undefined) return { drop: w.drop }
+    const origin = e.origin as { kind?: string; name?: string; asUser?: boolean } | undefined
+    const asUser = origin?.kind === 'plugin' && origin.name === 'probe-runner' && origin.asUser === true
+    w.prompts.push(`${asUser ? 'prompt' : 'plain'} ${e.text}`)
+    return { text: e.text }
+  })
+  on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   return w
 }
+
+const start = { surface: null, isInteractive: true, cwd: '/repo/sub' } as const
 
 describe('arguments', () => {
   test('the command reads the model, the plugin list and the steps joined by ;;', () => {
@@ -73,5 +87,24 @@ describe('probe-runner', () => {
     expect(r.result).toBe('no plugin at /repo/plugins/nope: it has no .claude-plugin/plugin.json')
     expect(w.argv).toEqual([])
     expect((await $.command.run(run('nope'))).text).toBe(USAGE)
+  })
+
+  test('the command runs the probe in the background, and its report reaches the model as the person\'s own words', async ($, on) => {
+    const w = world(on)
+    await $.session.start(start)
+    await $.command.run(run('pin-note /pin-note on'))
+    await w.clock.settle()
+    expect(w.argv[0]?.slice(2)).toEqual(['--model', 'sonnet', '--plugin-dir', '/repo/plugins/pin-note', '--step', '/pin-note on'])
+    expect(w.prompts).toEqual(['prompt # probe report'])
+  })
+
+  test('a report the engine drops is logged', async ($, on) => {
+    const w = world(on)
+    w.drop = 'a stop is pending'
+    await $.session.start(start)
+    await $.command.run(run('pin-note /pin-note on'))
+    await w.clock.settle()
+    expect(w.prompts).toEqual([])
+    expect(w.logs).toEqual(['the report was dropped: a stop is pending'])
   })
 })
