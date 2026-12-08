@@ -1,5 +1,7 @@
 # edit-loop
 
+![](.claude-plugin/icon.png)
+
 When a fix does not work, the model tends to edit the same file again, and again, each time with a slightly different guess. Five edits of one file in one turn usually mean it is guessing instead of understanding. This mod notices that moment and tells the model to stop, re-read the code and name the root cause before the next edit. It stops nothing.
 
 ## What it does

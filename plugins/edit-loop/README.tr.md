@@ -1,5 +1,7 @@
 # edit-loop
 
+![](.claude-plugin/icon.png)
+
 Bir düzeltme işe yaramayınca model aynı dosyayı tekrar tekrar düzenlemeye başlar. Her seferinde biraz farklı bir tahmin dener. Bir turn'de aynı dosyanın beş kez düzenlenmesi, modelin sorunu anlamadan tahmin yürüttüğünü gösterir. Bu mod bu anı fark eder. Modele durmasını, kodu yeniden okumasını ve bir sonraki düzenlemeden önce kök nedeni yazmasını hatırlatır. Mod hiçbir işlemi durdurmaz.
 
 ## Ne yapar
