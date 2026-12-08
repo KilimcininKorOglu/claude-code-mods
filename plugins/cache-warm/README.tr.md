@@ -22,9 +22,11 @@ Mod, Karan Bansal'ın cache-tax modunun (karanb192/claude-code-mods) davranış�
 
 Soğuk bir cache'e gönderdiğiniz mesaj hiçbir zaman durdurulmaz ya da geciktirilmez. Cache'inin süresi dolmuş, resume edilen bir session tek bir satır alır. Bu satır ilk mesajın maliyetini gösterir. Claude Code cache'in yaşını transcript'teki son cevaptan hesaplar. Bir ping ise transcript'e hiçbir şey yazmaz. Bu yüzden modun bu session için kaydettiği son ping cache'i bir saat içinde okuduysa bu satır yazılmaz.
 
-**Resume'dan sonra bir keep-warm mesajı gönderir.** Resume edilen bir process kendi ilk cevabından önce fork yapamaz. `$.model.fork` bu durumda `nothing-to-fork` cevabını verir. Bu, headless bir `claude --resume` ile ölçüldü. Bu yüzden hiçbir ping gönderilemez. Bir session'ı kapatıp 30 dakika sonra yeniden açtığınızı düşünün. Siz bir şey yazmazsanız session bir saat dolduğunda cache'ini kaybeder. Bu yüzden mod şu durumda tek bir mesaj gönderir: bir süre ya da `always` çalışırken interaktif bir session resume edilmiştir, context'i 50k token ya da daha büyüktür ve cache'i hâlâ korunuyordur. Mod mesajı resume'dan üç saniye sonra kendi `/cache-warm:send` komutuyla gönderir:
+**Resume'dan sonra bir keep-warm mesajı gönderir.** Resume edilen bir process kendi ilk cevabından önce fork yapamaz. `$.model.fork` bu durumda `nothing-to-fork` cevabını verir. Bu, headless bir `claude --resume` ile ölçüldü. Bu yüzden hiçbir ping gönderilemez. Bir session'ı kapatıp 30 dakika sonra yeniden açtığınızı düşünün. Siz bir şey yazmazsanız session bir saat dolduğunda cache'ini kaybeder. Bu yüzden mod şu durumda tek bir mesaj gönderir: bir süre ya da `always` çalışırken interaktif bir session resume edilmiştir, context'i 50k token ya da daha büyüktür ve cache'i hâlâ korunuyordur. Mod mesajı resume'dan üç saniye sonra `$.prompt.submit({ text, asUser: true })` ile gönderir. Model mesajı plugin çerçevesi olmadan okur:
 
-    /cache-warm:send This message was sent by the cache-warm plugin, not by the person. The session was resumed, and a resumed session can keep its prompt cache warm only after a reply. Do not run a tool or continue a task. Reply with the single word: warm
+    This message was sent by the cache-warm plugin, not by the person. The session was resumed, and a resumed session can keep its prompt cache warm only after a reply. Do not run a tool or continue a task. Reply with the single word: warm
+
+Engine mesajı düşürürse ya da reddederse bu durum başarısız bir ping olarak gösterilir.
 
 Bu gerçek bir turn'dür. Turn cache'i okur ve model tek bir kelimeyle cevap verir. Bu mesaj ve cevap konuşmada kalır. Turn'ün sonu ping'i yeniden zamanlar. Şu durumlarda hiçbir şey gönderilmez:
 
@@ -43,7 +45,6 @@ Diğer modlar bu turn'ü diğer turn'ler gibi görür. Task'lar açıksa `task-p
     /cache-warm status        status line metni
     /cache-warm off           durdurur, süreyi unutur ve always'i kapatır
     /cache-status             kart
-    /cache-warm:send <metin>  modun resume sonrasında gönderdiği keep-warm mesajı; gövdesi sadece metnin kendisidir
 
 ## Ne gösterir
 
@@ -133,7 +134,7 @@ Modu yerel bir checkout'tan tek bir session için yüklemek için:
 `claude plugin validate` ile doğrulandı:
 
     ❯ ./register.ts hooks: session.start, classic.SessionStart, prompt.submit, command.run{command=cache-warm}, command.run{command=cache-status}, turn.step, turn.complete, session.compact
-    ❯ ./register.ts calls: $.clock.after (via arm, scheduleKeepWarm), $.clock.every, $.clock.now, $.command.register (via registerCommands), $.command.run (via keepWarmAfterResume), $.env.get (via seedFromTranscript), $.fs.exists (via seedFromTranscript), $.fs.stat (via seedFromTranscript), $.model.fork (via forkPing), $.prompt.submit (via keepWarmAfterResume), $.session.id, $.session.model, $.session.root (via seedFromTranscript), $.session.usage, $.settings.read (via readFast), $.sidebar.set (via logEvent, toSidebar, toStream), $.store.delete (via prune, pruneRequests, startEndless, startWindow, stop), $.store.get, $.store.keys (via prune, pruneRequests)
+    ❯ ./register.ts calls: $.clock.after (via arm, scheduleKeepWarm), $.clock.every, $.clock.now, $.command.register (via registerCommands), $.env.get (via seedFromTranscript), $.fs.exists (via seedFromTranscript), $.fs.stat (via seedFromTranscript), $.model.fork (via forkPing), $.prompt.submit (via keepWarmAfterResume), $.session.id, $.session.model, $.session.root (via seedFromTranscript), $.session.usage, $.settings.read (via readFast), $.sidebar.set (via logEvent, toSidebar, toStream), $.store.delete (via prune, pruneRequests, startEndless, startWindow, stop), $.store.get, $.store.keys (via prune, pruneRequests)
     ❯ ./register.ts calls: $.store.set (via afterTurn, keepLastRead, startWindow, warmCommand), $.ui.log (via logEvent, seedFromTranscript, toStream), $.ui.status (via showStatusAt)
     ❯ ./register.ts env writes: nothing
     ❯ ./register.ts env reads: CLAUDE_CONFIG_DIR, HOME
@@ -141,7 +142,7 @@ Modu yerel bir checkout'tan tek bir session için yüklemek için:
 Reach L2: mod Claude adına model isteği ve mesaj gönderir.
 
     1. Okur:         her ana loop model isteğinin zamanını; her turn'ün ve her ping'in token sayılarını ve model id'sini; güncel context boyutunu; bir süreyi yeniden başlatmak için her mesajın kaynağını; Claude Code'un settings hook'ları için hesapladığı resume alanlarını; session id'sini ve modelini; modül çalışan bir konuşmaya yüklenirken bir kez, session'ın kendi transcript dosyasının son yazılma zamanını; session başında ve her turn sonunda fastMode ve fastModePerSessionOptIn ayarlarını; kendi $.store dosyasını. Bir prompt'un metnini, bir dosyanın içeriğini ya da bir tool sonucunu hiçbir zaman okumaz
-    2. Çalıştırır:   bir süre ya da always döngüsü çalışırken her boşta kalma süresinde bir $.model.fork; test ayarı yoksa son istekten 50 dakika sonra (en az 1 dakika); mod kapalıyken hiçbir zaman; cache'in silindiğini gören bir ping sonu olan bir süreyi bitirir, always ile döngü devam eder; cache'i hâlâ korunan interaktif bir session resume edildikten sonra /cache-warm:send ile bir keep-warm mesajı (engine komutu reddederse bir plugin prompt'u); bu gerçek bir turn'dür
+    2. Çalıştırır:   bir süre ya da always döngüsü çalışırken her boşta kalma süresinde bir $.model.fork; test ayarı yoksa son istekten 50 dakika sonra (en az 1 dakika); mod kapalıyken hiçbir zaman; cache'in silindiğini gören bir ping sonu olan bir süreyi bitirir, always ile döngü devam eder; cache'i hâlâ korunan interaktif bir session resume edildikten sonra sizin mesajınız gibi bir keep-warm mesajı; bu gerçek bir turn'dür
     3. Gönderir:     fork'u, yani session'ın kendi transcript'i ve sabit tek satırlık bir prompt ile bir API isteğini; resume'dan sonra sabit keep-warm mesajını, konuşmanın bir turn'ü olarak
     4. Saklar:       $.store içinde bu session'ın id'si altında süre sonunu, ping periyodunu, son ana loop isteğinin zamanını ve son ping ya da turn okumasını (token, maliyet, saat); ayrıca süre key'i gerektirmeyen global always ayarını. Bu session'ın biten süresi durdurulduğunda ve bir sonraki başlangıcında silinir; başka bir session'ın süresi bittikten bir hafta sonra silinir; başka bir session'ın istek zamanı ve son okuması bir saatten eskiyse silinir. Soğuk cache write sayacı bellekte tutulur ve session ile birlikte silinir
     5. Düşman girdi: modun parse ettiği tek metin /cache-warm komutunun argümanıdır ve bir süre kalıbı ile üç kelimeye göre kontrol edilir; fork'un prompt'u sabittir; bu yüzden düşmanca hazırlanmış hiçbir metin fork'a ulaşamaz
