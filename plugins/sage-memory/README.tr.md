@@ -1,5 +1,7 @@
 # sage-memory
 
+![](.claude-plugin/icon.png)
+
 Her session başında tamamıyla yüklenen bir memory dosyası, context'i dolduracak kadar büyür. Düzenlediğiniz dosyayla ilgili tek not da bu dosyanın ortasında bir yerde kalır. Bu mod, proje ve global kayıtları ortak bir yerel daemon üzerinden SQLite'ta tutar. Modele, dosya tool çağrılarına, prompt'lara ve subagent görevlerine uyan kayıtları verir. Her ana loop turn'ünden sonra yeni kayıtları bir haiku consolidator ile kaydeder.
 
 Mod, [memory-save](../memory-save) ile birlikte çalışır. memory-save, session başında `MEMORY.md` dosyasının tamamını modele verir. sage-memory ise bir kaydı, ilgili olduğu anda verir. Context'in zaten gösterdiği bir kayıt (`MEMORY.md`, `CLAUDE.md`, bir tool sonucu) yeniden verilmez.
