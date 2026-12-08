@@ -1,5 +1,7 @@
 # prompt-deck
 
+![](.claude-plugin/icon.png)
+
 "devam et", "commitle", "testleri çalıştır" gibi kısa prompt'ları her gün tekrar tekrar yazarsınız. Bu mod, bu projede sık gönderdiğiniz kısa prompt'ları öğrenir. Bu prompt'lar, elle sabitlediğiniz prompt'larla birlikte prompt kutusunun üstündeki bantta gösterilir. Bir rakam tuşu ilgili prompt'u hemen gönderir.
 
 ## Ne yapar

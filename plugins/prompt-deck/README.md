@@ -1,5 +1,7 @@
 # prompt-deck
 
+![](.claude-plugin/icon.png)
+
 You type the same short prompts again and again every day: "go on", "commit it", "run the tests". This mod learns the short prompts you send often in this project, and draws them, with the ones you pin by hand, in the band above the prompt. A digit key sends one at once.
 
 ## What it does
