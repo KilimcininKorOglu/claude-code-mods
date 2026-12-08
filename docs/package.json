@@ -4,7 +4,8 @@
   "type": "module",
   "description": "Builds the public site of the marketplace from the repository itself.",
   "scripts": {
-    "build": "node build.mjs"
+    "build": "node build.mjs",
+    "test": "node --test lib.test.mjs"
   },
   "dependencies": {
     "marked": "^15.0.7"

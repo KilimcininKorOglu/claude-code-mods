@@ -7,6 +7,7 @@ import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Marked } from 'marked'
+import { imageHref, leadOf } from './lib.mjs'
 
 const DOCS = dirname(fileURLToPath(import.meta.url))
 const ROOT = join(DOCS, '..')
@@ -60,14 +61,6 @@ function summaryOf(description) {
   return description.trim()
 }
 
-/** The Turkish card sentence: the first paragraph of the mod's Turkish README, as plain text. */
-function leadOf(readme) {
-  if (readme === null) return null
-  const paragraph = readme.replace(/^#[^\n]*\n/, '').split(/\n\s*\n/).map(p => p.trim()).find(p => p !== '' && !p.startsWith('#'))
-  if (paragraph === undefined) return null
-  return paragraph.replace(/\s+/g, ' ').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/[`*]/g, '').trim()
-}
-
 /** A README link, rewritten for the site: a sibling mod becomes its page, a file becomes its source on GitHub. */
 function fixLink(href, mod) {
   if (/^(https?:|mailto:|#)/.test(href)) return href
@@ -77,14 +70,25 @@ function fixLink(href, mod) {
   return `${REPO}/blob/main/plugins/${mod}/${href.replace(/^\.\//, '')}`
 }
 
-/** One markdown renderer per mod, because the link rewrite needs the mod it renders. */
-function markdown(text, mod) {
+/**
+ * One markdown renderer per mod, because the link and image rewrites need the mod it renders; `root` is
+ * the page's path back to the site root, where the icons sit.
+ */
+function markdown(text, mod, root) {
   const marked = new Marked({ gfm: true })
-  marked.use({ renderer: { link({ href, title, tokens }) {
-    const label = this.parser.parseInline(tokens)
-    const attr = title === null || title === undefined ? '' : ` title="${escape(title)}"`
-    return `<a href="${escape(fixLink(href, mod))}"${attr}>${label}</a>`
-  } } })
+  marked.use({ renderer: {
+    link({ href, title, tokens }) {
+      const label = this.parser.parseInline(tokens)
+      const attr = title === null || title === undefined ? '' : ` title="${escape(title)}"`
+      return `<a href="${escape(fixLink(href, mod))}"${attr}>${label}</a>`
+    },
+    image({ href, title, text }) {
+      const attr = title === null || title === undefined ? '' : ` title="${escape(title)}"`
+      const src = imageHref(href, mod, root, REPO)
+      const cls = src === `${root}icons/${mod}.svg` ? ' class="mod-icon"' : ''
+      return `<img src="${escape(src)}" alt="${escape(text)}"${attr}${cls}>`
+    },
+  } })
   return marked.parse(text)
 }
 
@@ -105,7 +109,7 @@ async function mods() {
       reach: reachOf(readme),
       readme,
       readmeTr,
-      lastmod: lastCommit([...TEMPLATE, `plugins/${entry.name}/README.md`, `plugins/${entry.name}/README.tr.md`, `plugins/${entry.name}/.claude-plugin/plugin.json`]),
+      lastmod: lastCommit([...TEMPLATE, `plugins/${entry.name}/README.md`, `plugins/${entry.name}/README.tr.md`, `plugins/${entry.name}/.claude-plugin/plugin.json`, `icons/${entry.name}.svg`]),
     })
   }
   return found.sort((a, b) => a.name.localeCompare(b.name))
@@ -122,7 +126,7 @@ function sidebar(list, current, lang, root) {
   const rows = list.map(m => {
     const at = m.name === current ? ' aria-current="page"' : ''
     const title = escape(lang === 'tr' ? m.summaryTr ?? m.summary : m.summary)
-    return `<li data-search="${escape([m.name, m.summary, m.summaryTr ?? '', ...m.tags].join(' ').toLowerCase())}" data-reach="${m.reach}"><a href="${here}mods/${m.name}.html" title="${title}"${at}><span class="dot ${m.reach}"></span>${escape(m.name)}</a></li>`
+    return `<li data-search="${escape([m.name, m.summary, m.summaryTr ?? '', ...m.tags].join(' ').toLowerCase())}" data-reach="${m.reach}"><a href="${here}mods/${m.name}.html" title="${title}"${at}><span class="dot ${m.reach}"></span><img class="ico" src="${root}icons/${m.name}.svg" alt="" width="16" height="16" loading="lazy">${escape(m.name)}</a></li>`
   }).join('')
   const filters = ['all', 'L0', 'L1', 'L2', 'L3'].map(level => {
     const label = level === 'all' ? escape(c.allReach) : level
@@ -237,11 +241,12 @@ ${hero(list, lang)}
 
 /** A mod's page body: its README in the page's language; a mod with no Turkish README shows the English one with a note. */
 function modBody(mod, lang) {
+  const root = upTo(dirOf(lang) + `mods/${mod.name}.html`)
   if (lang === 'en' || mod.readmeTr === null) {
     const note = lang === 'tr' ? `<p class="sub">${escape(copy.tr.noTurkish)}</p>` : ''
-    return note + markdown(mod.readme, mod.name)
+    return note + markdown(mod.readme, mod.name, root)
   }
-  return markdown(mod.readmeTr, mod.name)
+  return markdown(mod.readmeTr, mod.name, root)
 }
 
 function modPage(mod, list, lang) {
@@ -317,6 +322,9 @@ async function build() {
   await writePages(list)
   await copyFile(join(DOCS, 'style.css'), join(OUT, 'style.css'))
   await copyFile(join(DOCS, 'favicon.svg'), join(OUT, 'favicon.svg'))
+  // The icons are the committed SVG sources: the CI runner has no SVG renderer, and an SVG stays sharp at 16 px.
+  await mkdir(join(OUT, 'icons'))
+  for (const mod of list) await copyFile(join(ROOT, 'icons', `${mod.name}.svg`), join(OUT, 'icons', `${mod.name}.svg`))
   await writeFile(join(OUT, 'site.js'), SCRIPT)
   await writeFile(join(OUT, 'CNAME'), `${copy.site.domain}\n`)
   await writeFile(join(OUT, '.nojekyll'), '')
