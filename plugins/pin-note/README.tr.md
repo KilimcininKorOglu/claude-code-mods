@@ -1,5 +1,7 @@
 # pin-note
 
+![](.claude-plugin/icon.png)
+
 Session'ın başında modele "her push'tan önce sor" dediğinizi düşünün. Bir compaction'dan sonra özet bu cümleyi atar ya da daha zayıf bir ifadeye çevirir. `/clear`'dan sonra ise cümle tamamen kaybolur.
 
 Bu mod, `/pin-note` ile sabitlediğiniz notları session boyunca saklar. Her compaction'dan ve her `/clear`'dan sonra notlar modele kelimesi kelimesine yeniden gönderilir.

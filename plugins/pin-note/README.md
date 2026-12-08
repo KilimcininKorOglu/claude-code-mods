@@ -1,5 +1,7 @@
 # pin-note
 
+![](.claude-plugin/icon.png)
+
 You tell the model early on "ask before every push", and after a compaction the summary has dropped the sentence or reworded it into something weaker; after `/clear` it is gone for good. This mod keeps the notes you pin with `/pin-note` for the whole session, and sends them to the model again, word for word, after each compaction and `/clear`.
 
 ## What it does
