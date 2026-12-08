@@ -378,17 +378,18 @@ async function historyCommand($: EngineInterface, state: State, word: string, re
  * `/bash-diet discover all`: every project's transcripts are more than a command's own time allows (6.6 s
  * of parsing for 110k calls, measured), so the reading runs on after the command answers, and its report
  * comes in the log, one entry per line, because the terminal draws one log entry as one line cut at 2,000
- * characters.
+ * characters. The reading runs on a timer, because an engine call still in flight when the command's
+ * dispatch closes is aborted or left hanging.
  */
 async function discoverAll($: EngineInterface, state: State, days: number): Promise<string> {
   const files = await transcriptsOf($, await transcriptDirs($, state, true), days)
-  void (async () => {
+  $.clock.after(0, async () => {
     try {
       for (const line of discoverText(await callsIn($, files), files.length, days).split('\n')) $.ui.log(line)
     } catch (err) {
       report($, state, 'discover all did not finish', err)
     }
-  })()
+  })
   return `reading ${files.length} transcript(s) of every project from the last ${days} days; the report follows in the log`
 }
 
