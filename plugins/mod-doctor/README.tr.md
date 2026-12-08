@@ -1,5 +1,7 @@
 # mod-doctor
 
+![](.claude-plugin/icon.png)
+
 `claude plugin marketplace update` komutunu çalıştırdığınızda clone yeni sürümleri alır. Ancak yüklü plugin'ler, her biri için ayrıca `claude plugin update` çalıştırılana kadar eski sürümde kalır. Bu ikinci adım kolayca unutulur.
 
 Bu mod, yerel clone'u daha yeni bir sürüm sunan her yüklü plugin'i listeler. Plugin'in hangi marketplace'ten geldiğine bakmaz. Böylece marketplace için yapılıp plugin için yapılmayan bir güncelleme gözden kaçmaz.

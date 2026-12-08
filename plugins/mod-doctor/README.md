@@ -1,5 +1,7 @@
 # mod-doctor
 
+![](.claude-plugin/icon.png)
+
 You run `claude plugin marketplace update`, the clone gets the new versions, and the installed plugins stay where they were until you also run `claude plugin update` for each one. That second step is easy to forget. This mod names each installed plugin, of every marketplace, whose local clone already offers a newer version, so an update you ran for the marketplace and not for the plugin does not stay unnoticed.
 
 ## What it does
