@@ -1,5 +1,7 @@
 # disk-janitor
 
+![](.claude-plugin/icon.png)
+
 Build araçları kendi çıktılarını hiçbir zaman temizlemez. `node_modules`, Rust'ın `target` dizini ve Python'ın `.venv` dizini disk dolana kadar büyür. Bu mod, session'ın repository'sindeki build artifact'larının boyutunu ölçer. Toplam 5 GB'ı geçince bunu gösterir. `/disk-janitor` pane'inde seçtiğiniz dizinleri siler. Bir veri dizini hiçbir zaman listelenmez ve hiçbir zaman silinmez.
 
 ## Ne yapar

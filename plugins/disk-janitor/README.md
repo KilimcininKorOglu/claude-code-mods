@@ -1,5 +1,7 @@
 # disk-janitor
 
+![](.claude-plugin/icon.png)
+
 Build tools never clean up after themselves: `node_modules`, Rust's `target` and Python's `.venv` grow quietly until the disk is full. This mod measures the build artifacts of the session's repository, shows the total once it passes 5 GB, and deletes the directories you pick in the `/disk-janitor` pane. A data directory is never listed and never deleted.
 
 ## What it does
