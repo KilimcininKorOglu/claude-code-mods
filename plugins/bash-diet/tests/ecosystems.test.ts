@@ -155,6 +155,26 @@ describe('ruby', () => {
     expect(run('rspec', `Run options: exclude {:slow=>true}\n${report}`).text).toBe("1) User saves to database (./spec/models/user_spec.rb:10)\n   RSpec::Expectations::ExpectationNotMetError: expected true\n        got false\n   ./spec/models/user_spec.rb:11:in `block (2 levels) in <top (required)>'\nrspec: 2 examples, 1 failure")
   })
 
+  // The message lines and gem frames a report leaves out stay only in the full output file, so the result must name it.
+  test('an rspec or minitest report that leaves message lines or gem frames out marks the result', () => {
+    const own = "./spec/a_spec.rb:3:in `block'"
+    const gem = '/usr/lib/ruby/gems/3.3.0/gems/rspec-support-3.13.1/lib/rspec/support.rb:110:in `fail_with\''
+    const json = (message: string, backtrace: string[]): string => JSON.stringify({
+      version: '3.13.0',
+      examples: [{ full_description: 'A b', status: 'failed', file_path: './spec/a_spec.rb', line_number: 2, exception: { class: 'E', message, backtrace } }],
+      summary_line: '1 example, 1 failure',
+    })
+    expect(run('rspec', json(Array.from({ length: 10 }, (_, i) => `m${i}`).join('\n'), [own])).elided).toBe(true)
+    expect(run('rspec', json('m', [gem, own])).elided).toBe(true)
+    expect(run('rspec', json('m\nn', [own])).elided).toBe(false)
+    const text = (frames: string): string => `F\n\nFailures:\n\n  1) A b\n     Failure/Error: x\n${frames}\n\n1 example, 1 failure\n`
+    expect(run('rspec', text(`     # ${gem}\n     # ${own}`)).elided).toBe(true)
+    expect(run('rspec', text(`     # ${own}`)).elided).toBe(false)
+    const mini = (frames: string): string => `Run options: --seed 1\n\n# Running:\n\nF\n\n  1) Failure:\nATest#test_b [test/a_test.rb:3]:\nExpected 1\n${frames}\n\n1 runs, 1 assertions, 1 failures, 0 errors, 0 skips\n`
+    expect(run('rake test', mini(`    ${gem}`)).elided).toBe(true)
+    expect(run('rake test', mini('')).elided).toBe(false)
+  })
+
   test('rubocop groups offenses by cop, and says so when there are none', () => {
     const offense = (cop: string, message: string) => ({ severity: 'convention', message, cop_name: cop, location: { line: 1 } })
     const report = { metadata: {}, files: [{ path: 'app/a.rb', offenses: [offense('Layout/TrailingWhitespace', 'Trailing whitespace detected.'), offense('Style/StringLiterals', 'Prefer single quotes.')] }, { path: 'app/b.rb', offenses: [offense('Layout/TrailingWhitespace', 'Trailing whitespace detected.')] }], summary: { offense_count: 3, inspected_file_count: 2 } }

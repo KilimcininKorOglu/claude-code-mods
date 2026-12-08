@@ -37,12 +37,15 @@ function cappedBlocks(lines: string[], block: RegExp, summary: RegExp): { lines:
 const reportLines = (lines: string[], noise: RegExp): string[] =>
   collapseBlanks(lines.filter(l => !noise.test(l.trim()) && !GEM_FRAME.test(l))).filter((l, i) => i > 0 || l.trim() !== '')
 
+/** Whether a report held a gem frame, which `reportLines` leaves out and only the full output keeps. */
+const hasGemFrame = (lines: string[]): boolean => lines.some(l => GEM_FRAME.test(l))
+
 /** `rake test`, `rails test`: the failed tests with their project frames, and the count line. */
 function minitest(input: { text: string }): FilterResult {
   const lines = linesOf(input.text)
   if (!lines.some(l => /^\d+ (runs|tests), \d+ assertions/.test(l))) return cleanup(input.text)
   const c = cappedBlocks(reportLines(lines, MINITEST_NOISE), MINITEST_BLOCK, /^\d+ (runs|tests), /)
-  return { text: [...c.lines, ...(c.over > 0 ? [`… +${c.over} more failed tests`] : [])].join('\n'), elided: c.over > 0 }
+  return { text: [...c.lines, ...(c.over > 0 ? [`… +${c.over} more failed tests`] : [])].join('\n'), elided: c.over > 0 || hasGemFrame(lines) }
 }
 
 // ---------------------------------------------------------------------------------------------- rspec
@@ -57,17 +60,29 @@ type RspecExample = {
 
 type RspecReport = { examples?: RspecExample[]; summary_line?: string; messages?: string[] }
 
-/** An exception as `Class: message` over up to six lines, and the first frame in the project. */
-function exceptionLines(exception: NonNullable<RspecExample['exception']>): string[] {
-  const [first = '', ...rest] = (exception.message ?? '').trim().split('\n').slice(0, 6)
-  const frame = (exception.backtrace ?? []).find(b => !GEM_FRAME.test(b))
-  return [`${exception.class ?? 'Error'}: ${first}`, ...rest, ...(frame === undefined ? [] : [frame])].map(l => `   ${l}`)
+/** How many lines of an exception's message show. */
+const MESSAGE_LINES = 6
+
+type Shown = { lines: string[]; cut: boolean }
+
+/**
+ * An exception as `Class: message` over up to six lines, and the first frame in the project; `cut` when
+ * message lines or other frames were left out.
+ */
+function exceptionLines(exception: NonNullable<RspecExample['exception']>): Shown {
+  const message = (exception.message ?? '').trim().split('\n')
+  const [first = '', ...rest] = message.slice(0, MESSAGE_LINES)
+  const backtrace = exception.backtrace ?? []
+  const frame = backtrace.find(b => !GEM_FRAME.test(b))
+  const lines = [`${exception.class ?? 'Error'}: ${first}`, ...rest, ...(frame === undefined ? [] : [frame])].map(l => `   ${l}`)
+  return { lines, cut: message.length > MESSAGE_LINES || backtrace.length > (frame === undefined ? 0 : 1) }
 }
 
 /** One failed example: its name and place, then its exception. */
-function failedExample(e: RspecExample, n: number): string[] {
+function failedExample(e: RspecExample, n: number): Shown {
   const head = `${n}) ${e.full_description ?? ''} (${e.file_path ?? ''}:${e.line_number ?? ''})`
-  return [head, ...(e.exception == null ? [] : exceptionLines(e.exception))]
+  const ex = e.exception == null ? { lines: [], cut: false } : exceptionLines(e.exception)
+  return { lines: [head, ...ex.lines], cut: ex.cut }
 }
 
 /** rspec's progress dots and timing. */
@@ -79,7 +94,7 @@ const RSPEC_SUMMARY = /^\d+ examples?, \d+ failures?/
 /** rspec's text report: the failures with their project frames, the summary, and the rerun lines. */
 function rspecText(lines: string[]): FilterResult {
   const c = cappedBlocks(reportLines(lines, RSPEC_NOISE), /^\s+\d+\) /, RSPEC_SUMMARY)
-  return { text: [...c.lines, ...(c.over > 0 ? [`… +${c.over} more failed examples`] : [])].join('\n'), elided: c.over > 0 }
+  return { text: [...c.lines, ...(c.over > 0 ? [`… +${c.over} more failed examples`] : [])].join('\n'), elided: c.over > 0 || hasGemFrame(lines) }
 }
 
 /** An rspec run: its JSON report when the arguments asked for one, else its text report. */
@@ -93,12 +108,12 @@ function rspec(input: { text: string }): FilterResult {
 /** An rspec JSON report: the failed examples, what failed outside them, and the summary line. */
 function rspecJson(report: RspecReport): FilterResult {
   const failed = (report.examples ?? []).filter(e => e.status === 'failed')
-  const shown = failed.slice(0, CAP_WARNINGS).flatMap((e, i) => failedExample(e, i + 1))
+  const shown = failed.slice(0, CAP_WARNINGS).map((e, i) => failedExample(e, i + 1))
   const over = failed.length - CAP_WARNINGS
   const outside = (report.messages ?? []).filter(m => m.trim() !== '')
   return {
-    text: [...outside, ...shown, ...(over > 0 ? [`… +${over} more failed examples`] : []), `rspec: ${report.summary_line ?? ''}`].join('\n'),
-    elided: over > 0,
+    text: [...outside, ...shown.flatMap(s => s.lines), ...(over > 0 ? [`… +${over} more failed examples`] : []), `rspec: ${report.summary_line ?? ''}`].join('\n'),
+    elided: over > 0 || shown.some(s => s.cut),
   }
 }
 
