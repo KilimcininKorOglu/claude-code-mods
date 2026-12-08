@@ -19,6 +19,8 @@ type World = {
   procs: string[][]
   /** The paths the mod asked `fs.stat` about. */
   stats: string[]
+  /** The paths the mod wrote with `fs.write`. */
+  writes: string[]
   /** A path prefix where a write rejects, as a hook or a permission rule refuses it. */
   refused?: string
   /** Removes that reject: `gone` as another window removed the file first, `stuck` with the file still there. */
@@ -38,7 +40,7 @@ type World = {
 }
 
 function world(on: On): World {
-  const w: World = { stdout: '', stderr: '', exitCode: 0, files: new Map(), ran: [], procs: [], stats: [], removeFails: new Map(), logs: [], statuses: [], decisions: {}, mtimes: new Map(), registered: false, clock: mock.clock(on, { now: new Date(2026, 8, 25, 14, 30).getTime() }), store: new Map() }
+  const w: World = { stdout: '', stderr: '', exitCode: 0, files: new Map(), ran: [], procs: [], stats: [], writes: [], removeFails: new Map(), logs: [], statuses: [], decisions: {}, mtimes: new Map(), registered: false, clock: mock.clock(on, { now: new Date(2026, 8, 25, 14, 30).getTime() }), store: new Map() }
   on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
   on('store.set', (_, e) => {
     w.store.set(e.key, e.value)
@@ -68,7 +70,15 @@ function world(on: On): World {
   on('fs.stat', (_, e) => (w.stats.push(e.path), { value: { kind: 'file', size: w.files.get(e.path)?.length ?? 0, mtimeMs: w.mtimes.get(e.path) ?? 1, isLink: false } }))
   on('fs.write', (_, e) => {
     if (w.refused !== undefined && e.path.startsWith(w.refused)) throw new Error(`EACCES ${e.path}`)
+    w.writes.push(e.path)
     put(w, e.path, e.text)
+    return { value: undefined }
+  })
+  on('fs.rename', (_, e) => {
+    const text = w.files.get(e.from)
+    if (text === undefined) throw new Error(`ENOENT ${e.from}`)
+    w.files.delete(e.from)
+    put(w, e.to, text)
     return { value: undefined }
   })
   on('fs.remove', (_, e) => {
@@ -260,6 +270,9 @@ describe('bash-diet', () => {
     // A file write makes its own directories, so no process runs for them.
     expect([...w.files.keys()].some(k => k.startsWith('/Users/u/.claude/bash-diet/gain/'))).toBe(true)
     expect(w.procs.filter(a => a[0] === 'mkdir')).toEqual([])
+    // Another window reads these files: each is written under a temporary name and renamed over its own.
+    expect(w.writes.filter(p => !p.endsWith('.tmp'))).toEqual([])
+    expect([...w.files.keys()].filter(k => k.endsWith('.tmp'))).toEqual([])
   })
 
   // The line naming the full output file is part of what the model reads, so the saving is measured with
@@ -409,6 +422,7 @@ describe('bash-diet', () => {
     expect(w.files.get('/Users/u/app/.claude/rules/cli-corrections.md')).toContain('`git log --oneline -5` worked.')
     expect(w.procs.filter(a => a[0] === 'mkdir')).toEqual([])
     expect(w.stats.filter(p => p.includes('/.claude/projects/'))).toEqual([])
+    expect(w.writes.filter(p => p.includes('/.claude/rules/') && !p.endsWith('.tmp'))).toEqual([])
     // A refused write answers in the command's own reply and leaves the earlier file as it was.
     const before = w.files.get('/Users/u/app/.claude/rules/cli-corrections.md')
     w.refused = '/Users/u/app/.claude/rules/'

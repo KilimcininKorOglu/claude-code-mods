@@ -110,6 +110,21 @@ async function removeAll($: EngineInterface, paths: string[]): Promise<void> {
   }))
 }
 
+/**
+ * Writes a file whole: under a temporary name beside it, then renamed over it in one step, so another
+ * window that reads it never finds it empty or part written.
+ */
+async function writeWhole($: EngineInterface, path: string, text: string): Promise<void> {
+  const temp = `${path}.${crypto.randomUUID()}.tmp`
+  await $.fs.write(temp, text)
+  try {
+    await $.fs.rename(temp, path)
+  } catch (err) {
+    await removeAll($, [temp]).catch((left: unknown) => { throw new AggregateError([err, left], `${path} was not renamed into place, and ${temp} stayed`) })
+    throw err
+  }
+}
+
 /** Deletes the full-output files past the age and count limits; a failure is logged once. */
 async function pruneRecall($: EngineInterface, state: State): Promise<void> {
   try {
@@ -138,7 +153,7 @@ async function fullPath($: EngineInterface, state: State, command: string, out: 
 async function keepFull($: EngineInterface, state: State, path: string, out: Output): Promise<boolean> {
   if (path === out.persisted) return true
   try {
-    await $.fs.write(path, out.text)
+    await writeWhole($, path, out.text)
     return true
   } catch (err) {
     report($, state, 'the full output was not kept', err)
@@ -291,7 +306,7 @@ async function recordGain($: EngineInterface, state: State, family: string, raw:
   try {
     const at = await $.clock.now()
     state.records.push({ at, project: g.project, family, raw, shown })
-    await $.fs.write(`${g.dir}/${gainFileName(at, g.sessionId)}`, linesOfRecords(state.records.filter(r => dayOf(r.at) === dayOf(at))))
+    await writeWhole($, `${g.dir}/${gainFileName(at, g.sessionId)}`, linesOfRecords(state.records.filter(r => dayOf(r.at) === dayOf(at))))
   } catch (err) {
     report($, state, 'the saving was not recorded', err)
   }
@@ -387,7 +402,7 @@ async function writeLearned($: EngineInterface, state: State, calls: BashCall[])
   if (corrections.length === 0) return 'no corrected command to write'
   const path = `${state.places?.repo ?? ''}/.claude/rules/cli-corrections.md`
   try {
-    await $.fs.write(path, learnFile(corrections))
+    await writeWhole($, path, learnFile(corrections))
   } catch (err) {
     return `${path} was not written: ${err instanceof Error ? err.message : String(err)}`
   }
