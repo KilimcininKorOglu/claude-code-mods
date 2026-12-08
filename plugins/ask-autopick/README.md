@@ -6,7 +6,7 @@ You start a long task, walk away, and come back an hour later to find the sessio
 
 ## What it does
 
-1. While it is on, it watches every `AskUserQuestion` call. The question shows up as usual and waits for you.
+1. While it is on, it watches every question the model asks with `AskUserQuestion`. The question shows up as usual and waits for you. A question another mod asks with `$.ui.ask` is left alone and waits for you, because its recommended mark is not one the model wrote.
 2. If you answer within the wait (10 minutes by default), your answer goes through and the mod does nothing.
 3. If no answer comes in time, the mod answers in your place with each question's recommended option. The engine closes the question, and the transcript shows the answer just as it would show yours.
 

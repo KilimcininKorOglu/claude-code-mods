@@ -6,7 +6,7 @@ Uzun bir işi başlatıp bilgisayarın başından ayrıldığınızı düşünü
 
 ## Ne yapar
 
-1. Mod açıkken her `AskUserQuestion` çağrısını izler. Soru her zamanki gibi ekrana gelir ve cevabınızı bekler.
+1. Mod açıkken modelin `AskUserQuestion` ile sorduğu her soruyu izler. Soru her zamanki gibi ekrana gelir ve cevabınızı bekler. Başka bir mod'un `$.ui.ask` ile sorduğu soruya mod dokunmaz. Bu soru sizi bekler, çünkü önerilen seçeneğin işaretini model yazmamıştır.
 2. Bekleme süresi bitmeden cevap verirseniz cevabınız olduğu gibi işlenir. Varsayılan süre 10 dakikadır. Bu durumda mod hiçbir şey yapmaz.
 3. Süre içinde cevap gelmezse mod her soruyu, o sorunun önerilen seçeneğiyle sizin yerinize cevaplar. Engine soruyu kapatır. Transcript bu cevabı sizin verdiğiniz bir cevap gibi gösterir.
 
