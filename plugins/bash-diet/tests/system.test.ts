@@ -94,6 +94,19 @@ describe('files', () => {
     expect(planFor('rm -rv dist && cargo test')?.family).toBe('other')
   })
 
+  // A result that leaves something out must say so, or no full output file names where the rest is.
+  test('a line cut short or errors left out mark the result, so the full output stays in a file', () => {
+    const names = Array.from({ length: 60 }, (_, i) => `file-number-${i}-with-a-long-name.txt`)
+    expect(run('find', names.map(n => `dir/${n}`).join('\n'), ['dir']).elided).toBe(true)
+    const denied = Array.from({ length: 7 }, (_, i) => `find: dir/x${i}: Permission denied`)
+    expect(run('find', ['dir/a', 'dir/b', ...denied].join('\n'), ['dir']).elided).toBe(true)
+    expect(run('ls', `src:\n${names.join('\n')}\n\nsrc/a:\nb\n`, ['-R', 'src']).elided).toBe(true)
+    const long = 'x'.repeat(200)
+    expect(run('grep', `a.ts:1:${long}\nb.ts:2:ok\n`, ['-rn', 'x']).elided).toBe(true)
+    expect(run('rm', `removed '${long}'\n`, ['-rv', 'd']).elided).toBe(true)
+    expect(run('find', 'dir/a\ndir/b\n', ['dir']).elided).toBe(false)
+  })
+
   test('a grep at the end of a pipeline is what the filter reads', () => {
     expect(planFor('git log | grep fix')?.family).toBe('grep')
   })

@@ -92,6 +92,9 @@ export function cutLine(line: string, max: number): string {
   return line.length <= max ? line : `${line.slice(0, max - 1)}…`
 }
 
+/** Whether `cutLine` at `max` would shorten any of the lines, so the result left something out. */
+export const anyLonger = (lines: readonly string[], max: number): boolean => lines.some(l => l.length > max)
+
 /** The first `cap` items and a count of the rest, or all of them when they fit. */
 export function capped(items: string[], cap: number, noun = 'more'): { lines: string[]; elided: boolean } {
   if (items.length <= cap) return { lines: items, elided: false }

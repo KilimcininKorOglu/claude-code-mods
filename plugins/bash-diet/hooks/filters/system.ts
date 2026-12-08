@@ -1,5 +1,5 @@
 import { plural } from './blocks'
-import { asksVerbose, CAP_ERRORS, CAP_INVENTORY, capped, cutLine, hasArg, linesOf, type FilterInput, type FilterResult, type FilterTable } from './common'
+import { anyLonger, asksVerbose, CAP_ERRORS, CAP_INVENTORY, capped, cutLine, hasArg, linesOf, type FilterInput, type FilterResult, type FilterTable } from './common'
 import { cleanup } from './generic'
 
 /** Directories whose contents are generated or vendored; a listing names them without their size or rows. */
@@ -9,6 +9,10 @@ export const NOISE_DIRS = new Set(['node_modules', '.git', 'target', 'dist', 'bu
 const GREP_PER_FILE = 25
 const GREP_TOTAL = 200
 const GREP_LINE = 160
+
+/** How long one directory's line of a listing or a find may be, and how many find errors show. */
+const DIR_LINE = 400
+const FIND_ERRORS = 5
 
 // ------------------------------------------------------------------------------------------------ ls
 
@@ -75,11 +79,12 @@ function lsSections(args: string[], lines: string[]): FilterResult {
   const sections = sectionsOf(lines, operands.length === 1 ? (operands[0] ?? '.') : '.')
   const kept = sections.filter(s => !isNoisePath(s.dir))
   const entries = kept.map(s => entriesOf(s.rows))
-  const c = capped(kept.map((s, i) => cutLine(`${s.dir.replace(/\/$/, '')}/ ${entries[i]?.join(' ') ?? ''}`, 400)), CAP_INVENTORY, 'directories')
+  const rows = kept.map((s, i) => `${s.dir.replace(/\/$/, '')}/ ${entries[i]?.join(' ') ?? ''}`)
+  const c = capped(rows.map(r => cutLine(r, DIR_LINE)), CAP_INVENTORY, 'directories')
   const skipped = sections.length - kept.length
   const total = `${plural(entries.flat().length, 'entry', 'entries')} in ${plural(kept.length, 'directory', 'directories')}`
   const noise = skipped === 0 ? '' : `; ${plural(skipped, 'directory', 'directories')} under noise directories not listed`
-  return { text: [...c.lines, total + noise].join('\n'), elided: c.elided || skipped > 0 }
+  return { text: [...c.lines, total + noise].join('\n'), elided: c.elided || skipped > 0 || anyLonger(rows, DIR_LINE) }
 }
 
 // ------------------------------------------------------------------------------ cp, mv, rm, ln -v
@@ -101,7 +106,7 @@ function fileOp(verb: string) {
     const errors = capped(lines.filter(l => FILE_OP_ERROR.test(l)), CAP_ERRORS, 'errors')
     const done = lines.filter(l => !FILE_OP_ERROR.test(l))
     const shown = capped(done.map(l => cutLine(l, 160)), FILE_OP_SHOWN, 'more')
-    return { text: [...errors.lines, ...shown.lines, `${plural(done.length, 'path')} ${verb}`].join('\n'), elided: errors.elided || shown.elided }
+    return { text: [...errors.lines, ...shown.lines, `${plural(done.length, 'path')} ${verb}`].join('\n'), elided: errors.elided || shown.elided || anyLonger(done.slice(0, FILE_OP_SHOWN), 160) }
   }
 }
 
@@ -121,9 +126,10 @@ function find(input: { args: string[]; text: string }): FilterResult {
     const dir = slash < 0 ? '.' : p.slice(0, slash) || '/'
     dirs.set(dir, [...(dirs.get(dir) ?? []), p.slice(slash + 1)])
   }
-  const lines = [...dirs].map(([dir, names]) => cutLine(`${dir}/ ${names.join(' ')}`, 400))
-  const c = capped(lines, CAP_INVENTORY, 'directories')
-  return { text: [...errors.slice(0, 5), ...c.lines, `${plural(paths.length, 'path')} in ${plural(dirs.size, 'directory', 'directories')}`].join('\n'), elided: c.elided }
+  const rows = [...dirs].map(([dir, names]) => `${dir}/ ${names.join(' ')}`)
+  const c = capped(rows.map(r => cutLine(r, DIR_LINE)), CAP_INVENTORY, 'directories')
+  const total = `${plural(paths.length, 'path')} in ${plural(dirs.size, 'directory', 'directories')}`
+  return { text: [...errors.slice(0, FIND_ERRORS), ...c.lines, total].join('\n'), elided: c.elided || errors.length > FIND_ERRORS || anyLonger(rows, DIR_LINE) }
 }
 
 // ---------------------------------------------------------------------------------------------- grep
@@ -148,16 +154,25 @@ function grep(input: { args: string[]; text: string }): FilterResult {
   if (matches.some(m => m === undefined) || new Set(matches.map(m => m?.file)).size < 2) return cleanup(input.text)
   const files = new Map<string, string[]>()
   for (const m of matches as Match[]) files.set(m.file, [...(files.get(m.file) ?? []), m.rest])
+  const g = byFile(files)
+  const left = g.shown < matches.length
+  return { text: [...g.out, `${plural(matches.length, 'match', 'matches')} in ${plural(files.size, 'file')}${left ? `, ${g.shown} shown` : ''}`].join('\n'), elided: left || g.cut }
+}
+
+/** Each file's matches under its name, capped per file and in all; `cut` when a match line was cut short. */
+function byFile(files: Map<string, string[]>): { out: string[]; shown: number; cut: boolean } {
   let shown = 0
+  let cut = false
   const out: string[] = []
   for (const [file, rows] of files) {
     const room = Math.max(0, Math.min(GREP_PER_FILE, GREP_TOTAL - shown))
     if (room === 0) break
-    out.push(`${file} (${rows.length}):`, ...rows.slice(0, room).map(r => `  ${cutLine(r, GREP_LINE)}`), ...(rows.length > room ? [`  … +${rows.length - room} more in this file`] : []))
-    shown += Math.min(room, rows.length)
+    const kept = rows.slice(0, room)
+    out.push(`${file} (${rows.length}):`, ...kept.map(r => `  ${cutLine(r, GREP_LINE)}`), ...(rows.length > room ? [`  … +${rows.length - room} more in this file`] : []))
+    cut ||= anyLonger(kept, GREP_LINE)
+    shown += kept.length
   }
-  const elided = shown < matches.length
-  return { text: [...out, `${plural(matches.length, 'match', 'matches')} in ${plural(files.size, 'file')}${elided ? `, ${shown} shown` : ''}`].join('\n'), elided }
+  return { out, shown, cut }
 }
 
 // ------------------------------------------------------------------------------------ env and processes
