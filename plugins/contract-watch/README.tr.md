@@ -1,5 +1,7 @@
 # contract-watch
 
+![](.claude-plugin/icon.png)
+
 Model bir fonksiyona parametre ekler. Düzenleme doğru görünür. Ancak kodun başka yerlerindeki üç çağıran artık bozulmuştur. Bunu build ya da bir test başarısız olduğunda öğrenirsiniz. Bu mod hatayı düzenleme anında yakalar. Bir Edit çağrısı bir fonksiyonun parametrelerini değiştirince mod, [ripwire](https://github.com/redhat-et/ripwire)'a bu fonksiyonu kimlerin çağırdığını sorar. Çağıranlar doğrudan Edit çağrısının sonucuna eklenir.
 
 ## Ne yapar

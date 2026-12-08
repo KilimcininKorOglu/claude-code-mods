@@ -1,5 +1,7 @@
 # contract-watch
 
+![](.claude-plugin/icon.png)
+
 The model adds a parameter to a function, the edit looks fine, and three callers elsewhere in the code are now broken; you find out when the build or a test fails. This mod catches it at the edit: when an Edit changes a function's parameters, it asks [ripwire](https://github.com/redhat-et/ripwire) who calls that function and puts the callers right into the Edit's result.
 
 ## What it does
