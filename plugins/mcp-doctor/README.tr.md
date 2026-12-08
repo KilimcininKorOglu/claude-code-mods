@@ -1,5 +1,7 @@
 # mcp-doctor
 
+![](.claude-plugin/icon.png)
+
 Bir MCP server bağlanamadığında ya da bağlantısı koptuğunda engine bunu sadece modele söyler. Bir tool'un neden çalışmadığını ancak model bu sorunla karşılaştığında fark edersiniz. Bu mod durumu size gösterir ve server'ı yeniden bağlayan bir buton gösterir. Server yeniden bağlandığında bunu da size gösterir.
 
 ## Ne yapar

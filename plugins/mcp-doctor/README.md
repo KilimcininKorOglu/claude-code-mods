@@ -1,5 +1,7 @@
 # mcp-doctor
 
+![](.claude-plugin/icon.png)
+
 When an MCP server fails to connect or drops, the engine tells only the model; you find out why a tool does not work only when the model runs into it. This mod tells you, with a button that reconnects the server, and says so again when the server is back.
 
 ## What it does
