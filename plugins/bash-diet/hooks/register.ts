@@ -557,7 +557,11 @@ async function readSettings($: EngineInterface, state: State): Promise<void> {
   const stored = await $.store.get(EXCLUDES_KEY)
   state.excludes = Array.isArray(stored) ? stored.filter((p): p is string => typeof p === 'string') : []
   const trusted = await $.store.get(TRUSTED_KEY)
-  state.trusted = typeof trusted === 'object' && trusted !== null ? (trusted as Record<string, string>) : {}
+  // Only the shape trust writes (a path to a sha256 text) is kept, so trust and untrust never write back
+  // a list or a value the mod does not understand.
+  state.trusted = typeof trusted === 'object' && trusted !== null && !Array.isArray(trusted)
+    ? Object.fromEntries(Object.entries(trusted).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
+    : {}
 }
 
 // Each setter writes the store before the copy every hook reads, so a write the store refuses never reaches a

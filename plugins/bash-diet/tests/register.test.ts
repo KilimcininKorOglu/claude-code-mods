@@ -1100,4 +1100,25 @@ describe('bash-diet', () => {
     }
     expect(w.logs).toEqual([expect.stringMatching(/filter rule\(s\) are not trusted and do not run/)])
   })
+
+  // trust and untrust write the map back: only entries the mod itself writes (a path to a sha256 text) go back.
+  test('trust and untrust write back only the stored entries the mod itself writes', async ($, on) => {
+    const w = world(on)
+    await started($)
+    put(w, PROJECT_RULES, ruleFile('^./build.sh', 'ok'))
+    const noisy = ['noise 1', 'ok one', 'noise 2', 'ok two'].map(l => `${l} ${'.'.repeat(40)}\n`).join('')
+    w.stdout = noisy
+    const kept = '/Users/u/third/.bash-diet/filters.json'
+    const hostile = ['x'], forged = { '/Users/u/other/.bash-diet/filters.json': 42, [kept]: 'sha256-of-third' }
+    for (const trusted of [hostile, 'sha', 42, null, forged]) {
+      w.store.set('trusted', trusted)
+      await $.command.run(run('trust'))
+      const keep = trusted === forged ? [kept] : []
+      expect(Object.keys(w.store.get('trusted') as object).sort()).toEqual([PROJECT_RULES, ...keep].sort())
+      expect(stdoutOf(await bash($, './build.sh'))).not.toBe(noisy)
+      w.store.set('trusted', trusted)
+      await $.command.run(run('untrust'))
+      expect(w.store.get('trusted')).toEqual(trusted === forged ? { [kept]: 'sha256-of-third' } : {})
+    }
+  })
 })
