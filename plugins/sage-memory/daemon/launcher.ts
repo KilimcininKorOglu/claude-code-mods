@@ -162,7 +162,7 @@ async function launchOnce(layout: Layout, own: Own): Promise<Launch> {
   if (verdict === 'use') return { ready: true, started: false, hello: found.hello }
   if (verdict === 'newer') {
     const { pid, version, protocol } = found.hello
-    throw new Error(`the daemon of pid ${pid} is newer (version ${version}, protocol ${protocol}) than this plugin (version ${own.version}, protocol ${own.protocol})`)
+    throw new Error(`the daemon of pid ${pid} is newer (version ${version}, protocol ${protocol}) than this plugin (version ${own.version}, protocol ${own.protocol}); run /reload-plugins in this window`)
   }
   await stopOld(layout, found.hello)
   return { ready: true, started: true, hello: await start(layout, own), replaced: found.hello }

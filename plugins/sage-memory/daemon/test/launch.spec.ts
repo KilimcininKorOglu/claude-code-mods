@@ -100,7 +100,7 @@ describe('launcher', () => {
     try {
       const run = await runLauncher(dir)
       assert.equal(run.exitCode, 1)
-      assert.match(failed(run.outcome).error, /is newer \(version 99\.0\.0, protocol \d+\) than this plugin/)
+      assert.match(failed(run.outcome).error, /is newer \(version 99\.0\.0, protocol \d+\) than this plugin \(version [^)]+\); run \/reload-plugins in this window$/)
       const found = await probe(layoutOf(dir).socket, 1000)
       assert.equal(found.state === 'alive' && found.hello.protocol, PROTOCOL + 1)
     } finally {
