@@ -13,7 +13,7 @@ A GitHub Actions step written as `actions/checkout@v4` runs whatever code that t
 
        action-pin: this edit uses actions by a moving ref: actions/checkout@v4 → 08c6903cd8c0fde910a37f88322edcfb5dd907a8. A tag or a branch can be moved to other code after a review, so a workflow with write access runs whatever it points at then. Write each as the SHA with the tag as a comment, for example: uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v4
 
-   At most 10 actions are named and looked up; the rest are counted. When GitHub does not answer, the action is named without a SHA, the note still asks for the pin, and the error is logged once until a different one comes.
+   At most 10 actions are named and looked up; the rest are counted. When GitHub does not answer, the action is named without a SHA, the note still asks for the pin, and the error is logged once until a different one comes. After an edit whose every lookup resolved, the same error is logged again.
 5. At the same moment you get one line in the transcript, so you see what the model was told. It holds the workflow and its actions, without the instruction. The workflow is named because the model saw the edit and you did not:
 
        action-pin: .github/workflows/ci.yml uses actions by a moving ref: actions/checkout@v4 → 08c6903cd8c0fde910a37f88322edcfb5dd907a8
@@ -61,7 +61,7 @@ Validated with `claude plugin validate`:
     ❯ ./register.ts gating hook with .catch: tool.call{tool=Bash}
     ❯ ./register.ts gating hook with .catch: tool.call{tool=Edit}
     ❯ ./register.ts gating hook with .catch: tool.call{tool=Write}
-    ❯ ./register.ts calls: $.command.register, $.fs.exists (via isThere), $.fs.read (via stillMoving), $.http.fetch (via resolveSha), $.process.run (via isStaged, shownRootOf), $.session.cwd (via heldByIndex), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via gate, report, toPerson, uncheckedEdit)
+    ❯ ./register.ts calls: $.command.register, $.fs.exists (via isThere), $.fs.read (via stillMoving), $.http.fetch (via resolveSha), $.process.run (via isStaged, shownRootOf), $.session.cwd (via heldByIndex), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via gate, logOnce, toPerson)
 
 Reach L3: it reaches the network.
 
@@ -79,7 +79,7 @@ Reach L3: it reaches the network.
 - A SHA resolved once is kept for the session, so a tag moved during the session keeps its first answer.
 - A finding closes only when the workflow no longer uses those actions by a ref. A file that cannot be read keeps it open.
 - The `deny` mode has no bypass. When a finding cannot be fixed, you turn the gate off with `/action-pin mode note`.
-- A gate that fails (an error, or its hook runs out of time) stops the command in `deny` mode with `stopped: the gate could not measure the open workflows (<reason>)`; running the command again measures again. An Edit or Write whose check fails stands, and you read `the edit was not checked: <reason>`. An Edit or Write that fails on its own reaches you as it failed, with no line from the mod.
+- A gate that fails (an error, or its hook runs out of time) stops the command in `deny` mode with `stopped: the gate could not measure the open workflows (<reason>)`; running the command again measures again. An Edit or Write whose check fails stands, and you read `the edit was not checked: <reason>` once until the check fails another way. A failed lookup and a failed check each keep their own line, so the two failing in turn write one line each. An Edit or Write that fails on its own reaches you as it failed, with no line from the mod.
 - The gate reads the command text. A commit through a script or an alias that hides `git commit` is not stopped.
 - Only a command that is one plain `git commit` on the session's repository is narrowed to the index. A commit with `-a`, `-i`, `-o`, `-p`, `--pathspec-from-file` or a pathspec commits files the index does not hold yet. A chained command (`git add x && git commit`) stages before it commits, so the index read first is not the one it takes. A commit with `-C`, `--git-dir`, `--work-tree`, `GIT_DIR` or `GIT_INDEX_FILE` uses another index. Every open finding stands for those, and the deny text tells the model to stage the files first and then run `git commit` alone.
 - A `git commit`, `git push` or `git merge` with its own `--dry-run`, `--help` or `-h` option runs in `deny` mode, because it changes nothing. This holds only when the command is that one git call; the same word in a chained command, in a quoted message, as an option's value or after `--` does not open the gate.

@@ -13,7 +13,7 @@ GitHub Actions'ta `actions/checkout@v4` olarak yazılan bir adım, workflow'un �
 
        action-pin: this edit uses actions by a moving ref: actions/checkout@v4 → 08c6903cd8c0fde910a37f88322edcfb5dd907a8. A tag or a branch can be moved to other code after a review, so a workflow with write access runs whatever it points at then. Write each as the SHA with the tag as a comment, for example: uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v4
 
-   Not en fazla 10 action'ın adını yazar ve sadece bunlar GitHub'da sorgulanır. Geri kalanların sayısı yazılır. GitHub cevap vermezse action SHA olmadan yazılır. Ancak not yine de sabitlemeyi ister. Hata log'a bir kez yazılır. Aynı hata tekrar gelirse yazılmaz. Farklı bir hata gelirse yeniden yazılır.
+   Not en fazla 10 action'ın adını yazar ve sadece bunlar GitHub'da sorgulanır. Geri kalanların sayısı yazılır. GitHub cevap vermezse action SHA olmadan yazılır. Ancak not yine de sabitlemeyi ister. Hata log'a bir kez yazılır. Aynı hata tekrar gelirse yazılmaz. Farklı bir hata gelirse yeniden yazılır. Bütün sorguları çözülen bir düzenlemeden sonra aynı hata da yeniden yazılır.
 5. Aynı anda transcript'e tek bir satır yazılır. Bu satırla modele ne söylendiğini görürsünüz. Satır workflow'un adını ve action'larını içerir, talimat içermez. Workflow'un adı yazılır, çünkü düzenlemeyi siz değil, model gördü:
 
        action-pin: .github/workflows/ci.yml uses actions by a moving ref: actions/checkout@v4 → 08c6903cd8c0fde910a37f88322edcfb5dd907a8
@@ -61,7 +61,7 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
     ❯ ./register.ts gating hook with .catch: tool.call{tool=Bash}
     ❯ ./register.ts gating hook with .catch: tool.call{tool=Edit}
     ❯ ./register.ts gating hook with .catch: tool.call{tool=Write}
-    ❯ ./register.ts calls: $.command.register, $.fs.exists (via isThere), $.fs.read (via stillMoving), $.http.fetch (via resolveSha), $.process.run (via isStaged, shownRootOf), $.session.cwd (via heldByIndex), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via gate, report, toPerson, uncheckedEdit)
+    ❯ ./register.ts calls: $.command.register, $.fs.exists (via isThere), $.fs.read (via stillMoving), $.http.fetch (via resolveSha), $.process.run (via isStaged, shownRootOf), $.session.cwd (via heldByIndex), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via gate, logOnce, toPerson)
 
 Reach L3: network'e erişir.
 
@@ -79,7 +79,7 @@ Reach L3: network'e erişir.
 - Bir kez çözülen SHA session boyunca saklanır. Bu yüzden session sırasında taşınan bir tag için ilk cevap kullanılır.
 - Sorun, workflow bu action'ları bir ref ile kullanmayı bıraktığında kapanır. Okunamayan bir dosya sorunu açık tutar.
 - `deny` modunu atlamanın bir yolu yoktur. Bir sorun düzeltilemiyorsa gate'i `/action-pin mode note` ile siz kapatırsınız.
-- Gate'in kendisi hata verirse ya da hook'un süresi dolarsa komut `deny` modunda `stopped: the gate could not measure the open workflows (<neden>)` metniyle durdurulur. Komut yeniden çalıştırılınca ölçüm tekrarlanır. Kontrolü hata veren bir Edit veya Write çağrısı ise geçerli kalır ve size `the edit was not checked: <neden>` satırı gösterilir. Edit veya Write çağrısının kendisi başarısız olursa hata size olduğu gibi ulaşır. Mod bu durumda satır yazmaz.
+- Gate'in kendisi hata verirse ya da hook'un süresi dolarsa komut `deny` modunda `stopped: the gate could not measure the open workflows (<neden>)` metniyle durdurulur. Komut yeniden çalıştırılınca ölçüm tekrarlanır. Kontrolü hata veren bir Edit veya Write çağrısı ise geçerli kalır ve size `the edit was not checked: <neden>` satırı gösterilir. Bu satır, kontrol farklı bir nedenle hata verene kadar bir kez yazılır. Sorgu hatası ve kontrol hatası kendi satırlarını ayrı tutar. Bu yüzden ikisi sırayla hata verse de her biri bir kez yazılır. Edit veya Write çağrısının kendisi başarısız olursa hata size olduğu gibi ulaşır. Mod bu durumda satır yazmaz.
 - Gate komutun metnini okur. `git commit` komutunu gizleyen bir script ya da alias ile yapılan commit durdurulmaz.
 - Yalnız session'ın repository'sinde çalışan tek ve düz bir `git commit` komutu index'e göre daraltılır. `-a`, `-i`, `-o`, `-p`, `--pathspec-from-file` veya pathspec verilen bir commit, index'te henüz olmayan dosyaları da commit eder. Zincirlenmiş bir komut (`git add x && git commit`) commit'ten önce dosya ekler. Bu yüzden önceden okunan index, commit'in kullandığı index değildir. `-C`, `--git-dir`, `--work-tree`, `GIT_DIR` veya `GIT_INDEX_FILE` ile çalışan bir commit başka bir index kullanır. Bu commit'lerde açık sorunların hepsi geçerlidir. Deny metni modele önce dosyaları stage etmesini, sonra `git commit` komutunu tek başına çalıştırmasını söyler.
 - Kendi `--dry-run`, `--help` veya `-h` seçeneğiyle çalışan bir `git commit`, `git push` ya da `git merge` komutu `deny` modunda da çalışır, çünkü hiçbir şeyi değiştirmez. Bu kural yalnız komut tek bir git çağrısıysa geçerlidir. Aynı kelime zincirlenmiş bir komutta, tırnak içindeki bir mesajda, bir seçeneğin değeri olarak veya `--` işaretinden sonra yazılırsa gate açılmaz.
