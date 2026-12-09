@@ -1,6 +1,6 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, ProcessRunResult, Register, ToolCallResult } from 'claude-code'
-import { denyText, doneLines, doneLog, envError, goneLines, goneLog, isGuarded, isJsonc, isMissingTool, isSpawnMissing, jsoncText, jsonError, kindOf, logText, modeOf, noteText, openNote, pythonCode, pythonError, sectionKey, shownPath, sidebarLines, type Kind, type Line, type Mode } from './parse'
+import { bareError, denyText, doneLines, doneLog, envError, goneLines, goneLog, isGuarded, isJsonc, isMissingTool, isSpawnMissing, jsoncText, jsonError, kindOf, logText, modeOf, noteText, openNote, pythonCode, pythonError, sectionKey, shownPath, sidebarLines, type Kind, type Line, type Mode } from './parse'
 
 const ENABLED_KEY = 'enabled'
 const MODE_KEY = 'mode'
@@ -53,7 +53,7 @@ async function readSettings($: EngineInterface, state: State): Promise<void> {
 }
 
 function errorText(err: unknown): string {
-  return err instanceof Error ? err.message : String(err)
+  return bareError(err instanceof Error ? err.message : String(err))
 }
 
 /** The file's text after the edit, or undefined when it cannot be read; the failure is said once per file. */
@@ -213,7 +213,7 @@ function failsClosed(state: State): boolean {
  * Write hook behind a `HooksError: ` prefix; dropping it lets `logOnce` see one failure, not two.
  */
 function failureText(error: { message?: string }): string {
-  return (error.message ?? 'it took too long').replace(/^HooksError: /, '')
+  return bareError(error.message ?? 'it took too long')
 }
 
 /**

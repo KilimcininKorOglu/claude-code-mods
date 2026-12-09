@@ -1,6 +1,6 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 
-import { denyText, doneLog, envError, isGuarded, isJsonc, isMissingTool, isSpawnMissing, jsoncText, jsonError, kindOf, logText, modeOf, noteText, pythonCode, pythonError, sectionKey, shownPath, sidebarLines } from '../hooks/parse'
+import { bareError, denyText, doneLog, envError, isGuarded, isJsonc, isMissingTool, isSpawnMissing, jsoncText, jsonError, kindOf, logText, modeOf, noteText, pythonCode, pythonError, sectionKey, shownPath, sidebarLines } from '../hooks/parse'
 
 tier('user')
 
@@ -67,6 +67,18 @@ describe('parse', () => {
     }
   })
 
+  // AGENTS.md: the engine prints the mod's name in front of each line, so no line says it again.
+  test('an engine failure loses the prefixes the engine put in front of it, and keeps the rest', async () => {
+    // Measured in a live session without python3: a `$` call fails behind the mod's own name.
+    expect(bareError('config-parse: $.process.run(python3) failed to start: ENOENT: Executable not found in $PATH: "python3"'))
+      .toBe('$.process.run(python3) failed to start: ENOENT: Executable not found in $PATH: "python3"')
+    // Measured in claude plugin test: a failure beneath a Write hook comes behind `HooksError: `.
+    expect(bareError('HooksError: no implementation for store.get')).toBe('no implementation for store.get')
+    // A failure with no prefix, and a mod name later in the text, stay as they are.
+    expect(bareError('python3 did not finish in time')).toBe('python3 did not finish in time')
+    expect(bareError('the file config-parse: a.json was not read')).toBe('the file config-parse: a.json was not read')
+  })
+
   test('builds the python program of a kind and reads what it printed', async () => {
     // A `---` stream and an application tag are valid YAML: every document is read, and a tag builds nothing.
     expect(pythonCode('yaml')).toContain('yaml.load_all(')
@@ -77,6 +89,7 @@ describe('parse', () => {
     expect(isMissingTool('yaml.scanner.ScannerError: mapping values are not allowed here')).toBe(false)
     // The engine's rejection of a program it did not find is no parse result: the kind is skipped.
     expect(isSpawnMissing("posix_spawn 'python3' failed: ENOENT")).toBe(true)
+    expect(isSpawnMissing('config-parse: $.process.run(python3) failed to start: ENOENT: Executable not found in $PATH: "python3"')).toBe(true)
     expect(isSpawnMissing('python3 did not finish in time')).toBe(false)
     expect(isSpawnMissing("[Errno 2] No such file or directory: 'ENOENTS.yml'")).toBe(false)
     expect(pythonError('Traceback:\n  File "x"\nyaml.scanner.ScannerError: mapping values are not allowed here')).toBe('yaml.scanner.ScannerError: mapping values are not allowed here')

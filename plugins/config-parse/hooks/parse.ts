@@ -123,11 +123,20 @@ export function pythonCode(kind: 'yaml' | 'toml'): string {
 
 /**
  * Whether a run that never started failed because its program was not found. The engine rejects such a run
- * with `posix_spawn '<program>' ... ENOENT`, which also comes from a working directory that is gone, so the
- * caller runs python in `/`, which always exists; a timeout is not this.
+ * with `config-parse: $.process.run(<program>) failed to start: ENOENT: ...`, which also comes from a working
+ * directory that is gone, so the caller runs python in `/`, which always exists; a timeout is not this.
  */
 export function isSpawnMissing(message: string): boolean {
   return /\bENOENT\b/.test(message)
+}
+
+/**
+ * An engine failure without the prefixes the engine puts in front of it. A `$` call fails as
+ * `config-parse: $.<call> ...`, and a failure beneath a Write hook comes behind `HooksError: `; the engine
+ * already prints the mod's name in front of each line, so neither prefix is said again.
+ */
+export function bareError(message: string): string {
+  return message.replace(/^HooksError: /, '').replace(/^config-parse: /, '')
 }
 
 /** Whether the failure is a missing python or a missing module, so the kind is skipped instead of reported. */
