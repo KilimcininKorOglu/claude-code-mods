@@ -45,6 +45,7 @@ type World = {
   python: { exitCode: number; stderr: string }
   pythonDown?: true
   storeFails?: true
+  storeSetFails?: true
   cwdFails?: true
   toolFails?: true
   bashFails?: true
@@ -113,6 +114,7 @@ function world(on: On): World {
     return { value: w.store.get(e.key) }
   })
   on('store.set', (_, e) => {
+    if (w.storeSetFails === true) throw new Error('the store file is read-only')
     w.store.set(e.key, e.value)
     return { value: undefined }
   })
@@ -445,6 +447,44 @@ describe('config-parse', () => {
     const r = await bash($, 'git commit -m wip')
     expect(r.deny).toBe(undefined)
     expect(r.result).toBe('ran')
+  })
+
+  // A setting the store did not take is no setting: the person reads the failure, and the copy the gate falls
+  // back on when the store cannot be read keeps what the store last held.
+  test('a mode change the store refuses fails, and the gate keeps the mode the store last held', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.file = '{"a": 1,}'
+    await edit($, 'package.json')
+    w.storeSetFails = true
+    await expect($.command.run(run('mode deny'))).rejects.toThrow(/no implementation for command\.run/)
+    expect(w.store.has('mode')).toBe(false)
+    // The store cannot be read now: the gate falls back on the copy, which still says note.
+    w.storeFails = true
+    expect((await bash($, 'git commit -m wip')).result).toBe('ran')
+  })
+
+  test('an off the store refuses fails, and the gate keeps the mod on', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.file = '{"a": 1,}'
+    await edit($, 'package.json')
+    await $.command.run(run('mode deny'))
+    w.storeSetFails = true
+    await expect($.command.run(run('off'))).rejects.toThrow(/no implementation for command\.run/)
+    expect(w.store.has('enabled')).toBe(false)
+    w.storeFails = true
+    expect((await bash($, 'git commit -m wip')).deny).toMatch(/^stopped: the gate could not measure the open files/)
+  })
+
+  test('a status the store cannot read fails, and changes nothing', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.storeFails = true
+    await expect($.command.run(run(''))).rejects.toThrow(/no implementation for command\.run/)
+    w.storeFails = undefined
+    expect((await $.command.run(run(''))).text).toBe('on · mode note · no file is open')
+    expect([...w.store.keys()]).toEqual([])
   })
 
   test('a command that Bash fails on its own reaches the caller as it came, with no deny from the gate', async ($, on) => {
