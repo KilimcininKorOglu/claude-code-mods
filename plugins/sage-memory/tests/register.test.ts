@@ -273,6 +273,28 @@ describe('sage-memory', () => {
     expect(w.lines.at(-1)).toBe(section)
   })
 
+  withSidebar('a store the daemon left out is said once per reason, a new reason is said too, and a count with no such field says nothing', async ($, on) => {
+    const w = world(on)
+    const stats = (active: number) => ({ total: active, byStatus: { active }, byKind: {}, edges: 0 })
+    const broken = '/Users/u/.claude/sage-memory/old-0000aaaa/project.json does not describe the project store it sits in'
+    const other = '/Users/u/.claude/sage-memory/gone-0000bbbb/project.json could not be read: Unexpected end of JSON input'
+    w.routes.set('/memory/stats', { project: stats(5), global: stats(1), skipped: [broken] })
+    await $.session.start(START)
+    const said = (line: string) => w.lines.filter(entry => entry === `a memory store was left out, so its memories are not reminded: ${line}`).length
+    expect(said(broken)).toBe(1)
+    expect(w.lines.at(-1)).toContain('this project: 5 rules · global: 1 rules')
+    await w.clock.advance(60_000)
+    expect(said(broken)).toBe(1)
+    w.routes.set('/memory/stats', { project: stats(5), global: stats(1), skipped: [broken, other, 7, null] })
+    await w.clock.advance(60_000)
+    expect([said(broken), said(other)]).toEqual([1, 1])
+    expect(w.lines.filter(entry => entry.startsWith('a memory store was left out')).length).toBe(2)
+    w.routes.set('/memory/stats', { project: stats(6), global: stats(1), skipped: 'not a list' })
+    await w.clock.advance(60_000)
+    expect(w.lines.at(-1)).toContain('this project: 6 rules · global: 1 rules')
+    expect(w.lines.filter(entry => entry.startsWith('the store count was not read'))).toEqual([])
+  })
+
   withSidebar('the section reads the counts again every 60 s, so a memory another session saved shows while this one is idle', async ($, on) => {
     const w = world(on)
     const stats = (active: number) => ({ total: active, byStatus: { active }, byKind: {}, edges: 0 })

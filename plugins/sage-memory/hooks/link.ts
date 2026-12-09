@@ -144,6 +144,11 @@ export type SessionCounts = { reminded: number; rules: number; used: number; add
 /** The active memories of this project's store and of the global store, whose `global` memories every project is reminded of. */
 export type StoredCounts = { project: number; global: number }
 
+/** Why the daemon left each broken store out, from the `skipped` field of its counts; anything else reads as none. */
+export function skippedLines(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((line): line is string => typeof line === 'string') : []
+}
+
 /** The sidebar's line of what the stores hold, once the daemon has answered it. */
 export function storedLine(stored: StoredCounts): Line {
   return partsLine([

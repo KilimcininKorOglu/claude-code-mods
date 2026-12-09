@@ -699,9 +699,12 @@ describe('the setup job', () => {
     stores.closeAll()
   })
 
-  test('a project.json that names another store stops the index step and names the file', async () => {
+  test('a project.json that names another store leaves that store out, and the index step still finishes', async () => {
     const dir = tempDir()
     const stores = createStores(dir)
+    const alpha = projectRef(dir, 'alpha')
+    await rememberIn(stores.project(alpha), alpha.root, POOL)
+    stores.closeAll()
     const broken = join(dir, 'broken-0000aaaa')
     mkdirSync(broken)
     writeFileSync(join(broken, 'project.json'), JSON.stringify({ key: 'other-0000aaaa', name: 'other', root: '/tmp/other', commonDir: '/tmp/other/.git' }))
@@ -710,8 +713,11 @@ describe('the setup job', () => {
     setup.start()
     await waitFor(() => !setup.running(), 5000, 'the setup job')
     const job = setup.job()
-    assert.equal(job.state === 'failed' && job.step, 'index')
-    assert.equal(job.state === 'failed' && job.error, `${join(broken, 'project.json')} does not describe the project store it sits in`)
+    assert.deepEqual([job.state, job.state === 'done' && job.indexed], ['done', 1], 'the healthy store is indexed')
+    assert.ok(stores.names().includes(alpha.key))
+    assert.ok(!stores.names().includes('broken-0000aaaa'), 'the skipped store was not opened')
+    assert.ok(!stores.names().includes('other-0000aaaa'), 'the key the broken file names was not opened')
+    assert.deepEqual(stores.skipped(), [`${join(broken, 'project.json')} does not describe the project store it sits in`])
     stores.closeAll()
   })
 })

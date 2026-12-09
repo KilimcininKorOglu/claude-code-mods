@@ -23,6 +23,7 @@ import {
   type Part,
   type SessionCounts,
   type StoredCounts,
+  skippedLines,
 } from './link'
 import { hexOf, keySource, projectKey, projectNameFrom } from './project'
 import {
@@ -227,6 +228,8 @@ type State = {
   pending?: Since
   /** The active memories of the project's store and the global one at the last draw; unset until the daemon answered. */
   stored?: StoredCounts
+  /** The broken stores this session already told the person about, by the daemon's reason. */
+  skippedSaid: Set<string>
   /** The last compact proposal, which `/sage-memory compact apply` writes. */
   compactPlan?: Plan
   /** The commands outcome capture wrote in the last hour, by key. */
@@ -296,8 +299,12 @@ async function toPerson($: EngineInterface, lines: Line[]): Promise<void> {
 /** The active memories of the project's store and the global one, read again at each draw; a failed read keeps the last counts. */
 async function readStored($: EngineInterface, state: State): Promise<void> {
   try {
-    const stats = await ask<{ project: StoreStats; global: StoreStats }>($, state, '/memory/stats', {})
+    const stats = await ask<{ project: StoreStats; global: StoreStats; skipped?: unknown }>($, state, '/memory/stats', {})
     state.stored = { project: stats.project.byStatus.active, global: stats.global.byStatus.active }
+    for (const line of skippedLines(stats.skipped).filter(line => !state.skippedSaid.has(line))) {
+      state.skippedSaid.add(line)
+      await toStream($, 'error', { text: `a memory store was left out, so its memories are not reminded: ${line}`, kind: 'error' })
+    }
   } catch (err) {
     await toStream($, 'error', { text: `the store count was not read: ${errorText(err)}`, kind: 'error' })
   }
@@ -2402,7 +2409,7 @@ function isTyped(e: { text: string; origin: { kind: string } }): boolean {
 }
 
 export const register: Register = on => {
-  const state: State = { enabled: true, ownTaskReads: 0, link: { state: 'off' }, polling: false, guidance: false, loops: new Map(), declared: false, turn: emptyEvidence(), worth: false, turnMid: false, asked: [], relevant: [], captured: new Map(), shortening: false, redating: false, counts: { reminded: 0, rules: 0, used: 0, added: 0 }, redrawing: false }
+  const state: State = { enabled: true, ownTaskReads: 0, link: { state: 'off' }, polling: false, guidance: false, loops: new Map(), declared: false, turn: emptyEvidence(), worth: false, turnMid: false, asked: [], relevant: [], skippedSaid: new Set(), captured: new Map(), shortening: false, redating: false, counts: { reminded: 0, rules: 0, used: 0, added: 0 }, redrawing: false }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)

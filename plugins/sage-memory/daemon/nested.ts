@@ -3,6 +3,7 @@ import { homedir } from 'node:os'
 import { isAbsolute, join, relative } from 'node:path'
 import { isProjectKey } from '../hooks/shared/layout.ts'
 import type { ProjectRef } from '../hooks/shared/protocol.ts'
+import { log, messageOf } from './log.ts'
 
 /**
  * The project stores a session reads besides its own: those whose root is a folder above the
@@ -13,20 +14,49 @@ import type { ProjectRef } from '../hooks/shared/protocol.ts'
  * Writes still go to the session's own store.
  */
 
-/** The projects whose stores are on disk, from the `project.json` each store directory holds. */
+/** Per data directory, why each store the last listing left out was left out. */
+const skippedOf = new Map<string, string[]>()
+
+/**
+ * The projects whose stores are on disk, from the `project.json` each store directory holds. A
+ * store whose file cannot be read or names another store is left out and said once in the log,
+ * so one broken file does not stop every project from reaching its own store.
+ */
 export function projectRefs(dir: string): ProjectRef[] {
   if (!existsSync(dir)) return []
   const refs: ProjectRef[] = []
+  const skipped: string[] = []
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const file = join(dir, entry.name, 'project.json')
     if (!entry.isDirectory() || !isProjectKey(entry.name) || !existsSync(file)) continue
-    const ref = JSON.parse(readFileSync(file, 'utf8')) as Partial<ProjectRef>
-    if (ref.key !== entry.name || typeof ref.root !== 'string' || typeof ref.name !== 'string' || typeof ref.commonDir !== 'string') {
-      throw new Error(`${file} does not describe the project store it sits in`)
-    }
-    refs.push({ key: ref.key, name: ref.name, root: ref.root, commonDir: ref.commonDir })
+    const ref = refIn(file, entry.name)
+    if (typeof ref === 'string') skipped.push(ref)
+    else refs.push(ref)
   }
+  const said = new Set(skippedOf.get(dir) ?? [])
+  for (const line of skipped) if (!said.has(line)) log(`skipped the project store: ${line}`)
+  skippedOf.set(dir, skipped)
   return refs
+}
+
+/** Why the last listing of `dir` left each store out; empty when it left none out. */
+export function skippedStores(dir: string): string[] {
+  return skippedOf.get(dir) ?? []
+}
+
+/** The project the store `key` holds, or why its `project.json` is left out. */
+function refIn(file: string, key: string): ProjectRef | string {
+  let value: unknown
+  try {
+    value = JSON.parse(readFileSync(file, 'utf8'))
+  } catch (err) {
+    return `${file} could not be read: ${messageOf(err)}`
+  }
+  const ref = typeof value === 'object' && value !== null ? (value as Partial<ProjectRef>) : {}
+  if (ref.key !== key || typeof ref.root !== 'string' || typeof ref.name !== 'string' || typeof ref.commonDir !== 'string') {
+    return `${file} does not describe the project store it sits in`
+  }
+  return { key, name: ref.name, root: ref.root, commonDir: ref.commonDir }
 }
 
 /** A folder as the file system names it (`/tmp` is `/private/tmp` on macOS), without a trailing slash; a folder that is gone keeps its name. */

@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { layoutOf } from '../../hooks/shared/layout.ts'
 import type { Memory, Ranking, RememberWritten, SearchHit } from '../../hooks/shared/model.ts'
 import type { ProjectRef } from '../../hooks/shared/protocol.ts'
 import { call } from '../http.ts'
-import { canonical, nestedRefs, rebase } from '../nested.ts'
+import { canonical, nestedRefs, projectRefs, rebase, skippedStores } from '../nested.ts'
 import { startServer } from '../server.ts'
+import { createStores } from '../stores.ts'
 import { cleanUp, tempDir } from './support.ts'
 
 after(cleanUp)
@@ -26,9 +27,10 @@ function projectAt(base: string, path: string, key: string): ProjectRef {
  * A daemon and three projects: `app`, `app/client-ios` below it with a repository of its own, and
  * `web`, a sibling folder of `app`.
  */
-async function withNested(work: (d: { app: ProjectRef; ios: ProjectRef; web: ProjectRef; value: <T>(path: string, body: object) => Promise<T>; ask: (path: string, body: object) => Promise<Reply> }) => Promise<void>): Promise<void> {
+async function withNested(work: (d: { app: ProjectRef; ios: ProjectRef; web: ProjectRef; dir: string; value: <T>(path: string, body: object) => Promise<T>; ask: (path: string, body: object) => Promise<Reply> }) => Promise<void>, before?: (dir: string) => void): Promise<void> {
   const base = tempDir()
   const dir = join(base, 'data')
+  before?.(dir)
   const started = await startServer({ dir, version: '9.9.9', idleMs: 60_000 })
   if (!started.owned) throw new Error(`the daemon of pid ${started.hello.pid} kept the socket`)
   const ask =async (path: string, body: object): Promise<Reply> => {
@@ -42,7 +44,7 @@ async function withNested(work: (d: { app: ProjectRef; ios: ProjectRef; web: Pro
     return reply.value as T
   }
   try {
-    await work({ app: projectAt(base, 'app', 'app-0000aaaa'), ios: projectAt(base, 'app/client-ios', 'client-ios-0000bbbb'), web: projectAt(base, 'web', 'web-0000cccc'), value, ask })
+    await work({ app: projectAt(base, 'app', 'app-0000aaaa'), ios: projectAt(base, 'app/client-ios', 'client-ios-0000bbbb'), web: projectAt(base, 'web', 'web-0000cccc'), dir, value, ask })
   } finally {
     await started.close('test')
   }
@@ -114,6 +116,111 @@ describe('the project stores above and below a session', () => {
       const hits = await value<SearchHit[] | Memory[]>('/memory/search', { project: ios, query: 'web site deploys main branch' })
       assert.deepEqual(hits, [])
     }))
+})
+
+/** Writes `text` as the project.json of the store directory `key` under `dir`. */
+function storeFile(dir: string, key: string, text: string): string {
+  mkdirSync(join(dir, key), { recursive: true })
+  const file = join(dir, key, 'project.json')
+  writeFileSync(file, text)
+  return file
+}
+
+/** The daemon log lines `work` wrote. */
+function logged(work: () => void): string[] {
+  const lines: string[] = []
+  const write = process.stderr.write.bind(process.stderr)
+  process.stderr.write = ((chunk: string | Uint8Array) => {
+    lines.push(String(chunk))
+    return true
+  }) as typeof process.stderr.write
+  try {
+    work()
+  } finally {
+    process.stderr.write = write
+  }
+  return lines
+}
+
+describe('the project stores on disk', () => {
+  test('a store whose project.json cannot be read or names another store is skipped, said once in the log, and the others are listed', () => {
+    const dir = tempDir()
+    const good: ProjectRef = { key: 'good-0000aaaa', name: 'good', root: '/tmp/good', commonDir: '/tmp/good/.git' }
+    storeFile(dir, good.key, JSON.stringify(good))
+    const notJson = storeFile(dir, 'notjson-0000bbbb', '{ "key": ')
+    const other = storeFile(dir, 'other-0000cccc', JSON.stringify(good))
+    const partial = storeFile(dir, 'partial-0000dddd', JSON.stringify({ key: 'partial-0000dddd', name: 'partial' }))
+    const nothing = storeFile(dir, 'null-0000eeee', 'null')
+    const folder = join(dir, 'folder-0000ffff', 'project.json')
+    mkdirSync(folder, { recursive: true })
+    let refs: ProjectRef[] = []
+    const lines = logged(() => {
+      refs = projectRefs(dir)
+      projectRefs(dir)
+    })
+    assert.deepEqual(refs, [good])
+    const skipped = skippedStores(dir)
+    assert.equal(skipped.length, 5)
+    assert.match(skipped.find(line => line.startsWith(notJson)) ?? '', /could not be read: .*JSON/)
+    assert.match(skipped.find(line => line.startsWith(folder)) ?? '', /could not be read: .*EISDIR/)
+    for (const file of [other, partial, nothing]) assert.equal(skipped.find(line => line.startsWith(file)), `${file} does not describe the project store it sits in`)
+    for (const line of skipped) assert.equal(lines.filter(entry => entry.includes(`skipped the project store: ${line}`)).length, 1, line)
+    assert.equal(lines.length, 5, 'two listings write one line per broken store')
+  })
+
+  test('a store whose project.json is broken leaves every other project working, says which file in the counts, and is neither merged nor removed', () => {
+    let brokenDir = ''
+    let brokenFile = ''
+    const bytes = 'null'
+    return withNested(async ({ app, ios, web, value }) => {
+      const written = await remember(value, web, { text: 'The web site deploys from the main branch' })
+      assert.equal((await value<Memory>('/memory/get', { project: web, id: written.id })).id, written.id)
+      assert.deepEqual(await value<ProjectRef>('/project/owner', { project: ios }), ios)
+      await remember(value, app, { text: 'RETRY_LIMIT is 5 for every client of the app' })
+      const stats = await value<{ skipped: string[] }>('/memory/stats', { project: web })
+      assert.deepEqual(stats.skipped, [`${brokenFile} does not describe the project store it sits in`])
+      assert.equal(readFileSync(brokenFile, 'utf8'), bytes, 'the broken file stays as it was')
+      assert.equal(readFileSync(join(brokenDir, 'sage.db'), 'utf8'), 'db', 'the broken store was not merged into the store above it')
+    }, dir => {
+      // A store directory beside the others whose project.json reads as no project at all.
+      brokenDir = join(dir, 'client-ios-0000dddd')
+      mkdirSync(brokenDir, { recursive: true, mode: 0o700 })
+      brokenFile = join(brokenDir, 'project.json')
+      writeFileSync(brokenFile, bytes)
+      writeFileSync(join(brokenDir, 'sage.db'), 'db')
+    })
+  })
+
+  test('a store fixed drops out of the skipped list, and one broken again is said again', () => {
+    const dir = tempDir()
+    const ref: ProjectRef = { key: 'fix-0000aaaa', name: 'fix', root: '/tmp/fix', commonDir: '/tmp/fix/.git' }
+    const file = storeFile(dir, ref.key, 'not json')
+    const first = logged(() => projectRefs(dir))
+    assert.equal(first.length, 1)
+    storeFile(dir, ref.key, JSON.stringify(ref))
+    assert.deepEqual(logged(() => assert.deepEqual(projectRefs(dir), [ref])), [])
+    assert.deepEqual(skippedStores(dir), [])
+    storeFile(dir, ref.key, 'not json again')
+    const again = logged(() => assert.deepEqual(projectRefs(dir), []))
+    assert.equal(again.length, 1)
+    assert.ok(again[0]?.includes(file))
+  })
+
+  test('a store broken after this project opened its own store is in the next skipped list', () => {
+    const dir = tempDir()
+    const root = tempDir()
+    const ref: ProjectRef = { key: 'open-0000aaaa', name: 'open', root, commonDir: root }
+    const stores = createStores(dir)
+    try {
+      stores.project(ref)
+      const file = storeFile(dir, 'later-0000bbbb', 'null')
+      stores.project(ref)
+      const lines = logged(() => assert.deepEqual(stores.skipped(), [`${file} does not describe the project store it sits in`]))
+      assert.equal(lines.length, 1)
+    } finally {
+      stores.closeAll()
+    }
+  })
 })
 
 describe('which stores are above or below', () => {

@@ -5,7 +5,7 @@ import type { ProjectRef } from '../hooks/shared/protocol.ts'
 import { writeAtomic } from './files.ts'
 import { log, messageOf } from './log.ts'
 import { mergeInto, ownerOf } from './merge.ts'
-import { nestedRefs, projectRefs } from './nested.ts'
+import { nestedRefs, projectRefs, skippedStores } from './nested.ts'
 import { applyPragmas, migrate } from './schema.ts'
 
 const REFS_MS = 30_000
@@ -26,6 +26,8 @@ export type Stores = {
   nested: (ref: ProjectRef) => Store[]
   /** The project whose store a session in `ref`'s folder uses: the outermost store above it (`merge.ts`), else `ref` itself. */
   owner: (ref: ProjectRef) => ProjectRef
+  /** Why the store list left each broken store out (`nested.ts`); empty when it left none out. */
+  skipped: () => string[]
   /** Closes every store unused for `maxIdleMs`; answers how many closed. */
   closeIdle: (now: number, maxIdleMs: number) => number
   closeAll: () => void
@@ -152,6 +154,10 @@ export function createStores(dir: string): Stores {
     project,
     owner: ref => ownerOf(ref, projectRefs(dir)) ?? ref,
     nested,
+    skipped: () => {
+      refsOnDisk()
+      return skippedStores(dir)
+    },
     closeIdle,
     closeAll: () => [...open.keys()].forEach(close),
     names: () => [...open.keys()],

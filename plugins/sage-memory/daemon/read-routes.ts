@@ -164,7 +164,7 @@ export function readRoutes(stores: Stores, embeddings: Embeddings): Routes {
     '/memory/gather': post(body => gather(stores, body)),
     '/memory/stats': post(body => {
       const places = placesOf(stores, body)
-      return { project: storeStats(places.project.db), global: storeStats(places.global.db) }
+      return { project: storeStats(places.project.db), global: storeStats(places.global.db), skipped: stores.skipped() }
     }),
   }
 }
