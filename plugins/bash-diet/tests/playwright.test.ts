@@ -29,4 +29,13 @@ describe('playwright', () => {
     expect(r.result[0]?.text).toBe(withoutEcho(CLICK))
     expect(r.isError).toBe(true)
   })
+
+  test('a Playwright call that fails beneath the mod reaches the caller as it came, with no line from the mod', async ($, on) => {
+    const logs: string[] = []
+    on('ui.log', (_, e) => { logs.push(e.text); return { value: undefined } })
+    on('tool.call', { tool: /^mcp__plugin_playwright_playwright__browser_click$/ }, () => { throw new Error('the browser is gone') })
+    const calling = $.tool.call({ tool: 'mcp__plugin_playwright_playwright__browser_click', target: 'e1' } as never)
+    await expect(calling).rejects.toThrow(/^no implementation for tool\.call/)
+    expect(logs).toEqual([])
+  })
 })

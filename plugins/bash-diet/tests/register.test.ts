@@ -39,11 +39,20 @@ type World = {
   clock: ReturnType<typeof mock.clock>
   /** The store every window shares, which a test writes as another window. */
   store: Map<string, unknown>
+  /** Whether the store cannot be read, which fails the mod's own step. */
+  storeFails?: true
+  /** Whether the engine answers a Bash call with a record whose stdout is not text, which fails the filter after the command ran. */
+  malformed?: true
+  /** Whether the Bash tool or the classic session start fails on its own, beneath the mod. */
+  failsBeneath?: true
 }
 
 function world(on: On): World {
   const w: World = { stdout: '', stderr: '', exitCode: 0, files: new Map(), ran: [], procs: [], stats: [], writes: [], removeFails: new Map(), logs: [], statuses: [], decisions: {}, mtimes: new Map(), registered: false, clock: mock.clock(on, { now: new Date(2026, 8, 25, 14, 30).getTime() }), store: new Map() }
-  on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
+  on('store.get', (_, e) => {
+    if (w.storeFails === true) throw new Error('the store is not readable')
+    return { value: w.store.get(e.key) }
+  })
   on('store.set', (_, e) => {
     w.store.set(e.key, e.value)
     return { value: undefined }
@@ -97,10 +106,15 @@ function world(on: On): World {
     return { value: text }
   })
   on('tool.check', (_, e) => ({ decision: w.decisions[(e.input as { command: string }).command] ?? 'allow' }))
-  on('classic.SessionStart', () => ({}))
+  on('classic.SessionStart', () => {
+    if (w.failsBeneath === true) throw new Error('the session start failed beneath')
+    return {}
+  })
   // A non-zero exit is an error result whose text is `Exit code N` and the output, as the engine answers.
   on('tool.call', { tool: 'Bash' }, (_, e) => {
     w.ran.push(e.command)
+    if (w.failsBeneath === true) throw new Error('the command failed beneath')
+    if (w.malformed === true) return { result: { stdout: null, stderr: 'warning: noise', interrupted: false }, text: 'warning: noise' } as never
     if (w.exitCode !== 0) {
       const text = `Exit code ${w.exitCode}\n${w.stdout}`
       return { result: `Error: ${text}`, text, isError: true } as never
@@ -471,5 +485,54 @@ describe('bash-diet', () => {
     await $.command.run(run('off'))
     const off = await $.classic.SessionStart({ source: 'clear' } as never) as { additionalContext?: string[] }
     expect(off.additionalContext).toBe(undefined)
+  })
+
+  test('a filter step that fails before the command runs it as written, with one line until the failure changes', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.stdout = NOISY
+    w.storeFails = true
+    expect(stdoutOf(await bash($, './build.sh'))).toBe(NOISY)
+    expect(stdoutOf(await bash($, './build.sh'))).toBe(NOISY)
+    expect(w.ran).toEqual(['./build.sh', './build.sh'])
+    expect(w.logs.filter(l => l.includes('step failed'))).toEqual([expect.stringMatching(/^the filter step failed, no implementation for store\.get/)])
+  })
+
+  test('a filter step that fails after the command hands the output over as it came, with a note only for a flag the mod added', async ($, on) => {
+    const w = world(on)
+    await started($)
+    const statuses = [...w.statuses]
+    w.malformed = true
+    const flagged = await bash($, 'git log') as { result?: { stdout: unknown; stderr: string }; context?: readonly string[] }
+    const plain = await bash($, './build.sh') as { result?: { stdout: unknown; stderr: string }; context?: readonly string[] }
+    // Each command ran once, the first with the flag the mod added; the failure ran nothing again.
+    expect(w.ran).toEqual(['git log -10', './build.sh'])
+    expect(flagged.result).toEqual({ stdout: null, stderr: 'warning: noise', interrupted: false })
+    expect(flagged.context).toEqual(['bash-diet added -10 to this command, and its filter failed; the output is as the command printed it'])
+    expect(plain.result).toEqual({ stdout: null, stderr: 'warning: noise', interrupted: false })
+    expect(plain.context).toBe(undefined)
+    expect(w.logs.filter(l => l.includes('step failed'))).toEqual([expect.stringMatching(/^the filter step failed, /)])
+    // No saving is counted for a result the model got as it came.
+    expect(w.statuses).toEqual(statuses)
+  })
+
+  test('a command or a session start that fails beneath the mod reaches the caller as it came, with no line from the mod', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.failsBeneath = true
+    await expect(bash($, 'git log')).rejects.toThrow(/^no implementation for tool\.call/)
+    // The command the mod added a flag to ran once: the failure ran nothing again.
+    expect(w.ran).toEqual(['git log -10'])
+    await expect($.classic.SessionStart({ source: 'startup' } as never)).rejects.toThrow(/^no implementation for classic\.SessionStart/)
+    expect(w.logs.filter(l => l.includes('step failed'))).toEqual([])
+  })
+
+  test('a session start whose settings cannot be read goes on without the note, with one line', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.storeFails = true
+    const r = await $.classic.SessionStart({ source: 'startup' } as never) as { additionalContext?: string[] }
+    expect(r.additionalContext).toBe(undefined)
+    expect(w.logs.filter(l => l.includes('step failed'))).toEqual([expect.stringMatching(/^the session start step failed, no implementation for store\.get/)])
   })
 })

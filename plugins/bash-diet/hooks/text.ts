@@ -67,6 +67,11 @@ export function sessionText(calls: number, rawChars: number, shownChars: number)
   return `${calls} result(s) shrunk · ${savingText(rawChars, shownChars)}`
 }
 
+/** What the model reads beside a run the mod added flags to, when the filter failed and the output came as printed. */
+export function flagNote(flags: string[]): string {
+  return `bash-diet added ${flags.join(' ')} to this command, and its filter failed; the output is as the command printed it`
+}
+
 /** How the sidebar colours a line or a part of one. */
 type Tone = 'ok' | 'warn' | 'error' | 'dim'
 export type Part = { text: string; kind?: Tone }

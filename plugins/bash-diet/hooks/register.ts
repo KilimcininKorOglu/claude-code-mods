@@ -10,7 +10,7 @@ import { failureOf, joined, persistedPathOf, planFor, replaces, runFilter, type 
 import { PLAYWRIGHT_TOOL, resultWithoutEcho } from './playwright'
 import { costText } from './pricing'
 import { fullOutputLine, hashOf, isCut, needsFile, sha256Of, staleFiles } from './recall'
-import { AWARENESS, USAGE, filtersText, isExcluded, patternError, sessionLine, sessionText, statusText, tokensOf } from './text'
+import { AWARENESS, USAGE, filtersText, flagNote, isExcluded, patternError, sessionLine, sessionText, statusText, tokensOf } from './text'
 
 const ENABLED_KEY = 'enabled'
 const EXCLUDES_KEY = 'excludes'
@@ -62,11 +62,35 @@ function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
-/** Logs a failure once until a different one comes; the call's own result is never lost to it. */
-function report($: EngineInterface, state: State, what: string, err: unknown): void {
-  const text = `${what}: ${errorText(err)}`
+/** Logs a line once until a different one comes, so a failure every call repeats writes one line. */
+function logOnce($: EngineInterface, state: State, text: string): void {
   if (text !== state.lastError) $.ui.log(text)
   state.lastError = text
+}
+
+/** Logs a failure once until a different one comes; the call's own result is never lost to it. */
+function report($: EngineInterface, state: State, what: string, err: unknown): void {
+  logOnce($, state, `${what}: ${errorText(err)}`)
+}
+
+/** A hook failure as one line: what was thrown, or the time limit when nothing was. */
+function failureText(error: { message?: string }): string {
+  return error.message ?? 'it took too long'
+}
+
+/**
+ * The `.catch` of a hook: a step of the mod's own that failed lets the event go on as it would without the
+ * mod, with one line; a failure beneath the mod reaches the caller as it came, with none, because the
+ * replay rejects again before the line is written.
+ */
+async function goOn<R>($: EngineInterface, state: State, step: string, failure: { error: { message?: string }; called: boolean }, replay: () => Promise<R>): Promise<R> {
+  if (!failure.called) {
+    logOnce($, state, `the ${step} step failed, ${failureText(failure.error)}`)
+    return replay()
+  }
+  const r = await replay()
+  logOnce($, state, `the ${step} step failed, ${failureText(failure.error)}`)
+  return r
 }
 
 /** The session's gain in the shared sidebar, or on the status line while the sidebar is closed. */
@@ -573,7 +597,21 @@ async function filterCall($: EngineInterface, state: State, e: ToolCallInput & {
   if (plan === undefined || (plan.target !== undefined && isExcluded(state.excludes, plan.target.words))) return next(e)
   const command = await withPlanFlags($, e.command, plan)
   const r = await next(command === e.command ? e : { ...e, command })
-  return shrink($, state, e.command, plan, command !== e.command, r)
+  return shrunk($, state, e.command, plan, command !== e.command, r)
+}
+
+/**
+ * The filtered result, or the result as the command printed it when the filter failed, with one line; a
+ * run the mod added flags to also tells the model so, since the output it reads is not the one it asked for.
+ */
+async function shrunk($: EngineInterface, state: State, command: string, plan: Plan, flagged: boolean, r: ToolCallResult<'Bash'>): Promise<ToolCallResult<'Bash'>> {
+  try {
+    return await shrink($, state, command, plan, flagged, r)
+  } catch (err) {
+    logOnce($, state, `the filter step failed, ${errorText(err)}`)
+    if (!flagged || r.deny !== undefined) return r
+    return { ...r, context: [...(r.context ?? []), flagNote(plan.flags)] } as ToolCallResult<'Bash'>
+  }
 }
 
 export const register: Register = on => {
@@ -602,7 +640,7 @@ export const register: Register = on => {
     const r = await next(e)
     await readSettings($, state)
     return state.enabled ? { ...r, additionalContext: [...(r.additionalContext ?? []), AWARENESS] } : r
-  })
+  }).catch(($, e, next) => goOn($, state, 'session start', next, () => next(e)))
 
   on('command.run', { command: 'bash-diet' }, async ($, e) => {
     const text = await runCommand($, state, String(e.args ?? ''))
@@ -611,7 +649,9 @@ export const register: Register = on => {
   })
 
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => filterCall($, state, e, next as never))
+    .catch(($, e, next) => goOn($, state, 'filter', next, () => next(e)))
 
   // Playwright MCP repeats the code of each call in its result; the model already holds that code.
   on('tool.call', { tool: PLAYWRIGHT_TOOL }, async (_$, e, next) => resultWithoutEcho(await next(e)))
+    .catch(($, e, next) => goOn($, state, 'Playwright result', next, () => next(e)))
 }
