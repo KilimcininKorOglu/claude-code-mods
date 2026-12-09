@@ -252,4 +252,19 @@ describe('commit-cadence', () => {
     await expect($.prompt.submit(prompt())).rejects.toThrow(/^no implementation for prompt\.submit/)
     expect(w.logs).toEqual([])
   })
+
+  test('a prompt that fails beneath the mod never reached the model, so the note rides the next prompt', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.status = DIRTY
+    await $.turn.complete(turn())
+    w.failsBeneath = true
+    await expect($.prompt.submit(prompt())).rejects.toThrow(/^no implementation for prompt\.submit/)
+    w.failsBeneath = undefined
+    await $.prompt.submit(prompt())
+    expect(w.contexts.at(-1)?.[0]).toContain('the working tree holds 2 uncommitted file(s)')
+    // Once a prompt carried it, the note is not owed again.
+    await $.prompt.submit(prompt())
+    expect(w.contexts.at(-1)).toBe(undefined)
+  })
 })

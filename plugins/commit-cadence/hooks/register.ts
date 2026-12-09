@@ -193,7 +193,9 @@ export const register: Register = on => {
     if (!state.owed || state.open.length === 0) return next(e)
     await readSettings($, state)
     if (!state.enabled) return next(e)
+    const r = await next({ ...e, context: [...(e.context ?? []), noteText(state.open)] })
+    // Only a prompt that went through carried the note: one that failed beneath leaves it owed.
     state.owed = false
-    return next({ ...e, context: [...(e.context ?? []), noteText(state.open)] })
+    return r
   }).catch(($, e, next) => goOn($, state, 'prompt', next, () => next(e)))
 }
