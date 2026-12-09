@@ -99,6 +99,8 @@ type World = {
   failRegister?: boolean
   /** A store read held until the test releases it. */
   park?: { key: string; arrive: () => void; gate: Promise<void> }
+  /** How many model requests reached the engine beneath the mod. */
+  requests: number
 }
 
 /** Keeps the next read of `key` waiting until the test releases it; `reached` settles once a hook is held there. */
@@ -156,6 +158,7 @@ function world(on: On, answers: ForkAnswer[], opts: { store?: [string, unknown][
     sent: [],
     sid: opts.sid ?? 'S1',
     writes: [],
+    requests: 0,
   }
   on('session.info', () => ({ value: { transcriptPath: w.transcriptPath } }))
   on('settings.read', () => ({ value: w.settings }))
@@ -192,6 +195,8 @@ function world(on: On, answers: ForkAnswer[], opts: { store?: [string, unknown][
   })
   on('turn.complete', (_, e) => ({ text: e.answer }))
   on('turn.step', async function* (_, e) {
+    w.requests++
+    if (w.failBeneath === true) throw new Error('the request failed beneath')
     return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn' as const, usage: usage() }
   })
   on('prompt.submit', (_, e) => {
@@ -738,6 +743,23 @@ describe('always', () => {
       "the minute's redraw failed, no implementation for store.get",
       "the minute's redraw failed, no implementation for clock.now",
     ])
+  })
+
+  test('a request whose step fails goes out, and the person reads once why', async ($, on) => {
+    const w = world(on, [])
+    await $.session.start({ ...session, isInteractive: false })
+    w.failClock = true
+    await step($)
+    await step($, 1)
+    expect([w.requests, w.logs]).toEqual([2, ['the request step failed, no implementation for clock.now']])
+  })
+
+  test('a request that fails beneath the mod reaches the caller as it came, sent once and with no line from the mod', async ($, on) => {
+    const w = world(on, [])
+    await $.session.start({ ...session, isInteractive: false })
+    w.failBeneath = true
+    await expect(step($)).rejects.toThrow(/^no implementation for turn\.step/)
+    expect([w.requests, w.logs]).toEqual([1, []])
   })
 
   test('a turn end whose step fails keeps its answer, says so once, and the next turn arms the ping once the store answers', async ($, on) => {

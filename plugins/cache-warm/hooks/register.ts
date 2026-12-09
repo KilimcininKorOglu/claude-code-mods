@@ -765,7 +765,15 @@ export const register: Register = on => {
   })
 
   on('turn.step', async function* ($, e, next) {
-    if (!e.agentId && (await isLoaded($, s))) await stampRequest($, s)
+    // A .catch here would replay next and send the request twice, so the step
+    // catches its own failure and the request goes out once either way.
+    if (!e.agentId && (await isLoaded($, s))) {
+      try {
+        await stampRequest($, s)
+      } catch (err) {
+        logOnce($, s, 'request', `the request step failed, ${errorText(err)}`)
+      }
+    }
     yield* next(e)
   })
 
