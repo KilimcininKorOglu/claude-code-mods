@@ -86,10 +86,11 @@ async function dropEntries($: EngineInterface, state: State): Promise<void> {
 
 /**
  * Keeps the open finding in `$.store`, so a module loaded again (`/reload-plugins`, an update, a restart)
- * still closes the red entries the one before it wrote.
+ * still closes the red entries the one before it wrote. After `off` the paths are gone but the keys stay,
+ * so the first clean tree after `on` still clears what was drawn.
  */
 async function saveOpen($: EngineInterface, state: State): Promise<void> {
-  if (state.open.length === 0) await $.store.delete(openKey(state.root))
+  if (state.open.length === 0 && state.keys.size === 0) await $.store.delete(openKey(state.root))
   else await $.store.set(openKey(state.root), { paths: state.open, keys: [...state.keys] })
 }
 
@@ -125,7 +126,8 @@ async function afterTurn($: EngineInterface, state: State): Promise<void> {
   const paths = await readTree($, state)
   if (paths === undefined) return
   if (paths.length === 0) {
-    if (state.open.length === 0) return
+    // Red entries an `off` left behind are cleared too, although no paths stand.
+    if (state.open.length === 0 && state.keys.size === 0) return
     state.open = []
     state.owed = false
     await dropEntries($, state)

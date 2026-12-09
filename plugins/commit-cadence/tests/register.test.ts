@@ -189,6 +189,32 @@ describe('commit-cadence', () => {
     expect(bar.sections.at(-1)?.lines).toEqual([{ text: 'the working tree is clean again', kind: 'ok' }])
   })
 
+  withSidebar('a red entry written before off is cleared at the first clean tree after on', async ($, on) => {
+    const store: Record<string, unknown> = {}
+    const w = world(on, store)
+    const bar: Bar = { open: true, sections: [], cleared: [] }
+    seatSidebar(on, bar)
+    await started($)
+    w.status = DIRTY
+    await $.turn.complete(turn())
+    expect(bar.sections.at(-1)?.lines).toEqual([{ text: '2 uncommitted file(s): src/app.ts, src/new.ts', kind: 'error' }])
+    await $.command.run(run('off'))
+    // Off forgets the finding but keeps the keys of what it drew, so a module loaded later can still clear them.
+    expect(store['open:/work']).toEqual({ paths: [], keys: ['dirty-2'] })
+    w.status = ''
+    // Nothing is drawn while the mod is off.
+    await $.turn.complete(turn())
+    expect(bar.cleared).toEqual([])
+    await $.command.run(run('on'))
+    await $.turn.complete(turn())
+    expect(bar.cleared).toEqual(['dirty-2'])
+    expect(bar.sections.at(-1)?.lines).toEqual([{ text: 'the working tree is clean again', kind: 'ok' }])
+    expect(store['open:/work']).toBe(undefined)
+    // A clean tree with nothing left to clear writes no second green line.
+    await $.turn.complete(turn())
+    expect(bar.sections).toHaveLength(2)
+  })
+
   test('a setting another window stored applies here at the next hook that acts on it', async ($, on) => {
     const store: Record<string, unknown> = {}
     const w = world(on, store)
