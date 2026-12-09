@@ -39,6 +39,28 @@ type World = {
   paneRefused?: string
   /** Whether a foreground Bash call hits its timeout and the engine moves it to the background. */
   timesOut: boolean
+  /** The lines the mod wrote to the log. */
+  logs: string[]
+  /** How many prompts reached the engine beneath the mod. */
+  submits: number
+  /** Whether `$.clock.now` fails, which fails a step of the mod's own. */
+  clockFails?: true
+  /** Whether the Bash tool, the TaskStop tool or a prompt fails on its own, beneath the mod. */
+  failsBeneath?: true
+}
+
+/** The test's `on`, with the `clock.now` hook `mock.clock` registers made to fail while `fails` answers true. */
+function failingClock(on: On, fails: () => boolean): On {
+  const register = on as unknown as (...args: unknown[]) => unknown
+  return ((event: string, ...rest: unknown[]) => {
+    if (event !== 'clock.now') return register(event, ...rest)
+    const answer = rest.at(-1) as (...args: unknown[]) => unknown
+    const guarded = (...args: unknown[]): unknown => {
+      if (fails()) throw new Error('the clock is not readable')
+      return answer(...args)
+    }
+    return register(event, ...rest.slice(0, -1), guarded)
+  }) as unknown as On
 }
 
 /** The Bash result a call gets: a task id when it runs in the background, by the model's ask or on a timeout. */
@@ -52,7 +74,8 @@ function bashResult(w: World, e: { run_in_background?: boolean }): Record<string
 }
 
 function world(on: On): World {
-  const w: World = { clock: mock.clock(on, { now: Date.parse('2026-09-19T10:00:00Z') }), statuses: [], panes: [], stopped: [], consents: [], stopFails: false, next: 0, endsWithAgent: false, agentMessages: [], store: new Map(), timesOut: false }
+  const w: World = { clock: mock.clock(failingClock(on, () => w.clockFails === true), { now: Date.parse('2026-09-19T10:00:00Z') }), statuses: [], panes: [], stopped: [], consents: [], stopFails: false, next: 0, endsWithAgent: false, agentMessages: [], store: new Map(), timesOut: false, logs: [], submits: 0 }
+  on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('session.messages', () => ({ value: w.agentMessages }) as never)
   on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
   on('store.set', (_, e) => {
@@ -69,11 +92,20 @@ function world(on: On): World {
     return { value: placed ? { isPlaced: true as const } : { isPlaced: false as const, reason: w.paneRefused ?? '' } }
   })
   on('ui.close', (_, e) => { w.panes = w.panes.filter(p => p.id !== e.id); return { value: undefined } })
-  on('prompt.submit', (_, e) => ({ text: e.text }) as never)
-  on('tool.call', { tool: 'Bash' }, (_, e) => ({ result: bashResult(w, e as { run_in_background?: boolean }), text: 'ok' }) as never)
+  on('prompt.submit', (_, e) => {
+    w.submits += 1
+    if (w.failsBeneath === true) throw new Error('the prompt failed beneath')
+    return { text: e.text } as never
+  })
+  on('tool.call', { tool: 'Bash' }, (_, e) => {
+    const result = bashResult(w, e as { run_in_background?: boolean })
+    if (w.failsBeneath === true) throw new Error('the command failed beneath')
+    return { result, text: 'ok' } as never
+  })
   on('tool.call', { tool: 'TaskStop' }, (_, e) => {
     if (w.stopFails) return { result: 'Error', text: 'No task found', isError: true } as never
     w.stopped.push(e.task_id ?? '')
+    if (w.failsBeneath === true) throw new Error('the stop failed beneath')
     w.consents.push(String((e as { consent?: string }).consent ?? ''))
     return { result: { message: 'Successfully stopped task', task_id: e.task_id ?? '', task_type: 'local_bash' }, text: 'ok' } as never
   })
@@ -428,5 +460,63 @@ describe('bg-tasks', () => {
     w.store.set('enabled', false)
     expect((await $.command.run(run('list'))).text).toBe('off\nno background shell task is running')
     expect(bar.clears).toBe(before + 1)
+  })
+
+  test('a new task step that fails after the command hands the result over as it came, with one line until the failure changes', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.clockFails = true
+    const first = await background($, 'npm run dev') as { result?: { backgroundTaskId?: string } }
+    const second = await background($, 'sleep 600') as { result?: { backgroundTaskId?: string } }
+    expect([first.result?.backgroundTaskId, second.result?.backgroundTaskId]).toEqual(['b1', 'b2'])
+    // Each command ran once: the failure ran nothing again.
+    expect(w.next).toBe(2)
+    expect(w.logs).toEqual([expect.stringMatching(/^the new task step failed, no implementation for clock\.now/)])
+    w.clockFails = undefined
+    // A task whose step failed was never listed.
+    expect((await $.command.run(run('list'))).text).toBe('on\nno background shell task is running')
+  })
+
+  test('a task stop step that fails after the stop hands the result over as it came, with one line', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await background($, 'sleep 600')
+    w.clockFails = true
+    const r = await $.tool.call({ tool: 'TaskStop', task_id: 'b1' } as never) as { isError?: boolean; text?: string }
+    expect([r.isError, r.text]).toEqual([undefined, 'ok'])
+    // The task was stopped once: the failure stopped nothing again.
+    expect(w.stopped).toEqual(['b1'])
+    // The engine names the error's class when it cannot sort the failure, as here.
+    expect(w.logs).toEqual([expect.stringMatching(/^the task stop step failed, (HooksError: )?no implementation for clock\.now/)])
+    w.clockFails = undefined
+    expect((await $.command.run(run('list'))).text).toBe('on\nno background shell task is running')
+  })
+
+  test('a task notification step that fails lets the notification reach the model, with one line', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await background($, 'sleep 600')
+    w.clockFails = true
+    const text = notification('b1', 'completed')
+    const r = await $.prompt.submit({ text, origin: { kind: 'task-notification' } } as never) as { text?: string }
+    expect(r.text).toBe(text)
+    expect(w.submits).toBe(1)
+    expect(w.logs).toEqual([expect.stringMatching(/^the task notification step failed, no implementation for clock\.now/)])
+  })
+
+  test('a command, a stop or a notification that fails beneath the mod reaches the caller as it came, with no line from the mod', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await background($, 'sleep 600')
+    w.failsBeneath = true
+    await expect(background($, 'npm run dev')).rejects.toThrow(/^no implementation for tool\.call/)
+    await expect($.tool.call({ tool: 'TaskStop', task_id: 'b1' } as never)).rejects.toThrow(/^no implementation for tool\.call/)
+    await expect($.prompt.submit({ text: notification('b9', 'completed'), origin: { kind: 'task-notification' } } as never)).rejects.toThrow(/^no implementation for prompt\.submit/)
+    // Each ran once: the failure ran nothing again.
+    expect([w.next, w.stopped, w.submits]).toEqual([2, ['b1'], 1])
+    expect(w.logs).toEqual([])
+    w.failsBeneath = undefined
+    // The stop that failed beneath leaves its task listed, and the failed command added none.
+    expect((await $.command.run(run('list'))).text).toBe('on\nb1     <1m  model  sleep 600')
   })
 })

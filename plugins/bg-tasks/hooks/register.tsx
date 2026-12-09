@@ -13,8 +13,8 @@ const USAGE = 'expects nothing (the pane), list, stop <id>, on or off'
 /** How often the status line's ages are redrawn. */
 const TICK_MS = 30_000
 
-/** The running tasks by id, the on/off setting, and the last stop's result for the pane. */
-type State = { tasks: Map<string, Task>; enabled: boolean; message?: string }
+/** The running tasks by id, the on/off setting, the last stop's result for the pane, and the last failure line written. */
+type State = { tasks: Map<string, Task>; enabled: boolean; message?: string; lastError?: string }
 
 /**
  * Reads the on/off setting from the store, which every window shares, so a change made in another
@@ -58,6 +58,33 @@ function startedTask(r: ToolCallResult<'Bash'>): { id: string; by: Who; endsWith
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
+}
+
+/** Writes a failure line once, until the failure changes, so a failure that repeats on every call does not flood the log. */
+function logOnce($: EngineInterface, state: State, text: string): void {
+  if (text !== state.lastError) $.ui.log(text)
+  state.lastError = text
+}
+
+/** A hook failure's text; one that ran out of its time carries no message. */
+function failureText(error: { message?: string }): string {
+  return error.message ?? 'it took too long'
+}
+
+/**
+ * Lets the event go on past a failed step of the mod's own, with one line. Before `next` ran, the
+ * replay runs the event as it would run without the mod. After it ran, the replay hands back the result
+ * it settled with and runs nothing again; a replay that rejects means the event failed beneath the
+ * mod, which reaches the caller as it came and is not the mod's failure, so it writes no line.
+ */
+async function goOn<R>($: EngineInterface, state: State, step: string, failure: { error: { message?: string }; called: boolean }, replay: () => Promise<R>): Promise<R> {
+  if (!failure.called) {
+    logOnce($, state, `the ${step} step failed, ${failureText(failure.error)}`)
+    return replay()
+  }
+  const r = await replay()
+  logOnce($, state, `the ${step} step failed, ${failureText(failure.error)}`)
+  return r
 }
 
 /** Writes the task list into the shared sidebar; false when the sidebar mod is absent or closed. */
@@ -250,20 +277,20 @@ export const register: Register = on => {
     })
     await changed($, state)
     return r
-  })
+  }).catch(($, e, next) => goOn($, state, 'new task', next, () => next(e)))
 
   on('tool.call', { tool: 'TaskStop' }, async ($, e, next) => {
     const r = await next(e)
     const id = e.task_id ?? e.shell_id
     if (r.deny === undefined && r.isError !== true && id !== undefined && state.tasks.delete(id)) await changed($, state)
     return r
-  })
+  }).catch(($, e, next) => goOn($, state, 'task stop', next, () => next(e)))
 
   // The engine pins this origin, so only its own notification reaches the hook here.
   on('prompt.submit', { origin: { kind: 'task-notification' } }, async ($, e, next) => {
     await closeEnded($, state, e.text, false)
     return next(e)
-  })
+  }).catch(($, e, next) => goOn($, state, 'task notification', next, () => next(e)))
 
   // A subagent reads the notification of its own task inside its loop, never as a main-loop prompt. A
   // person's or a peer's queued message arrives here with the same engine origin, so the text is checked.
