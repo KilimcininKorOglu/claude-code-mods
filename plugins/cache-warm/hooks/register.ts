@@ -91,6 +91,18 @@ function hookFailureText(error: HookFailure): string {
   return error.message ?? 'it took too long'
 }
 
+/**
+ * A failed hook's `.catch`: the event goes on either way, and a failure of the mod's own step gets one line,
+ * because the engine reports it only in its debug log. An event that fails beneath the hook fails the hook
+ * too, and its replay rejects again: that rejection is the caller's as it came, with no line from the mod.
+ * Every hook here calls `next` first, so the replay always returns what that call settled to.
+ */
+async function reportHookFailure<R>($: EngineInterface, step: string, error: HookFailure, replay: () => Promise<R>): Promise<R> {
+  const r = await replay()
+  $.ui.log(`the ${step} step failed, ${hookFailureText(error)}`)
+  return r
+}
+
 function disarm(s: State): void {
   s.pending?.cancel()
   s.pending = null
@@ -678,22 +690,14 @@ export const register: Register = on => {
       scheduleKeepWarm($, s)
     }
     return r
-  }).catch(($, e, next) => {
-    // The engine reports a failed hook only in its debug log; the session start goes on either way.
-    $.ui.log(`the session start step failed, ${hookFailureText(next.error)}`)
-    return next(e)
-  })
+  }).catch(($, e, next) => reportHookFailure($, 'session start', next.error, () => next(e)))
 
   // Only the origin is read; the prompt text passes through untouched.
   on('prompt.submit', async ($, e, next) => {
     const r = await next(e)
     await renewWindow($, s, (e.origin as { kind?: string } | undefined)?.kind)
     return r
-  }).catch(($, e, next) => {
-    // The message still goes; only the window it would have armed again is missing.
-    $.ui.log(`the prompt step failed, ${hookFailureText(next.error)}`)
-    return next(e)
-  })
+  }).catch(($, e, next) => reportHookFailure($, 'prompt', next.error, () => next(e)))
 
   on('command.run', { command: 'cache-warm' }, async ($, e) => ({ text: await warmCommand($, s, String(e.args ?? '')) }))
 
@@ -721,9 +725,5 @@ export const register: Register = on => {
     disarm(s)
     await showStatus($, s)
     return r
-  }).catch(($, e, next) => {
-    // Only the redraw is missing; the compaction itself is done.
-    $.ui.log(`the compaction step failed, ${hookFailureText(next.error)}`)
-    return next(e)
-  })
+  }).catch(($, e, next) => reportHookFailure($, 'compaction', next.error, () => next(e)))
 }

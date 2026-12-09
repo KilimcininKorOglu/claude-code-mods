@@ -84,6 +84,11 @@ type World = {
   failStore?: boolean
   /** `$.clock.now` rejects, as an engine call that fails. */
   failClock?: boolean
+  /**
+   * The engine beneath the mod fails the message or the compaction itself; the test engine reports that
+   * as `no implementation for <event>`.
+   */
+  failBeneath?: boolean
 }
 
 const storeFailure = () => new Error('the store cannot be read')
@@ -147,12 +152,16 @@ function world(on: On, answers: ForkAnswer[], opts: { store?: [string, unknown][
     return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn' as const, usage: usage() }
   })
   on('prompt.submit', (_, e) => {
+    if (w.failBeneath === true) throw new Error('the message failed beneath')
     if (w.drop !== undefined) return { drop: w.drop }
     const origin = e.origin as { kind?: string; name?: string; asUser?: boolean } | undefined
     if (origin?.kind === 'plugin' && origin.name === 'cache-warm' && origin.asUser === true) w.sent.push(e.text)
     return { text: e.text }
   })
-  on('session.compact', (_, e) => ({ messages: e.messages }))
+  on('session.compact', (_, e) => {
+    if (w.failBeneath === true) throw new Error('the compaction failed beneath')
+    return { messages: e.messages }
+  })
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('ui.status', (_, e) => { w.statuses.push(e.text); return { value: undefined } })
   on('model.fork', () => {
@@ -283,6 +292,15 @@ describe('keep warm', () => {
     const r = await $.session.compact({ trigger: 'manual', messages })
     expect(r.messages).toEqual(messages)
     expect(w.logs.at(-1)).toMatch(/^the compaction step failed, /)
+  })
+
+  test('a compaction that fails beneath the mod reaches the caller as it came, with no line from the mod', async ($, on) => {
+    const w = world(on, [])
+    await $.session.start({ ...session, isInteractive: false })
+    w.failBeneath = true
+    const messages = [{ role: 'user' as const, text: 'old', toolUses: [] }]
+    await expect($.session.compact({ trigger: 'manual', messages })).rejects.toThrow(/^no implementation for session\.compact/)
+    expect(w.logs.filter(l => l.includes('step failed'))).toEqual([])
   })
 
   test('a new turn moves the ping later', async ($, on) => {
@@ -682,6 +700,14 @@ describe('always', () => {
     expect(w.logs.at(-1)).toMatch(/^the session start step failed, /)
   })
 
+  test('a resume that fails beneath the mod reaches the caller as it came, with no line from the mod', async ($, on) => {
+    const w = resumeWorld(on, [['request:S1', START - 30 * MIN]])
+    await $.session.start({ ...session, isInteractive: false })
+    w.failBeneath = true
+    await expect($.classic.SessionStart(resumed(30 * 60))).rejects.toThrow(/^no implementation for classic\.SessionStart/)
+    expect(w.logs.filter(l => l.includes('step failed'))).toEqual([])
+  })
+
   test('the endless loop keeps pinging past six hours', async ($, on) => {
     const w = world(on, Array.from({ length: 8 }, () => warm), { store: [['always', true]] })
     await $.session.start(session)
@@ -940,6 +966,14 @@ describe('store per session', () => {
     expect(w.logs.at(-1)).toMatch(/^the prompt step failed, /)
   })
 
+  test('a message that fails beneath the mod reaches the caller as it came, with no line from the mod', async ($, on) => {
+    const w = world(on, [warm])
+    await $.session.start({ ...session, isInteractive: false })
+    w.failBeneath = true
+    await expect($.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'composer' } })).rejects.toThrow(/^no implementation for prompt\.submit/)
+    expect(w.logs.filter(l => l.includes('step failed'))).toEqual([])
+  })
+
   test('a window stored without its length ends without coming back', async ($, on) => {
     const w = world(on, [warm, warm, warm], { store: [['deadline:S1', START + 2 * HOUR]] })
     await $.session.start(session)
@@ -982,7 +1016,10 @@ const resumed = (seconds: number, tokens = 300_000) =>
 /** A world for a resumed session with a context worth keeping. */
 function resumeWorld(on: On, store: [string, unknown][]): World {
   const w = world(on, [warm], { store: [['always', true], ...store] })
-  on('classic.SessionStart', () => ({}))
+  on('classic.SessionStart', () => {
+    if (w.failBeneath === true) throw new Error('the session start failed beneath')
+    return {}
+  })
   w.live.tokens = 300_000
   return w
 }
