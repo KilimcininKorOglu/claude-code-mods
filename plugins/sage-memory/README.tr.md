@@ -433,7 +433,7 @@ Eşik artık 0.45'tir. 300 kayıtlık sentetik bir bench'te, İngilizce, Türkç
 - Model bir metnin ilk 512 token'ını okur. Bu yüzden bundan uzun tek bir cümle sadece başlangıcıyla ve kelimeleriyle bulunur.
 - Claude Code'un LSP tool'unda rename yoktur. Bu yüzden adı değiştirilen bir symbol, anchor'ını taşımaz.
 - `project.json` dosyası okunamayan ya da başka bir store'u anlatan bir proje store'u, dosya düzelene kadar dışarıda kalır. Kayıtları hatırlatılmaz, hiçbir birleştirme onu almaz. Nedeni her oturumda bir kez kırmızı bir satırla yazılır.
-- Başka bir pencerenin başlattığı daemon, bir penceredeki mod'dan yeniyse o pencere daemon'u kullanamaz. Durum satırı `daemon failed: the daemon of pid ... is newer ...` gösterir ve her komut bu nedeni yazar. `/reload-plugins` çalışana kadar o pencerede hiçbir kayıt hatırlatılmaz veya kaydedilmez.
+- Başka bir pencerenin başlattığı daemon, bir penceredeki mod'dan daha yeni bir protokol kullanıyorsa o pencere daemon'u kullanamaz. Durum satırı `daemon failed: the daemon of pid ... is newer ...` gösterir ve daemon'a ihtiyaç duyan her komut bu nedeni yazar. `/reload-plugins` çalışana kadar o pencerede hiçbir kayıt hatırlatılmaz veya kaydedilmez. Aynı protokoldeki daha yeni bir daemon kullanılır.
 
 ## Geliştirme
 

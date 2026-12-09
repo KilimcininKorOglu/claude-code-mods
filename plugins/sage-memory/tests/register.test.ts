@@ -271,7 +271,7 @@ describe('sage-memory', () => {
     expect(String(stats.text)).toMatch(/^project: 2 memories/)
   })
 
-  // A window whose hooks are older than the daemon another window started cannot start it again; the person must read why.
+  // A window whose hooks speak an older protocol than the daemon another window started cannot start it again; the person must read why.
   const NEWER = 'the daemon of pid 7 is newer (version 9.0.0, protocol 99) than this plugin (version 0.1.0, protocol 1)'
 
   withSidebar('a command whose daemon cannot be started again answers with the reason', async ($, on) => {

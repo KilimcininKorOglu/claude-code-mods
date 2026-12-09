@@ -216,7 +216,7 @@ Reach L3, starts a long-lived local process, sends turns to a model, and downloa
 - The model reads the first 512 tokens of a text, so a single sentence longer than that is found by its opening and its words alone.
 - Claude Code's LSP tool has no rename, so a renamed symbol does not move its anchor.
 - A project store whose `project.json` cannot be read, or describes another store, is left out until the file is fixed: its memories are not reminded, nothing merges it, and one red line per session says why.
-- A window whose mod is older than the daemon another window started cannot use it: its line shows `daemon failed: the daemon of pid ... is newer ...`, each command answers with that reason, and no memory is reminded or saved there until `/reload-plugins`.
+- A window whose mod speaks an older protocol than the daemon another window started cannot use it: its line shows `daemon failed: the daemon of pid ... is newer ...`, each command that needs the daemon answers with that reason, and no memory is reminded or saved there until `/reload-plugins`. A newer daemon of the same protocol is used.
 
 ## Development
 
