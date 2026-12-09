@@ -17,7 +17,11 @@ export type LoadOptions = { allowRemote: boolean; onProgress: (detail: string) =
  * model under `runtime/`. A test hands the daemon one of its own.
  */
 export type Runtime = {
-  /** Whether the package and every file of the model are in place. */
+  /**
+   * Whether some version of the package and every file of the model are in place. An older
+   * version left by an earlier setup still loads, so an update of the plugin does not turn
+   * embeddings off; setup installs the pinned version over it.
+   */
   installed: () => boolean
   /** Whether the package alone is in place, at the pinned version. */
   packageReady: () => boolean
@@ -54,6 +58,10 @@ type PackageJson = { version?: string; exports?: { node?: { import?: { default?:
 function packageJson(layout: Layout): PackageJson | undefined {
   const file = join(packageDir(layout), 'package.json')
   return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as PackageJson) : undefined
+}
+
+function packagePresent(layout: Layout): boolean {
+  return packageJson(layout)?.version !== undefined
 }
 
 function packageReady(layout: Layout): boolean {
@@ -134,7 +142,7 @@ function install(layout: Layout, onLine: (line: string) => void, signal: AbortSi
 /** transformers.js under the layout's runtime directory. */
 export function transformersRuntime(layout: Layout): Runtime {
   return {
-    installed: () => packageReady(layout) && modelPresent(layout),
+    installed: () => packagePresent(layout) && modelPresent(layout),
     packageReady: () => packageReady(layout),
     install: (onLine, signal) => install(layout, onLine, signal),
     load: options => load(layout, options),
