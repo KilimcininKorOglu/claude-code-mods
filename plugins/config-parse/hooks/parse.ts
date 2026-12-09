@@ -169,12 +169,15 @@ function stepQuoted(s: Scan, c: string, next: string | undefined): number {
 }
 
 /**
- * Inside double quotes, a `\` escape or a `$(` opening read as two characters; 0 when it is neither. At the
- * last character the quote is still open, so the text is refused whichever way that character is read.
+ * Inside double quotes, a `\` escape or a `$(` opening read as two characters; 0 when it is neither. A `\` before
+ * a newline joins the two lines; before any other character it stays in the word, as bash(1) keeps it before
+ * every character but `$`, `` ` ``, `"`, `\` and a newline. The word keeps it before those four too: a word that
+ * starts with any of them or with `\` is never an option, so no answer here changes. At the last character the
+ * quote is still open, so the text is refused whichever way that character is read.
  */
 function stepPair(s: Scan, c: string, next: string | undefined): number {
   if (s.quote !== '"') return 0
-  if (c === '\\') s.word += next
+  if (c === '\\') s.word += next === '\n' ? '' : c + (next ?? '')
   else if (c === '$' && next === '(') {
     s.depth++
     s.word += '$('

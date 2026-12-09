@@ -465,6 +465,9 @@ describe('config-parse', () => {
       'git commit --dry-run --no-dry-r* -m x', 'git commit --dry-run --no-dry-ru? -m x', 'git commit --dry-run --no-dry-ru[n] -m x',
       'git commit --dry-run --no-dry-ru\\n -m x', 'git commit --dry-run "--no-dry-run" -m x',
       'git commit --dry-run "`echo --no-dry-run`" -m x',
+      // bash(1) QUOTING, measured in zsh and bash: inside double quotes a backslash stays before a character that is
+      // not special, so git reads "\-m" as a pathspec, and a backslash before a newline joins the lines.
+      'git commit -m x --dry-run "\\-m" --no-dry-run', 'git commit --dry-run "--no-dry-\\\nrun" -m x',
       // A zsh glob group --no-dry-r(u)n made a real commit the same way. A lone ( or ) fails in the shell, so
       // each one alone stops the call, and the group stops with it.
       'git commit --dry-run --no-dry-ru(n -m x', 'git commit --dry-run --no-dry-run) -m x',

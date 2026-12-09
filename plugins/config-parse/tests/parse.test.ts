@@ -163,6 +163,9 @@ describe('parse', () => {
       'git commit -m x package.json', 'git commit -mx package.json', 'git commit -m x -- -x.json',
       // A pathspec none of whose letters is a short option that takes files.
       'git commit -m x README.md',
+      // bash(1) QUOTING: inside double quotes the backslash stays before a character that is not special, so git
+      // reads "\-m" as a pathspec, not as a second -m that takes README.md as its value.
+      'git commit -m x "\\-m" README.md',
       'git commit --all -m x', 'git commit --include -m x', 'git commit --only --amend -m x', 'git commit --interactive',
       'git commit --patch -m x', 'git commit --pathspec-from-file=list -m x', 'git commit --patc -m x',
       'git commit -a -m x', 'git commit -am x', 'git commit -i -m x', 'git commit -o --amend -m x', 'git commit -p -m x',
