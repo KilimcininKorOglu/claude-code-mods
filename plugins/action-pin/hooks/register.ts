@@ -71,16 +71,16 @@ function report($: EngineInterface, state: State, err: unknown): void {
 /**
  * Each action with its commit; one that GitHub does not answer keeps its ref alone. The lookups run at once,
  * so a slow API holds the edit for one answer's time; their results are taken in the order of the file.
+ * The last error is forgotten only when every lookup of the edit resolved, so a lookup that fails beside
+ * one that resolves is not logged again at each edit.
  */
 async function withShas($: EngineInterface, state: State, uses: readonly Unpinned[]): Promise<Unpinned[]> {
   const named = uses.slice(0, MAX_NAMED)
   const settled = await Promise.allSettled(named.map(use => resolveSha($, state, use)))
+  if (settled.every(r => r.status === 'fulfilled')) state.lastError = undefined
   const out = named.map((use, i) => {
     const r = settled[i]
-    if (r?.status === 'fulfilled') {
-      state.lastError = undefined
-      return { ...use, sha: r.value }
-    }
+    if (r?.status === 'fulfilled') return { ...use, sha: r.value }
     report($, state, r?.reason)
     return use
   })

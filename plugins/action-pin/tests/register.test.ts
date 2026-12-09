@@ -333,6 +333,23 @@ describe('action-pin', () => {
     expect(failures).toEqual(['a commit SHA was not resolved: api.github.com answered HTTP 403 for actions/cache@main'])
   })
 
+  test('a lookup that fails beside one that resolves is still logged once', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await edit($, WORKFLOW, '', '  - uses: actions/checkout@v4')
+    // checkout@v4 is known now and resolves from the session's own answers; cache@main asks GitHub and fails.
+    w.fails = true
+    const both = '  - uses: actions/checkout@v4\n  - uses: actions/cache@main'
+    await $.tool.call({ tool: 'Write', file_path: `${ROOT}/${WORKFLOW}`, content: both } as never)
+    await $.tool.call({ tool: 'Write', file_path: `${ROOT}/${WORKFLOW}`, content: both } as never)
+    const line = 'a commit SHA was not resolved: api.github.com answered HTTP 403 for actions/cache@main'
+    expect(w.logs.filter(l => l.startsWith('a commit SHA was not resolved'))).toEqual([line])
+    // An edit whose every lookup resolves forgets the error, so the next failure is logged again.
+    await $.tool.call({ tool: 'Write', file_path: `${ROOT}/${WORKFLOW}`, content: '  - uses: actions/checkout@v4' } as never)
+    await $.tool.call({ tool: 'Write', file_path: `${ROOT}/${WORKFLOW}`, content: both } as never)
+    expect(w.logs.filter(l => l.startsWith('a commit SHA was not resolved'))).toEqual([line, line])
+  })
+
   test('a 200 answer that is not one commit SHA is not taken as the commit', async ($, on) => {
     const w = world(on)
     await started($)
