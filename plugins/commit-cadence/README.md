@@ -15,7 +15,7 @@ A long session easily ends with twenty changed files and one giant commit, where
    A path that holds a control character, a double quote or a backslash is shown the way `git status` shows it, in double quotes with C escapes (`"a\033[2Jb\nc.txt"`). A crafted file name therefore cannot start a new line in the note or a terminal sequence in the line.
 4. Your next prompt carries a note only the model reads: what is uncommitted, and that every finished and verified piece belongs in its own commit now. The note goes out once per report, so one prompt carries it and the next one does not. A prompt that fails before it reaches the model leaves the note for the next prompt.
 5. When the tree is clean again, a green line closes the finding: `the working tree is clean again`. The red entries written since the tree was last clean are cleared first, so they do not come back when the pane restores its stream. `/commit-cadence off` forgets the paths but keeps the keys of the red entries, so the first clean tree after `on` still clears them and writes the green line.
-6. While a finding stands, it is kept in `$.store` per repository: its paths and the keys of its red entries. A module loaded again (`/reload-plugins`, an update, a restart) picks it up at session start. It can then still clear the red entries written before it, without reporting the same paths or sending the note again.
+6. While a finding stands, it is kept in `$.store` per repository: its paths and the keys of its red entries. A module loaded again (`/reload-plugins`, an update, a restart) picks it up at session start. It can then still clear the red entries written before it, without reporting the same paths or sending the note again. After `off`, in this window or another, only the keys stay stored, so the tree is reported again once the mod is on.
 7. `/commit-cadence` measures on the spot and prints the setting and what the tree holds.
 
 It stops nothing. You decide what is worth a commit, and the model reads the note as a reminder, not as a gate.
@@ -51,7 +51,7 @@ Reach L2: it runs a process.
     1. Reads:    the paths git status names in the session's own directory. It reads no file content, no prompt and no answer.
     2. Runs:     git status --porcelain=v1 -z, once per main-loop turn that ends while the mod is on, and once per /commit-cadence status
     3. Sends:    to the model, the count and the first six paths of the uncommitted files, with one sentence about committing them
-    4. Persists: in $.store, the on/off setting, and per repository the open finding (the uncommitted paths and the keys of their red entries) until the tree is clean
+    4. Persists: in $.store, the on/off setting, and per repository the open finding (the uncommitted paths and the keys of their red entries) until the tree is clean; after off, only the keys
     5. Hostile input: the only text drawn and sent is the paths git itself printed, cut to six names and a count; a path with a control character, a double quote or a backslash is C-quoted as git does
 
 ## Limits

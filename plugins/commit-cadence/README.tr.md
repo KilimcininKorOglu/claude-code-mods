@@ -15,7 +15,7 @@ Uzun bir session çoğu zaman yirmi değişmiş dosya ve tek bir büyük commit 
    Kontrol karakteri, çift tırnak ya da ters bölü içeren bir path, `git status` nasıl gösteriyorsa öyle gösterilir: çift tırnak içinde ve C escape'leriyle (`"a\033[2Jb\nc.txt"`). Bu yüzden özel hazırlanmış bir dosya adı notta yeni bir satır başlatamaz. Satırda da bir terminal dizisi başlatamaz.
 4. Bir sonraki prompt'unuzla birlikte modele bir not gönderilir. Bu notu sadece model okur. Not commit edilmemiş dosyaları listeler. Bitmiş ve doğrulanmış her parçanın hemen kendi commit'ine alınmasını ister. Not her sorun için bir kez gönderilir. Bir prompt notu taşır, sonraki prompt taşımaz. Prompt modele ulaşmadan başarısız olursa not bir sonraki prompt'a kalır.
 5. Tree yeniden temizlenince yeşil bir satır sorunu kapatır: `the working tree is clean again`. Önce tree'nin son temiz olduğu andan bu yana yazılan kırmızı kayıtlar silinir. Böylece pane stream'ini geri yüklediğinde bu kayıtlar yeniden görünmez. `/commit-cadence off` path'leri unutur, ama kırmızı kayıtların key'lerini saklar. Böylece `on` sonrasındaki ilk temiz tree bu kayıtları yine siler ve yeşil satırı yazar.
-6. Sorun açık kaldığı sürece her repository için `$.store` içinde tutulur. Tutulan bilgiler path'ler ve kırmızı kayıtların key'leridir. Modül yeniden yüklenince sorun session başında geri okunur. Modül bir `/reload-plugins`, bir güncelleme ya da yeniden başlatma ile yüklenmiş olabilir. Ardından mod, önceki modülün yazdığı kırmızı kayıtları silebilir. Aynı path'leri yeniden göstermez ve notu tekrar göndermez.
+6. Sorun açık kaldığı sürece her repository için `$.store` içinde tutulur. Tutulan bilgiler path'ler ve kırmızı kayıtların key'leridir. Modül yeniden yüklenince sorun session başında geri okunur. Modül bir `/reload-plugins`, bir güncelleme ya da yeniden başlatma ile yüklenmiş olabilir. Ardından mod, önceki modülün yazdığı kırmızı kayıtları silebilir. Aynı path'leri yeniden göstermez ve notu tekrar göndermez. Bu pencerede ya da başka bir pencerede yapılan `off` sonrasında yalnız key'ler saklanır. Bu yüzden mod yeniden açılınca tree yeniden gösterilir.
 7. `/commit-cadence` tree'yi o anda ölçer. Ayarı ve tree'deki değişiklikleri yazar.
 
 Mod hiçbir işlemi durdurmaz. Hangi değişikliğin commit edileceğine siz karar verirsiniz. Model de notu bir engel olarak değil, hatırlatma olarak okur.
@@ -51,7 +51,7 @@ Reach L2: mod bir process çalıştırır.
     1. Okur:         session'ın kendi dizininde git status'un listelediği path'leri; dosya içeriği, prompt ya da cevap okumaz
     2. Çalıştırır:   git status --porcelain=v1 -z; mod açıkken biten her main loop turn'ünde ve her /commit-cadence status komutunda bir kez
     3. Gönderir:     modele commit edilmemiş dosyaların sayısını ve ilk altı path'ini, bunları commit etmeyle ilgili tek bir cümleyle
-    4. Saklar:       açık/kapalı ayarını $.store içinde; tree temizlenene kadar her repository için açık sorunu (commit edilmemiş path'ler ve kırmızı kayıtların key'leri)
+    4. Saklar:       açık/kapalı ayarını $.store içinde; tree temizlenene kadar her repository için açık sorunu (commit edilmemiş path'ler ve kırmızı kayıtların key'leri); off sonrasında yalnız key'leri
     5. Düşman girdi: ekrana yazılan ve modele gönderilen tek metin git'in kendi yazdığı path'lerdir; altı ad ve bir sayıyla sınırlıdır; kontrol karakteri, çift tırnak ya da ters bölü içeren bir path git'teki gibi C-quote edilir
 
 ## Sınırlar
