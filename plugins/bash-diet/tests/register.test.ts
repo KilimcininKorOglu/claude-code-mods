@@ -1,8 +1,30 @@
-import { describe, expect, mock, test, tier, type Engine } from 'claude-code/testing'
+import { describe, expect, mock, test, tier, type Engine, type Plugin, type TestBody } from 'claude-code/testing'
 import type { CommandRunInput, On } from 'claude-code'
 import { callRows } from './transcript'
 
 tier('user')
+
+/** sidebar as an inline plugin: it adds `$.sidebar`, whose calls the hooks of `seatSidebar` answer. */
+const SIDEBAR: Plugin = {
+  name: 'sidebar',
+  register(on) {
+    const stub = async (): Promise<never> => { throw new Error('answered by the test world') }
+    on('engine.create', async (_, e, next) => ({ ...(await next(e)), sidebar: { set: stub, clear: stub, isOpen: stub } }))
+  },
+}
+
+const withSidebar = (name: string, body: TestBody) => test(name, { plugins: [SIDEBAR] }, body)
+
+/** Whether the pane is open, and the sections it took. */
+type Bar = { open: boolean; sections: { key: string; title: string; lines: string[] }[] }
+
+function seatSidebar(on: On, bar: Bar): void {
+  on('sidebar.set', (_, e) => {
+    const s = e as unknown as { key: string; title: string; lines: { text: string }[] }
+    if (bar.open) bar.sections.push({ key: s.key, title: s.title, lines: s.lines.map(l => l.text) })
+    return { value: bar.open }
+  })
+}
 
 const TMP = '/Users/u/tmp'
 const DIR = `${TMP}/bash-diet`
@@ -59,10 +81,36 @@ type World = {
   spawned: string[][]
   /** Transcripts `cat` stops on after what it wrote of them: what it writes to stderr, and the signal that ended it, if one did. */
   unreadable: Map<string, { stderr: string; signal?: string }>
+  /** A directory whose listing fails, as when a file stands where it should be. */
+  listFails?: string
+  /** Files whose read fails although they are there, as when their permission was taken back. */
+  readFails: Set<string>
+  /** Whether a file's details cannot be read. */
+  statFails?: true
+  /** Whether the permission check fails instead of answering. */
+  checkFails?: true
+  /** Whether the session's spend cannot be read. */
+  usageFails?: true
+  /** Whether the temporary directory cannot be read from the environment. */
+  tmpdirFails?: true
+}
+
+/** `on` with the `env.get` answers guarded, so a test can make the read of TMPDIR fail. */
+function failingTmpdir(on: On, fails: () => boolean): On {
+  const register = on as unknown as (...args: unknown[]) => unknown
+  return ((event: string, ...rest: unknown[]) => {
+    if (event !== 'env.get') return register(event, ...rest)
+    const answer = rest.at(-1) as (...args: unknown[]) => unknown
+    const guarded = (...args: unknown[]): unknown => {
+      if (fails() && (args[1] as { name: string }).name === 'TMPDIR') throw new Error('the environment is not readable')
+      return answer(...args)
+    }
+    return register(event, ...rest.slice(0, -1), guarded)
+  }) as unknown as On
 }
 
 function world(on: On): World {
-  const w: World = { stdout: '', stderr: '', exitCode: 0, files: new Map(), ran: [], procs: [], stats: [], writes: [], removeFails: new Map(), logs: [], statuses: [], decisions: {}, checks: [], mtimes: new Map(), registered: false, clock: mock.clock(on, { now: new Date(2026, 8, 25, 14, 30).getTime() }), store: new Map(), spawned: [], unreadable: new Map() }
+  const w: World = { stdout: '', stderr: '', exitCode: 0, files: new Map(), ran: [], procs: [], stats: [], writes: [], removeFails: new Map(), logs: [], statuses: [], decisions: {}, checks: [], mtimes: new Map(), registered: false, clock: mock.clock(on, { now: new Date(2026, 8, 25, 14, 30).getTime() }), store: new Map(), spawned: [], unreadable: new Map(), readFails: new Set() }
   on('store.get', async (_, e) => {
     if (w.storeFails === true) throw new Error('the store is not readable')
     await passPark(w, `store:${e.key}`)
@@ -73,7 +121,7 @@ function world(on: On): World {
     w.store.set(e.key, e.value)
     return { value: undefined }
   })
-  mock.env(on, { TMPDIR: `${TMP}/`, HOME: '/Users/u' })
+  mock.env(failingTmpdir(on, () => w.tmpdirFails === true), { TMPDIR: `${TMP}/`, HOME: '/Users/u' })
   on('session.start', (_, e) => {
     if (w.failsBeneath === true) throw new Error('the session start failed beneath')
     return { cwd: e.cwd }
@@ -88,8 +136,14 @@ function world(on: On): World {
   on('session.root', () => ({ value: '/Users/u/app' }))
   on('session.id', () => ({ value: 's1' }))
   on('session.model', () => ({ value: 'claude-opus-5-5' }))
-  on('session.usage', () => ({ value: { startedAt: 0, context: {} as never, rateLimits: [], cost: { usd: 1.5 } } }))
-  on('fs.list', (_, e) => ({ value: childrenOf(w, e.path) }))
+  on('session.usage', () => {
+    if (w.usageFails === true) throw new Error('the spend is not readable')
+    return { value: { startedAt: 0, context: {} as never, rateLimits: [], cost: { usd: 1.5 } } }
+  })
+  on('fs.list', (_, e) => {
+    if (e.path === w.listFails) throw new Error(`ENOTDIR ${e.path}`)
+    return { value: childrenOf(w, e.path) }
+  })
   on('process.spawn', async function* (_, e) {
     if (w.spawnFails === true) throw new Error('cat did not start')
     w.spawned.push([...e.argv])
@@ -110,7 +164,11 @@ function world(on: On): World {
     await passPark(w, `exists:${e.path}`)
     return { value: w.files.has(e.path) || [...w.files.keys()].some(k => k.startsWith(`${e.path}/`)) }
   })
-  on('fs.stat', (_, e) => (w.stats.push(e.path), { value: { kind: 'file', size: w.files.get(e.path)?.length ?? 0, mtimeMs: w.mtimes.get(e.path) ?? 1, isLink: false } }))
+  on('fs.stat', (_, e) => {
+    if (w.statFails === true) throw new Error(`EACCES ${e.path}`)
+    w.stats.push(e.path)
+    return { value: { kind: 'file', size: w.files.get(e.path)?.length ?? 0, mtimeMs: w.mtimes.get(e.path) ?? 1, isLink: false } }
+  })
   on('fs.write', (_, e) => {
     if (w.refused !== undefined && e.path.startsWith(w.refused)) throw new Error(`EACCES ${e.path}`)
     w.writes.push(e.path)
@@ -134,10 +192,11 @@ function world(on: On): World {
   })
   on('fs.read', (_, e) => {
     const text = w.files.get(e.path)
-    if (text === undefined) throw new Error(`ENOENT ${e.path}`)
+    if (text === undefined || w.readFails.has(e.path)) throw new Error(`ENOENT ${e.path}`)
     return { value: text }
   })
   on('tool.check', (_, e) => {
+    if (w.checkFails === true) throw new Error('the permission check did not answer')
     const command = (e.input as { command: string }).command
     w.checks.push(command)
     return { decision: w.decisions[command] ?? 'allow' }
@@ -869,5 +928,176 @@ describe('bash-diet', () => {
     const r = await $.classic.SessionStart({ source: 'startup' } as never) as { additionalContext?: string[] }
     expect(r.additionalContext).toBe(undefined)
     expect(w.logs.filter(l => l.includes('step failed'))).toEqual([expect.stringMatching(/^the session start step failed, no implementation for store\.get/)])
+  })
+
+  // Pruning only tidies up: a directory it cannot list does not keep the start from its end, and is said once.
+  test('full outputs that cannot be listed leave the start going, with one line across starts', async ($, on) => {
+    const w = world(on)
+    put(w, `${DIR}/a.log`, 'x')
+    w.listFails = DIR
+    await started($)
+    await started($)
+    expect(w.registered).toBe(true)
+    expect(w.logs).toEqual([expect.stringMatching(/^old full-output files were not pruned: no implementation for fs\.list/)])
+  })
+
+  // A reloaded module neither overwrites the records written before it nor restarts the count (seedGain).
+  test('saving records of this session that cannot be read are said once, and are not counted', async ($, on) => {
+    const w = world(on)
+    const file = `${GAIN_DIR}/2026-09-25-s1.jsonl`
+    put(w, file, JSON.stringify({ at: w.clock.now() - 60_000, project: 'app', family: 'git status', raw: 400, shown: 100 }))
+    w.readFails.add(file)
+    await started($)
+    expect(w.registered).toBe(true)
+    expect(w.logs).toEqual([expect.stringMatching(/^the saving records of this session were not read: no implementation for fs\.read/)])
+    expect((await $.command.run(run(''))).text).toBe('on · no Bash result shrunk yet')
+  })
+
+  // AGENTS.md "State mods": the section stands in the sidebar and the status line is cleared while the pane
+  // holds it; a pane that does not take it leaves the saving on the status line.
+  withSidebar('an open pane takes the saving and clears the status line, and a closed one leaves it on the status line', async ($, on) => {
+    const w = world(on)
+    const bar: Bar = { open: true, sections: [] }
+    seatSidebar(on, bar)
+    await started($)
+    w.stdout = NOISY
+    await bash($, './build.sh')
+    expect(bar.sections.at(-1)).toEqual({ key: 'session', title: 'Bash output', lines: [expect.stringMatching(/^1 result\(s\) shrunk/)] })
+    expect(w.statuses).toEqual([undefined, undefined])
+    bar.open = false
+    await bash($, './build.sh')
+    expect(w.statuses.at(-1)).toMatch(/^2 result\(s\) shrunk/)
+    expect(bar.sections).toHaveLength(2)
+  })
+
+  // The person asked for the report: a reading that fails fails the command, so the error reaches them.
+  test('a report or a cost whose reading fails fails the command, and changes nothing stored', async ($, on) => {
+    const w = world(on)
+    await started($)
+    put(w, `${GAIN_DIR}/2026-09-24-s0.jsonl`, '')
+    w.readFails.add(`${GAIN_DIR}/2026-09-24-s0.jsonl`)
+    const transcript = '/Users/u/.claude/projects/-Users-u-app/s1.jsonl'
+    put(w, transcript, callRows('a', 'node -e 1', 'x').join('\n'))
+    w.mtimes.set(transcript, w.clock.now())
+    w.spawnFails = true
+    w.usageFails = true
+    const stored = new Map(w.store)
+    const outcomes: string[] = []
+    for (const args of ['gain', 'discover', 'learn', 'learn write', 'cost']) outcomes.push(String(await outcomeOf($, args)))
+    expect(outcomes).toEqual(Array(5).fill(expect.stringMatching(/no implementation for /)))
+    expect(w.store).toEqual(stored)
+    expect(w.files.has('/Users/u/app/.claude/rules/cli-corrections.md')).toBe(false)
+  })
+
+  test('rule files that cannot be read leave the rules read before in force, with one line', async ($, on) => {
+    const w = world(on)
+    await started($)
+    put(w, GLOBAL_RULES, ruleFile('^./build.sh', 'ok'))
+    const [n1, o1, n2, o2] = ['noise 1', 'ok one', 'noise 2', 'ok two'].map(l => `${l} ${'.'.repeat(40)}`)
+    w.stdout = `${n1}\n${o1}\n${n2}\n${o2}\n`
+    expect(stdoutOf(await bash($, './build.sh'))).toBe(`${o1}\n${o2}`)
+    w.statFails = true
+    expect(stdoutOf(await bash($, './build.sh'))).toBe(`${o1}\n${o2}`)
+    expect(stdoutOf(await bash($, './build.sh'))).toBe(`${o1}\n${o2}`)
+    expect(w.logs).toEqual([expect.stringMatching(/^the filter rules were not read: no implementation for fs\.stat/)])
+  })
+
+  // A check that gives no answer allows nothing: the command runs as the model wrote it, unfiltered.
+  test('a permission check that fails runs the command as written, with one line', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.stdout = NOISY
+    w.checkFails = true
+    expect(stdoutOf(await bash($, 'git status'))).toBe(NOISY)
+    expect(stdoutOf(await bash($, 'git status'))).toBe(NOISY)
+    expect(w.ran).toEqual(['git status', 'git status'])
+    expect(w.logs).toEqual([expect.stringMatching(/^the filter step failed, no implementation for tool\.check/)])
+  })
+
+  test('a temporary directory that cannot be read keeps no full output, says so once, and the filtered text goes without the file line', async ($, on) => {
+    const w = world(on)
+    w.tmpdirFails = true
+    await started($)
+    w.exitCode = 2
+    w.stdout = `${'x'.repeat(600)}\n${'again\n'.repeat(30)}`
+    expect((await bash($, './build.sh')).deny).toBe(`Exit code 2\n${'x'.repeat(600)}\nagain (×30)`)
+    expect((await bash($, './build.sh')).deny).toBe(`Exit code 2\n${'x'.repeat(600)}\nagain (×30)`)
+    expect(w.logs).toEqual([
+      expect.stringMatching(/^old full-output files were not pruned: no implementation for /),
+      expect.stringMatching(/^the full output was not kept: no implementation for /),
+    ])
+  })
+
+  // Over the read limit or gone, the engine's own preview reaches the model unfiltered, and nothing is counted.
+  test('a result whose kept file cannot be read reaches the model as the engine gave it, with nothing counted', async ($, on) => {
+    const w = world(on)
+    await started($)
+    const preview = `<persisted-output>\nOutput too large. Full output saved to: /Users/u/.claude/gone.txt\n\nPreview (first 2KB):\n${NOISY}</persisted-output>`
+    w.stdout = preview
+    w.persisted = '/Users/u/.claude/gone.txt'
+    const done = await bash($, './build.sh')
+    expect(stdoutOf(done)).toBe(preview)
+    expect((done.result as Record<string, unknown>).persistedOutputPath).toBe('/Users/u/.claude/gone.txt')
+    w.persisted = undefined
+    w.exitCode = 1
+    const failed = await bash($, './build.sh')
+    expect(failed.deny).toBe(undefined)
+    expect(failed.text).toBe(`Exit code 1\n${preview}`)
+    expect((await $.command.run(run(''))).text).toBe('on · no Bash result shrunk yet')
+    expect(w.logs).toEqual([])
+  })
+
+  // logOnce: a step's line comes again when the step fails another way, and not while it fails the same way.
+  test('a step that fails another way says so again, and the same way again stays quiet', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.stdout = NOISY
+    w.storeFails = true
+    await bash($, 'git status')
+    await bash($, 'git status')
+    w.storeFails = undefined
+    w.checkFails = true
+    await bash($, 'git status')
+    await bash($, 'git status')
+    w.checkFails = undefined
+    w.storeFails = true
+    await bash($, 'git status')
+    expect(w.logs).toEqual([
+      expect.stringMatching(/^the filter step failed, no implementation for store\.get/),
+      expect.stringMatching(/^the filter step failed, no implementation for tool\.check/),
+      expect.stringMatching(/^the filter step failed, no implementation for store\.get/),
+    ])
+  })
+
+  // The store is hostile input: a value of a shape the mod never writes reads as no excludes and no trust,
+  // and the filter stays on.
+  test('stored excludes the mod never writes are left out, and the filter stays on', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.stdout = NOISY
+    w.store.set('excludes', [42, null, './build.sh'])
+    expect(stdoutOf(await bash($, './build.sh'))).toBe(NOISY)
+    expect(stdoutOf(await bash($, './other.sh'))).toBe('step\nretrying (×40)\ndone')
+    expect((await $.command.run(run('excludes'))).text).toBe('./build.sh')
+    w.store.set('excludes', './build.sh')
+    expect(stdoutOf(await bash($, './build.sh'))).toBe('step\nretrying (×40)\ndone')
+    expect((await $.command.run(run('excludes'))).text).toBe('no excludes')
+    for (const enabled of ['false', 0, null]) {
+      w.store.set('enabled', enabled)
+      expect(stdoutOf(await bash($, './build.sh'))).toBe('step\nretrying (×40)\ndone')
+    }
+    expect(w.logs).toEqual([])
+  })
+
+  test('a stored trust the mod never writes trusts nothing', async ($, on) => {
+    const w = world(on)
+    await started($)
+    put(w, PROJECT_RULES, ruleFile('^./build.sh', 'ok'))
+    w.stdout = ['noise 1', 'ok one', 'noise 2', 'ok two'].map(l => `${l} ${'.'.repeat(40)}\n`).join('')
+    for (const trusted of ['sha', null, 42, ['x'], { [PROJECT_RULES]: 42 }]) {
+      w.store.set('trusted', trusted)
+      expect(stdoutOf(await bash($, './build.sh'))).toBe(w.stdout)
+    }
+    expect(w.logs).toEqual([expect.stringMatching(/filter rule\(s\) are not trusted and do not run/)])
   })
 })
