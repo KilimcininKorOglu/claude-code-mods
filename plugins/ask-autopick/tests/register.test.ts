@@ -1,7 +1,7 @@
 import { describe, expect, mock, test, tier, type Engine, type MockClock, type Plugin, type TestBody } from 'claude-code/testing'
 import type { CommandRunInput, On } from 'claude-code'
 
-import { bareError, minutesOf, pickedLine, picksOf, waitsLine, waitsLog } from '../hooks/pick'
+import { bareError, isNewFailure, minutesOf, pickedLine, picksOf, waitsLine, waitsLog } from '../hooks/pick'
 
 tier('user')
 
@@ -83,6 +83,10 @@ type World = {
   failSet?: boolean
   /** The next read of the wait waits for this promise, so a test can step in between the two reads. */
   holdMinutes?: Promise<void>
+  /** The engine refuses the mod's command. */
+  failRegister?: boolean
+  /** The session start fails beneath the mod. */
+  failStart?: boolean
 }
 
 function world(on: On, store: Record<string, unknown> = {}): World {
@@ -101,8 +105,14 @@ function world(on: On, store: Record<string, unknown> = {}): World {
     w.store.set(e.key, e.value)
     return { value: undefined }
   })
-  on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('session.start', (_, e) => {
+    if (w.failStart === true) throw new Error('the session cannot start')
+    return { cwd: e.cwd }
+  })
+  on('command.register', (_, e) => {
+    if (w.failRegister === true) throw new Error('the command cannot be registered')
+    return { value: { command: e.name } }
+  })
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('tool.call', { tool: /^AskUserQuestion$/ }, (_, e) => new Promise((resolve, reject) => {
     w.asked++
@@ -446,6 +456,34 @@ describe('ask-autopick', () => {
     // A failure with no prefix, and the mod's name later in the text, stay as they are.
     expect(bareError('it took too long')).toBe('it took too long')
     expect(bareError('the step ask-autopick: picked was not written')).toBe('the step ask-autopick: picked was not written')
+  })
+
+  // AGENTS.md K2 (the goOn form): a failed step of the mod's own says why once, and the session goes on.
+  test('a session start whose command cannot be registered goes on, says so once, and questions are still picked', async ($, on) => {
+    const w = world(on, { enabled: true, minutes: 1 })
+    w.failRegister = true
+    await started($)
+    await started($)
+    expect(w.logs).toEqual(['the session start step failed, no implementation for command.register'])
+    const call = ask($, [COLOR])
+    await w.clock.advance(60_000)
+    const r = (await call) as Answered
+    expect(r.result?.answers).toEqual({ 'Renk?': 'Mavi (Recommended)' })
+  })
+
+  // AGENTS.md K2: a failure beneath the mod is the caller's as it came, and it is not the mod's to report.
+  test('a session start that fails beneath the mod reaches the caller as it came, with no line', async ($, on) => {
+    const w = world(on)
+    w.failStart = true
+    await expect(started($)).rejects.toThrow(/^no implementation for session\.start/)
+    expect(w.logs).toEqual([])
+  })
+
+  // The line goes once per step until that step fails another way (the logOnce convention).
+  test('a failure is said again only when its text differs from the last one', async () => {
+    expect(isNewFailure(undefined, 'a')).toBe(true)
+    expect(isNewFailure('a', 'a')).toBe(false)
+    expect(isNewFailure('a', 'b')).toBe(true)
   })
 
   test('the wait is set in minutes, kept, and a value out of range is refused', async ($, on) => {

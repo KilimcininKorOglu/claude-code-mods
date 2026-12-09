@@ -1,6 +1,6 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, HookFailure, Register, ToolCallResult } from 'claude-code'
-import { bareError, DEFAULT_MINUTES, minutesOf, pickedLine, pickedNote, picksOf, questionsOf, statusText, USAGE, waitsLine, type Line, type Question } from './pick'
+import { bareError, DEFAULT_MINUTES, isNewFailure, minutesOf, pickedLine, pickedNote, picksOf, questionsOf, statusText, USAGE, waitsLine, type Line, type Question } from './pick'
 
 const ENABLED_KEY = 'enabled'
 const MINUTES_KEY = 'minutes'
@@ -84,6 +84,8 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
 }
 
 export const register: Register = on => {
+  // The last session start line written, so a start that fails the same way again writes nothing.
+  let lastStartFailure: string | undefined
   on('session.start', async ($, e, next) => {
     const r = await next(e)
     await $.command.register({
@@ -92,6 +94,14 @@ export const register: Register = on => {
       argumentHint: '[on | off | <minutes>]',
       immediate: true,
     })
+    return r
+  }).catch(async ($, e, next) => {
+    // `next` runs first, so the catch always comes after it: a replay that rejects is a failure beneath
+    // the mod and the caller's as it came; one that resolves leaves the mod's own step to report.
+    const r = await next(e)
+    const line = `the session start step failed, ${hookFailureText(next.error)}`
+    if (isNewFailure(lastStartFailure, line)) $.ui.log(line)
+    lastStartFailure = line
     return r
   })
 

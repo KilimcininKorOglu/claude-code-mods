@@ -114,6 +114,11 @@ export function bareError(message: string): string {
   return message.replace(/^HooksError: /, '').replace(/^ask-autopick: /, '')
 }
 
+/** Whether a step's failure line is worth writing: once per step, and again only when its text changes. */
+export function isNewFailure(last: string | undefined, text: string): boolean {
+  return text !== last
+}
+
 /** The `/ask-autopick` status. */
 export function statusText(enabled: boolean, minutes: number): string {
   return enabled
