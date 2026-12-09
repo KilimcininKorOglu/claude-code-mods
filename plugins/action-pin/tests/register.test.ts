@@ -528,7 +528,7 @@ describe('action-pin', () => {
     expect(r.context?.[0]).toContain(`actions/checkout@v4 → ${SHA}`)
     expect(r.context?.[0]).toContain(`actions/cache@v4 → ${SHA}`)
     const failures = w.logs.filter(l => l.startsWith('a commit SHA was not resolved'))
-    expect(failures).toEqual(['a commit SHA was not resolved: bad/..@v1 does not name a GitHub repository', 'a commit SHA was not resolved: also/..@v2 does not name a GitHub repository'])
+    expect(failures).toEqual(['a commit SHA was not resolved: bad/..@v1 is not a ref of a GitHub repository', 'a commit SHA was not resolved: also/..@v2 is not a ref of a GitHub repository'])
   })
 
   test('an action that names no GitHub repository is never asked of the API', async ($, on) => {
@@ -537,7 +537,18 @@ describe('action-pin', () => {
     const r = await edit($, WORKFLOW, '', '  - uses: evil/..@v1')
     expect(w.urls).toEqual([])
     expect(r.context?.[0]).toContain('evil/..@v1')
-    expect(w.logs).toContain('a commit SHA was not resolved: evil/..@v1 does not name a GitHub repository')
+    expect(w.logs).toContain('a commit SHA was not resolved: evil/..@v1 is not a ref of a GitHub repository')
+  })
+
+  test('a ref of `..` is never asked of the API, and the note still asks for a pin', async ($, on) => {
+    const w = world(on)
+    await started($)
+    // `commits/..` would ask GitHub for the repository itself, not for a commit.
+    const r = await edit($, WORKFLOW, '', '  - uses: actions/checkout@..')
+    expect(w.urls).toEqual([])
+    expect(r.context?.[0]).toContain('actions/checkout@..')
+    const failures = w.logs.filter(l => l.startsWith('a commit SHA was not resolved'))
+    expect(failures).toEqual(['a commit SHA was not resolved: actions/checkout@.. is not a ref of a GitHub repository'])
   })
 
   // A step of the mod's own that failed lets the event go on as it would without the mod, with one line per

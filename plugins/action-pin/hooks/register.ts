@@ -62,7 +62,7 @@ async function resolveSha($: EngineInterface, state: State, use: Unpinned): Prom
   const known = state.shas.get(key)
   if (known !== undefined) return known
   const url = commitUrl(use.action, use.ref)
-  if (url === undefined) throw new Error(`${key} does not name a GitHub repository`)
+  if (url === undefined) throw new Error(`${key} is not a ref of a GitHub repository`)
   const r = await $.http.fetch(url, { headers: HEADERS })
   if (!r.ok) throw new Error(`api.github.com answered HTTP ${r.status} for ${key}`)
   const sha = r.text.trim()

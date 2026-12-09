@@ -69,7 +69,7 @@ Reach L3: it reaches the network.
     2. Runs:     git rev-parse --show-toplevel once at the session's start, to show workflows against the repository root
     3. Sends:    the public action name and its ref (for example actions/checkout and v4) to api.github.com, at most 10 per edit, once each per session; no token, no repository content, no file path
     4. Persists: in $.store, the on/off setting and the mode; the resolved SHAs live in memory for one session
-    5. Hostile input: an action whose owner or repository breaks GitHub's naming rules (`a/..`, `a/b?x`) is never sent; the answer is used only when it is 40 hex characters, and it is written into the note alone; the mod never edits a file
+    5. Hostile input: an action whose owner or repository breaks GitHub's naming rules (`a/..`, `a/b?x`), or whose ref is empty, `.` or `..`, is never sent; the answer is used only when it is 40 hex characters, and it is written into the note alone; the mod never edits a file
 
 ## Limits
 

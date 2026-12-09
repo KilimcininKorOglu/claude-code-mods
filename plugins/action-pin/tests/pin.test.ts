@@ -56,6 +56,18 @@ describe('pin', () => {
     for (const action of notRepositories) expect(commitUrl(action, 'v1'), action).toBe(undefined)
   })
 
+  test('a ref that would leave the commit path is never sent, and every other ref is one path segment', async () => {
+    // `commits/` lists the commits and `commits/..` reaches the repository itself: neither answers one commit.
+    expect(commitUrl('actions/checkout', ''), 'empty').toBe(undefined)
+    expect(commitUrl('actions/checkout', '.'), '.').toBe(undefined)
+    expect(commitUrl('actions/checkout', '..'), '..').toBe(undefined)
+    // These stay inside `commits/`, so GitHub answers them as a ref.
+    expect(commitUrl('actions/checkout', '.hidden')).toBe('https://api.github.com/repos/actions/checkout/commits/.hidden')
+    expect(commitUrl('actions/checkout', '...')).toBe('https://api.github.com/repos/actions/checkout/commits/...')
+    expect(commitUrl('actions/checkout', 'v4/..')).toBe('https://api.github.com/repos/actions/checkout/commits/v4%2F..')
+    expect(commitUrl('actions/checkout', 'v1.2.3')).toBe('https://api.github.com/repos/actions/checkout/commits/v1.2.3')
+  })
+
   test('the note names the SHA to write, and says so without one', async () => {
     const withSha = [{ action: 'actions/checkout', ref: 'v4', sha: SHA }]
     expect(noteText(withSha)).toContain(`actions/checkout@v4 → ${SHA}`)
