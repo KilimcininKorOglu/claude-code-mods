@@ -588,6 +588,20 @@ async function seedLastRequest($: EngineInterface, s: State, now: number): Promi
 }
 
 /**
+ * Starts what the store holds for a loaded conversation: it seeds the last request, then runs the endless
+ * loop of `always`, which every session of every project starts whatever window this one left, or else
+ * this session's own window, whose ping goes one period after that request like any window's.
+ */
+async function startStored($: EngineInterface, s: State, now: number): Promise<void> {
+  const live = (await $.session.usage()).context.tokens
+  if (live) s.ctx = live
+  // A loaded conversation this module has not seen a request of: a reload, or an update mid-session.
+  if (live && !s.lastRequestAt) await seedLastRequest($, s, now)
+  if (s.always) await startEndless($, s)
+  else if (hasWindow(s)) await arm($, s)
+}
+
+/**
  * Sends the keep-warm message after a resume. The resumed process has no reply to fork, so no ping can
  * go before one comes, and the cache would lapse an hour after the last request while the person wrote
  * nothing. The message is a real turn: it reads the cache, and its end arms the ping again. It runs from
@@ -656,13 +670,7 @@ export const register: Register = on => {
     await readFast($, s)
     // A reload gets no classic.SessionStart, and a ping can come before the first turn names the model.
     s.model ??= await $.session.model()
-    const live = (await $.session.usage()).context.tokens
-    if (live) s.ctx = live
-    // A loaded conversation this module has not seen a request of: a reload, or an update mid-session.
-    if (live && !s.lastRequestAt) await seedLastRequest($, s, now)
-    // The always switch is one global key, so every session of every project starts the endless loop,
-    // whatever the last window of this session left behind.
-    if (s.always) await startEndless($, s)
+    await startStored($, s, now)
     await registerCommands($)
     // A -p run draws nothing, so only an interactive session redraws on a timer, and only while a window runs.
     if (e.isInteractive) $.clock.every(REDRAW_MS, () => { if (hasWindow(s)) void redrawEachMinute($, s) })

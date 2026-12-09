@@ -944,6 +944,51 @@ describe('store per session', () => {
     expect(w.forks).toBe(1)
   })
 
+  test('a reload inside a window pings one period after the last request a turn kept', async ($, on) => {
+    const w = world(on, [warm], { store: [['deadline:S1', START + 5 * HOUR], ['window:S1', 6 * HOUR], ['request:S1', START - 5 * MIN]] })
+    w.live.tokens = 200_000
+    await $.session.start(session)
+    expect((await $.command.run(run('cache-warm', 'status'))).text).toBe('5h left · ping in 45m')
+    await w.clock.advance(44 * MIN)
+    expect(w.forks).toBe(0)
+    await w.clock.advance(MIN)
+    expect(w.forks).toBe(1)
+  })
+
+  test('a reload inside a window counts from a later kept ping, and keeps the window\'s own period', async ($, on) => {
+    const ping = { kind: 'ping', read: 200_000, write: 300, usd: 0.05, at: START - 10 * MIN }
+    const w = world(on, [warm], {
+      store: [['deadline:S1', START + 5 * HOUR], ['window:S1', 6 * HOUR], ['every:S1', 20 * MIN], ['request:S1', START - 40 * MIN], ['last:S1', ping]],
+    })
+    w.live.tokens = 200_000
+    await $.session.start(session)
+    expect((await $.command.run(run('cache-warm', 'status'))).text).toMatch(/^5h left · ping in 10m · last ping read 200k /)
+    await w.clock.advance(9 * MIN)
+    expect(w.forks).toBe(0)
+    await w.clock.advance(MIN)
+    expect(w.forks).toBe(1)
+  })
+
+  test('a reload inside a window with no request kept pings one period after the transcript\'s last write', async ($, on) => {
+    const w = world(on, [warm], { store: [['deadline:S1', START + 5 * HOUR], ['window:S1', 6 * HOUR]] })
+    w.live.tokens = 200_000
+    w.transcripts.set(TRANSCRIPT, START - 10 * MIN)
+    await $.session.start(session)
+    await w.clock.advance(39 * MIN)
+    expect(w.forks).toBe(0)
+    await w.clock.advance(MIN)
+    expect(w.forks).toBe(1)
+  })
+
+  test('a reload inside a window whose last request is older than the cache pays no cold ping', async ($, on) => {
+    const w = world(on, [warm], { store: [['deadline:S1', START + 5 * HOUR], ['window:S1', 6 * HOUR], ['request:S1', START - 2 * HOUR]] })
+    w.live.tokens = 200_000
+    await $.session.start(session)
+    expect((await $.command.run(run('cache-warm', 'status'))).text).toBe('5h left · waiting for the first turn')
+    await w.clock.advance(2 * HOUR)
+    expect(w.forks).toBe(0)
+  })
+
   test('a stored period with no window left of it does not set the period of the next window', async ($, on) => {
     const w = world(on, [warm], { store: [['every:S1', 20 * MIN], ['window:S1', 2 * HOUR]] })
     await $.session.start(session)
