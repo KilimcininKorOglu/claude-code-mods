@@ -547,11 +547,11 @@ describe('bg-tasks', () => {
   })
 
   // The person reads a press's result in the pane, which a failed redraw leaves as it was, so each press
-  // writes its own line with the stop's result, also when the same failure ends the next press.
+  // writes its own line with the stop's result, also when the next press writes the very same line.
   test('a pane stop whose redraw fails keeps the stop and writes its result at every press', async ($, on) => {
     const w = world(on)
     await started($)
-    await background($, 'npm run dev')
+    await background($, 'sleep 600')
     await background($, 'sleep 600')
     await $.command.run(run(''))
     const ui = await pane($)
@@ -561,10 +561,9 @@ describe('bg-tasks', () => {
     await ui.press({ key: 'stop:b2' })
     await w.clock.settle()
     expect(w.stopped).toEqual(['b1', 'b2'])
-    expect(w.logs).toEqual([
-      expect.stringMatching(/^stopped: npm run dev; the redraw step failed, .*clock\.now/),
-      expect.stringMatching(/^stopped: sleep 600; the redraw step failed, .*clock\.now/),
-    ])
+    expect(w.logs).toHaveLength(2)
+    expect(w.logs[0]).toMatch(/^stopped: sleep 600; the redraw step failed, .*clock\.now/)
+    expect(w.logs[1]).toBe(w.logs[0])
     w.clockFails = undefined
     expect((await $.command.run(run('list'))).text).toBe('on\nno background shell task is running')
   })
