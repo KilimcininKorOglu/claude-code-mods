@@ -41,6 +41,14 @@ describe('parse', () => {
     expect(envError('1BAD=2')).toBe('line 1 is not a setting: 1BAD=2')
   })
 
+  // python-dotenv's parse_binding reads a key with no `=` as a setting with no value, then an optional
+  // comment; Compose takes the same line and reads the value from the shell.
+  test('takes a bare .env key, with or without export, as a setting', async () => {
+    expect(envError('KEY\nexport OTHER\nTHIRD  # set in the shell\nFOURTH\r\n')).toBe(undefined)
+    expect(envError('KEY extra\n')).toBe('line 1 is not a setting: KEY extra')
+    expect(envError('two words\n')).toBe('line 1 is not a setting: two words')
+  })
+
   // python-dotenv reads a quoted value up to its closing quote across lines (its quoted-value patterns use
   // DOTALL); the setting decided that a quote never closed to the file's end is the finding.
   test('reads a quoted .env value across lines, and a quote never closed is the finding', async () => {

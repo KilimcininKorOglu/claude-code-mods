@@ -49,8 +49,8 @@ export function jsoncText(text: string): string {
   return text.replace(STRING_OR_COMMENT, keepString).replace(STRING_OR_TRAILING_COMMA, keepString)
 }
 
-/** A line of a .env file that is not a comment, an empty line or `KEY=value`. */
-const ENV_LINE = /^\s*(export\s+)?[A-Za-z_][A-Za-z0-9_]*\s*=/
+/** A setting line of a .env file: `KEY=value`, or a bare `KEY` with an optional comment, `export` in front. */
+const ENV_LINE = /^\s*(export\s+)?[A-Za-z_][A-Za-z0-9_]*\s*(?:=|#|$)/
 
 /** A setting whose value starts with a quote after `=` and spaces, which python-dotenv reads across lines. */
 const QUOTED = /^\s*(?:export\s+)?[A-Za-z_][A-Za-z0-9_]*\s*=[ \t]*(["'])/
