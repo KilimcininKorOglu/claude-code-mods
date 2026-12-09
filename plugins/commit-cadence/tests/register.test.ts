@@ -41,21 +41,34 @@ const turn = (over: { agentId?: string } = {}): TurnCompleteInput => ({
 
 const prompt = (): PromptSubmitInput => ({ text: 'devam', origin: { kind: 'composer' }, wait: false })
 
-/** The logged lines, and what `git status` answers in this world. */
-type World = { logs: string[]; status: string; exitCode: number; contexts: (readonly string[] | undefined)[] }
+/**
+ * The logged lines, and what `git status` answers in this world. `storeFails` makes the store unreadable, a
+ * step of the mod's own; `failsBeneath` makes the turn's end and the prompt fail beneath the mod.
+ */
+type World = { logs: string[]; status: string; exitCode: number; contexts: (readonly string[] | undefined)[]; commands: string[]; storeFails?: true; failsBeneath?: true }
 
 /** `store` is what an earlier module of the same repository left in `$.store`. */
 function world(on: On, store: Record<string, unknown> = {}): World {
-  const w: World = { logs: [], status: '', exitCode: 0, contexts: [] }
-  on('store.get', (_, e) => ({ value: store[e.key] }))
+  const w: World = { logs: [], status: '', exitCode: 0, contexts: [], commands: [] }
+  on('store.get', (_, e) => {
+    if (w.storeFails) throw new Error('the store is not readable')
+    return { value: store[e.key] }
+  })
   on('store.set', (_, e) => { store[e.key] = JSON.parse(JSON.stringify(e.value)); return { value: undefined } })
   on('store.delete', (_, e) => { delete store[e.key]; return { value: undefined } })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.cwd', () => ({ value: '/work' }))
-  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('command.register', (_, e) => { w.commands.push(e.name); return { value: { command: e.name } } })
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
-  on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
-  on('prompt.submit', (_, e) => { w.contexts.push(e.context); return { text: e.text } })
+  on('turn.complete', (_, e) => {
+    if (w.failsBeneath) throw new Error('the turn failed')
+    return { text: e.answer ?? '' }
+  })
+  on('prompt.submit', (_, e) => {
+    w.contexts.push(e.context)
+    if (w.failsBeneath) throw new Error('the prompt failed')
+    return { text: e.text }
+  })
   on('process.run', () => ({ value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: w.exitCode, stdout: w.status, stderr: '' } }))
   return w
 }
@@ -196,5 +209,47 @@ describe('commit-cadence', () => {
     expect(store['open:/work']).toBe(undefined)
     // A stored value of another shape is not trusted.
     expect(openOf({ paths: 'a', keys: [] })).toBe(undefined)
+  })
+
+  test('a prompt whose step fails goes on as typed, writes one line, and the note waits for the next prompt', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.status = DIRTY
+    await $.turn.complete(turn())
+    w.storeFails = true
+    expect((await $.prompt.submit(prompt())).text).toBe('devam')
+    expect(w.contexts.at(-1)).toBe(undefined)
+    await $.prompt.submit(prompt())
+    expect(w.logs).toEqual(['2 uncommitted file(s): src/app.ts, src/new.ts', expect.stringMatching(/^the prompt step failed, no implementation for store\.get/)])
+    w.storeFails = undefined
+    await $.prompt.submit(prompt())
+    expect(w.contexts.at(-1)?.[0]).toContain('the working tree holds 2 uncommitted file(s)')
+  })
+
+  test('a turn end or a session start whose step fails goes on, with one line each', async ($, on) => {
+    const w = world(on)
+    w.storeFails = true
+    await started($)
+    w.status = DIRTY
+    expect((await $.turn.complete(turn())).text).toBe('done')
+    // The command is in place although the session start's store read failed.
+    expect(w.commands).toEqual(['commit-cadence'])
+    expect(w.logs).toEqual([
+      expect.stringMatching(/^the session start step failed, no implementation for store\.get/),
+      expect.stringMatching(/^the turn end step failed, no implementation for store\.get/),
+    ])
+    w.storeFails = undefined
+    await $.turn.complete(turn())
+    expect(w.logs.at(-1)).toBe('2 uncommitted file(s): src/app.ts, src/new.ts')
+  })
+
+  test('a turn end or a prompt that fails beneath the mod reaches the caller as it came, with no line from the mod', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.status = DIRTY
+    w.failsBeneath = true
+    await expect($.turn.complete(turn())).rejects.toThrow(/^no implementation for turn\.complete/)
+    await expect($.prompt.submit(prompt())).rejects.toThrow(/^no implementation for prompt\.submit/)
+    expect(w.logs).toEqual([])
   })
 })

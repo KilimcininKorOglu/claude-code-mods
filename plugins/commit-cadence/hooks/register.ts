@@ -11,9 +11,36 @@ const CONSUMER = 'commit-cadence'
 
 /**
  * The on/off setting, the directory the session started in, the paths last reported, whether the model
- * still owes a note for them, and the sidebar keys of the red entries written since the tree was last clean.
+ * still owes a note for them, the sidebar keys of the red entries written since the tree was last clean,
+ * and the last failure line written.
  */
-type State = { enabled: boolean; root: string; open: string[]; owed: boolean; keys: Set<string> }
+type State = { enabled: boolean; root: string; open: string[]; owed: boolean; keys: Set<string>; lastError?: string }
+
+/** Logs a line once until a different one comes, so a failure at every turn writes one line. */
+function logOnce($: EngineInterface, state: State, text: string): void {
+  if (text !== state.lastError) $.ui.log(text)
+  state.lastError = text
+}
+
+/** A hook failure as one line: what was thrown, or the time limit when nothing was. */
+function failureText(error: { message?: string }): string {
+  return error.message ?? 'it took too long'
+}
+
+/**
+ * The `.catch` of a hook: a step of the mod's own that failed lets the event go on as it would without the
+ * mod, with one line; a failure beneath the mod reaches the caller as it came, with none, because the
+ * replay rejects again before the line is written.
+ */
+async function goOn<R>($: EngineInterface, state: State, step: string, failure: { error: { message?: string }; called: boolean }, replay: () => Promise<R>): Promise<R> {
+  if (!failure.called) {
+    logOnce($, state, `the ${step} step failed, ${failureText(failure.error)}`)
+    return replay()
+  }
+  const r = await replay()
+  logOnce($, state, `the ${step} step failed, ${failureText(failure.error)}`)
+  return r
+}
 
 /** Forgets the reported paths and the note they owe, so a tree measured after `on` is reported again. */
 function forgetOpen(state: State): void {
@@ -135,18 +162,19 @@ export const register: Register = on => {
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
-    await readSettings($, state)
     // The session's own directory, because a Bash cd moves what $.session.cwd() answers.
     state.root = await $.session.cwd()
-    await loadOpen($, state)
+    // The command comes before the store reads, so a store that cannot be read still leaves it in place.
     await $.command.register({
       name: 'commit-cadence',
       description: 'What the working tree holds uncommitted: status, on, off (commit-cadence)',
       argumentHint: '[on | off]',
       immediate: true,
     })
+    await readSettings($, state)
+    await loadOpen($, state)
     return r
-  })
+  }).catch(($, e, next) => goOn($, state, 'session start', next, () => next(e)))
 
   // The engine prints the plugin name in front of command text and log lines, so the texts do not repeat it.
   on('command.run', { command: 'commit-cadence' }, async ($, e) => ({ text: await runCommand($, state, String(e.args ?? '')) }))
@@ -158,7 +186,7 @@ export const register: Register = on => {
     await readSettings($, state)
     if (state.enabled) await afterTurn($, state)
     return r
-  })
+  }).catch(($, e, next) => goOn($, state, 'turn end', next, () => next(e)))
 
   // The note rides the next prompt, so the model reads it before it starts the next piece of work.
   on('prompt.submit', async ($, e, next) => {
@@ -167,5 +195,5 @@ export const register: Register = on => {
     if (!state.enabled) return next(e)
     state.owed = false
     return next({ ...e, context: [...(e.context ?? []), noteText(state.open)] })
-  })
+  }).catch(($, e, next) => goOn($, state, 'prompt', next, () => next(e)))
 }
