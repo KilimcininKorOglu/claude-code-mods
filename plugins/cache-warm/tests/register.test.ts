@@ -132,6 +132,15 @@ const storeFailure = () => new Error('the store cannot be read')
 /** The line a stop writes when the store keeps the window it ended. */
 const KEPT_WINDOW = 'the window stopped here, but the store did not delete it, so a reload brings it back and pings it, no implementation for store.delete'
 
+/** The answer of /cache-warm always. */
+const ALWAYS_ON = 'always on: a ping every 50m with no end, in this session and in every later session of every project; /cache-warm off turns it off for good'
+
+/** What always says when the store keeps the end of the window the session had. */
+const KEPT_OLD_END = 'the store did not delete the window this session had, so a reload after another session turns always off brings it back and pings it, no implementation for store.delete'
+
+/** What always says when the store keeps only the length or the period of the window the session had. */
+const KEPT_OLD_LENGTH = 'the store did not delete the length and the period of the window this session had, which no window reads any more, no implementation for store.delete'
+
 /** mock.clock's clock, whose `$.clock.now` answer fails while `failing()` holds; the kit takes one clock.now hook only. */
 function failableClock(on: On, failing: () => boolean): MockClock {
   const register = on as unknown as (event: string, ...rest: unknown[]) => unknown
@@ -1665,5 +1674,78 @@ describe('a store that refuses part of a change', () => {
     w.refuse = undefined
     await $.prompt.submit(composer)
     expect([renewals(), w.store.get('deadline:S1')]).toEqual([1, START + 9 * MIN])
+  })
+
+  test('an always the store refuses fails, and changes nothing stored or running', async ($, on) => {
+    const w = world(on, [warm])
+    await $.session.start(session)
+    await $.turn.complete(turn())
+    const before = [...w.store.entries()]
+    w.refuse = op => op === 'set'
+    await expect($.command.run(run('cache-warm', 'always'))).rejects.toThrow(/no implementation for /)
+    w.refuse = undefined
+    expect([...w.store.entries()]).toEqual(before)
+    expect((await $.command.run(run('cache-warm', 'status'))).text).toMatch(/^off/)
+    await w.clock.advance(55 * MIN)
+    expect(w.forks).toBe(0)
+  })
+
+  test('an always whose old window end the store keeps is on and pinging, and says why that window can come back', async ($, on) => {
+    const w = world(on, [warm])
+    await $.session.start(session)
+    await $.command.run(run('cache-warm', '6h'))
+    await $.turn.complete(turn())
+    w.refuse = (op, key) => op === 'delete' && key === 'deadline:S1'
+    const r = await $.command.run(run('cache-warm', 'always'))
+    expect(r.text).toBe(`${ALWAYS_ON}; ${KEPT_OLD_END}`)
+    expect([w.store.get('always'), w.store.has('deadline:S1')]).toEqual([true, true])
+    expect((await $.command.run(run('cache-warm', 'status'))).text).toMatch(/^always/)
+    await w.clock.advance(50 * MIN)
+    expect(w.forks).toBe(1)
+  })
+
+  test('an always whose old window length the store keeps deletes the end first, and says the rest is never read', async ($, on) => {
+    const w = world(on, [warm])
+    await $.session.start(session)
+    await $.command.run(run('cache-warm', '6h'))
+    await $.turn.complete(turn())
+    w.refuse = (op, key) => op === 'delete' && key === 'window:S1'
+    const r = await $.command.run(run('cache-warm', 'always'))
+    expect(r.text).toBe(`${ALWAYS_ON}; ${KEPT_OLD_LENGTH}`)
+    expect([w.store.has('deadline:S1'), w.store.has('window:S1')]).toEqual([false, true])
+    await w.clock.advance(50 * MIN)
+    expect(w.forks).toBe(1)
+  })
+
+  test('a reload under always whose old window the store keeps still loads and pings, and says so once across a /clear', async ($, on) => {
+    const w = world(on, [warm], { sid: 'A', store: [['always', true], ['deadline:A', START + 5 * HOUR], ['window:A', 6 * HOUR], ['request:A', START - 5 * MIN]] })
+    on('classic.SessionStart', () => ({}))
+    w.live.tokens = 200_000
+    w.refuse = (op, key) => op === 'delete' && key.startsWith('deadline:')
+    await $.session.start(session)
+    expect(w.logs).toEqual([KEPT_OLD_END])
+    await w.clock.advance(45 * MIN)
+    expect(w.forks).toBe(1)
+    w.sid = 'B'
+    await $.classic.SessionStart(cleared('B'))
+    expect(w.logs.filter(l => l === KEPT_OLD_END)).toEqual([KEPT_OLD_END])
+  })
+})
+
+describe('an always whose steps after the switch fail', () => {
+  test('an always whose ping cannot be set is on, and says the first ping goes a period after the next turn', async ($, on) => {
+    const w = world(on, [warm])
+    await $.session.start(session)
+    await $.turn.complete(turn())
+    w.failClock = true
+    const r = await $.command.run(run('cache-warm', 'always'))
+    w.failClock = false
+    expect(r.text).toBe(`${ALWAYS_ON}; the ping was not set in this session, so the first one goes a period after the next turn, no implementation for clock.now`)
+    expect(w.store.get('always')).toBe(true)
+    await w.clock.advance(55 * MIN)
+    expect(w.forks).toBe(0)
+    await $.turn.complete(turn())
+    await w.clock.advance(50 * MIN)
+    expect(w.forks).toBe(1)
   })
 })

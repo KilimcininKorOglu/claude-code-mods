@@ -473,21 +473,46 @@ async function startWindow($: EngineInterface, s: State, windowMs: number, every
 }
 
 /**
+ * Deletes the window this session had before the endless loop took over, its end first: a reload reads a
+ * window by its end alone, so a length or a period the store keeps without it is never read again. Answers
+ * what the store kept, or null; the loop runs either way, because the switch is already stored.
+ */
+async function forgetOldWindow($: EngineInterface, s: State): Promise<string | null> {
+  try {
+    await $.store.delete(deadlineKey(s))
+  } catch (err) {
+    return `the store did not delete the window this session had, so a reload after another session turns always off brings it back and pings it, ${errorText(err)}`
+  }
+  try {
+    await $.store.delete(everyKey(s))
+    await $.store.delete(windowKey(s))
+  } catch (err) {
+    return `the store did not delete the length and the period of the window this session had, which no window reads any more, ${errorText(err)}`
+  }
+  return null
+}
+
+/**
  * Starts the endless loop of `always`: a ping every period until `/cache-warm off`, with no end time.
  * It writes no per-session deadline, so the switch stays one global key that every session of every
- * project reads at its start.
+ * project reads at its start. Answers what the store kept of the old window, or null.
  */
-async function startEndless($: EngineInterface, s: State): Promise<void> {
+async function openEndless($: EngineInterface, s: State): Promise<string | null> {
   s.every = PING_AFTER_MS
   s.window = 0
   s.renew = null
   s.deadline = 0
   s.endless = true
   s.stopped = null
-  await $.store.delete(deadlineKey(s))
-  await $.store.delete(everyKey(s))
-  await $.store.delete(windowKey(s))
+  const kept = await forgetOldWindow($, s)
   await arm($, s)
+  return kept
+}
+
+/** Starts the endless loop from a hook, and says once what the store kept of the old window. */
+async function startEndless($: EngineInterface, s: State): Promise<void> {
+  const kept = await openEndless($, s)
+  if (kept !== null) logOnce($, s, 'always', kept)
 }
 
 async function registerCommands($: EngineInterface): Promise<void> {
@@ -514,11 +539,14 @@ async function warmCommand($: EngineInterface, s: State, args: string): Promise<
       return statusText(s, await $.clock.now()) ?? idleText(s)
     case 'off':
       return turnOff($, s)
-    case 'always':
+    case 'always': {
       await $.store.set(KEY_ALWAYS, true)
       s.always = true
-      await startEndless($, s)
-      return `always on: a ping every ${fmtDuration(PING_AFTER_MS)} with no end, in this session and in every later session of every project; /cache-warm off turns it off for good`
+      // The switch is stored, so always is on whatever the steps after it do: the answer says both.
+      const on = `always on: a ping every ${fmtDuration(PING_AFTER_MS)} with no end, in this session and in every later session of every project; /cache-warm off turns it off for good`
+      const kept = await openEndless($, s).catch((err: unknown) => `the ping was not set in this session, so the first one goes a period after the next turn, ${errorText(err)}`)
+      return kept === null ? on : `${on}; ${kept}`
+    }
     case 'arm':
       await startWindow($, s, command.window, command.every)
       return `on for ${fmtDuration(command.window)}, a ping ${fmtDuration(command.every)} after each idle stretch keeps the cache read, not re-written`
