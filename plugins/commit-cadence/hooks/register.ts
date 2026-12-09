@@ -12,14 +12,17 @@ const CONSUMER = 'commit-cadence'
 /**
  * The on/off setting, the directory the session started in, the paths last reported, whether the model
  * still owes a note for them, the sidebar keys of the red entries written since the tree was last clean,
- * and the last failure line written.
+ * and the last failure line written for each step.
  */
-type State = { enabled: boolean; root: string; open: string[]; owed: boolean; keys: Set<string>; lastError?: string }
+type State = { enabled: boolean; root: string; open: string[]; owed: boolean; keys: Set<string>; lastErrors: Map<string, string> }
 
-/** Logs a line once until a different one comes, so a failure at every turn writes one line. */
-function logOnce($: EngineInterface, state: State, text: string): void {
-  if (text !== state.lastError) $.ui.log(text)
-  state.lastError = text
+/**
+ * Logs a step's line once until that step writes a different one, so a failure at every turn writes one
+ * line per step, also while two steps fail in turn.
+ */
+function logOnce($: EngineInterface, state: State, step: string, text: string): void {
+  if (text !== state.lastErrors.get(step)) $.ui.log(text)
+  state.lastErrors.set(step, text)
 }
 
 /** A hook failure as one line: what was thrown, or the time limit when nothing was. */
@@ -34,11 +37,11 @@ function failureText(error: { message?: string }): string {
  */
 async function goOn<R>($: EngineInterface, state: State, step: string, failure: { error: { message?: string }; called: boolean }, replay: () => Promise<R>): Promise<R> {
   if (!failure.called) {
-    logOnce($, state, `the ${step} step failed, ${failureText(failure.error)}`)
+    logOnce($, state, step, `the ${step} step failed, ${failureText(failure.error)}`)
     return replay()
   }
   const r = await replay()
-  logOnce($, state, `the ${step} step failed, ${failureText(failure.error)}`)
+  logOnce($, state, step, `the ${step} step failed, ${failureText(failure.error)}`)
   return r
 }
 
@@ -158,7 +161,7 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
 }
 
 export const register: Register = on => {
-  const state: State = { enabled: true, root: '', open: [], owed: false, keys: new Set() }
+  const state: State = { enabled: true, root: '', open: [], owed: false, keys: new Set(), lastErrors: new Map() }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)

@@ -267,4 +267,20 @@ describe('commit-cadence', () => {
     await $.prompt.submit(prompt())
     expect(w.contexts.at(-1)).toBe(undefined)
   })
+
+  test('two steps that fail in turn write one line each while the failure stays the same', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.status = DIRTY
+    await $.turn.complete(turn())
+    w.storeFails = true
+    await $.prompt.submit(prompt())
+    await $.turn.complete(turn())
+    await $.prompt.submit(prompt())
+    await $.turn.complete(turn())
+    expect(w.logs.slice(1)).toEqual([
+      expect.stringMatching(/^the prompt step failed, no implementation for store\.get/),
+      expect.stringMatching(/^the turn end step failed, no implementation for store\.get/),
+    ])
+  })
 })
