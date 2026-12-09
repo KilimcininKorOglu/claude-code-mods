@@ -26,6 +26,8 @@ export type FilterResult = { text: string; elided: boolean; redacted?: true }
 export type Filter = {
   run: (input: FilterInput) => FilterResult
   flags?: (args: string[]) => string[] | undefined
+  /** `NAME=value` words the command runs with, for a filter that reads only one language of output. */
+  env?: (args: string[]) => string[] | undefined
 }
 
 /** A table keyed by `tool sub` (`git status`) or by `tool` alone for every subcommand. */

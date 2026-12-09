@@ -350,7 +350,8 @@ function remote(input: { args: string[]; text: string }): FilterResult {
 }
 
 export const GIT: FilterTable = {
-  'git status': { run: status },
+  // The long format is read by git's English lines; a format of its own reads the same in every language.
+  'git status': { run: status, env: args => (hasArg(args, ...STATUS_OWN_FORMAT) ? undefined : ['LC_ALL=C']) },
   'git diff': { run: diff },
   'git show': { run: show },
   'git log': { run: log, flags: logFlags },

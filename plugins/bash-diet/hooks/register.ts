@@ -1,7 +1,7 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register, ToolCallInput, ToolCallResult } from 'claude-code'
 import { BUILTIN_RULES } from './builtin-rules'
-import { withFlags } from './command'
+import { withEnv, withFlags } from './command'
 import { rulesOf, type Rule } from './dsl'
 import { correctionsOf, discoverText, finish, learnFile, learnText, scan, scannerOf, type BashCall } from './history'
 import type { FilterResult } from './filters/common'
@@ -272,7 +272,8 @@ async function shrink($: EngineInterface, state: State, command: string, plan: P
   const out = await outputOf($, r)
   if (out === undefined) return r
   const filtered = runFilter(plan, out.text, out.exitCode, flagged)
-  const forced = flagged || filtered.redacted === true
+  // A format flag makes git's own output unlike what the model asked for; a locale changes only its language.
+  const forced = (flagged && plan.flags.length > 0) || filtered.redacted === true
   if (!replaces(out.text, filtered.text, forced)) return r
   const text = await withFullLine($, state, command, out, filtered, forced)
   if (text === undefined) return r
@@ -286,12 +287,13 @@ async function shrink($: EngineInterface, state: State, command: string, plan: P
 }
 
 /**
- * The command with the plan's flags, when the permission check reads it as it reads the command the
- * model wrote; a flag that would raise a new prompt is left out, and the filter reads plain output.
+ * The command with the plan's flags and variables, when the permission check reads it as it reads the
+ * command the model wrote; an addition that would raise a new prompt is left out, and the filter reads
+ * plain output.
  */
 async function withPlanFlags($: EngineInterface, command: string, plan: Plan): Promise<string> {
-  if (plan.target === undefined || plan.flags.length === 0) return command
-  const next = withFlags(command, plan.target, plan.nameEnd, plan.flags)
+  if (plan.target === undefined || (plan.flags.length === 0 && plan.env.length === 0)) return command
+  const next = withEnv(withFlags(command, plan.target, plan.nameEnd, plan.flags), plan.target, plan.env)
   const [before, after] = await Promise.all([
     $.tool.check({ tool: 'Bash', input: { command } }),
     $.tool.check({ tool: 'Bash', input: { command: next } }),
@@ -615,7 +617,7 @@ async function shrunk($: EngineInterface, state: State, command: string, plan: P
   } catch (err) {
     logOnce($, state, 'filter', `the filter step failed, ${errorText(err)}`)
     if (!flagged || r.deny !== undefined) return r
-    return { ...r, context: [...(r.context ?? []), flagNote(plan.flags)] } as ToolCallResult<'Bash'>
+    return { ...r, context: [...(r.context ?? []), flagNote([...plan.env, ...plan.flags])] } as ToolCallResult<'Bash'>
   }
 }
 

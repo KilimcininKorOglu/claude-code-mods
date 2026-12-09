@@ -43,6 +43,15 @@ describe('git status', () => {
     expect(run('git status', ' M a.ts\n?? b.ts\n', ['-s']).text).toBe(' M a.ts\n?? b.ts')
   })
 
+  test('a plain status asks for the C locale, since the filter reads only git\'s English lines', () => {
+    expect(planFor('git status')?.env).toEqual(['LC_ALL=C'])
+    expect(planFor('git status src')?.env).toEqual(['LC_ALL=C'])
+    // A format of its own reads the same in every language, and another command keeps the language it has.
+    for (const cmd of ['git status -s', 'git status --short', 'git status --porcelain', 'git status --porcelain=v2', 'git status -z', 'git log', 'git status | head', 'LANG=tr_TR.UTF-8 git status']) {
+      expect(planFor(cmd)?.env, cmd).toEqual([])
+    }
+  })
+
   // Captured from git 2.55.0: the Turkish catalog, `status.short=true` set in the git config with no -s on
   // the command line, and `status.showStash` with `status.submoduleSummary` in English.
   const TURKISH_STAGED = 'Üzerinde bulunulan dal: master\n\nHenüz bir işleme yok\n\nİşlenecek değişiklikler:\n  (hazırlıktan çıkarmak için "git rm --cached <dosya>..." kullanın)\n\tyeni dosya:           b.txt\n\nİzlenmeyen dosyalar:\n  (işlenecekler arasına koymak için "git add <dosya>..." kullanın)\n\talfa-dosyasi.txt\n\tbeta-dosyasi.txt\n\n'

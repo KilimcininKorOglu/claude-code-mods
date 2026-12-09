@@ -1,6 +1,6 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 
-import { read, withFlags } from '../hooks/command'
+import { read, withEnv, withFlags } from '../hooks/command'
 import { ruleOf } from '../hooks/dsl'
 import { cleanup } from '../hooks/filters/generic'
 import { capped, collapseRepeats, stripAnsi } from '../hooks/filters/common'
@@ -57,6 +57,23 @@ describe('shell reading', () => {
     for (const cmd of ['cd a && go test', 'go test | tail', 'sudo go test', 'go test 2>&1']) {
       const x = read(cmd)
       expect(x.kind === 'target' && x.target.canAddFlags, cmd).toBe(false)
+    }
+  })
+
+  test('a locale variable goes in front only where the command stands alone and nothing else sets its language', () => {
+    const add = (cmd: string): string | undefined => {
+      const r = read(cmd)
+      return r.kind === 'target' && r.target.canAddEnv ? withEnv(cmd, r.target, ['LC_ALL=C']) : undefined
+    }
+    expect(add('git status')).toBe('LC_ALL=C git status')
+    expect(add('FOO=1 git status')).toBe('FOO=1 LC_ALL=C git status')
+    // A wrapper would read the variable as its own argument, and a chain, pipe or redirect is not one command.
+    for (const cmd of ['cd a && git status', 'git status | head', 'git status 2>&1', 'timeout 5 git status', 'nice git status', 'env FOO=1 git status', 'sudo git status']) {
+      expect(add(cmd), cmd).toBe(undefined)
+    }
+    // A language the person set stays theirs.
+    for (const cmd of ['LC_ALL=tr_TR.UTF-8 git status', 'LANG=tr_TR.UTF-8 git status', 'LC_MESSAGES=tr_TR.UTF-8 git status', 'LANGUAGE=tr git status']) {
+      expect(add(cmd), cmd).toBe(undefined)
     }
   })
 })

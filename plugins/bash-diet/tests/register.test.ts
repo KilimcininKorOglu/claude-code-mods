@@ -30,6 +30,8 @@ type World = {
   logs: string[]
   statuses: (string | undefined)[]
   decisions: Record<string, 'allow' | 'ask' | 'deny'>
+  /** The command of each permission check the mod asked for. */
+  checks: string[]
   /** Each file's modification time; a write moves it on. */
   mtimes: Map<string, number>
   /** Whether the session start ran to its end and registered the command. */
@@ -50,7 +52,7 @@ type World = {
 }
 
 function world(on: On): World {
-  const w: World = { stdout: '', stderr: '', exitCode: 0, files: new Map(), ran: [], procs: [], stats: [], writes: [], removeFails: new Map(), logs: [], statuses: [], decisions: {}, mtimes: new Map(), registered: false, clock: mock.clock(on, { now: new Date(2026, 8, 25, 14, 30).getTime() }), store: new Map() }
+  const w: World = { stdout: '', stderr: '', exitCode: 0, files: new Map(), ran: [], procs: [], stats: [], writes: [], removeFails: new Map(), logs: [], statuses: [], decisions: {}, checks: [], mtimes: new Map(), registered: false, clock: mock.clock(on, { now: new Date(2026, 8, 25, 14, 30).getTime() }), store: new Map() }
   on('store.get', (_, e) => {
     if (w.storeFails === true) throw new Error('the store is not readable')
     return { value: w.store.get(e.key) }
@@ -108,7 +110,11 @@ function world(on: On): World {
     if (text === undefined) throw new Error(`ENOENT ${e.path}`)
     return { value: text }
   })
-  on('tool.check', (_, e) => ({ decision: w.decisions[(e.input as { command: string }).command] ?? 'allow' }))
+  on('tool.check', (_, e) => {
+    const command = (e.input as { command: string }).command
+    w.checks.push(command)
+    return { decision: w.decisions[command] ?? 'allow' }
+  })
   on('classic.SessionStart', () => {
     if (w.failsBeneath === true) throw new Error('the session start failed beneath')
     return {}
@@ -533,6 +539,47 @@ describe('bash-diet', () => {
     expect(stdoutOf(await bash($, './build.sh'))).toBe(NOISY)
     expect(w.ran).toEqual(['./build.sh', './build.sh'])
     expect(w.logs.filter(l => l.includes('step failed'))).toEqual([expect.stringMatching(/^the filter step failed, no implementation for store\.get/)])
+  })
+
+  test('a plain git status runs in the C locale only where the permission check reads it as the command written', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.stdout = 'On branch main\nChanges not staged for commit:\n  (use "git add <file>..." to update what will be committed)\n\tmodified:   a.ts\n\tmodified:   b.ts\n\n'
+    expect(stdoutOf(await bash($, 'git status'))).toBe('* main\nunstaged:\n  M a.ts\n  M b.ts')
+    // The mod checks both forms; the engine then checks the one it runs.
+    expect(w.checks).toEqual(['git status', 'LC_ALL=C git status', 'LC_ALL=C git status'])
+    w.decisions['LC_ALL=C git status'] = 'ask'
+    await bash($, 'git status')
+    expect(w.ran).toEqual(['LC_ALL=C git status', 'git status'])
+  })
+
+  test('a command the mod adds nothing to asks the permission check nothing', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.stdout = NOISY
+    for (const cmd of ['./build.sh', 'git status -s', 'cd a && git status', 'LANG=tr_TR.UTF-8 git status']) await bash($, cmd)
+    expect(w.ran).toEqual(['./build.sh', 'git status -s', 'cd a && git status', 'LANG=tr_TR.UTF-8 git status'])
+    // The engine's own check of each command it runs is the only one.
+    expect(w.checks).toEqual(w.ran)
+  })
+
+  test('a locale the mod set does not force a result that saves too little; git\'s own lines come back', async ($, on) => {
+    const w = world(on)
+    await started($)
+    const statuses = [...w.statuses]
+    w.stdout = 'On branch main\nnothing to commit, working tree clean\n'
+    expect(stdoutOf(await bash($, 'git status'))).toBe('On branch main\nnothing to commit, working tree clean\n')
+    expect(w.ran).toEqual(['LC_ALL=C git status'])
+    expect(w.statuses).toEqual(statuses)
+  })
+
+  test('a filter that fails after the mod set the locale tells the model the locale it set', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.malformed = true
+    const r = await bash($, 'git status') as { context?: readonly string[] }
+    expect(w.ran).toEqual(['LC_ALL=C git status'])
+    expect(r.context).toEqual(['bash-diet added LC_ALL=C to this command, and its filter failed; the output is as the command printed it'])
   })
 
   test('a filter step that fails after the command hands the output over as it came, with a note only for a flag the mod added', async ($, on) => {

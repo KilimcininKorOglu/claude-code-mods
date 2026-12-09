@@ -14,6 +14,12 @@ export type Target = {
   tokens: Token[]
   /** False when a flag must not be added: a pipeline, a chain, a redirect, `sudo`, or an opaque part. */
   canAddFlags: boolean
+  /**
+   * Whether a variable may go in front of the command word: a flag may be added, no wrapper stands
+   * before the command (it would read the variable as its own argument), and no variable already sets
+   * the command's language.
+   */
+  canAddEnv: boolean
 }
 
 /** What the reading found: the command to filter, or why there is none. */
@@ -139,8 +145,17 @@ function readSegment(only: Segment, single: boolean): Reading {
   const { words, noFlags } = peel(picked.stage.words)
   if (words.length === 0) return { kind: 'mixed' }
   const canAddFlags = !noFlags && picked.alone && single && picked.stage.redirects.length === 0
-  return { kind: 'target', target: { words: words.map(w => w.text), tokens: words, canAddFlags } }
+  const leading = picked.stage.words.slice(0, picked.stage.words.length - words.length)
+  const canAddEnv = canAddFlags && takesEnv(leading)
+  return { kind: 'target', target: { words: words.map(w => w.text), tokens: words, canAddFlags, canAddEnv } }
 }
+
+/** Variables that choose the language a command prints in. */
+const LOCALE_VARIABLE = /^(LC_[A-Z]+|LANG|LANGUAGE)=/
+
+/** Whether the words before the command are only variables, none of them choosing its language. */
+const takesEnv = (leading: Token[]): boolean =>
+  leading.every(w => isAssignment(w.text) && !LOCALE_VARIABLE.test(w.text))
 
 /**
  * The command with flags put right after the word at `after` (the subcommand), where they cannot land
@@ -150,4 +165,14 @@ export function withFlags(command: string, target: Target, after: number, flags:
   const token = target.tokens[after]
   if (token === undefined || flags.length === 0) return command
   return `${command.slice(0, token.end)} ${flags.join(' ')}${command.slice(token.end)}`
+}
+
+/**
+ * The command with variables put right before its command word, after any the command already sets.
+ * Each variable is one plain `NAME=value` word, so it needs no quoting.
+ */
+export function withEnv(command: string, target: Target, env: string[]): string {
+  const token = target.tokens[0]
+  if (token === undefined || env.length === 0) return command
+  return `${command.slice(0, token.start)}${env.join(' ')} ${command.slice(token.start)}`
 }
