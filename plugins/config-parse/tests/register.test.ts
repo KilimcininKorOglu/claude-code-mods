@@ -44,6 +44,7 @@ type World = {
   unreadable?: true
   python: { exitCode: number; stderr: string }
   pythonDown?: true
+  pythonCwd: (string | undefined)[]
   staged: string[]
   argv: (readonly string[])[]
   logs: string[]
@@ -51,8 +52,15 @@ type World = {
   store: Map<string, unknown>
 }
 
+/** What python answers: a run cut at its limit, or the exit; the directory it ran in is kept. */
+function pythonAnswer(w: World, cwd: string | undefined) {
+  w.pythonCwd.push(cwd)
+  if (w.pythonDown === true) throw new Error('python3 did not finish in time')
+  return { value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: w.python.exitCode, stdout: '', stderr: w.python.stderr } }
+}
+
 function world(on: On): World {
-  const w: World = { file: '', python: { exitCode: 0, stderr: '' }, staged: ['package.json', '.env'], argv: [], logs: [], top: ROOT, store: new Map() }
+  const w: World = { file: '', python: { exitCode: 0, stderr: '' }, pythonCwd: [], staged: ['package.json', '.env'], argv: [], logs: [], top: ROOT, store: new Map() }
   on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
   on('store.set', (_, e) => {
     w.store.set(e.key, e.value)
@@ -73,8 +81,7 @@ function world(on: On): World {
       const out = e.argv.includes('--show-toplevel') ? `${w.top}\n` : w.staged.join('\0')
       return { value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: out, stderr: '' } }
     }
-    if (w.pythonDown === true) throw new Error('python3 did not finish in time')
-    return { value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: w.python.exitCode, stdout: '', stderr: w.python.stderr } }
+    return pythonAnswer(w, e.init?.cwd)
   })
   on('tool.call', { tool: 'Edit' }, () => ({ result: 'ok' }) as never)
   on('tool.call', { tool: 'Write' }, () => ({ result: 'ok' }) as never)
@@ -155,6 +162,14 @@ describe('config-parse', () => {
     expect((await edit($, 'b.yaml')).context).toBe(undefined)
     expect(w.logs).toEqual(["YAML files are not checked on this machine: No module named 'yaml'"])
     expect(python(w)).toHaveLength(1)
+  })
+
+  test('python runs in a directory that always exists, so a spawn that finds nothing names python3', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await edit($, 'a.yml')
+    await edit($, 'Cargo.toml')
+    expect(w.pythonCwd).toEqual(['/', '/'])
   })
 
   withSidebar('the sidebar takes the finding, and the fix clears it with a green line', async ($, on) => {

@@ -1,6 +1,6 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 
-import { denyText, doneLog, envError, isGuarded, isJsonc, isMissingTool, jsoncText, jsonError, kindOf, logText, modeOf, noteText, pythonCode, pythonError, sectionKey, shownPath, sidebarLines } from '../hooks/parse'
+import { denyText, doneLog, envError, isGuarded, isJsonc, isMissingTool, isSpawnMissing, jsoncText, jsonError, kindOf, logText, modeOf, noteText, pythonCode, pythonError, sectionKey, shownPath, sidebarLines } from '../hooks/parse'
 
 tier('user')
 
@@ -49,6 +49,10 @@ describe('parse', () => {
     expect(pythonCode('toml')).toContain('tomllib.load')
     expect(isMissingTool("ModuleNotFoundError: No module named 'yaml'")).toBe(true)
     expect(isMissingTool('yaml.scanner.ScannerError: mapping values are not allowed here')).toBe(false)
+    // The engine's rejection of a program it did not find is no parse result: the kind is skipped.
+    expect(isSpawnMissing("posix_spawn 'python3' failed: ENOENT")).toBe(true)
+    expect(isSpawnMissing('python3 did not finish in time')).toBe(false)
+    expect(isSpawnMissing("[Errno 2] No such file or directory: 'ENOENTS.yml'")).toBe(false)
     expect(pythonError('Traceback:\n  File "x"\nyaml.scanner.ScannerError: mapping values are not allowed here')).toBe('yaml.scanner.ScannerError: mapping values are not allowed here')
     expect(pythonError('TOMLDecodeError: Invalid value (at line 3)')).toBe('Invalid value (at line 3)')
     expect(pythonError('')).toBe('the file was not parsed')

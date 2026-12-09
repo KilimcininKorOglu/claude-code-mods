@@ -90,6 +90,15 @@ export function pythonCode(kind: 'yaml' | 'toml'): string {
   return kind === 'yaml' ? YAML_CODE : TOML_CODE
 }
 
+/**
+ * Whether a run that never started failed because its program was not found. The engine rejects such a run
+ * with `posix_spawn '<program>' ... ENOENT`, which also comes from a working directory that is gone, so the
+ * caller runs python in `/`, which always exists; a timeout is not this.
+ */
+export function isSpawnMissing(message: string): boolean {
+  return /\bENOENT\b/.test(message)
+}
+
 /** Whether the failure is a missing python or a missing module, so the kind is skipped instead of reported. */
 export function isMissingTool(stderr: string): boolean {
   return /ModuleNotFoundError|No module named|command not found|ImportError/.test(stderr)
