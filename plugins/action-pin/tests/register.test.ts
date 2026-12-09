@@ -46,6 +46,15 @@ type World = {
   registerFails: boolean; commands: string[]
   /** The session start fails beneath the mod. */
   startFails: boolean
+  /** The store refuses a write. */
+  setFails: boolean
+}
+
+/** A store write as the world answers it: kept, or refused. */
+function setAnswer(w: World, key: string, value: unknown) {
+  if (w.setFails) throw new Error('the store is not writable')
+  w.store.set(key, value)
+  return { value: undefined }
 }
 
 /** The session start as the world answers it: the directory, or a failure beneath the mod. */
@@ -78,15 +87,12 @@ async function githubAnswer(w: World, url: string) {
 }
 
 function world(on: On): World {
-  const w: World = { urls: [], logs: [], fails: false, holdUntil: 1, held: [], readFails: false, storeFails: false, files: new Map(), store: new Map(), toolFails: false, registerFails: false, commands: [], startFails: false }
+  const w: World = { urls: [], logs: [], fails: false, holdUntil: 1, held: [], readFails: false, storeFails: false, files: new Map(), store: new Map(), toolFails: false, registerFails: false, commands: [], startFails: false, setFails: false }
   on('store.get', (_, e) => {
     if (w.storeFails) throw new Error('the store is not readable')
     return { value: w.store.get(e.key) }
   })
-  on('store.set', (_, e) => {
-    w.store.set(e.key, e.value)
-    return { value: undefined }
-  })
+  on('store.set', (_, e) => setAnswer(w, e.key, e.value))
   on('session.start', (_, e) => startAnswer(w, e.cwd))
   on('command.register', (_, e) => registerAnswer(w, e.name))
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
@@ -221,6 +227,43 @@ describe('action-pin', () => {
     w.readFails = false
     expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m x' } as never)).result).toBe('ok')
     expect(w.logs.at(-1)).toBe(`${WORKFLOW} is no longer there: actions/checkout@v4`)
+  })
+
+  // A setting the store refused is not the setting: the copy the gate falls back on keeps what the store holds.
+  test('a mode change the store refuses fails, and the gate keeps the mode the store last held', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await edit($, WORKFLOW, '', '  - uses: actions/checkout@v4')
+    w.files.set(`${ROOT}/${WORKFLOW}`, '  - uses: actions/checkout@v4\n')
+    w.setFails = true
+    await expect($.command.run(run('mode deny'))).rejects.toThrow(/no implementation for command\.run/)
+    expect(w.store.has('mode')).toBe(false)
+    // The store cannot be read now: the gate falls back on the copy, which still says note.
+    w.storeFails = true
+    expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m wip' } as never)).result).toBe('ok')
+  })
+
+  test('an off the store refuses fails, and the gate keeps the mod on', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await edit($, WORKFLOW, '', '  - uses: actions/checkout@v4')
+    w.files.set(`${ROOT}/${WORKFLOW}`, '  - uses: actions/checkout@v4\n')
+    await $.command.run(run('mode deny'))
+    w.setFails = true
+    await expect($.command.run(run('off'))).rejects.toThrow(/no implementation for command\.run/)
+    expect(w.store.has('enabled')).toBe(false)
+    w.storeFails = true
+    expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m wip' } as never)).deny).toMatch(/^stopped: the gate could not measure the open workflows/)
+  })
+
+  test('a status the store cannot read fails, and changes nothing', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.storeFails = true
+    await expect($.command.run(run(''))).rejects.toThrow(/no implementation for command\.run/)
+    w.storeFails = false
+    expect((await $.command.run(run(''))).text).toBe('on · mode note · no workflow is open')
+    expect([...w.store.keys()]).toEqual([])
   })
 
   test('a commit stops while a ref moves whatever files it holds, and the gate reads no index', async ($, on) => {
