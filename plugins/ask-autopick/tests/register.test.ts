@@ -1,9 +1,30 @@
-import { describe, expect, mock, test, tier, type Engine, type MockClock, type Plugin } from 'claude-code/testing'
+import { describe, expect, mock, test, tier, type Engine, type MockClock, type Plugin, type TestBody } from 'claude-code/testing'
 import type { CommandRunInput, On } from 'claude-code'
 
 import { minutesOf, pickedLine, picksOf, waitsLine, waitsLog } from '../hooks/pick'
 
 tier('user')
+
+/** sidebar as an inline plugin: it adds `$.sidebar`, whose calls the hooks of `seatSidebar` answer. */
+const SIDEBAR: Plugin = {
+  name: 'sidebar',
+  register(on) {
+    const stub = async (): Promise<never> => { throw new Error('answered by the test world') }
+    on('engine.create', async (_, e, next) => ({ ...(await next(e)), sidebar: { set: stub, clear: stub, isOpen: stub } }))
+  },
+}
+
+const withSidebar = (name: string, body: TestBody) => test(name, { plugins: [SIDEBAR] }, body)
+
+type Bar = { open: boolean; entries: { key: string; lines: string[] }[] }
+
+function seatSidebar(on: On, bar: Bar): void {
+  on('sidebar.set', (_, e) => {
+    const s = e as unknown as { key: string; lines: { text: string }[] }
+    if (bar.open) bar.entries.push({ key: s.key, lines: s.lines.map(l => l.text) })
+    return { value: bar.open }
+  })
+}
 
 const run = (args: string): CommandRunInput => ({
   command: 'ask-autopick', args, origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 },
@@ -114,6 +135,32 @@ describe('ask-autopick', () => {
     expect(r.result?.answers).toEqual({ 'Renk?': 'Mavi (Recommended)', 'Boyut?': 'Büyük (Önerilen)' })
     expect(r.context?.[0]).toContain('did not answer within 10 minutes')
     expect(w.logs).toEqual(['no answer in 10 min, picked the recommended option: Renk? → Mavi (Recommended); Boyut? → Büyük (Önerilen)'])
+  })
+
+  withSidebar('an open sidebar takes the pick, and the transcript stays clean', async ($, on) => {
+    const w = world(on, { enabled: true, minutes: 1 })
+    const bar: Bar = { open: true, entries: [] }
+    seatSidebar(on, bar)
+    await started($)
+    const call = ask($, [COLOR])
+    await w.clock.advance(60_000)
+    await call
+    await w.clock.settle()
+    expect(bar.entries).toEqual([{ key: 'picked', lines: ['no answer in 1 min, picked the recommended option: Renk? → Mavi (Recommended)'] }])
+    expect(w.logs).toEqual([])
+  })
+
+  withSidebar('a closed sidebar leaves the pick to the transcript line', async ($, on) => {
+    const w = world(on, { enabled: true, minutes: 1 })
+    const bar: Bar = { open: false, entries: [] }
+    seatSidebar(on, bar)
+    await started($)
+    const call = ask($, [COLOR])
+    await w.clock.advance(60_000)
+    await call
+    await w.clock.settle()
+    expect(bar.entries).toEqual([])
+    expect(w.logs).toEqual(['no answer in 1 min, picked the recommended option: Renk? → Mavi (Recommended)'])
   })
 
   test('an answer before the wait ends is the person\'s, and nothing is picked later', async ($, on) => {
