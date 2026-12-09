@@ -30,6 +30,14 @@ export interface PingRecord {
   at: number
 }
 
+/**
+ * An engine failure's text without the error class and the mod's name the engine puts in front of it,
+ * which the engine already prints in front of every line the mod logs.
+ */
+export function bareError(message: string): string {
+  return message.replace(/^HooksError: /, '').replace(/^cache-warm: /, '')
+}
+
 const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0
 
 /** A record kept in the store, or null when the stored value is of another shape. */

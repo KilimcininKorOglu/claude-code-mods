@@ -3,6 +3,7 @@ import { describe, expect, test, tier } from 'claude-code/testing'
 import {
   DEFAULT_WINDOW_MS,
   PING_AFTER_MS,
+  bareError,
   card,
   clockText,
   fmtDuration,
@@ -26,6 +27,18 @@ const HOUR = 60 * MIN
 const NOW = 1_000_000_000
 
 const usage = (read: number, write: number) => ({ input_tokens: 2, output_tokens: 1, cache_read_input_tokens: read, cache_creation_input_tokens: write })
+
+describe('engine failures', () => {
+  // The engine prints the mod's name in front of every line the mod writes, so the name in the engine's
+  // own failure text would show twice.
+  test('an engine failure loses the prefixes the engine puts in front of it, and keeps the rest as it came', () => {
+    expect(bareError('cache-warm: $.clock.now failed: EPERM')).toBe('$.clock.now failed: EPERM')
+    expect(bareError('HooksError: no implementation for clock.now')).toBe('no implementation for clock.now')
+    expect(bareError('HooksError: cache-warm: $.store.get(always) failed: EACCES')).toBe('$.store.get(always) failed: EACCES')
+    expect(bareError('$.fs.stat(/Users/u/cache-warm: x) failed')).toBe('$.fs.stat(/Users/u/cache-warm: x) failed')
+    expect(bareError('it took too long')).toBe('it took too long')
+  })
+})
 
 describe('durations', () => {
   test('parse hours, minutes and both', async () => {

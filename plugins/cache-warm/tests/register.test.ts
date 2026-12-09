@@ -291,7 +291,7 @@ describe('keep warm', () => {
     const messages = [{ role: 'user' as const, text: 'old', toolUses: [] }]
     const r = await $.session.compact({ trigger: 'manual', messages })
     expect(r.messages).toEqual(messages)
-    expect(w.logs.at(-1)).toMatch(/^the compaction step failed, /)
+    expect(w.logs.at(-1)).toMatch(/^the compaction step failed, no implementation for \S+$/)
   })
 
   test('a compaction that fails beneath the mod reaches the caller as it came, with no line from the mod', async ($, on) => {
@@ -675,7 +675,7 @@ describe('always', () => {
     await $.session.start(session)
     w.failStore = true
     await w.clock.advance(3 * MIN)
-    expect(w.logs).toEqual([expect.stringMatching(/^the minute's redraw failed, /)])
+    expect(w.logs).toEqual([expect.stringMatching(/^the minute's redraw failed, no implementation for \S+$/)])
     w.failStore = false
     await w.clock.advance(MIN)
     w.failStore = true
@@ -689,7 +689,7 @@ describe('always', () => {
     await $.turn.complete(turn())
     w.failStore = true
     await w.clock.advance(50 * MIN)
-    expect(w.logs.at(-1)).toMatch(/^the ping step failed, /)
+    expect(w.logs.at(-1)).toMatch(/^the ping step failed, no implementation for \S+$/)
   })
 
   test('a resume whose step fails is reported, not lost', async ($, on) => {
@@ -697,7 +697,7 @@ describe('always', () => {
     await $.session.start({ ...session, isInteractive: false })
     w.failStore = true
     await $.classic.SessionStart(resumed(30 * 60))
-    expect(w.logs.at(-1)).toMatch(/^the session start step failed, /)
+    expect(w.logs.at(-1)).toMatch(/^the session start step failed, no implementation for \S+$/)
   })
 
   test('a resume that fails beneath the mod reaches the caller as it came, with no line from the mod', async ($, on) => {
@@ -963,7 +963,7 @@ describe('store per session', () => {
     w.failStore = true
     const r = await $.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'composer' } })
     expect(r).toMatchObject({ text: 'go on' })
-    expect(w.logs.at(-1)).toMatch(/^the prompt step failed, /)
+    expect(w.logs.at(-1)).toMatch(/^the prompt step failed, no implementation for \S+$/)
   })
 
   test('a message that fails beneath the mod reaches the caller as it came, with no line from the mod', async ($, on) => {
@@ -1064,7 +1064,7 @@ describe('keep warm after a resume', () => {
     w.failStore = true
     await w.clock.advance(3000)
     expect(w.sent).toEqual([])
-    expect(w.logs.at(-1)).toMatch(/^the keep-warm message was not sent, /)
+    expect(w.logs.at(-1)).toMatch(/^the keep-warm message was not sent, no implementation for \S+$/)
   })
 
   test('a resume with the cache still warm sends the keep-warm message, and its turn arms the ping', async ($, on) => {

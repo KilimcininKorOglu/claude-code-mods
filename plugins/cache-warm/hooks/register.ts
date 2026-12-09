@@ -6,6 +6,7 @@ import {
   KEEP_WARM_TEXT,
   MIN_PING_MS,
   PING_AFTER_MS,
+  bareError,
   card,
   coldPingText,
   coldWriteShort,
@@ -83,12 +84,12 @@ async function keepLastRead($: EngineInterface, s: State, record: PingRecord): P
 }
 
 function errorText(err: unknown): string {
-  return err instanceof Error ? err.message : String(err)
+  return bareError(err instanceof Error ? err.message : String(err))
 }
 
 /** Why a hook failed, as its `.catch` handler reads it. */
 function hookFailureText(error: HookFailure): string {
-  return error.message ?? 'it took too long'
+  return error.message === undefined ? 'it took too long' : bareError(error.message)
 }
 
 /**
