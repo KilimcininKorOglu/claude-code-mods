@@ -222,7 +222,9 @@ async function restore($: EngineInterface, s: State, now: number): Promise<void>
   const every = await $.store.get(everyKey(s))
   const length = await $.store.get(windowKey(s))
   s.deadline = typeof deadline === 'number' && deadline > now ? deadline : 0
-  s.every = typeof every === 'number' && every >= MIN_PING_MS ? every : PING_AFTER_MS
+  // A period belongs to the window it was armed with: one left behind by a window that is gone (a delete
+  // the store refused) would otherwise set the period of the next window a cold write arms.
+  s.every = s.deadline > 0 && typeof every === 'number' && every >= MIN_PING_MS ? every : PING_AFTER_MS
   // A window stored without its length (0.9.0 kept none) runs out without coming back.
   s.window = s.deadline > 0 && typeof length === 'number' && length > 0 ? length : 0
   await readAlways($, s)

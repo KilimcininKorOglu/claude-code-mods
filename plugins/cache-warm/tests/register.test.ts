@@ -944,6 +944,20 @@ describe('store per session', () => {
     expect(w.forks).toBe(1)
   })
 
+  test('a stored period with no window left of it does not set the period of the next window', async ($, on) => {
+    const w = world(on, [warm], { store: [['every:S1', 20 * MIN], ['window:S1', 2 * HOUR]] })
+    await $.session.start(session)
+    await $.turn.complete(turn())
+    await w.clock.advance(3 * HOUR)
+    // A cold write arms the 6h window with the default period, not the one a window that is gone left behind.
+    await $.turn.complete(turn({ usage: usage({ cache_read_input_tokens: 0, cache_creation_input_tokens: 200_502 }) }))
+    expect(w.statuses.at(-1)).toMatch(/^6h left · ping in 50m · /)
+    await w.clock.advance(49 * MIN)
+    expect(w.forks).toBe(0)
+    await w.clock.advance(MIN)
+    expect(w.forks).toBe(1)
+  })
+
   test('a window restored from the store keeps its length, so the next message arms it again as long', async ($, on) => {
     const w = world(on, [warm, warm, warm], { store: [['deadline:S1', START + 2 * HOUR], ['window:S1', 2 * HOUR]] })
     await $.session.start(session)
