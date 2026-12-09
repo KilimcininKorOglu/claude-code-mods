@@ -10,7 +10,7 @@ import { failureOf, joined, persistedPathOf, planFor, replaces, runFilter, type 
 import { PLAYWRIGHT_TOOL, resultWithoutEcho } from './playwright'
 import { costText } from './pricing'
 import { fullOutputLine, hashOf, isCut, needsFile, sha256Of, staleFiles } from './recall'
-import { AWARENESS, USAGE, filtersText, flagNote, isExcluded, patternError, sessionLine, sessionText, statusText, tokensOf } from './text'
+import { AWARENESS, USAGE, bareError, filtersText, flagNote, isExcluded, patternError, sessionLine, sessionText, statusText, tokensOf } from './text'
 
 const ENABLED_KEY = 'enabled'
 const EXCLUDES_KEY = 'excludes'
@@ -60,7 +60,7 @@ type Output = { text: string; exitCode: number; isError: boolean; persisted?: st
 type BashRecord = { stdout: string; stderr: string; interrupted: boolean; isImage?: boolean; backgroundTaskId?: string; persistedOutputPath?: string }
 
 function errorText(err: unknown): string {
-  return err instanceof Error ? err.message : String(err)
+  return bareError(err instanceof Error ? err.message : String(err))
 }
 
 /**
@@ -79,7 +79,7 @@ function report($: EngineInterface, state: State, what: string, err: unknown): v
 
 /** A hook failure as one line: what was thrown, or the time limit when nothing was. */
 function failureText(error: { message?: string }): string {
-  return error.message ?? 'it took too long'
+  return error.message === undefined ? 'it took too long' : bareError(error.message)
 }
 
 /**
@@ -438,7 +438,7 @@ async function writeLearned($: EngineInterface, state: State, calls: BashCall[])
   try {
     await writeWhole($, path, learnFile(corrections))
   } catch (err) {
-    return `${path} was not written: ${err instanceof Error ? err.message : String(err)}`
+    return `${path} was not written: ${errorText(err)}`
   }
   return `wrote ${corrections.length} correction(s) to .claude/rules/cli-corrections.md`
 }

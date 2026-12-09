@@ -8,7 +8,7 @@ import { failureOf, joined, persistedPathOf, planFor, replaces } from '../hooks/
 import { hashOf, needsFile, staleFiles } from '../hooks/recall'
 import { classify } from '../hooks/rules'
 import { lex, parse } from '../hooks/shell'
-import { fmtTokens, isExcluded, patternError, sessionLine, sessionText } from '../hooks/text'
+import { bareError, fmtTokens, isExcluded, patternError, sessionLine, sessionText } from '../hooks/text'
 
 tier('user')
 
@@ -166,5 +166,14 @@ describe('filter plumbing', () => {
     expect(isExcluded(['^git (log|diff)'], ['git', 'diff'])).toBe(true)
     expect(patternError('^(')).toContain('not a valid regex')
     expect(patternError('')).toBe('expects a command prefix or a ^regex')
+  })
+
+  // The engine prints the mod's name in front of every log line, so a line that kept the engine's own
+  // `bash-diet: ` or `HooksError: ` in front of the failure would name the mod twice.
+  test('an engine failure loses the prefixes the engine puts in front of it, and keeps the rest as it came', () => {
+    expect(bareError('bash-diet: $.fs.list(/Users/u/tmp/bash-diet) failed: ENOTDIR')).toBe('$.fs.list(/Users/u/tmp/bash-diet) failed: ENOTDIR')
+    expect(bareError('HooksError: no implementation for store.get')).toBe('no implementation for store.get')
+    expect(bareError('HooksError: bash-diet: $.fs.rename(/Users/u/a.tmp) failed: EEXIST')).toBe('$.fs.rename(/Users/u/a.tmp) failed: EEXIST')
+    expect(bareError('$.fs.read(/Users/u/bash-diet: x) failed')).toBe('$.fs.read(/Users/u/bash-diet: x) failed')
   })
 })

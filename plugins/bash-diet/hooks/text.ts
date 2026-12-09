@@ -102,6 +102,14 @@ export function statusText(enabled: boolean, excludes: string[], session: string
   return `${enabled ? 'on' : 'off'}${ex} · ${session}`
 }
 
+/**
+ * An engine failure without what the engine puts in front of it: `HooksError: ` and the mod's own name,
+ * which the engine already prints in front of every line the mod logs.
+ */
+export function bareError(message: string): string {
+  return message.replace(/^HooksError: /, '').replace(/^bash-diet: /, '')
+}
+
 /** Whether a pattern is a valid exclude: a plain prefix, or a `^` regex that compiles. */
 export function patternError(pattern: string): string | undefined {
   if (pattern === '') return 'expects a command prefix or a ^regex'

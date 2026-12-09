@@ -325,7 +325,7 @@ describe('bash-diet', () => {
     expect(w.files.has(`${GAIN_DIR}/2026-06-03-s0.jsonl`)).toBe(true)
     // A world hook that throws reaches the mod as `no implementation for fs.remove`, not as its message.
     expect(w.logs).toHaveLength(1)
-    expect(w.logs[0]).toMatch(/^old saving records were not pruned: /)
+    expect(w.logs[0]).toMatch(/^old saving records were not pruned: no implementation for fs\.remove/)
   })
 
   test('a failed run stays an error with its exit code, and its full output is kept in a file', async ($, on) => {
@@ -356,8 +356,8 @@ describe('bash-diet', () => {
     await bash($, './build.sh')
     await bash($, './build.sh')
     expect(w.logs).toEqual([
-      expect.stringMatching(/^the full output was not kept: /),
-      expect.stringMatching(/^the saving was not recorded: /),
+      expect.stringMatching(/^the full output was not kept: no implementation for /),
+      expect.stringMatching(/^the saving was not recorded: no implementation for /),
     ])
   })
 
@@ -512,12 +512,12 @@ describe('bash-diet', () => {
     // A refused write answers in the command's own reply and leaves the earlier file as it was.
     const before = w.files.get('/Users/u/app/.claude/rules/cli-corrections.md')
     w.refused = '/Users/u/app/.claude/rules/'
-    expect((await $.command.run(run('learn write'))).text).toMatch(/^\/Users\/u\/app\/\.claude\/rules\/cli-corrections\.md was not written: /)
+    expect((await $.command.run(run('learn write'))).text).toMatch(/^\/Users\/u\/app\/\.claude\/rules\/cli-corrections\.md was not written: no implementation for /)
     expect(w.files.get('/Users/u/app/.claude/rules/cli-corrections.md')).toBe(before)
     // A rename that fails after the write leaves the earlier file as it was, and takes its temporary file away.
     w.refused = undefined
     w.renameRefused = true
-    expect((await $.command.run(run('learn write'))).text).toMatch(/^\/Users\/u\/app\/\.claude\/rules\/cli-corrections\.md was not written: /)
+    expect((await $.command.run(run('learn write'))).text).toMatch(/^\/Users\/u\/app\/\.claude\/rules\/cli-corrections\.md was not written: no implementation for /)
     expect(w.files.get('/Users/u/app/.claude/rules/cli-corrections.md')).toBe(before)
     expect([...w.files.keys()].filter(k => k.endsWith('.tmp'))).toEqual([])
     expect((await $.command.run(run('learn 0'))).text).toBe('learn expects a number of days from 1 to 365')
@@ -555,8 +555,8 @@ describe('bash-diet', () => {
       await w.clock.settle()
     }
     expect(w.logs).toEqual([
-      expect.stringMatching(/^discover all did not finish: /),
-      expect.stringMatching(/^discover all did not finish: /),
+      expect.stringMatching(/^discover all did not finish: no implementation for /),
+      expect.stringMatching(/^discover all did not finish: no implementation for /),
     ])
   })
 
