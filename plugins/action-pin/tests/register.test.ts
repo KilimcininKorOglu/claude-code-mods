@@ -42,6 +42,23 @@ type World = {
   readFails: boolean; storeFails: boolean; files: Map<string, string>; store: Map<string, unknown>
   /** The Edit and Write tools themselves fail; the test engine reports that as `no implementation for tool.call`. */
   toolFails: boolean
+  /** The command registry refuses the mod's command; `commands` holds every name it took. */
+  registerFails: boolean; commands: string[]
+  /** The session start fails beneath the mod. */
+  startFails: boolean
+}
+
+/** The session start as the world answers it: the directory, or a failure beneath the mod. */
+function startAnswer(w: World, cwd: string) {
+  if (w.startFails) throw new Error('the session start failed beneath')
+  return { cwd }
+}
+
+/** The command registry as the world answers it. */
+function registerAnswer(w: World, name: string) {
+  if (w.registerFails) throw new Error('the registry is not writable')
+  w.commands.push(name)
+  return { value: { command: name } }
 }
 
 /** The Edit or Write tool as the world runs it: done, or failed on its own. */
@@ -61,7 +78,7 @@ async function githubAnswer(w: World, url: string) {
 }
 
 function world(on: On): World {
-  const w: World = { urls: [], logs: [], fails: false, holdUntil: 1, held: [], readFails: false, storeFails: false, files: new Map(), store: new Map(), toolFails: false }
+  const w: World = { urls: [], logs: [], fails: false, holdUntil: 1, held: [], readFails: false, storeFails: false, files: new Map(), store: new Map(), toolFails: false, registerFails: false, commands: [], startFails: false }
   on('store.get', (_, e) => {
     if (w.storeFails) throw new Error('the store is not readable')
     return { value: w.store.get(e.key) }
@@ -70,8 +87,8 @@ function world(on: On): World {
     w.store.set(e.key, e.value)
     return { value: undefined }
   })
-  on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('session.start', (_, e) => startAnswer(w, e.cwd))
+  on('command.register', (_, e) => registerAnswer(w, e.name))
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('http.fetch', (_, e) => githubAnswer(w, e.url))
   on('fs.exists', (_, e) => ({ value: w.files.has(e.path) }))
@@ -382,5 +399,110 @@ describe('action-pin', () => {
     expect(w.urls).toEqual([])
     expect(r.context?.[0]).toContain('evil/..@v1')
     expect(w.logs).toContain('a commit SHA was not resolved: evil/..@v1 does not name a GitHub repository')
+  })
+
+  // A step of the mod's own that failed lets the event go on as it would without the mod, with one line per
+  // step, said again only when the step fails another way.
+  test('a session start whose step fails goes on, with one line, and a failure of another kind is said at once', async ($, on) => {
+    const w = world(on)
+    w.storeFails = true
+    await started($)
+    // The command is in place although the store read after it failed.
+    expect(w.commands).toEqual(['action-pin'])
+    expect(w.logs).toEqual([expect.stringMatching(/^the session start step failed, .*no implementation for store\.get$/)])
+    await started($)
+    expect(w.logs).toHaveLength(1)
+    w.storeFails = false
+    w.registerFails = true
+    await started($)
+    expect(w.logs).toHaveLength(2)
+    expect(w.logs[1]).toMatch(/^the session start step failed, .*no implementation for command\.register$/)
+  })
+
+  test('a turn end whose step fails keeps its answer, says so once, and measures again once the store answers', async ($, on) => {
+    const w = world(on)
+    const notes: string[][] = []
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    on('prompt.submit', (_, e) => {
+      notes.push([...(e.context ?? [])])
+      return { text: e.text }
+    })
+    const end = (turnId: string) => $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, turnId, reason: 'answer' })
+    await started($)
+    await edit($, WORKFLOW, '', '  - uses: actions/checkout@v4')
+    w.files.set(`${ROOT}/${WORKFLOW}`, '  - uses: actions/checkout@v4\n')
+    const said = w.logs.length
+    w.storeFails = true
+    expect((await end('t1')).text).toBe('done')
+    await end('t2')
+    expect(w.logs.slice(said)).toEqual([expect.stringMatching(/^the turn end step failed, .*no implementation for store\.get$/)])
+    w.storeFails = false
+    await end('t3')
+    await $.prompt.submit({ text: 'next', origin: { kind: 'composer' }, wait: false })
+    expect(notes.at(-1)).toEqual(['action-pin: 1 action(s) are still used by a moving ref: actions/checkout@v4. Pin each to the commit SHA of that ref, or take the step out.'])
+  })
+
+  test('two steps that fail in turn write one line each', async ($, on) => {
+    const w = world(on)
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    await started($)
+    w.storeFails = true
+    for (let i = 0; i < 2; i++) {
+      await edit($, WORKFLOW, '', '  - uses: actions/checkout@v4')
+      await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: `t${i}`, reason: 'answer' })
+    }
+    expect(w.logs).toEqual([
+      expect.stringMatching(/^the edit was not checked: .*no implementation for store\.get$/),
+      expect.stringMatching(/^the turn end step failed, .*no implementation for store\.get$/),
+    ])
+  })
+
+  test('a session start, a turn end or a prompt that fails beneath the mod reaches the caller as it came, with no line', async ($, on) => {
+    const w = world(on)
+    let beneath = false
+    on('turn.complete', (_, e) => {
+      if (beneath) throw new Error('the turn end failed beneath')
+      return { text: e.answer ?? '' }
+    })
+    on('prompt.submit', (_, e) => {
+      if (beneath) throw new Error('the prompt failed beneath')
+      return { text: e.text }
+    })
+    await started($)
+    await edit($, WORKFLOW, '', '  - uses: actions/checkout@v4')
+    w.files.set(`${ROOT}/${WORKFLOW}`, '  - uses: actions/checkout@v4\n')
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+    const said = w.logs.length
+    beneath = true
+    w.startFails = true
+    await expect(started($)).rejects.toThrow(/^no implementation for session\.start/)
+    await expect($.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't2', reason: 'answer' })).rejects.toThrow(/^no implementation for turn\.complete/)
+    await expect($.prompt.submit({ text: 'x', origin: { kind: 'composer' }, wait: false })).rejects.toThrow(/^no implementation for prompt\.submit/)
+    expect(w.logs).toHaveLength(said)
+  })
+
+  // The note is owed until a prompt carries it to the model; one that failed beneath never got there.
+  test('a prompt that fails beneath the mod leaves the note owed, so the next prompt carries it, and only that one', async ($, on) => {
+    const w = world(on)
+    let beneath = false
+    const notes: string[][] = []
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    on('prompt.submit', (_, e) => {
+      if (beneath) throw new Error('the prompt failed beneath')
+      notes.push([...(e.context ?? [])])
+      return { text: e.text }
+    })
+    const prompt = (text: string) => $.prompt.submit({ text, origin: { kind: 'composer' }, wait: false })
+    await started($)
+    await edit($, WORKFLOW, '', '  - uses: actions/checkout@v4')
+    w.files.set(`${ROOT}/${WORKFLOW}`, '  - uses: actions/checkout@v4\n')
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+    beneath = true
+    await expect(prompt('lost')).rejects.toThrow(/^no implementation for prompt\.submit/)
+    beneath = false
+    await prompt('again')
+    expect(notes).toEqual([['action-pin: 1 action(s) are still used by a moving ref: actions/checkout@v4. Pin each to the commit SHA of that ref, or take the step out.']])
+    await prompt('after')
+    expect(notes.at(-1)).toEqual([])
   })
 })
