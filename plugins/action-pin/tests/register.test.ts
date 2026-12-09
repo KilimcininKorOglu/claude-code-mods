@@ -87,22 +87,10 @@ function world(on: On): World {
   return w
 }
 
-/**
- * What git answers a `git diff --cached --name-only -z` with: the staged paths, from the repository's top;
- * given a path after `--`, only that path when it is staged, and exit 128 for a path outside the repository.
- */
-function stagedAnswer(argv: readonly string[], staged: readonly string[]): { exitCode: number; stdout: string; stderr: string } {
-  const at = argv.indexOf('--')
-  if (at < 0) return { exitCode: 0, stdout: staged.join('\0'), stderr: '' }
-  const path = argv[at + 1] ?? ''
-  if (!path.startsWith(`${ROOT}/`)) return { exitCode: 128, stdout: '', stderr: `fatal: ${path}: '${path}' is outside repository at '${ROOT}'` }
-  return { exitCode: 0, stdout: staged.filter(p => path === `${ROOT}/${p}`).map(p => `${p}\0`).join(''), stderr: '' }
-}
-
-/** git as the gate asks it, its repository top spelled `top` (git follows a symlinked directory to its target). */
-function gitAnswer(argv: readonly string[], staged: readonly string[], top: string) {
-  const answer = argv.includes('--show-toplevel') ? { exitCode: 0, stdout: `${top}\n`, stderr: '' } : stagedAnswer(argv, staged)
-  return { value: { isStdoutTruncated: false, isStderrTruncated: false, ...answer } }
+/** git as the world answers it: the repository top for `rev-parse`, and an empty index for anything else. */
+function gitAnswer(argv: readonly string[]) {
+  const stdout = argv.includes('--show-toplevel') ? `${ROOT}\n` : ''
+  return { value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout, stderr: '' } }
 }
 
 async function started($: Engine): Promise<void> {
@@ -218,49 +206,26 @@ describe('action-pin', () => {
     expect(w.logs.at(-1)).toBe(`${WORKFLOW} is no longer there: actions/checkout@v4`)
   })
 
-  test('a commit that holds none of the open workflows runs, and a push still stops', async ($, on) => {
+  test('a commit stops while a ref moves whatever files it holds, and the gate reads no index', async ($, on) => {
     const w = world(on)
-    const staged: string[] = ['src/main.ts']
+    const argv: (readonly string[])[] = []
     on('session.cwd', () => ({ value: ROOT }))
-    on('process.run', (_, e) => gitAnswer(e.argv, staged, ROOT))
+    on('process.run', (_, e) => {
+      argv.push(e.argv)
+      return gitAnswer(e.argv)
+    })
     await started($)
     await edit($, WORKFLOW, '', '  - uses: actions/checkout@v4')
     w.files.set(`${ROOT}/${WORKFLOW}`, '  - uses: actions/checkout@v4\n')
     await $.command.run(run('mode deny'))
-    // The index holds another file: the finding stands, and the commit runs.
-    expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m other' } as never)).result).toBe('ok')
-    expect(w.logs.at(-1)).toBe('1 workflow(s) still use a moving ref, and this command holds none of them')
-    // A push holds no index, so every finding stands there.
-    expect((await $.tool.call({ tool: 'Bash', command: 'git push' } as never)).deny).toContain('actions/checkout@v4')
-    // The command stages the workflow before it commits: the index read now is not the one the commit takes.
-    const chained = (await $.tool.call({ tool: 'Bash', command: `git add ${WORKFLOW} && git commit -m ci` } as never)).deny
-    expect(chained).toContain('actions/checkout@v4')
-    // The model reads how a commit answers for its own files alone: stage first, then commit with nothing else.
-    expect(chained).toContain('stage the files first, then run `git commit` alone')
-    expect(chained).toMatch(/there is no way around this gate\.$/)
-    // A pathspec commits the workflow from the working tree although the index does not hold it.
-    expect((await $.tool.call({ tool: 'Bash', command: `git commit -m ci ${WORKFLOW}` } as never)).deny).toContain('actions/checkout@v4')
-    // The index holds the workflow now: the commit stops.
-    staged[0] = WORKFLOW
-    expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m ci' } as never)).deny).toContain('actions/checkout@v4')
-    // A `git commit -a` stages as it runs, so the index does not say what it holds and nothing is narrowed.
-    staged[0] = 'src/main.ts'
-    expect((await $.tool.call({ tool: 'Bash', command: 'git commit -am wip' } as never)).deny).toContain('actions/checkout@v4')
-  })
-
-  test('a commit that holds the workflow stops when git spells the repository root another way', async ($, on) => {
-    const w = world(on)
-    on('session.cwd', () => ({ value: ROOT }))
-    // macOS keeps /tmp as a link to /private/tmp: git answers the root the link leads to, the edit names the link.
-    on('process.run', (_, e) => gitAnswer(e.argv, [WORKFLOW], `/private${ROOT}`))
-    await started($)
-    await edit($, WORKFLOW, '', '  - uses: actions/checkout@v4')
-    w.files.set(`${ROOT}/${WORKFLOW}`, '  - uses: actions/checkout@v4\n')
-    await $.command.run(run('mode deny'))
-    const held = (await $.tool.call({ tool: 'Bash', command: 'git commit -m ci' } as never)).deny
-    expect(held).toContain('actions/checkout@v4')
-    // A lone commit was already measured by its own files: no hint to narrow it.
-    expect(held).not.toContain('alone')
+    // The person's decision: no command is let through by what it seems to hold, and the deny gives no way around.
+    const deny = 'stopped: 1 action(s) are used by a moving ref: actions/checkout@v4. Pin each to the commit SHA of that ref, with the ref as a trailing comment, then run the command again; there is no way around this gate.'
+    const commands = ['git commit -m other', 'git commit -am wip', `git add ${WORKFLOW} && git commit -m ci`, `git commit -m ci ${WORKFLOW}`, 'git commit # --dry-run', 'git push --dry-run']
+    for (const command of commands) {
+      expect([command, (await $.tool.call({ tool: 'Bash', command } as never)).deny]).toEqual([command, deny])
+    }
+    // The only git the mod runs is the root lookup at the session's start.
+    expect(argv).toEqual([['git', 'rev-parse', '--show-toplevel']])
   })
 
   test('the turn end reads the open workflow again and the next prompt carries the note', async ($, on) => {

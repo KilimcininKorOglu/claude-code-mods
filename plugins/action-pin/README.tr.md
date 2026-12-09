@@ -31,7 +31,7 @@ GitHub Actions'ta `actions/checkout@v4` olarak yazılan bir adım, workflow'un �
        action-pin: 1 action(s) are still used by a moving ref: actions/checkout@v4. Pin each to the commit SHA of that ref, or take the step out.
 
    Bu not her prompt'ta değil, her turn'de bir kez gönderilir. Bu not olmasaydı sorun sadece düzenleme anında bir kez söylenirdi. Sonra pane'de kalırdı ve model onu unuturdu. Size yeni bir satır gösterilmez, çünkü pane aynı sorunu zaten gösterir.
-9. `deny` modunda bir workflow değişken bir ref ile action kullandığı sürece mod `git commit`, `git push` ve `git merge` komutlarını durdurur. Mod bir komutu durdurmadan önce açık bütün workflow'ları yeniden okur. Model dosyayı sabitlediyse gate otomatik olarak açılır. Bir `git commit` sadece kendi dosyalarından sorumludur. Mod bunun için açık her workflow'u index'e sorar (`git diff --cached --name-only -z -- <workflow>`). Böylece sembolik linkli bir dizin üzerinden yazılan path'i git kendisi çözer. Commit açık workflow'ların hiçbirini içermiyorsa çalışır. Kaç sorunun hâlâ açık olduğu size tek bir satırla gösterilir. `push` ve `merge` için okunacak bir index yoktur. Bu yüzden bu komutlarda bütün sorunlar geçerlidir. Gate'i atlamanın bir yolu yoktur. Gate'i sadece siz `/action-pin mode note` ile kapatabilirsiniz. Varsayılan mod `note` modudur ve hiçbir işlemi durdurmaz.
+9. `deny` modunda bir workflow değişken bir ref ile action kullandığı sürece her `git commit`, `git push` ve `git merge` komutu da durdurulur. Mod bir komutu durdurmadan önce açık bütün workflow'ları yeniden okur. Model dosyayı sabitlediyse gate otomatik olarak açılır. Gate'in hiçbir istisnası yoktur. Açık workflow'ların hiçbirini içermeyen bir commit de durdurulur. Sadece bilgi isteyen bir çağrı da (`--dry-run`, `-h`, `--help`) durdurulur. Gate'i atlamanın bir yolu yoktur. Gate'i sadece siz `/action-pin mode note` ile kapatabilirsiniz. Varsayılan mod `note` modudur ve hiçbir işlemi durdurmaz.
 
 ## Komut
 
@@ -61,12 +61,12 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
     ❯ ./register.ts gating hook with .catch: tool.call{tool=Bash}
     ❯ ./register.ts gating hook with .catch: tool.call{tool=Edit}
     ❯ ./register.ts gating hook with .catch: tool.call{tool=Write}
-    ❯ ./register.ts calls: $.command.register, $.fs.exists (via isThere), $.fs.read (via stillMoving), $.http.fetch (via resolveSha), $.process.run (via isStaged, shownRootOf), $.session.cwd (via heldByIndex), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via gate, logOnce, report, toPerson)
+    ❯ ./register.ts calls: $.command.register, $.fs.exists (via isThere), $.fs.read (via stillMoving), $.http.fetch (via resolveSha), $.process.run (via shownRootOf), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via logOnce, report, toPerson)
 
 Reach L3: network'e erişir.
 
     1. Okur:         her Edit ve Write çağrısının path'ini ve eklediği metni; Bash komutunun metnini; sorun açık kaldığı sürece ve turn sonunda açık her workflow'u yeniden
-    2. Çalıştırır:   session başında bir kez git rev-parse --show-toplevel (workflow'ları repository köküne göre göstermek için); deny modunda bir commit sırasında açık her workflow için bir kez git diff --cached --name-only -z -- <workflow> (commit'in o workflow'u içerip içermediğini okumak için)
+    2. Çalıştırır:   session başında bir kez git rev-parse --show-toplevel (workflow'ları repository köküne göre göstermek için)
     3. Gönderir:     herkese açık action adını ve ref'ini (örneğin actions/checkout ve v4) api.github.com'a; her düzenleme için en fazla 10 tane, her biri session başına bir kez; token, repository içeriği ya da dosya path'i göndermez
     4. Saklar:       açık/kapalı ayarını ve modu $.store içinde; çözülen SHA'lar session boyunca bellekte kalır
     5. Düşman girdi: owner veya repository adı GitHub'ın ad kurallarına uymayan bir action (`a/..`, `a/b?x`) hiç gönderilmez; cevap sadece 40 hex karakterden oluşuyorsa kullanılır ve sadece notun içine yazılır; mod hiçbir dosyayı düzenlemez
@@ -81,9 +81,7 @@ Reach L3: network'e erişir.
 - `deny` modunu atlamanın bir yolu yoktur. Bir sorun düzeltilemiyorsa gate'i `/action-pin mode note` ile siz kapatırsınız.
 - Gate'in kendisi hata verirse ya da hook'un süresi dolarsa komut `deny` modunda `stopped: the gate could not measure the open workflows (<neden>)` metniyle durdurulur. Komut yeniden çalıştırılınca ölçüm tekrarlanır. Kontrolü hata veren bir Edit veya Write çağrısı ise geçerli kalır ve size `the edit was not checked: <neden>` satırı gösterilir. Bu satır, kontrol farklı bir nedenle hata verene kadar bir kez yazılır. Sorgu hatası ve kontrol hatası kendi satırlarını ayrı tutar. Bu yüzden ikisi sırayla hata verse de her biri bir kez yazılır. Edit veya Write çağrısının kendisi başarısız olursa hata size olduğu gibi ulaşır. Mod bu durumda satır yazmaz.
 - Gate komutun metnini okur. `git commit` komutunu gizleyen bir script ya da alias ile yapılan commit durdurulmaz.
-- Yalnız session'ın repository'sinde çalışan tek ve düz bir `git commit` komutu index'e göre daraltılır. `-a`, `-i`, `-o`, `-p`, `--pathspec-from-file` veya pathspec verilen bir commit, index'te henüz olmayan dosyaları da commit eder. Zincirlenmiş bir komut (`git add x && git commit`) commit'ten önce dosya ekler. Bu yüzden önceden okunan index, commit'in kullandığı index değildir. `-C`, `--git-dir`, `--work-tree`, `GIT_DIR` veya `GIT_INDEX_FILE` ile çalışan bir commit başka bir index kullanır. Bu commit'lerde açık sorunların hepsi geçerlidir. Deny metni modele önce dosyaları stage etmesini, sonra `git commit` komutunu tek başına çalıştırmasını söyler.
-- Kendi `--dry-run`, `--help` veya `-h` seçeneğiyle çalışan bir `git commit`, `git push` ya da `git merge` komutu `deny` modunda da çalışır, çünkü hiçbir şeyi değiştirmez. Bu kural yalnız komut tek bir git çağrısıysa geçerlidir. Aynı kelime zincirlenmiş bir komutta, tırnak içindeki bir mesajda, bir seçeneğin değeri olarak veya `--` işaretinden sonra yazılırsa gate açılmaz.
-- Index, session'ın kendi dizinindeki repository'den okunur. Başka bir repository'deki bir workflow'un sorunu bu index ile eşleşmez. Bu yüzden böyle bir commit çalışır.
+- `deny` modunda açık bir workflow sorunu olduğu sürece her commit durdurulur. Session'ın düzenlediği başka bir repository'deki sorun da buna dahildir.
 
 ## Geliştirme
 

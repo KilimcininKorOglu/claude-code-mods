@@ -1,6 +1,6 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 
-import { commitUrl, denyText, doneLines, isGuarded, isNarrowable, isWorkflow, logText, modeOf, noteText, openRefs, refOf, shownPath, sidebarLines, unpinnedUse, unpinnedUses } from '../hooks/pin'
+import { commitUrl, denyText, doneLines, isGuarded, isWorkflow, logText, modeOf, noteText, openRefs, refOf, shownPath, sidebarLines, unpinnedUse, unpinnedUses } from '../hooks/pin'
 
 tier('user')
 
@@ -68,46 +68,21 @@ describe('pin', () => {
     expect(doneLines('ci.yml', ['a/b@v1'])).toEqual([{ text: 'ci.yml', kind: 'ok' }, { text: 'a/b@v1', kind: 'ok' }])
   })
 
-  test('only a git commit that takes the index alone is narrowed to it', () => {
-    // git-commit(1): with no pathspec and no -a, -i, -o or --pathspec-from-file, a commit records the index.
-    const heredoc = `git commit -m "$(cat <<'EOF'\nfix(ci): pin the checkout\n\nIt's the "release" job.\nEOF\n)"`
-    for (const command of ['git commit -m x', 'git commit -q -m "fix: a b"', 'git commit -qm x', 'git commit -mx', 'git commit -F msg.txt', 'git commit --author "A <a@example.com>" -m x', 'git commit --message=x --no-verify', 'GIT_EDITOR=true git commit -m x', 'git -c user.name=x commit -m x', heredoc]) {
-      expect(isNarrowable(command), command).toBe(true)
-    }
-    const takesMore = [
-      // The index the gate read is older than the one the commit takes.
-      'git add .github/workflows/ci.yml && git commit -m ci', 'git add x; git commit -m x', 'git commit -m x\ngit push',
-      // A pathspec commits files from the working tree, staged or not.
-      'git commit -m x .github/workflows/ci.yml', 'git commit -m x -- .github/workflows/ci.yml', 'git commit --only -m x ci.yml', 'git commit -o ci.yml -m x', 'git commit -i ci.yml -m x', 'git commit --pathspec-from-file=list -m x',
-      // -a stages every tracked file as it runs; -p picks hunks into the index.
-      'git commit -am x', 'git commit -a -m x', 'git commit --all -m x', 'git commit -p',
-      // Another repository, work tree or index file (git(1) ENVIRONMENT VARIABLES).
-      'git -C ../other commit -m x', 'git --git-dir=../other/.git commit -m x', 'git --work-tree ../other commit -m x', 'GIT_INDEX_FILE=/tmp/idx git commit -m x', 'GIT_DIR=../other/.git git commit -m x',
-      // Quotes that do not close prove nothing.
-      'git commit -m "x',
-    ]
-    for (const command of takesMore) expect(isNarrowable(command), command).toBe(false)
-  })
-
   test('the gate stops a commit, a push and a merge, and says why', () => {
     for (const command of ['git commit -m x', 'git push origin main', 'git merge main']) expect(isGuarded(command), command).toBe(true)
     // git(1): any of git's own options may come before the subcommand, a value either after `=` or as the next word.
     for (const command of ['git -P commit -m x', 'git --no-optional-locks merge main', 'git --git-dir ../other/.git commit -m x', 'git --work-tree /w push', 'git --config-env a=B commit -m x', 'git --exec-path=/x push']) {
       expect(isGuarded(command), command).toBe(true)
     }
-    for (const command of ['git status', 'git push --dry-run', 'git log']) expect(isGuarded(command), command).toBe(false)
+    for (const command of ['git status', 'git log']) expect(isGuarded(command), command).toBe(false)
     expect(modeOf('note')).toBe('note')
   })
 
-  test('only an option of the guarded git command itself makes it a dry run or a help request', () => {
-    // git-commit(1), git-merge(1), git-push(1): --dry-run, --help and -h change nothing in the repository.
-    for (const command of ['git push --dry-run', 'git push origin main --dry-run', 'git commit --help', 'git merge -h', 'git -c a=b commit --dry-run', 'git push -o ci.skip --dry-run']) {
-      expect(isGuarded(command), command).toBe(false)
-    }
-    // The word belongs to another command, to a quoted message, to an option's value or to a path: the git command runs.
-    for (const command of ['git commit -m x && ls -h', 'git push; echo --dry-run', 'git commit -m "x --help y"', 'git commit -m --dry-run', 'git merge -m -h main', 'git push -o --dry-run origin', 'git commit -- --help']) {
-      expect(isGuarded(command), command).toBe(true)
-    }
+  test('a dry run or a help request stops too, because the shell may read its words as another command', () => {
+    // The person's decision: while a finding is open every commit, push and merge stops. bash(1) reads
+    // `# --dry-run` as a comment, so `git commit # --dry-run` is a real commit; no reading of the words is trusted.
+    const asking = ['git push --dry-run', 'git push origin main --dry-run', 'git commit --help', 'git merge -h', 'git -c a=b commit --dry-run', 'git commit # --dry-run', 'git commit --{dry-run,quiet}', 'git commit "`echo --dry-run`"']
+    for (const command of asking) expect(isGuarded(command), command).toBe(true)
     expect(modeOf('')).toBe(undefined)
     expect(refOf({ action: 'actions/checkout', ref: 'v4', sha: SHA })).toBe('actions/checkout@v4')
     expect(openRefs(['a@1'], [{ action: 'a', ref: '1' }, { action: 'b', ref: '2' }])).toEqual(['a@1', 'b@2'])

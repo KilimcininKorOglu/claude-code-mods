@@ -1,6 +1,6 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
-import { commitUrl, denyText, doneLines, doneLog, doneTitle, isCommit, isGuarded, isNarrowable, isWorkflow, logText, MAX_NAMED, modeOf, noteText, openNote, openRefs, refOf, sectionKey, shownPath, sidebarLines, unpinnedUses, type Line, type Mode, type Unpinned } from './pin'
+import { commitUrl, denyText, doneLines, doneLog, doneTitle, isGuarded, isWorkflow, logText, MAX_NAMED, modeOf, noteText, openNote, openRefs, refOf, sectionKey, shownPath, sidebarLines, unpinnedUses, type Line, type Mode, type Unpinned } from './pin'
 
 const ENABLED_KEY = 'enabled'
 const MODE_KEY = 'mode'
@@ -188,47 +188,9 @@ async function afterEdit($: EngineInterface, state: State, path: string, before:
 }
 
 /**
- * Whether the index holds the workflow, asked of git with the workflow's own path, so git resolves how the
- * path is spelled (a symlinked directory names one repository two ways). A path outside the repository is
- * not held; any other failure throws.
- */
-async function isStaged($: EngineInterface, cwd: string, path: string): Promise<boolean> {
-  const r = await $.process.run(['git', 'diff', '--cached', '--name-only', '-z', '--', path], { cwd })
-  if (r.exitCode === 0) return r.stdout !== ''
-  if (r.stderr.includes('outside repository')) return false
-  throw new Error(r.stderr.trim() || `git diff exited ${r.exitCode}`)
-}
-
-/**
- * The findings of workflows this commit holds, or undefined when git did not answer. Read before the
- * command runs, so it is the index as the commit will take it.
- */
-async function heldByIndex($: EngineInterface, left: readonly Left[]): Promise<Left[] | undefined> {
-  try {
-    const cwd = await $.session.cwd()
-    const held: Left[] = []
-    for (const l of left) if (await isStaged($, cwd, l.path)) held.push(l)
-    return held
-  } catch {
-    // No git here, or the command did not run: the findings are not narrowed.
-    return undefined
-  }
-}
-
-/**
- * The findings this command answers for. A `git commit` answers for its own files alone, so a finding of
- * a workflow the commit does not hold lets it run. A `push` or a `merge` holds no index to read, so every
- * finding stands there.
- */
-async function scopeOf($: EngineInterface, left: readonly Left[], command: string): Promise<Left[]> {
-  if (!isCommit(command) || !isNarrowable(command)) return [...left]
-  return (await heldByIndex($, left)) ?? [...left]
-}
-
-/**
  * The gate of the `deny` mode: it reads each open workflow again, so a ref the model pinned without a
- * new finding opens the gate too. A ref of a workflow this command holds that still moves stops it, and
- * there is no bypass.
+ * new finding opens the gate too. While a ref still moves, every commit, push and merge stops, whatever
+ * files it holds, and there is no bypass.
  */
 async function gate($: EngineInterface, state: State, command: string): Promise<string | undefined> {
   if (state.open.size === 0 || !isGuarded(command)) return undefined
@@ -236,12 +198,7 @@ async function gate($: EngineInterface, state: State, command: string): Promise<
   if (!state.enabled || state.mode !== 'deny') return undefined
   const left = await closeResolved($, state)
   if (left.length === 0) return undefined
-  const scoped = await scopeOf($, left, command)
-  if (scoped.length === 0) {
-    $.ui.log(`${left.length} workflow(s) still use a moving ref, and this command holds none of them`)
-    return undefined
-  }
-  return denyText(scoped.flatMap(l => l.refs), isCommit(command) && !isNarrowable(command))
+  return denyText(left.flatMap(l => l.refs))
 }
 
 async function setMode($: EngineInterface, state: State, word: string): Promise<string> {
