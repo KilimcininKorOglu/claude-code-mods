@@ -251,6 +251,17 @@ function failureText(error: { message?: string }): string {
   return error.message ?? 'it took too long'
 }
 
+/**
+ * A failed Edit or Write hook's `.catch`: the edit stands and the person reads that it was not checked. Both hooks
+ * call `next` first, so a tool that failed on its own rejects the replay again, and that rejection reaches the
+ * caller as it came, with no line from the mod.
+ */
+async function uncheckedEdit<R>($: EngineInterface, error: { message?: string }, replay: () => Promise<R>): Promise<R> {
+  const r = await replay()
+  $.ui.log(`the edit was not checked: ${failureText(error)}`)
+  return r
+}
+
 function statusText(state: State): string {
   const open = state.open.size === 0 ? 'no workflow is open' : `${state.open.size} workflow(s) still use a moving ref`
   return `${state.enabled ? 'on' : 'off'} · mode ${state.mode} · ${open}`
@@ -316,12 +327,8 @@ export const register: Register = on => {
   })
 
   // An edit the tool made stands when its check fails; the person reads that it was not checked.
-  on('tool.call', { tool: 'Edit' }, async ($, e, next) => afterEdit($, state, e.file_path, e.old_string, e.new_string, await next(e))).catch(async ($, e, next) => {
-    $.ui.log(`the edit was not checked: ${failureText(next.error)}`)
-    return next(e)
-  })
-  on('tool.call', { tool: 'Write' }, async ($, e, next) => afterEdit($, state, e.file_path, '', e.content, await next(e))).catch(async ($, e, next) => {
-    $.ui.log(`the edit was not checked: ${failureText(next.error)}`)
-    return next(e)
-  })
+  on('tool.call', { tool: 'Edit' }, async ($, e, next) => afterEdit($, state, e.file_path, e.old_string, e.new_string, await next(e)))
+    .catch(($, e, next) => uncheckedEdit($, next.error, () => next(e)))
+  on('tool.call', { tool: 'Write' }, async ($, e, next) => afterEdit($, state, e.file_path, '', e.content, await next(e)))
+    .catch(($, e, next) => uncheckedEdit($, next.error, () => next(e)))
 }

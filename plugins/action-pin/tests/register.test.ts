@@ -40,6 +40,14 @@ const run = (args: string): CommandRunInput => ({
 type World = {
   urls: string[]; logs: string[]; fails: boolean; body?: string; holdUntil: number; held: (() => void)[]
   readFails: boolean; storeFails: boolean; files: Map<string, string>; store: Map<string, unknown>
+  /** The Edit and Write tools themselves fail; the test engine reports that as `no implementation for tool.call`. */
+  toolFails: boolean
+}
+
+/** The Edit or Write tool as the world runs it: done, or failed on its own. */
+function editTool(w: World) {
+  if (w.toolFails) throw new Error('the tool failed beneath')
+  return { result: 'ok' } as never
 }
 
 /** api.github.com as the world answers it, once `holdUntil` requests are open at once. */
@@ -53,7 +61,7 @@ async function githubAnswer(w: World, url: string) {
 }
 
 function world(on: On): World {
-  const w: World = { urls: [], logs: [], fails: false, holdUntil: 1, held: [], readFails: false, storeFails: false, files: new Map(), store: new Map() }
+  const w: World = { urls: [], logs: [], fails: false, holdUntil: 1, held: [], readFails: false, storeFails: false, files: new Map(), store: new Map(), toolFails: false }
   on('store.get', (_, e) => {
     if (w.storeFails) throw new Error('the store is not readable')
     return { value: w.store.get(e.key) }
@@ -74,8 +82,8 @@ function world(on: On): World {
     return { value: text } as never
   })
   on('tool.call', { tool: 'Bash' }, () => ({ result: 'ok' }) as never)
-  on('tool.call', { tool: 'Edit' }, () => ({ result: 'ok' }) as never)
-  on('tool.call', { tool: 'Write' }, () => ({ result: 'ok' }) as never)
+  on('tool.call', { tool: 'Edit' }, () => editTool(w))
+  on('tool.call', { tool: 'Write' }, () => editTool(w))
   return w
 }
 
@@ -300,6 +308,17 @@ describe('action-pin', () => {
     const r = await edit($, '.github/workflows/release.yml', '', '  - uses: actions/cache@v4')
     expect(r.result).toBe('ok')
     expect(w.logs.at(-1)).toMatch(/^the edit was not checked: /)
+  })
+
+  test('an edit or a write that fails on its own reaches the caller as it came, with no line from the mod', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.toolFails = true
+    const editing = $.tool.call({ tool: 'Edit', file_path: `${ROOT}/${WORKFLOW}`, old_string: '', new_string: '  - uses: actions/checkout@v4' } as never)
+    await expect(editing).rejects.toThrow(/^no implementation for tool\.call/)
+    const writing = $.tool.call({ tool: 'Write', file_path: `${ROOT}/${WORKFLOW}`, content: '  - uses: actions/checkout@v4' } as never)
+    await expect(writing).rejects.toThrow(/^no implementation for tool\.call/)
+    expect(w.logs.filter(l => l.startsWith('the edit was not checked'))).toEqual([])
   })
 
   test('a failed lookup keeps the note without the SHA and is logged once', async ($, on) => {
