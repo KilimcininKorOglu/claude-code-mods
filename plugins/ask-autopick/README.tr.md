@@ -16,7 +16,7 @@ Uzun bir işi başlatıp bilgisayarın başından ayrıldığınızı düşünü
 
        ask-autopick: no answer in 10 min, picked the recommended option: Renk? → Mavi (Önerilen)
 
-6. Üç tür soruda hiçbir seçenek seçilmez: ilk seçeneği işaretsiz olan sorular, ikinci bir seçeneği de işaretli olan sorular ve birden çok cevap alan (`multiSelect`) sorular. Bu sorular sizi beklemeye devam eder. Durumu gösteren sarı bir kayıt yazılır.
+6. Üç tür soruda hiçbir seçenek seçilmez: ilk seçeneği işaretsiz olan sorular, ikinci bir seçeneği de işaretli olan sorular ve birden çok cevap alan (`multiSelect`) sorular. Bu sorular sizi beklemeye devam eder. Bekleme süresi dolduğunda soru hâlâ açıksa durumu gösteren sarı bir kayıt yazılır. Süre dolmadan cevapladığınız veya kapattığınız soru için kayıt yazılmaz.
 7. Mod'un kendi adımı başarısız olursa soru sizi bekler. Örneğin mod ayarlarını okuyamazsa bu olur. Transcript'e nedeni gösteren bir satır yazılır: `the question step failed, <hata>`. Cevap vermeden kapattığınız bir soru, soruyu sorana kapatılmış olarak ulaşır. Mod bu durumda satır yazmaz.
 
 Canlı testte açık bırakılan bir soru hem 1. hem de 5. dakikada `Mavi (Önerilen)` cevabını aldı. Model işe bu cevapla devam etti.
@@ -53,7 +53,7 @@ Reach L2: mod bir soruyu sizin yerinize cevaplayabilir.
     2. Çalıştırır:   hiçbir şey
     3. Gönderir:     önerilen seçeneklerin adlarını çağrının cevabı olarak ve modele tek bir not; sadece süre dolduktan sonra ve sadece mod açıkken
     4. Saklar:       açık/kapalı ayarını ve bekleme süresini $.store içinde
-    5. Düşman girdi: bir seçenek sadece modelin yazdığı öneri işaretini taşıyorsa seçilir; soru listesi olmayan bir çağrı için seçim yapılmaz ve kayıt yazılmaz; seçenekleri liste olmayan bir soru için seçim yapılmaz ve soru sizi bekler; mod cevaba kendisi hiçbir metin eklemez
+    5. Düşman girdi: bir seçenek sadece modelin yazdığı öneri işaretini taşıyorsa seçilir; soru listesi olmayan bir çağrı için seçim yapılmaz ve kayıt yazılmaz; seçenekleri liste olmayan bir soru için seçim yapılmaz ve kayıt yazılmaz, çünkü engine bu soruyu tool'un şemasına uymadığı için hemen reddeder; mod cevaba kendisi hiçbir metin eklemez
 
 ## Sınırlar
 

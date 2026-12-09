@@ -48,10 +48,12 @@ function leaveToPerson($: EngineInterface, error: unknown, pending: Promise<Tool
 /**
  * The person's answer, or the recommended options once the wait ran out. The dialog waits in `pending`; a
  * pick answers the call in its place, and the engine closes the dialog and settles `pending` as rejected
- * (measured on 2.1.339). A timer the engine refuses never reaches the mod: the engine reports it and the
- * wait does not run out, so the question stays for the person.
+ * (measured on 2.1.339). A question with nothing to pick (`answers` undefined) stays for the person, who
+ * reads once the wait ran out that it does; a question settled before then, also one the engine refused
+ * at once as outside the tool's schema, gets no entry. A timer the engine refuses never reaches the mod:
+ * the engine reports it and the wait does not run out, so the question stays for the person.
  */
-async function answerOrPick($: EngineInterface, minutes: number, questions: Question[], answers: Record<string, string>, pending: Promise<ToolCallResult>): Promise<ToolCallResult> {
+async function answerOrPick($: EngineInterface, minutes: number, questions: Question[], answers: Record<string, string> | undefined, pending: Promise<ToolCallResult>): Promise<ToolCallResult> {
   let answered: ToolCallResult | undefined
   // Records the person's answer for the look after the settings read. Its rejection branch also keeps the
   // dialog a pick abandons handled; a rejection the call must see reaches it through the race or a return.
@@ -73,6 +75,10 @@ async function answerOrPick($: EngineInterface, minutes: number, questions: Ques
   // An answer that landed while the settings were read is the person's.
   if (answered !== undefined) return answered
   if (!now.enabled) return pending
+  if (answers === undefined) {
+    await toPerson($, 'waits', waitsLine(minutes))
+    return pending
+  }
   // The entry goes out on a timer, so no await stands between the last look at the dialog and the pick.
   const line = pickedLine(minutes, answers)
   $.clock.after(0, () => { void toPerson($, 'picked', line) })
@@ -131,12 +137,7 @@ export const register: Register = on => {
     // A call outside the tool's schema is the engine's to refuse, with no entry from this mod.
     const questions = questionsOf(e)
     if (questions === undefined) return next(e)
-    const answers = picksOf(questions)
-    if (answers === undefined) {
-      await toPerson($, 'waits', waitsLine(settings.minutes))
-      return next(e)
-    }
-    return answerOrPick($, settings.minutes, questions, answers, next(e))
+    return answerOrPick($, settings.minutes, questions, picksOf(questions), next(e))
   }).catch(async ($, e, next) => {
     // The engine reports a failed hook only in its debug log, so the mod writes the line. The question
     // stays for the person either way.

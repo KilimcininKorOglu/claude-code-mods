@@ -89,6 +89,11 @@ type World = {
   failStart?: boolean
   /** `$.clock.after` cannot set a timer. */
   failTimer?: boolean
+  /**
+   * The engine refuses the call at once as outside the tool's schema: no dialog opens and the call
+   * resolves with the error result (measured live with options given as a string).
+   */
+  refuse?: boolean
 }
 
 /** The test's `on`, with the `clock.after` hook `mock.clock` registers made to fail while `fails` answers true. */
@@ -131,6 +136,10 @@ function world(on: On, store: Record<string, unknown> = {}): World {
   })
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('tool.call', { tool: /^AskUserQuestion$/ }, (_, e) => new Promise((resolve, reject) => {
+    if (w.refuse === true) {
+      resolve({ result: 'InputValidationError: options: expected array' } as never)
+      return
+    }
     w.asked++
     // A call outside the tool's schema reaches the dialog too, so its questions may be no list.
     const questions = (e as unknown as { questions?: unknown }).questions
@@ -290,14 +299,119 @@ describe('ask-autopick', () => {
     expect(w.logs).toEqual(['no answer in 10 min, picked the recommended option: Renk? → Mavi (Recommended)'])
   })
 
-  test('a question with no single recommended option waits, and says so', async ($, on) => {
+  test('a question with no single recommended option says it waits once the wait ran out, and not before', async ($, on) => {
     const w = world(on, { enabled: true })
     await started($)
     const call = ask($, [COLOR, { question: 'Ad?', options: [{ label: 'a' }, { label: 'b' }] }])
-    await w.clock.advance(30 * 60_000)
+    await w.clock.advance(10 * 60_000 - 1)
+    expect(w.logs).toEqual([])
+    await w.clock.advance(1)
     expect(w.logs).toEqual(['a question has no recommended first option or takes several answers, so it waits for you past 10 min'])
+    await w.clock.advance(30 * 60_000)
     w.answer?.('Mavi (Recommended)')
-    expect(((await call) as Answered).context).toBe(undefined)
+    const r = (await call) as Answered
+    expect(r.result?.answers).toEqual({ 'Renk?': 'Mavi (Recommended)' })
+    expect(r.context).toBe(undefined)
+    expect(w.logs).toEqual(['a question has no recommended first option or takes several answers, so it waits for you past 10 min'])
+  })
+
+  test('a question with no single recommended option that is answered within the wait gets no entry', async ($, on) => {
+    const w = world(on, { enabled: true })
+    await started($)
+    const call = ask($, [{ question: 'Ad?', options: [{ label: 'a' }, { label: 'b' }] }])
+    await w.clock.advance(5 * 60_000)
+    w.answer?.('b')
+    expect(((await call) as Answered).result?.answers).toEqual({ 'Ad?': 'b' })
+    await w.clock.advance(30 * 60_000)
+    expect(w.logs).toEqual([])
+  })
+
+  test('a question the engine refuses at once as outside the schema gets no entry', async ($, on) => {
+    const w = world(on, { enabled: true, minutes: 1 })
+    await started($)
+    w.refuse = true
+    const r = await ask($, [{ question: 'Renk?', options: 'Mavi (Recommended)' }])
+    expect(r).toEqual({ result: 'InputValidationError: options: expected array' })
+    await w.clock.advance(30 * 60_000)
+    expect(w.asked).toBe(0)
+    expect(w.logs).toEqual([])
+  })
+
+  test('a question with no single recommended option gets no entry once another window turned the mod off', async ($, on) => {
+    const w = world(on, { enabled: true, minutes: 1 })
+    await started($)
+    const call = ask($, [{ question: 'Ad?', options: [{ label: 'a' }, { label: 'b' }] }])
+    await w.clock.advance(30_000)
+    w.store.set('enabled', false)
+    await w.clock.advance(30 * 60_000)
+    expect(w.logs).toEqual([])
+    w.answer?.('a')
+    expect(((await call) as Answered).result?.answers).toEqual({ 'Ad?': 'a' })
+    expect(w.logs).toEqual([])
+  })
+
+  test('a question answered within the wait takes no further step, so a store that fails afterwards writes no line', async ($, on) => {
+    const w = world(on, { enabled: true, minutes: 1 })
+    await started($)
+    for (const q of [COLOR, { question: 'Ad?', options: [{ label: 'a' }, { label: 'b' }] }]) {
+      w.failStore = false
+      const call = ask($, [q])
+      await w.clock.advance(30_000)
+      w.failStore = true
+      w.answer?.(q.options[1].label)
+      expect(((await call) as Answered).result?.answers, q.question).toEqual({ [q.question]: q.options[1].label })
+      await w.clock.advance(30 * 60_000)
+    }
+    expect(w.logs).toEqual([])
+  })
+
+  test('a question with no single recommended option that is closed reaches the caller as closed, within the wait or past it', async ($, on) => {
+    const w = world(on, { enabled: true, minutes: 1 })
+    await started($)
+    const NAME = { question: 'Ad?', options: [{ label: 'a' }, { label: 'b' }] }
+    const early = ask($, [NAME])
+    await w.clock.advance(30_000)
+    w.dismiss?.()
+    await expect(early).rejects.toThrow(/^no implementation for tool\.call/)
+    await w.clock.advance(30 * 60_000)
+    expect(w.logs).toEqual([])
+    const late = ask($, [NAME])
+    await w.clock.advance(60_000)
+    w.dismiss?.()
+    await expect(late).rejects.toThrow(/^no implementation for tool\.call/)
+    expect(w.asked).toBe(2)
+    expect(w.logs).toEqual([waitsLog(1)])
+  })
+
+  test('a question with no single recommended option whose last settings read fails says why, not that it waits, and stays for the person', async ($, on) => {
+    const w = world(on, { enabled: true, minutes: 1 })
+    await started($)
+    const call = ask($, [{ question: 'Ad?', options: [{ label: 'a' }, { label: 'b' }] }])
+    await w.clock.advance(30_000)
+    w.failStore = true
+    await w.clock.advance(30_000)
+    expect(w.logs).toEqual(['the question step failed, no implementation for store.get'])
+    await w.clock.advance(30 * 60_000)
+    w.answer?.('b')
+    const r = (await call) as Answered
+    expect(r.result?.answers).toEqual({ 'Ad?': 'b' })
+    expect(r.context).toBe(undefined)
+    expect(w.asked).toBe(1)
+    expect(w.logs).toEqual(['the question step failed, no implementation for store.get'])
+  })
+
+  test('a question with no single recommended option answered as the wait runs out gets no entry', async ($, on) => {
+    const w = world(on, { enabled: true, minutes: 2 })
+    await started($)
+    const call = ask($, [{ question: 'Ad?', options: [{ label: 'a' }, { label: 'b' }] }])
+    await w.clock.advance(60_000)
+    w.answerOnRead = 'a'
+    await w.clock.advance(60_000)
+    const r = (await call) as Answered
+    await w.clock.settle()
+    expect(r.result?.answers).toEqual({ 'Ad?': 'a' })
+    expect(r.context).toBe(undefined)
+    expect(w.logs).toEqual([])
   })
 
   test('a question whose settings cannot be read waits for the person, asked once, and says why', async ($, on) => {
