@@ -1,12 +1,23 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 
-import { commitUrl, denyText, doneLines, isGuarded, isWorkflow, logText, modeOf, noteText, openRefs, refOf, shownPath, sidebarLines, unpinnedUse, unpinnedUses } from '../hooks/pin'
+import { bareError, commitUrl, denyText, doneLines, isGuarded, isWorkflow, logText, modeOf, noteText, openRefs, refOf, shownPath, sidebarLines, unpinnedUse, unpinnedUses } from '../hooks/pin'
 
 tier('user')
 
 const SHA = 'a'.repeat(40)
 
 describe('pin', () => {
+  test('an engine failure loses the prefixes the engine put in front of it, and keeps the rest', async () => {
+    // Measured live with api.github.com unreachable: a `$` call fails behind the mod's own name.
+    const refused = '$.http.fetch(https://api.github.com/repos/actions/cache/commits/main) failed: ECONNREFUSED: ECONNREFUSED: Unable to connect. Is the computer able to access the url?'
+    expect(bareError(`action-pin: ${refused}`)).toBe(refused)
+    // Measured in claude plugin test: a failure beneath an Edit hook comes behind `HooksError: `.
+    expect(bareError('HooksError: no implementation for store.get')).toBe('no implementation for store.get')
+    // A failure with no prefix, and the mod's name later in the text, stay as they are.
+    expect(bareError('it took too long')).toBe('it took too long')
+    expect(bareError('the file action-pin: a.yml was not read')).toBe('the file action-pin: a.yml was not read')
+  })
+
   test('takes a workflow and a composite action, and no other yaml', async () => {
     expect(isWorkflow('/r/.github/workflows/ci.yml')).toBe(true)
     expect(isWorkflow('.github/workflows/release.yaml')).toBe(true)

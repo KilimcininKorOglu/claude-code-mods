@@ -1,6 +1,6 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
-import { commitUrl, denyText, doneLines, doneLog, doneTitle, isGuarded, isWorkflow, logText, MAX_NAMED, modeOf, noteText, openNote, openRefs, refOf, sectionKey, shownPath, sidebarLines, unpinnedUses, type Line, type Mode, type Unpinned } from './pin'
+import { bareError, commitUrl, denyText, doneLines, doneLog, doneTitle, isGuarded, isWorkflow, logText, MAX_NAMED, modeOf, noteText, openNote, openRefs, refOf, sectionKey, shownPath, sidebarLines, unpinnedUses, type Line, type Mode, type Unpinned } from './pin'
 
 const ENABLED_KEY = 'enabled'
 const MODE_KEY = 'mode'
@@ -53,7 +53,7 @@ async function shownRootOf($: EngineInterface, cwd: string): Promise<string> {
 }
 
 function errorText(err: unknown): string {
-  return err instanceof Error ? err.message : String(err)
+  return bareError(err instanceof Error ? err.message : String(err))
 }
 
 /** The commit a ref points at, or undefined when GitHub does not answer it. */
@@ -219,7 +219,8 @@ function failsClosed(state: State): boolean {
 }
 
 function failureText(error: { message?: string }): string {
-  return error.message ?? 'it took too long'
+  // A hook cut at its budget fails with no message (`{ kind: 'timeout' }`).
+  return bareError(error.message ?? 'it took too long')
 }
 
 /**

@@ -210,6 +210,15 @@ export function openNote(refs: readonly string[]): string {
   return `action-pin: ${refs.length} action(s) are still used by a moving ref: ${rows.join(' · ')}. Pin each to the commit SHA of that ref, or take the step out.`
 }
 
+/**
+ * An engine failure without the prefixes the engine put in front of it: a `$` call fails behind
+ * `action-pin: $.<call> ...`, and a failure beneath an Edit or Write hook comes behind `HooksError: `; the
+ * engine already prints the mod's name in front of each line, so neither prefix is said again.
+ */
+export function bareError(message: string): string {
+  return message.replace(/^HooksError: /, '').replace(/^action-pin: /, '')
+}
+
 /** A sidebar section key: the subject cut to what the sidebar takes, so one file keeps one section. */
 export function sectionKey(text: string): string {
   return text.replace(/[^A-Za-z0-9._:-]+/g, '-').slice(0, 64) || 'note'

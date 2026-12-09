@@ -356,13 +356,14 @@ describe('action-pin', () => {
     // The settings cannot be read: the gate cannot measure, so the guarded command waits instead of running.
     w.storeFails = true
     const denied = await $.tool.call({ tool: 'Bash', command: 'git commit -m x' } as never)
-    expect(denied.deny).toMatch(/^stopped: the gate could not measure the open workflows \(.+\)\. Run the command again; there is no way around this gate\.$/)
+    // The engine already names the mod in front of the deny, so the failure is said without its prefixes.
+    expect(denied.deny).toBe('stopped: the gate could not measure the open workflows (no implementation for store.get). Run the command again; there is no way around this gate.')
     // A command the gate does not guard still runs.
     expect((await $.tool.call({ tool: 'Bash', command: 'git status' } as never)).result).toBe('ok')
     // The edit itself stands; the person reads that it was not checked.
     const r = await edit($, '.github/workflows/release.yml', '', '  - uses: actions/cache@v4')
     expect(r.result).toBe('ok')
-    expect(w.logs.at(-1)).toMatch(/^the edit was not checked: /)
+    expect(w.logs.at(-1)).toBe('the edit was not checked: no implementation for store.get')
     // The same failure again, from an Edit or a Write, writes no second line.
     await edit($, '.github/workflows/release.yml', '', '  - uses: actions/setup-node@v4')
     await $.tool.call({ tool: 'Write', file_path: `${ROOT}/.github/workflows/lint.yml`, content: '  - uses: actions/cache@v4' } as never)
@@ -482,14 +483,14 @@ describe('action-pin', () => {
     await started($)
     // The command is in place although the store read after it failed.
     expect(w.commands).toEqual(['action-pin'])
-    expect(w.logs).toEqual([expect.stringMatching(/^the session start step failed, .*no implementation for store\.get$/)])
+    expect(w.logs).toEqual(['the session start step failed, no implementation for store.get'])
     await started($)
     expect(w.logs).toHaveLength(1)
     w.storeFails = false
     w.registerFails = true
     await started($)
     expect(w.logs).toHaveLength(2)
-    expect(w.logs[1]).toMatch(/^the session start step failed, .*no implementation for command\.register$/)
+    expect(w.logs[1]).toBe('the session start step failed, no implementation for command.register')
   })
 
   test('a turn end whose step fails keeps its answer, says so once, and measures again once the store answers', async ($, on) => {
@@ -508,7 +509,7 @@ describe('action-pin', () => {
     w.storeFails = true
     expect((await end('t1')).text).toBe('done')
     await end('t2')
-    expect(w.logs.slice(said)).toEqual([expect.stringMatching(/^the turn end step failed, .*no implementation for store\.get$/)])
+    expect(w.logs.slice(said)).toEqual(['the turn end step failed, no implementation for store.get'])
     w.storeFails = false
     await end('t3')
     await $.prompt.submit({ text: 'next', origin: { kind: 'composer' }, wait: false })
@@ -524,10 +525,7 @@ describe('action-pin', () => {
       await edit($, WORKFLOW, '', '  - uses: actions/checkout@v4')
       await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: `t${i}`, reason: 'answer' })
     }
-    expect(w.logs).toEqual([
-      expect.stringMatching(/^the edit was not checked: .*no implementation for store\.get$/),
-      expect.stringMatching(/^the turn end step failed, .*no implementation for store\.get$/),
-    ])
+    expect(w.logs).toEqual(['the edit was not checked: no implementation for store.get', 'the turn end step failed, no implementation for store.get'])
   })
 
   test('a session start, a turn end or a prompt that fails beneath the mod reaches the caller as it came, with no line', async ($, on) => {
