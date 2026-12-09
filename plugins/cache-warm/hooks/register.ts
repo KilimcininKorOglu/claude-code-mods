@@ -773,7 +773,7 @@ export const register: Register = on => {
     const r = await next(e)
     if (!e.agentId && (await isLoaded($, s))) await afterTurn($, s, e.durationMs, e.usage)
     return r
-  })
+  }).catch(($, e, next) => reportHookFailure($, s, 'turn end', next.error, () => next(e)))
 
   on('session.compact', async ($, e, next) => {
     const r = await next(e)

@@ -740,6 +740,20 @@ describe('always', () => {
     ])
   })
 
+  test('a turn end whose step fails keeps its answer, says so once, and the next turn arms the ping once the store answers', async ($, on) => {
+    const w = world(on, [warm])
+    await $.session.start({ ...session, isInteractive: false })
+    await $.command.run(run('cache-warm'))
+    w.failStore = true
+    const answers = [(await $.turn.complete(turn({ answer: 'one' }))).text, (await $.turn.complete(turn({ answer: 'two' }))).text]
+    expect([answers, w.logs]).toEqual([['one', 'two'], ['the turn end step failed, no implementation for store.set']])
+    w.failStore = false
+    await $.turn.complete(turn())
+    expect(w.store.get('request:S1')).toBe(START)
+    await w.clock.advance(50 * MIN)
+    expect(w.forks).toBe(1)
+  })
+
   test('a ping step whose stop fails as well is reported, not lost', async ($, on) => {
     const w = world(on, [warm], { store: [['always', true]] })
     await $.session.start({ ...session, isInteractive: false })
