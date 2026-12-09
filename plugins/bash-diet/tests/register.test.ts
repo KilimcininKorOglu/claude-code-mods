@@ -45,6 +45,8 @@ type World = {
   malformed?: true
   /** Whether the Bash tool or the classic session start fails on its own, beneath the mod. */
   failsBeneath?: true
+  /** Whether a transcript cannot be streamed, which fails the reading of `discover`. */
+  spawnFails?: true
 }
 
 function world(on: On): World {
@@ -68,6 +70,7 @@ function world(on: On): World {
   on('session.usage', () => ({ value: { startedAt: 0, context: {} as never, rateLimits: [], cost: { usd: 1.5 } } }))
   on('fs.list', (_, e) => ({ value: childrenOf(w, e.path) }))
   on('process.spawn', async function* (_, e) {
+    if (w.spawnFails === true) throw new Error('cat did not start')
     const text = w.files.get(e.argv[1] ?? '')
     if (e.argv[0] === 'cat' && text !== undefined && text !== '') yield { stream: 'stdout' as const, text }
     return { value: { code: text === undefined ? 1 : 0, signal: null } }
@@ -491,6 +494,24 @@ describe('bash-diet', () => {
     expect(w.logs[0]).toMatch(/^3 Bash calls in 2 session\(s\) of the last 30 days; the model read ~\d+ tokens of their output$/)
     expect(w.logs).toContain('  node  2 calls  ~200 tokens')
     expect(w.logs.filter(l => l.includes('\n'))).toEqual([])
+  })
+
+  // The command's answer promises the report in the log, so each run the person starts ends with a line
+  // there, also when the same failure ends it again.
+  test('discover all that fails writes its line at every run', async ($, on) => {
+    const w = world(on)
+    await started($)
+    put(w, '/Users/u/.claude/projects/-Users-u-app/s0.jsonl', callRows('a', 'node -e 1', 'x').join('\n'))
+    w.mtimes.set('/Users/u/.claude/projects/-Users-u-app/s0.jsonl', w.clock.now())
+    w.spawnFails = true
+    for (let run_ = 0; run_ < 2; run_++) {
+      expect((await $.command.run(run('discover all'))).text).toBe('reading 1 transcript(s) of every project from the last 30 days; the report follows in the log')
+      await w.clock.settle()
+    }
+    expect(w.logs).toEqual([
+      expect.stringMatching(/^discover all did not finish: /),
+      expect.stringMatching(/^discover all did not finish: /),
+    ])
   })
 
   test('the note on the filter reaches the model at the session start while on', async ($, on) => {

@@ -457,7 +457,8 @@ async function historyCommand($: EngineInterface, state: State, word: string, re
  * of parsing for 110k calls, measured), so the reading runs on after the command answers, and its report
  * comes in the log, one entry per line, because the terminal draws one log entry as one line cut at 2,000
  * characters. The reading runs on a timer, because an engine call still in flight when the command's
- * dispatch closes is aborted or left hanging.
+ * dispatch closes is aborted or left hanging. Its failure is logged at every run, because the command's
+ * answer promised a report there.
  */
 async function discoverAll($: EngineInterface, state: State, days: number): Promise<string> {
   const files = await transcriptsOf($, await transcriptDirs($, state, true), days)
@@ -465,7 +466,7 @@ async function discoverAll($: EngineInterface, state: State, days: number): Prom
     try {
       for (const line of discoverText(await callsIn($, files), files.length, days).split('\n')) $.ui.log(line)
     } catch (err) {
-      report($, state, 'discover all did not finish', err)
+      $.ui.log(`discover all did not finish: ${errorText(err)}`)
     }
   })
   return `reading ${files.length} transcript(s) of every project from the last ${days} days; the report follows in the log`
