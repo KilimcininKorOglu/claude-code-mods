@@ -20,6 +20,11 @@ export type Target = {
    * the command's language.
    */
   canAddEnv: boolean
+  /**
+   * Whether the call's exit code is this command's: false in a pipe (the last stage's code) and in a
+   * chain (the last command's code), true behind `sudo` or with a redirect, which keep the command's own.
+   */
+  ownsExit: boolean
 }
 
 /** What the reading found: the command to filter, or why there is none. */
@@ -147,7 +152,8 @@ function readSegment(only: Segment, single: boolean): Reading {
   const canAddFlags = !noFlags && picked.alone && single && picked.stage.redirects.length === 0
   const leading = picked.stage.words.slice(0, picked.stage.words.length - words.length)
   const canAddEnv = canAddFlags && takesEnv(leading)
-  return { kind: 'target', target: { words: words.map(w => w.text), tokens: words, canAddFlags, canAddEnv } }
+  const ownsExit = picked.alone && single
+  return { kind: 'target', target: { words: words.map(w => w.text), tokens: words, canAddFlags, canAddEnv, ownsExit } }
 }
 
 /** Variables that choose the language a command prints in. */

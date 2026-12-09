@@ -66,6 +66,23 @@ describe('package managers', () => {
     expect(planned('pnpm install', 'Progress: resolved 1, reused 0, downloaded 0, added 0\n', 0)).toBe('ok')
   })
 
+  // The exit code of a pipe is its last stage's, and of a chain its last command's: neither says the
+  // install succeeded, so `ok` would claim what nobody measured. A command that runs alone, also behind
+  // `sudo` or with `2>&1`, owns its exit code. The inputs are built for the test.
+  test('an install in a pipe or a chain that exits 0 says what it printed, never ok', () => {
+    const progress = 'Progress: resolved 1, reused 0, downloaded 0, added 0\n'
+    const planned = (cmd: string): string => {
+      const plan = planFor(cmd)
+      if (plan === undefined) throw new Error(`no plan for ${cmd}`)
+      return runFilter(plan, progress, 0, false).text
+    }
+    expect(planned('pnpm install | tail -3')).toBe(progress.trimEnd())
+    expect(planned('cd app && pnpm install')).toBe(progress.trimEnd())
+    expect(planned('pnpm install')).toBe('ok')
+    expect(planned('sudo pnpm install')).toBe('ok')
+    expect(planned('pnpm install 2>&1')).toBe('ok')
+  })
+
   test('pnpm and bun installs drop progress; lists stay as rows', () => {
     // Through the plan, as the hook runs it: the subcommand is classified apart from the arguments.
     const planned = (cmd: string, text: string): string => {

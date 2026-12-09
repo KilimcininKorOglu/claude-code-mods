@@ -43,6 +43,20 @@ describe('rule language', () => {
     expect(run('cmake --build build', '[ 50%] Linking C executable t\n', 0)).toBe('cmake --build: done')
   })
 
+  // A pipe's exit code is its last stage's and a chain's its last command's, so exit 0 there does not say
+  // the ruled command succeeded, and `on_empty` would claim what nobody measured. Inputs built for the test.
+  test('a ruled command in a pipe or a chain that exits 0 says what it printed, never the on_empty text', () => {
+    const own = [rule({ match_command: '^deploy( |$)', keep_lines_matching: ['^step'], on_empty: 'deploy: done' })]
+    const run = (cmd: string, raw: string): string => {
+      const plan = planFor(cmd, own)
+      if (plan === undefined) throw new Error(`no plan for ${cmd}`)
+      return runFilter(plan, raw, 0, false).text
+    }
+    expect(run('deploy prod | tail -5', 'connecting\nnope\n')).toBe('connecting\nnope')
+    expect(run('cd app && deploy prod', 'connecting\nnope\n')).toBe('connecting\nnope')
+    expect(run('cmake --build build | tail -5', '[ 50%] Linking C executable t\n')).toBe('[ 50%] Linking C executable t')
+  })
+
   test('match_output answers with its message unless the unless pattern also matches', () => {
     const r = rule({ match_command: '^x', match_output: [{ pattern: 'up to date', message: 'x: up to date', unless: '(?i)error' }] })
     expect(applyRule(r, 'checking\nall up to date\n', 0).text).toBe('x: up to date')

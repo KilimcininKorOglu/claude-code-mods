@@ -71,13 +71,23 @@ function tablePlan(c: Classified, filter: Filter, target: Target): Plan {
   return { family, filter, args: c.args, flags, env, target, nameEnd: c.nameEnd }
 }
 
-/** Runs a plan's filter; a filter that throws leaves the output to the generic cleanup. */
+/**
+ * The exit code a filter reads when the call's code is not the command's own (a pipe or a chain). Every
+ * filter treats a code other than 0 as no proof of success, so none writes a line that claims one.
+ */
+export const UNKNOWN_EXIT = -1
+
+/**
+ * Runs a plan's filter; a filter that throws leaves the output to the generic cleanup. A command whose
+ * exit code the call does not carry gets `UNKNOWN_EXIT`, so `ok`, `no issues` or `on_empty` stays out.
+ */
 export function runFilter(plan: Plan, text: string, exitCode: number, flagged: boolean): FilterResult {
+  const ownCode = plan.target?.ownsExit === false ? UNKNOWN_EXIT : exitCode
   try {
-    return plan.filter.run({ args: flagged ? [...plan.args, ...plan.flags] : plan.args, text, exitCode })
+    return plan.filter.run({ args: flagged ? [...plan.args, ...plan.flags] : plan.args, text, exitCode: ownCode })
   } catch {
     // A filter that cannot read this output: the cleanup still drops escapes and repeats.
-    return GENERIC.run({ args: plan.args, text, exitCode })
+    return GENERIC.run({ args: plan.args, text, exitCode: ownCode })
   }
 }
 
