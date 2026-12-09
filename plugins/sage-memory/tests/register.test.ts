@@ -99,6 +99,13 @@ function launchLine(w: World): string {
   return w.launchError === undefined ? LAUNCH_OK : JSON.stringify({ ready: false, error: w.launchError })
 }
 
+/** What a node run prints: the Node facts, or the launcher's line. Only a launch that started the daemon brings it back; a refused one leaves it lost. */
+function nodeStdout(w: World, argv: readonly string[]): string {
+  if (argv[1] === '-p') return w.node
+  if (argv.includes('--dir') && w.launchError === undefined) w.lost = undefined
+  return launchLine(w)
+}
+
 /** The world's answer to a job model call by the system prompt it names. */
 function modelAnswer(w: World, system: string): string | undefined {
   if (system.startsWith('Rate one memory')) return w.rateText
@@ -148,10 +155,7 @@ function world(on: On): World {
       const common = e.argv.includes('--git-common-dir')
       return { value: { exitCode: 0, stdout: common ? '/src/my app/.git\n' : '/src/my app\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
-    const stdout = e.argv[1] === '-p' ? w.node : launchLine(w)
-    // Only a launch that started the daemon brings it back; a refused one leaves it lost.
-    if (e.argv.includes('--dir') && w.launchError === undefined) w.lost = undefined
-    return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    return { value: { exitCode: 0, stdout: nodeStdout(w, e.argv), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('session.id', () => ({ value: 'sess-1' }))
   on('model.complete', async (_, e) => {
