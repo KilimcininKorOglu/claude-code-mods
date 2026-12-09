@@ -323,13 +323,13 @@ export const register: Register = on => {
   on('prompt.attachment', { type: 'queued_command' }, async ($, e, next) => {
     await closeEnded($, state, [e.text], true)
     return next(e)
-  })
+  }).catch(($, e, next) => goOn($, state, 'queued message', next, () => next(e)))
 
   on('turn.complete', async ($, e, next) => {
     const r = await next(e)
     if (e.agentId !== undefined) await afterAgentTurn($, state, e.agentId)
     return r
-  })
+  }).catch(($, e, next) => goOn($, state, 'subagent turn end', next, () => next(e)))
 
   on('ui.render', { component: 'Pane' }, async ($, e, next) => {
     if (e.requestId !== PANE_ID) return next(e)

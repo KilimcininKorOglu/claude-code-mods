@@ -632,6 +632,55 @@ describe('bg-tasks', () => {
     expect((await $.command.run(run('list'))).text).toBe('on\nb2     <1m  model  npm run dev')
   })
 
+  // A subagent's message and its turn's answer belong to the subagent, so a failed step of the mod's own
+  // hands each over and still takes the ended task off the list, since no second notice comes for it.
+  test('a queued message step that fails lets the message through, with one line, and its task leaves the list', async ($, on) => {
+    const w = world(on)
+    let passed = 0
+    on('prompt.attachment', (_, e) => { passed += 1; return { text: e.text } as never })
+    await started($)
+    await background($, 'make check', { tool_use_id: 'toolu_1' })
+    await background($, 'npm run dev')
+    w.clockFails = true
+    const text = notification('b1', 'completed')
+    const r = await $.prompt.attachment({ type: 'queued_command', text, origin: { kind: 'engine' }, agentId: 'a1' } as never) as { text?: string }
+    expect([r.text, passed]).toEqual([text, 1])
+    expect(w.logs).toEqual(['the queued message step failed, no implementation for clock.now'])
+    w.clockFails = undefined
+    expect((await $.command.run(run('list'))).text).toBe('on\nb2     <1m  model  npm run dev')
+  })
+
+  test('a subagent turn end step that fails keeps its answer, with one line, and its task leaves the list', async ($, on) => {
+    const w = world(on)
+    let ran = 0
+    on('turn.complete', (_, e) => { ran += 1; return { text: e.answer } })
+    await started($)
+    await background($, 'sleep 15', { tool_use_id: 'toolu_1', agentId: 'a1' })
+    await background($, 'npm run dev')
+    w.agentMessages = [{ role: 'user', text: notification('b1', 'completed') }]
+    w.clockFails = true
+    const r = await $.turn.complete({ ...TURN, agentId: 'a1' } as never) as { text?: string }
+    expect([r.text, ran]).toEqual(['done', 1])
+    expect(w.logs).toEqual(['the subagent turn end step failed, no implementation for clock.now'])
+    w.clockFails = undefined
+    expect((await $.command.run(run('list'))).text).toBe('on\nb2     <1m  model  npm run dev')
+  })
+
+  test('a queued message or a turn end that fails beneath the mod reaches the caller as it came, with no line', async ($, on) => {
+    const w = world(on)
+    let ran = 0
+    on('prompt.attachment', () => { ran += 1; throw new Error('the message failed beneath') })
+    on('turn.complete', () => { ran += 1; throw new Error('the turn failed beneath') })
+    await started($)
+    await background($, 'sleep 15', { tool_use_id: 'toolu_1', agentId: 'a1' })
+    w.agentMessages = [{ role: 'user', text: notification('b1', 'completed') }]
+    await expect($.prompt.attachment({ type: 'queued_command', text: notification('b9', 'completed'), origin: { kind: 'engine' } } as never)).rejects.toThrow(/^no implementation for prompt\.attachment/)
+    await expect($.turn.complete({ ...TURN, agentId: 'a1' } as never)).rejects.toThrow(/^no implementation for turn\.complete/)
+    // Each ran once: the failure ran nothing again.
+    expect(ran).toBe(2)
+    expect(w.logs).toEqual([])
+  })
+
   // Each step keeps its own last line, so a new task and the tick that fail in turn do not write each
   // other's line again.
   test('two steps that fail in turn write one line each', async ($, on) => {
