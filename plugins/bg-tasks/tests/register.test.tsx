@@ -530,6 +530,21 @@ describe('bg-tasks', () => {
     expect(w.statuses.at(-1)).toBe('1 running · oldest 13m (npm run dev)')
   })
 
+  test('a pane stop whose redraw fails keeps the stop and writes one line', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await background($, 'npm run dev')
+    await $.command.run(run(''))
+    const ui = await pane($)
+    w.clockFails = true
+    await ui.press({ key: 'stop:b1' })
+    await w.clock.settle()
+    expect(w.stopped).toEqual(['b1'])
+    expect(w.logs.filter(l => /^the stop step failed, .*clock\.now/.test(l))).toHaveLength(1)
+    w.clockFails = undefined
+    expect((await $.command.run(run('list'))).text).toBe('on\nno background shell task is running')
+  })
+
   test('a command, a stop or a notification that fails beneath the mod reaches the caller as it came, with no line from the mod', async ($, on) => {
     const w = world(on)
     await started($)

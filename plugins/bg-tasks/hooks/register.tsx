@@ -317,6 +317,7 @@ export const register: Register = on => {
   on('ui.render', { component: 'Pane' }, async ($, e, next) => {
     if (e.requestId !== PANE_ID) return next(e)
     const now = await $.clock.now()
-    return paneTree($.ui.resolve(e), state, now, task => void stopTask($, state, task))
+    // Nothing awaits a press, so a failed redraw after the stop is written here rather than lost.
+    return paneTree($.ui.resolve(e), state, now, task => void stopTask($, state, task).catch(err => logOnce($, state, `the stop step failed, ${errorText(err)}`)))
   })
 }
