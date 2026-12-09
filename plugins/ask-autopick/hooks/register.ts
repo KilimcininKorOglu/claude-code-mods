@@ -1,5 +1,5 @@
 import type {} from '../types/sidebar'
-import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
+import type { EngineInterface, HookFailure, Register, ToolCallResult } from 'claude-code'
 import { DEFAULT_MINUTES, minutesOf, pickedLine, pickedNote, picksOf, questionsOf, statusText, USAGE, waitsLine, type Line, type Question } from './pick'
 
 const ENABLED_KEY = 'enabled'
@@ -17,6 +17,11 @@ async function readSettings($: EngineInterface, state: State): Promise<void> {
   state.enabled = (await $.store.get(ENABLED_KEY)) === true
   const stored = await $.store.get(MINUTES_KEY)
   state.minutes = typeof stored === 'number' && minutesOf(String(stored)) !== undefined ? stored : DEFAULT_MINUTES
+}
+
+/** Why a hook failed, as its `.catch` handler reads it. */
+function hookFailureText(error: HookFailure): string {
+  return error.message ?? 'it took too long'
 }
 
 /** What the person reads: an entry in the shared sidebar's stream while it is open, else one transcript line. */
@@ -110,5 +115,17 @@ export const register: Register = on => {
       return next(e)
     }
     return answerOrPick($, state, questions, answers, next(e))
+  }).catch(async ($, e, next) => {
+    // The engine reports a failed hook only in its debug log, so the mod writes the line. The question
+    // stays for the person either way.
+    if (!next.called) {
+      $.ui.log(`the question step failed, ${hookFailureText(next.error)}`)
+      return next(e)
+    }
+    // A dialog that rejects beneath (a dismissed `$.ui.ask`) fails this hook too; that rejection is the
+    // caller's as it came. Only a replay that resolves leaves a failure of the mod's own work.
+    const r = await next(e)
+    $.ui.log(`the question step failed, ${hookFailureText(next.error)}`)
+    return r
   })
 }

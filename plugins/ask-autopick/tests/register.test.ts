@@ -23,6 +23,19 @@ const ASKER: Plugin = {
     })
   },
 }
+/** Like ASKER, but `/asker` writes why the ask rejected, so a dismissed dialog reaches the test as text. */
+const DISMISSED_ASKER: Plugin = {
+  name: 'asker',
+  register(on) {
+    on('command.run', { command: 'asker' }, async $ => {
+      try {
+        return { text: await $.ui.ask('Renk?', ['Mavi (Recommended)', 'Kırmızı']) }
+      } catch (err) {
+        return { text: `rejected: ${(err as Error).message}` }
+      }
+    })
+  },
+}
 const SIZE = { question: 'Boyut?', options: [{ label: 'Büyük (Önerilen)' }, { label: 'Küçük' }] }
 
 /**
@@ -30,11 +43,27 @@ const SIZE = { question: 'Boyut?', options: [{ label: 'Büyük (Önerilen)' }, {
  * it was left open when the call returned. `logs` holds the lines the mod wrote; `store` is the store
  * every window shares, which a test writes as another window.
  */
-type World = { clock: MockClock; logs: string[]; store: Map<string, unknown>; answer?: (label: string) => void; answerOnRead?: string }
+type World = {
+  clock: MockClock
+  logs: string[]
+  store: Map<string, unknown>
+  /** How many dialogs the engine raised. */
+  asked: number
+  answer?: (label: string) => void
+  /**
+   * The person closes the dialog without an answer, which the engine settles as rejected. The test engine
+   * reports a rejecting world hook as `no implementation for tool.call`, not with its own message.
+   */
+  dismiss?: () => void
+  answerOnRead?: string
+  /** The store cannot be read. */
+  failStore?: boolean
+}
 
 function world(on: On, store: Record<string, unknown> = {}): World {
-  const w: World = { clock: mock.clock(on), logs: [], store: new Map(Object.entries(store)) }
+  const w: World = { clock: mock.clock(on), logs: [], store: new Map(Object.entries(store)), asked: 0 }
   on('store.get', (_, e) => {
+    if (w.failStore === true) throw new Error('the store cannot be read')
     // The person answers while the mod reads its settings once the wait ran out.
     if (w.answerOnRead !== undefined) w.answer?.(w.answerOnRead)
     return { value: w.store.get(e.key) }
@@ -46,9 +75,11 @@ function world(on: On, store: Record<string, unknown> = {}): World {
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
-  on('tool.call', { tool: /^AskUserQuestion$/ }, (_, e) => new Promise(resolve => {
+  on('tool.call', { tool: /^AskUserQuestion$/ }, (_, e) => new Promise((resolve, reject) => {
+    w.asked++
     const q = (e as unknown as { questions: { question: string }[] }).questions[0]?.question ?? ''
     w.answer = label => resolve({ result: { answers: { [q]: label } } } as never)
+    w.dismiss = () => reject(new Error('the dialog was dismissed'))
   }))
   return w
 }
@@ -138,6 +169,64 @@ describe('ask-autopick', () => {
     expect(w.logs).toEqual(['a question has no recommended first option or takes several answers, so it waits for you past 10 min'])
     w.answer?.('Mavi (Recommended)')
     expect(((await call) as Answered).context).toBe(undefined)
+  })
+
+  test('a question whose settings cannot be read waits for the person, asked once, and says why', async ($, on) => {
+    const w = world(on, { enabled: true, minutes: 1 })
+    await started($)
+    w.failStore = true
+    const call = ask($, [COLOR])
+    await w.clock.advance(30 * 60_000)
+    w.answer?.('Kırmızı')
+    const r = (await call) as Answered
+    expect(r.result?.answers).toEqual({ 'Renk?': 'Kırmızı' })
+    expect(r.context).toBe(undefined)
+    expect(w.asked).toBe(1)
+    expect(w.logs.length).toBe(1)
+    expect(w.logs[0]).toMatch(/^the question step failed, /)
+  })
+
+  test('a wait whose last settings read fails leaves the open question to the person, asked once, and says why', async ($, on) => {
+    const w = world(on, { enabled: true, minutes: 1 })
+    await started($)
+    const call = ask($, [COLOR])
+    await w.clock.advance(30_000)
+    w.failStore = true
+    await w.clock.advance(30 * 60_000)
+    w.answer?.('Kırmızı')
+    const r = (await call) as Answered
+    expect(r.result?.answers).toEqual({ 'Renk?': 'Kırmızı' })
+    expect(r.context).toBe(undefined)
+    expect(w.asked).toBe(1)
+    expect(w.logs.length).toBe(1)
+    expect(w.logs[0]).toMatch(/^the question step failed, /)
+  })
+
+  test('a dismissed question reaches the caller as dismissed, with no line from the mod, on or off', async ($, on) => {
+    const w = world(on)
+    await started($)
+    const off = ask($, [COLOR])
+    await w.clock.advance(60_000)
+    w.dismiss?.()
+    await expect(off).rejects.toThrow(/^no implementation for tool\.call/)
+    w.store.set('enabled', true)
+    const waiting = ask($, [COLOR])
+    await w.clock.advance(60_000)
+    w.dismiss?.()
+    await expect(waiting).rejects.toThrow(/^no implementation for tool\.call/)
+    expect(w.asked).toBe(2)
+    expect(w.logs).toEqual([])
+  })
+
+  test('a dismissed question another mod asked reaches that mod as dismissed, with no line', { plugins: [DISMISSED_ASKER] }, async ($, on) => {
+    const w = world(on, { enabled: true, minutes: 1 })
+    await started($)
+    const call = $.command.run({ ...run(''), command: 'asker' })
+    await w.clock.advance(60_000)
+    w.dismiss?.()
+    expect((await call).text).toMatch(/^rejected: /)
+    expect(w.asked).toBe(1)
+    expect(w.logs).toEqual([])
   })
 
   test('a setting another window stored applies here at the next hook that acts on it', async ($, on) => {
