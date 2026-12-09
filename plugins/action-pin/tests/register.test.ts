@@ -308,6 +308,28 @@ describe('action-pin', () => {
     const r = await edit($, '.github/workflows/release.yml', '', '  - uses: actions/cache@v4')
     expect(r.result).toBe('ok')
     expect(w.logs.at(-1)).toMatch(/^the edit was not checked: /)
+    // The same failure again, from an Edit or a Write, writes no second line.
+    await edit($, '.github/workflows/release.yml', '', '  - uses: actions/setup-node@v4')
+    await $.tool.call({ tool: 'Write', file_path: `${ROOT}/.github/workflows/lint.yml`, content: '  - uses: actions/cache@v4' } as never)
+    expect(w.logs.filter(l => l.startsWith('the edit was not checked'))).toHaveLength(1)
+  })
+
+  test('a lookup and an edit check that fail in turn write one line each', async ($, on) => {
+    const w = world(on)
+    w.fails = true
+    await started($)
+    const write = () => $.tool.call({ tool: 'Write', file_path: `${ROOT}/${WORKFLOW}`, content: '  - uses: actions/cache@main' } as never)
+    const unchecked = async () => {
+      w.storeFails = true
+      await edit($, '.github/workflows/release.yml', '', '  - uses: actions/cache@v4')
+      w.storeFails = false
+    }
+    for (let i = 0; i < 2; i++) {
+      await write()
+      await unchecked()
+    }
+    expect(w.logs.filter(l => l.startsWith('a commit SHA was not resolved'))).toHaveLength(1)
+    expect(w.logs.filter(l => l.startsWith('the edit was not checked'))).toHaveLength(1)
   })
 
   test('an edit or a write that fails on its own reaches the caller as it came, with no line from the mod', async ($, on) => {

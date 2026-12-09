@@ -12,11 +12,20 @@ const HEADERS = { Accept: 'application/vnd.github.sha', 'User-Agent': 'action-pi
 
 /**
  * The on/off setting and the mode as the store held them at the last read, the SHAs already resolved in
- * this session, so one workflow does not ask GitHub twice, the refs the model is owed a note for, and the
- * last error, so the same one is logged once, and the root every workflow is shown against, read once at
- * the session's start (`shownRootOf`).
+ * this session, so one workflow does not ask GitHub twice, the refs the model is owed a note for, the last
+ * failure line written for each step, so the same one is logged once, and the root every workflow is shown
+ * against, read once at the session's start (`shownRootOf`).
  */
-type State = { enabled: boolean; mode: Mode; shas: Map<string, string>; open: Map<string, string[]>; owed: string[]; lastError?: string; root?: string }
+type State = { enabled: boolean; mode: Mode; shas: Map<string, string>; open: Map<string, string[]>; owed: string[]; lastErrors: Map<string, string>; root?: string }
+
+/**
+ * Logs a step's line once until that step writes a different one, so a failure at every edit writes one
+ * line per step, also while two steps fail in turn.
+ */
+function logOnce($: EngineInterface, state: State, step: string, text: string): void {
+  if (text !== state.lastErrors.get(step)) $.ui.log(text)
+  state.lastErrors.set(step, text)
+}
 
 /**
  * Reads the on/off setting and the mode from the store, which every window shares, so a change made in
@@ -61,23 +70,21 @@ async function resolveSha($: EngineInterface, state: State, use: Unpinned): Prom
   return sha
 }
 
-/** Logs an error once until a different one comes. */
+/** Logs a lookup error once until a different one comes. */
 function report($: EngineInterface, state: State, err: unknown): void {
-  const text = errorText(err)
-  if (text !== state.lastError) $.ui.log(`a commit SHA was not resolved: ${text}`)
-  state.lastError = text
+  logOnce($, state, 'lookup', `a commit SHA was not resolved: ${errorText(err)}`)
 }
 
 /**
  * Each action with its commit; one that GitHub does not answer keeps its ref alone. The lookups run at once,
  * so a slow API holds the edit for one answer's time; their results are taken in the order of the file.
- * The last error is forgotten only when every lookup of the edit resolved, so a lookup that fails beside
- * one that resolves is not logged again at each edit.
+ * The last lookup error is forgotten only when every lookup of the edit resolved, so a lookup that fails
+ * beside one that resolves is not logged again at each edit.
  */
 async function withShas($: EngineInterface, state: State, uses: readonly Unpinned[]): Promise<Unpinned[]> {
   const named = uses.slice(0, MAX_NAMED)
   const settled = await Promise.allSettled(named.map(use => resolveSha($, state, use)))
-  if (settled.every(r => r.status === 'fulfilled')) state.lastError = undefined
+  if (settled.every(r => r.status === 'fulfilled')) state.lastErrors.delete('lookup')
   const out = named.map((use, i) => {
     const r = settled[i]
     if (r?.status === 'fulfilled') return { ...use, sha: r.value }
@@ -252,13 +259,13 @@ function failureText(error: { message?: string }): string {
 }
 
 /**
- * A failed Edit or Write hook's `.catch`: the edit stands and the person reads that it was not checked. Both hooks
- * call `next` first, so a tool that failed on its own rejects the replay again, and that rejection reaches the
- * caller as it came, with no line from the mod.
+ * A failed Edit or Write hook's `.catch`: the edit stands and the person reads that it was not checked, once
+ * until the check fails another way. Both hooks call `next` first, so a tool that failed on its own rejects
+ * the replay again, and that rejection reaches the caller as it came, with no line from the mod.
  */
-async function uncheckedEdit<R>($: EngineInterface, error: { message?: string }, replay: () => Promise<R>): Promise<R> {
+async function uncheckedEdit<R>($: EngineInterface, state: State, error: { message?: string }, replay: () => Promise<R>): Promise<R> {
   const r = await replay()
-  $.ui.log(`the edit was not checked: ${failureText(error)}`)
+  logOnce($, state, 'edit', `the edit was not checked: ${failureText(error)}`)
   return r
 }
 
@@ -281,7 +288,7 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
 }
 
 export const register: Register = on => {
-  const state: State = { enabled: true, mode: 'note', shas: new Map(), open: new Map(), owed: [] }
+  const state: State = { enabled: true, mode: 'note', shas: new Map(), open: new Map(), owed: [], lastErrors: new Map() }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
@@ -328,7 +335,7 @@ export const register: Register = on => {
 
   // An edit the tool made stands when its check fails; the person reads that it was not checked.
   on('tool.call', { tool: 'Edit' }, async ($, e, next) => afterEdit($, state, e.file_path, e.old_string, e.new_string, await next(e)))
-    .catch(($, e, next) => uncheckedEdit($, next.error, () => next(e)))
+    .catch(($, e, next) => uncheckedEdit($, state, next.error, () => next(e)))
   on('tool.call', { tool: 'Write' }, async ($, e, next) => afterEdit($, state, e.file_path, '', e.content, await next(e)))
-    .catch(($, e, next) => uncheckedEdit($, next.error, () => next(e)))
+    .catch(($, e, next) => uncheckedEdit($, state, next.error, () => next(e)))
 }
