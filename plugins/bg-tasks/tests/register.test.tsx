@@ -47,15 +47,43 @@ type World = {
   clockFails?: true
   /** Whether the Bash tool, the TaskStop tool or a prompt fails on its own, beneath the mod. */
   failsBeneath?: true
+  /** Whether the store refuses a read or a write, as one that cannot be reached does. */
+  storeGetFails?: true
+  storeSetFails?: true
+  /** A call held at `at` until the test releases it. */
+  park?: { at: string; arrive: () => void; gate: Promise<void> }
 }
 
-/** The test's `on`, with the `clock.now` hook `mock.clock` registers made to fail while `fails` answers true. */
-function failingClock(on: On, fails: () => boolean): On {
+/** Keeps the next call at `at` waiting until the test releases it; `reached` settles once a hook is held there. */
+function park(w: World, at: string): { reached: Promise<void>; release: () => void } {
+  let arrive = (): void => undefined
+  let release = (): void => undefined
+  const reached = new Promise<void>(r => { arrive = r })
+  const gate = new Promise<void>(r => { release = r })
+  w.park = { at, arrive, gate }
+  return { reached, release }
+}
+
+/** Holds a call at the parked point once; every other call passes at once. */
+async function passPark(w: World, at: string): Promise<void> {
+  const p = w.park
+  if (p === undefined || p.at !== at) return
+  w.park = undefined
+  p.arrive()
+  await p.gate
+}
+
+/**
+ * The test's `on`, with the `clock.now` hook `mock.clock` registers made to wait while `held` waits, and
+ * to fail while `fails` answers true.
+ */
+function failingClock(on: On, fails: () => boolean, held: () => Promise<void>): On {
   const register = on as unknown as (...args: unknown[]) => unknown
   return ((event: string, ...rest: unknown[]) => {
     if (event !== 'clock.now') return register(event, ...rest)
     const answer = rest.at(-1) as (...args: unknown[]) => unknown
-    const guarded = (...args: unknown[]): unknown => {
+    const guarded = async (...args: unknown[]): Promise<unknown> => {
+      await held()
       if (fails()) throw new Error('the clock is not readable')
       return answer(...args)
     }
@@ -74,11 +102,16 @@ function bashResult(w: World, e: { run_in_background?: boolean }): Record<string
 }
 
 function world(on: On): World {
-  const w: World = { clock: mock.clock(failingClock(on, () => w.clockFails === true), { now: Date.parse('2026-09-19T10:00:00Z') }), statuses: [], panes: [], stopped: [], consents: [], stopFails: false, next: 0, endsWithAgent: false, agentMessages: [], store: new Map(), timesOut: false, logs: [], submits: 0 }
+  const clock = failingClock(on, () => w.clockFails === true, () => passPark(w, 'clock.now'))
+  const w: World = { clock: mock.clock(clock, { now: Date.parse('2026-09-19T10:00:00Z') }), statuses: [], panes: [], stopped: [], consents: [], stopFails: false, next: 0, endsWithAgent: false, agentMessages: [], store: new Map(), timesOut: false, logs: [], submits: 0 }
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('session.messages', () => ({ value: w.agentMessages }) as never)
-  on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
+  on('store.get', (_, e) => {
+    if (w.storeGetFails === true) throw new Error('the store is not readable')
+    return { value: w.store.get(e.key) }
+  })
   on('store.set', (_, e) => {
+    if (w.storeSetFails === true) throw new Error('the store is not writable')
     w.store.set(e.key, e.value)
     return { value: undefined }
   })
@@ -242,6 +275,53 @@ describe('bg-tasks', () => {
     await background($, 'npm run dev')
     expect(w.statuses.at(-1)).toBe('1 running · oldest <1m (npm run dev)')
     expect((await $.command.run(run('list'))).text).toBe('on\nb3     <1m  model  npm run dev')
+  })
+
+  // Every command reads the setting first, so a store that cannot answer must leave the person a failure
+  // and no stop, pane or change behind.
+  test('a command whose setting cannot be read fails, and stops, opens and stores nothing', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await background($, 'sleep 600')
+    const shown = w.statuses.length
+    w.storeGetFails = true
+    for (const args of ['list', 'stop b1', 'on', 'off', '']) await expect($.command.run(run(args))).rejects.toThrow(/no implementation for /)
+    w.storeGetFails = undefined
+    expect({ stopped: w.stopped, panes: w.panes, statuses: w.statuses.length, store: [...w.store.entries()] }).toEqual({ stopped: [], panes: [], statuses: shown, store: [] })
+    expect((await $.command.run(run('list'))).text).toBe('on\nb1     <1m  model  sleep 600')
+  })
+
+  test('an off the store refuses fails, and the tasks stay listed and shown', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await background($, 'sleep 600')
+    await background($, 'sleep 700')
+    w.storeSetFails = true
+    await expect($.command.run(run('off'))).rejects.toThrow(/no implementation for /)
+    w.storeSetFails = undefined
+    expect(w.store.has('enabled')).toBe(false)
+    // A notification redraws from what this window holds, with no store read in between.
+    await $.prompt.submit({ text: notification('b1', 'completed'), origin: { kind: 'task-notification' } } as never)
+    expect(w.statuses.at(-1)).toBe('1 running · oldest <1m (sleep 700)')
+    expect((await $.command.run(run('list'))).text).toBe('on\nb2     <1m  model  sleep 700')
+  })
+
+  // A Bash call already past its setting read acts on what the store said, so an on the store refused
+  // must not reach it while it redraws.
+  test('an on the store refuses while a Bash call redraws leaves that call unlisted', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.store.set('enabled', false)
+    const redraw = park(w, 'clock.now')
+    const call = background($, 'sleep 600')
+    await redraw.reached
+    w.storeSetFails = true
+    await expect($.command.run(run('on'))).rejects.toThrow(/no implementation for /)
+    w.storeSetFails = undefined
+    redraw.release()
+    await call
+    expect({ stored: w.store.get('enabled'), status: w.statuses.at(-1) }).toEqual({ stored: false, status: undefined })
+    expect((await $.command.run(run('list'))).text).toBe('off\nno background shell task is running')
   })
 
   withSidebar('an open sidebar takes the task list and the status line stays empty', async ($, on) => {
