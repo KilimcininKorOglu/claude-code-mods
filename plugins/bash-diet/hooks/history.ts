@@ -86,6 +86,21 @@ export function finish(s: Scanner): BashCall[] {
   return s.calls
 }
 
+/**
+ * Why `cat` stopped on a transcript, in one line, because it closes a one-line report: the first line it
+ * wrote to stderr, or how it ended when it wrote none. A `cat` that exited with 0 did not stop.
+ */
+export function catFailure(stderr: string, end: { code: number | null; signal: string | null }): string | undefined {
+  if (end.code === 0) return undefined
+  const said = stderr.split('\n').map(l => l.trim()).find(l => l !== '')
+  if (said !== undefined) return said
+  return end.signal === null ? `cat exited with code ${String(end.code)}` : `cat was ended by ${end.signal}`
+}
+
+/** The line that closes a report some transcripts were left out of. */
+export const unreadText = (unread: number, first: string): string =>
+  `${unread} transcript(s) could not be read and are left out; the first: ${first}`
+
 // ------------------------------------------------------------------------------------------- discover
 
 type Tally = { calls: number; chars: number }

@@ -55,10 +55,14 @@ type World = {
   registerFails?: true
   /** Whether a transcript cannot be streamed, which fails the reading of `discover`. */
   spawnFails?: true
+  /** The argument vectors of every child the mod started with `$.process.spawn`. */
+  spawned: string[][]
+  /** Transcripts `cat` stops on after what it wrote of them: what it writes to stderr, and the signal that ended it, if one did. */
+  unreadable: Map<string, { stderr: string; signal?: string }>
 }
 
 function world(on: On): World {
-  const w: World = { stdout: '', stderr: '', exitCode: 0, files: new Map(), ran: [], procs: [], stats: [], writes: [], removeFails: new Map(), logs: [], statuses: [], decisions: {}, checks: [], mtimes: new Map(), registered: false, clock: mock.clock(on, { now: new Date(2026, 8, 25, 14, 30).getTime() }), store: new Map() }
+  const w: World = { stdout: '', stderr: '', exitCode: 0, files: new Map(), ran: [], procs: [], stats: [], writes: [], removeFails: new Map(), logs: [], statuses: [], decisions: {}, checks: [], mtimes: new Map(), registered: false, clock: mock.clock(on, { now: new Date(2026, 8, 25, 14, 30).getTime() }), store: new Map(), spawned: [], unreadable: new Map() }
   on('store.get', async (_, e) => {
     if (w.storeFails === true) throw new Error('the store is not readable')
     await passPark(w, `store:${e.key}`)
@@ -88,9 +92,14 @@ function world(on: On): World {
   on('fs.list', (_, e) => ({ value: childrenOf(w, e.path) }))
   on('process.spawn', async function* (_, e) {
     if (w.spawnFails === true) throw new Error('cat did not start')
-    const text = w.files.get(e.argv[1] ?? '')
+    w.spawned.push([...e.argv])
+    const path = e.argv.at(-1) ?? ''
+    const text = w.files.get(path)
     if (e.argv[0] === 'cat' && text !== undefined && text !== '') yield { stream: 'stdout' as const, text }
-    return { value: { code: text === undefined ? 1 : 0, signal: null } }
+    const stop = w.unreadable.get(path)
+    if (stop === undefined) return { value: { code: text === undefined ? 1 : 0, signal: null } }
+    if (stop.stderr !== '') yield { stream: 'stderr' as const, text: stop.stderr }
+    return { value: stop.signal === undefined ? { code: 1, signal: null } : { code: null, signal: stop.signal } }
   })
   on('process.run', (_, e) => {
     w.procs.push([...e.argv])
@@ -557,6 +566,55 @@ describe('bash-diet', () => {
     expect(w.logs).toEqual([
       expect.stringMatching(/^discover all did not finish: no implementation for /),
       expect.stringMatching(/^discover all did not finish: no implementation for /),
+    ])
+  })
+
+  // A transcript can go or lose its read permission between the listing and the read. The report stands on
+  // what was read, keeps nothing of a file cat stopped on, and says how many files it left out and why the
+  // first one failed. A path goes after `--`, so cat never reads one as an option.
+  test('discover and learn leave out a transcript cat cannot read, and say how many and why the first failed', async ($, on) => {
+    const w = world(on)
+    await started($)
+    const dir = '/Users/u/.claude/projects/-Users-u-app'
+    const now = w.clock.now()
+    const at = (name: string, rows: string[]): string => {
+      const path = `${dir}/${name}`
+      put(w, path, rows.join('\n'))
+      w.mtimes.set(path, now)
+      return path
+    }
+    at('s1.jsonl', [])
+    at('s0.jsonl', [
+      ...callRows('a', 'git log --onelin -5', 'Exit code 128\nfatal: unrecognized argument: --onelin', true),
+      ...callRows('b', 'git log --oneline -5', 'abc fix'),
+    ])
+    const denied = at('s2.jsonl', callRows('p', 'node -e 1', 'x'.repeat(400)))
+    const killed = at('s3.jsonl', [])
+    w.unreadable.set(denied, { stderr: `cat: ${denied}: Permission denied\n` })
+    w.unreadable.set(killed, { stderr: '', signal: 'SIGKILL' })
+    const left = `2 transcript(s) could not be read and are left out; the first: cat: ${denied}: Permission denied`
+    const discover = (await $.command.run(run('discover'))).text ?? ''
+    expect(discover).toMatch(/^2 Bash calls in 2 session\(s\) of the last 30 days; /)
+    expect(discover).not.toContain('node')
+    expect(discover.split('\n').at(-1)).toBe(left)
+    expect((await $.command.run(run('learn'))).text).toBe(`1 corrected command(s) in 2 session(s) of the last 30 days:\n- \`git log --onelin -5\` failed (unknown flag); \`git log --oneline -5\` worked.\n${left}`)
+    expect((await $.command.run(run('learn write'))).text).toBe(`wrote 1 correction(s) to .claude/rules/cli-corrections.md\n${left}`)
+    expect(w.spawned).toContainEqual(['cat', '--', denied])
+    expect(w.spawned.filter(a => a[1] !== '--')).toEqual([])
+  })
+
+  test('discover all ends its report with the transcripts it could not read, also when it read none', async ($, on) => {
+    const w = world(on)
+    await started($)
+    const path = '/Users/u/.claude/projects/-Users-u-other/s9.jsonl'
+    put(w, path, callRows('d', 'node -e 2', 'y'.repeat(400)).join('\n'))
+    w.mtimes.set(path, w.clock.now())
+    w.unreadable.set(path, { stderr: `cat: ${path}: Input/output error\ncat: closing failed\n` })
+    expect((await $.command.run(run('discover all'))).text).toBe('reading 1 transcript(s) of every project from the last 30 days; the report follows in the log')
+    await w.clock.settle()
+    expect(w.logs).toEqual([
+      'no Bash call in 0 session(s) of the last 30 days',
+      `1 transcript(s) could not be read and are left out; the first: cat: ${path}: Input/output error`,
     ])
   })
 

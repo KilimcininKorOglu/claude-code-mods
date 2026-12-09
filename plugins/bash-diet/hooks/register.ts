@@ -3,7 +3,7 @@ import type { EngineInterface, Register, ToolCallInput, ToolCallResult } from 'c
 import { BUILTIN_RULES } from './builtin-rules'
 import { withEnv, withFlags } from './command'
 import { rulesOf, type Rule } from './dsl'
-import { correctionsOf, discoverText, finish, learnFile, learnText, scan, scannerOf, type BashCall } from './history'
+import { catFailure, correctionsOf, discoverText, finish, learnFile, learnText, scan, scannerOf, unreadText, type BashCall } from './history'
 import type { FilterResult } from './filters/common'
 import { dayOf, gainFileName, gainReport, linesOfRecords, recordsOf, staleGainFiles, type GainRecord } from './gain'
 import { failureOf, joined, persistedPathOf, planFor, replaces, runFilter, type Plan } from './pipeline'
@@ -419,16 +419,45 @@ async function transcriptsOf($: EngineInterface, dirs: string[], days: number): 
   return files
 }
 
-/** Every Bash call of the transcripts, streamed, because a transcript can pass the file read limit. */
-async function callsIn($: EngineInterface, files: string[]): Promise<BashCall[]> {
-  const calls: BashCall[] = []
-  for (const path of files) {
-    const s = scannerOf(path)
-    for await (const chunk of $.process.spawn({ argv: ['cat', path] })) if (chunk.stream === 'stdout') scan(s, chunk.text)
-    calls.push(...finish(s))
+/** The calls of the transcripts that were read, and how many `cat` stopped on, with the first reason. */
+type Reading = { calls: BashCall[]; read: number; unread: number; firstError?: string }
+
+/**
+ * One transcript's Bash calls, streamed, because a transcript can pass the file read limit. A transcript
+ * `cat` stops on (gone or unreadable since the listing) gives no calls, also of what it wrote before it
+ * stopped. The path goes after `--`, so `cat` never reads it as an option.
+ */
+async function transcriptCalls($: EngineInterface, path: string): Promise<{ calls: BashCall[] } | { error: string }> {
+  const s = scannerOf(path)
+  let stderr = ''
+  const stream = $.process.spawn({ argv: ['cat', '--', path] })
+  for await (const chunk of stream) {
+    if (chunk.stream === 'stdout') scan(s, chunk.text)
+    else stderr += chunk.text
   }
-  return calls
+  const error = catFailure(stderr, await stream.result)
+  return error === undefined ? { calls: finish(s) } : { error }
 }
+
+/** Every Bash call of the transcripts `cat` reads to the end; the rest are counted and the first reason kept. */
+async function callsIn($: EngineInterface, files: string[]): Promise<Reading> {
+  const reading: Reading = { calls: [], read: 0, unread: 0 }
+  for (const path of files) {
+    const got = await transcriptCalls($, path)
+    if ('error' in got) {
+      reading.unread += 1
+      reading.firstError ??= got.error
+    } else {
+      reading.read += 1
+      reading.calls.push(...got.calls)
+    }
+  }
+  return reading
+}
+
+/** A report over the transcripts, closed by the line on the ones left out, when any were. */
+const withUnread = (text: string, reading: Reading): string =>
+  reading.firstError === undefined ? text : `${text}\n${unreadText(reading.unread, reading.firstError)}`
 
 /** `/bash-diet learn write`: the corrections as a rules file the model reads in later sessions. */
 async function writeLearned($: EngineInterface, state: State, calls: BashCall[]): Promise<string> {
@@ -449,10 +478,10 @@ async function historyCommand($: EngineInterface, state: State, word: string, re
   if (days < 1 || days > 365) return `${word} expects a number of days from 1 to 365`
   if (word === 'discover' && rest.includes('all')) return discoverAll($, state, days)
   const files = await transcriptsOf($, await transcriptDirs($, state, false), days)
-  const calls = await callsIn($, files)
-  if (word === 'discover') return discoverText(calls, files.length, days)
-  if (rest.includes('write')) return writeLearned($, state, calls)
-  return learnText(correctionsOf(calls), files.length, days)
+  const reading = await callsIn($, files)
+  if (word === 'discover') return withUnread(discoverText(reading.calls, reading.read, days), reading)
+  if (rest.includes('write')) return withUnread(await writeLearned($, state, reading.calls), reading)
+  return withUnread(learnText(correctionsOf(reading.calls), reading.read, days), reading)
 }
 
 /**
@@ -467,7 +496,8 @@ async function discoverAll($: EngineInterface, state: State, days: number): Prom
   const files = await transcriptsOf($, await transcriptDirs($, state, true), days)
   $.clock.after(0, async () => {
     try {
-      for (const line of discoverText(await callsIn($, files), files.length, days).split('\n')) $.ui.log(line)
+      const reading = await callsIn($, files)
+      for (const line of withUnread(discoverText(reading.calls, reading.read, days), reading).split('\n')) $.ui.log(line)
     } catch (err) {
       $.ui.log(`discover all did not finish: ${errorText(err)}`)
     }

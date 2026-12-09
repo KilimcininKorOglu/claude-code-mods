@@ -1,6 +1,6 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 
-import { correctionsOf, discoverText, finish, learnFile, learnText, scan, scannerOf, type BashCall } from '../hooks/history'
+import { catFailure, correctionsOf, discoverText, finish, learnFile, learnText, scan, scannerOf, type BashCall } from '../hooks/history'
 import { callRows } from './transcript'
 
 tier('user')
@@ -39,6 +39,14 @@ describe('transcript scan', () => {
     scan(s, `${JSON.stringify({ message: { content: [{ type: 'tool_use', id: 'a', name: 'Bash', input: { command: 'ls' } }] } })}\n`)
     scan(s, JSON.stringify({ message: { content: [{ type: 'tool_result', tool_use_id: 'a', content: [{ type: 'text', text: 'a.ts' }, { type: 'image' }] }] } }))
     expect(finish(s)).toEqual([call('ls', 'a.ts\n')])
+  })
+
+  // The reason closes a one-line report, so it is one line: what cat said first, or how it ended when it said nothing.
+  test('cat that ends well is no failure, and one that stops says why in one line', () => {
+    expect(catFailure('cat: x: warning\n', { code: 0, signal: null })).toBeUndefined()
+    expect(catFailure('\ncat: x: Permission denied\ncat: closing failed\n', { code: 1, signal: null })).toBe('cat: x: Permission denied')
+    expect(catFailure('', { code: 2, signal: null })).toBe('cat exited with code 2')
+    expect(catFailure(' \n', { code: null, signal: 'SIGKILL' })).toBe('cat was ended by SIGKILL')
   })
 })
 
