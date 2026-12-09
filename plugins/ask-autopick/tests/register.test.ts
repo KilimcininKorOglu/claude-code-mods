@@ -79,17 +79,25 @@ type World = {
   answerOnRead?: string
   /** The store cannot be read. */
   failStore?: boolean
+  /** The store refuses every write. */
+  failSet?: boolean
+  /** The next read of the wait waits for this promise, so a test can step in between the two reads. */
+  holdMinutes?: Promise<void>
 }
 
 function world(on: On, store: Record<string, unknown> = {}): World {
   const w: World = { clock: mock.clock(on), logs: [], store: new Map(Object.entries(store)), asked: 0 }
-  on('store.get', (_, e) => {
+  on('store.get', async (_, e) => {
     if (w.failStore === true) throw new Error('the store cannot be read')
     // The person answers while the mod reads its settings once the wait ran out.
     if (w.answerOnRead !== undefined) w.answer?.(w.answerOnRead)
+    const hold = e.key === 'minutes' ? w.holdMinutes : undefined
+    w.holdMinutes = e.key === 'minutes' ? undefined : w.holdMinutes
+    await hold
     return { value: w.store.get(e.key) }
   })
   on('store.set', (_, e) => {
+    if (w.failSet === true) throw new Error('the store refuses the write')
     w.store.set(e.key, e.value)
     return { value: undefined }
   })
@@ -105,6 +113,13 @@ function world(on: On, store: Record<string, unknown> = {}): World {
     w.dismiss = () => reject(new Error('the dialog was dismissed'))
   }))
   return w
+}
+
+/** Makes the next read of the wait stop until the returned function is called. */
+function holdNextWaitRead(w: World): () => void {
+  let release = (): void => undefined
+  w.holdMinutes = new Promise<void>(resolve => { release = resolve })
+  return () => release()
 }
 
 async function started($: Engine): Promise<void> {
@@ -343,6 +358,83 @@ describe('ask-autopick', () => {
     w.answer?.('Kırmızı')
     expect(((await left) as Answered).result?.answers).toEqual({ 'Renk?': 'Kırmızı' })
     expect(w.logs.length).toBe(logged)
+  })
+
+  test('a change the store refuses fails, and the store and the status keep what they held', async ($, on) => {
+    const w = world(on, { enabled: false, minutes: 4 })
+    await started($)
+    w.failSet = true
+    for (const arg of ['on', 'off', '7']) {
+      await expect($.command.run(run(arg)), arg).rejects.toThrow(/no implementation for/)
+    }
+    expect(w.store.get('enabled')).toBe(false)
+    expect(w.store.get('minutes')).toBe(4)
+    w.failSet = false
+    expect((await $.command.run(run(''))).text).toBe('off · questions wait for you; /ask-autopick on picks the recommended option after 4 min')
+    w.failStore = true
+    await expect($.command.run(run(''))).rejects.toThrow(/no implementation for/)
+    expect(w.store.get('enabled')).toBe(false)
+    expect(w.store.get('minutes')).toBe(4)
+  })
+
+  test('an off the store refuses while the wait\'s last look reads the settings leaves the pick the store asks for', async ($, on) => {
+    const w = world(on, { enabled: true, minutes: 1 })
+    await started($)
+    const call = ask($, [COLOR])
+    await w.clock.advance(30_000)
+    const release = holdNextWaitRead(w)
+    // The wait runs out, and its last look at the settings stops between the two reads.
+    await w.clock.advance(30_000)
+    expect(w.holdMinutes).toBe(undefined)
+    w.failSet = true
+    await expect($.command.run(run('off'))).rejects.toThrow(/no implementation for/)
+    expect(w.store.get('enabled')).toBe(true)
+    release()
+    await w.clock.settle()
+    w.answer?.('Kırmızı')
+    const r = (await call) as Answered
+    expect(r.result?.answers).toEqual({ 'Renk?': 'Mavi (Recommended)' })
+    expect(r.context?.[0]).toContain('did not answer within 1 minutes')
+  })
+
+  test('an off the store refuses while a new question reads the settings leaves the pick the store asks for', async ($, on) => {
+    const w = world(on, { enabled: true, minutes: 1 })
+    await started($)
+    const release = holdNextWaitRead(w)
+    // The question's first look at the settings stops between the two reads.
+    const call = ask($, [COLOR])
+    await w.clock.settle()
+    expect(w.holdMinutes).toBe(undefined)
+    w.failSet = true
+    await expect($.command.run(run('off'))).rejects.toThrow(/no implementation for/)
+    release()
+    await w.clock.advance(60_000)
+    w.answer?.('Kırmızı')
+    const r = (await call) as Answered
+    expect(r.result?.answers).toEqual({ 'Renk?': 'Mavi (Recommended)' })
+    expect(r.context?.[0]).toContain('did not answer within 1 minutes')
+  })
+
+  test('an on the store refuses while the wait\'s last look reads the settings leaves the question to the person', async ($, on) => {
+    const w = world(on, { enabled: true, minutes: 1 })
+    await started($)
+    const call = ask($, [COLOR])
+    await w.clock.advance(30_000)
+    // Turned off in another window during the wait; then an on here that the store refuses.
+    w.store.set('enabled', false)
+    const release = holdNextWaitRead(w)
+    await w.clock.advance(30_000)
+    expect(w.holdMinutes).toBe(undefined)
+    w.failSet = true
+    await expect($.command.run(run('on'))).rejects.toThrow(/no implementation for/)
+    expect(w.store.get('enabled')).toBe(false)
+    release()
+    await w.clock.settle()
+    w.answer?.('Kırmızı')
+    const r = (await call) as Answered
+    expect(r.result?.answers).toEqual({ 'Renk?': 'Kırmızı' })
+    expect(r.context).toBe(undefined)
+    expect(w.logs).toEqual([])
   })
 
   test('the wait is set in minutes, kept, and a value out of range is refused', async ($, on) => {

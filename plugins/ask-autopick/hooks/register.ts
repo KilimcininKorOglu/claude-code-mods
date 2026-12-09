@@ -6,17 +6,19 @@ const ENABLED_KEY = 'enabled'
 const MINUTES_KEY = 'minutes'
 
 /** Off until the person turns it on, and the wait in minutes. */
-type State = { enabled: boolean; minutes: number }
+type Settings = { enabled: boolean; minutes: number }
 
 /**
- * Reads the on/off setting and the wait from the store, which every window shares, so a change made in
- * another window applies here at the next hook that acts on it.
+ * The on/off setting and the wait as the store holds them now. Every window shares the store, so a change
+ * made in another window applies here at the next hook that acts on it. Each caller keeps its own copy: a
+ * copy shared between hooks would let a command the store refused change what a waiting question reads.
  */
-async function readSettings($: EngineInterface, state: State): Promise<void> {
+async function readSettings($: EngineInterface): Promise<Settings> {
   // Only a stored true turns the mod on, so a fresh install answers nothing for the person.
-  state.enabled = (await $.store.get(ENABLED_KEY)) === true
+  const enabled = (await $.store.get(ENABLED_KEY)) === true
   const stored = await $.store.get(MINUTES_KEY)
-  state.minutes = typeof stored === 'number' && minutesOf(String(stored)) !== undefined ? stored : DEFAULT_MINUTES
+  const minutes = typeof stored === 'number' && minutesOf(String(stored)) !== undefined ? stored : DEFAULT_MINUTES
+  return { enabled, minutes }
 }
 
 /** Why a hook failed, as its `.catch` handler reads it. */
@@ -39,8 +41,7 @@ async function toPerson($: EngineInterface, key: string, line: Line): Promise<vo
  * pick answers the call in its place, and the engine closes the dialog and settles `pending` as rejected
  * (measured on 2.1.339).
  */
-async function answerOrPick($: EngineInterface, state: State, questions: Question[], answers: Record<string, string>, pending: Promise<ToolCallResult>): Promise<ToolCallResult> {
-  const minutes = state.minutes
+async function answerOrPick($: EngineInterface, minutes: number, questions: Question[], answers: Record<string, string>, pending: Promise<ToolCallResult>): Promise<ToolCallResult> {
   let answered: ToolCallResult | undefined
   // Records the person's answer for the look after the settings read; a rejection reaches the call
   // through the race or the return below, not through this branch.
@@ -53,10 +54,10 @@ async function answerOrPick($: EngineInterface, state: State, questions: Questio
   const first = await Promise.race([pending, expired]).finally(() => timer?.cancel())
   if (first !== 'expired') return first
   // Turned off in another window during the wait: the question stays for the person.
-  await readSettings($, state)
+  const now = await readSettings($)
   // An answer that landed while the settings were read is the person's.
   if (answered !== undefined) return answered
-  if (!state.enabled) return pending
+  if (!now.enabled) return pending
   // The abandoned dialog settles on its own; its result is not the call's any more.
   pending.catch(() => undefined)
   // The entry goes out on a timer, so no await stands between the last look at the dialog and the pick.
@@ -65,28 +66,26 @@ async function answerOrPick($: EngineInterface, state: State, questions: Questio
   return { result: { questions, answers, annotations: {} }, context: [pickedNote(minutes)] } as never
 }
 
-async function runCommand($: EngineInterface, state: State, args: string): Promise<string> {
+/** Changes a setting and reports the status; a change the store refuses fails the command and reports nothing. */
+async function runCommand($: EngineInterface, args: string): Promise<string> {
   const arg = args.trim()
   // The status after a change also shows the other setting as the store holds it.
-  await readSettings($, state)
+  const settings = await readSettings($)
+  if (arg === '') return statusText(settings.enabled, settings.minutes)
   if (arg === 'on' || arg === 'off') {
-    state.enabled = arg === 'on'
-    await $.store.set(ENABLED_KEY, state.enabled)
-  } else if (arg !== '') {
-    const minutes = minutesOf(arg)
-    if (minutes === undefined) return USAGE
-    state.minutes = minutes
-    await $.store.set(MINUTES_KEY, minutes)
+    const enabled = arg === 'on'
+    await $.store.set(ENABLED_KEY, enabled)
+    return statusText(enabled, settings.minutes)
   }
-  return statusText(state.enabled, state.minutes)
+  const minutes = minutesOf(arg)
+  if (minutes === undefined) return USAGE
+  await $.store.set(MINUTES_KEY, minutes)
+  return statusText(settings.enabled, minutes)
 }
 
 export const register: Register = on => {
-  const state: State = { enabled: false, minutes: DEFAULT_MINUTES }
-
   on('session.start', async ($, e, next) => {
     const r = await next(e)
-    await readSettings($, state)
     await $.command.register({
       name: 'ask-autopick',
       description: 'Pick the recommended option of a question left unanswered: status, on, off, <minutes> (ask-autopick)',
@@ -97,24 +96,24 @@ export const register: Register = on => {
   })
 
   // The engine prints the plugin name in front of command text and log lines, so the texts do not repeat it.
-  on('command.run', { command: 'ask-autopick' }, async ($, e) => ({ text: await runCommand($, state, String(e.args ?? '')) }))
+  on('command.run', { command: 'ask-autopick' }, async ($, e) => ({ text: await runCommand($, String(e.args ?? '')) }))
 
   // A RegExp literal, because a headless /plugin-types lists no AskUserQuestion, so a string matcher does not type.
   on('tool.call', { tool: /^AskUserQuestion$/ }, async ($, e, next) => {
     // Only the model's own question is the engine's to raise; a plugin's `$.ui.ask` waits for the person,
     // because its recommended mark is not one the model wrote.
     if (next.origin.plugin !== 'engine') return next(e)
-    await readSettings($, state)
-    if (!state.enabled) return next(e)
+    const settings = await readSettings($)
+    if (!settings.enabled) return next(e)
     // A call outside the tool's schema is the engine's to refuse, with no entry from this mod.
     const questions = questionsOf(e)
     if (questions === undefined) return next(e)
     const answers = picksOf(questions)
     if (answers === undefined) {
-      await toPerson($, 'waits', waitsLine(state.minutes))
+      await toPerson($, 'waits', waitsLine(settings.minutes))
       return next(e)
     }
-    return answerOrPick($, state, questions, answers, next(e))
+    return answerOrPick($, settings.minutes, questions, answers, next(e))
   }).catch(async ($, e, next) => {
     // The engine reports a failed hook only in its debug log, so the mod writes the line. The question
     // stays for the person either way.
