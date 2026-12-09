@@ -78,6 +78,14 @@ export function namesItsCall(task: Task, ended: Ended): boolean {
   return task.toolUseId === undefined || ended.toolUseId === task.toolUseId
 }
 
+/**
+ * An engine failure's text without the error class and the mod's name the engine puts in front of it,
+ * which the engine already prints in front of every line the mod logs.
+ */
+export function bareError(message: string): string {
+  return message.replace(/^HooksError: /, '').replace(/^bg-tasks: /, '')
+}
+
 /** Tasks from the oldest to the newest. */
 export function byAge(tasks: Iterable<Task>): Task[] {
   return [...tasks].sort((a, b) => a.startedAt - b.startedAt)

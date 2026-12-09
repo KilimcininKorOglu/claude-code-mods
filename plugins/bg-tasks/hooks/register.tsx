@@ -1,6 +1,6 @@
 import type {} from '../types/sidebar'
 import type { BuiltinToolResults, EngineInterface, Register, ToolCallResult } from 'claude-code'
-import { byAge, doneLine, doneTitle, endedTasks, endingWith, hasAgentTask, labelOf, listText, namesItsCall, rowText, sectionKey, sidebarLines, statusText, type Task, type Who } from './tasks'
+import { bareError, byAge, doneLine, doneTitle, endedTasks, endingWith, hasAgentTask, labelOf, listText, namesItsCall, rowText, sectionKey, sidebarLines, statusText, type Task, type Who } from './tasks'
 
 type Elements = ReturnType<EngineInterface['ui']['resolve']>
 
@@ -57,7 +57,7 @@ function startedTask(r: ToolCallResult<'Bash'>): { id: string; by: Who; endsWith
 }
 
 function errorText(err: unknown): string {
-  return err instanceof Error ? err.message : String(err)
+  return bareError(err instanceof Error ? err.message : String(err))
 }
 
 /**
@@ -71,7 +71,7 @@ function logOnce($: EngineInterface, state: State, step: string, text: string): 
 
 /** A hook failure's text; one that ran out of its time carries no message. */
 function failureText(error: { message?: string }): string {
-  return error.message ?? 'it took too long'
+  return error.message === undefined ? 'it took too long' : bareError(error.message)
 }
 
 /**

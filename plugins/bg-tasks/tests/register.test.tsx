@@ -1,7 +1,7 @@
 import { describe, expect, mock, test, tier, type Engine, type MockClock, type Plugin, type TestBody } from 'claude-code/testing'
 import type { CommandRunInput, On, RenderPropsOf, UiPane } from 'claude-code'
 
-import { doneLine, doneTitle, durationText, endedTasks, labelOf, statusText } from '../hooks/tasks'
+import { bareError, doneLine, doneTitle, durationText, endedTasks, labelOf, statusText } from '../hooks/tasks'
 
 tier('user')
 
@@ -199,6 +199,16 @@ describe('tasks', () => {
     expect(doneLine(task, 'completed', 3 * MINUTE).parts?.[1]).toEqual({ text: 'finished', kind: 'ok' })
     expect(doneLine(task, 'killed', 3 * MINUTE).parts?.[1]).toEqual({ text: 'killed', kind: 'warn' })
     expect(statusText([{ id: 'b', label: 'sleep 9', startedAt: 5 * MINUTE, by: 'model' }, { id: 'a', label: 'npm run dev', startedAt: 0, by: 'you' }], 12 * MINUTE)).toBe('2 running · oldest 12m (npm run dev)')
+  })
+
+  // The engine prints the mod's name in front of every line the mod writes, so the name in the engine's
+  // own failure text would show twice.
+  test('an engine failure loses the prefixes the engine puts in front of it, and keeps the rest as it came', () => {
+    expect(bareError('bg-tasks: $.clock.now failed: EPERM')).toBe('$.clock.now failed: EPERM')
+    expect(bareError('HooksError: no implementation for clock.now')).toBe('no implementation for clock.now')
+    expect(bareError('HooksError: bg-tasks: $.store.get(enabled) failed: EACCES')).toBe('$.store.get(enabled) failed: EACCES')
+    expect(bareError('$.fs.read(/Users/u/bg-tasks: x) failed')).toBe('$.fs.read(/Users/u/bg-tasks: x) failed')
+    expect(bareError('it took too long')).toBe('it took too long')
   })
 })
 
@@ -551,7 +561,7 @@ describe('bg-tasks', () => {
     expect([first.result?.backgroundTaskId, second.result?.backgroundTaskId]).toEqual(['b1', 'b2'])
     // Each command ran once: the failure ran nothing again.
     expect(w.next).toBe(2)
-    expect(w.logs).toEqual([expect.stringMatching(/^the new task step failed, no implementation for clock\.now/)])
+    expect(w.logs).toEqual(['the new task step failed, no implementation for clock.now'])
     w.clockFails = undefined
     // A task whose step failed was never listed.
     expect((await $.command.run(run('list'))).text).toBe('on\nno background shell task is running')
@@ -566,8 +576,7 @@ describe('bg-tasks', () => {
     expect([r.isError, r.text]).toEqual([undefined, 'ok'])
     // The task was stopped once: the failure stopped nothing again.
     expect(w.stopped).toEqual(['b1'])
-    // The engine names the error's class when it cannot sort the failure, as here.
-    expect(w.logs).toEqual([expect.stringMatching(/^the task stop step failed, (HooksError: )?no implementation for clock\.now/)])
+    expect(w.logs).toEqual(['the task stop step failed, no implementation for clock.now'])
     w.clockFails = undefined
     expect((await $.command.run(run('list'))).text).toBe('on\nno background shell task is running')
   })
@@ -581,7 +590,7 @@ describe('bg-tasks', () => {
     const r = await $.prompt.submit({ text, origin: { kind: 'task-notification' } } as never) as { text?: string }
     expect(r.text).toBe(text)
     expect(w.submits).toBe(1)
-    expect(w.logs).toEqual([expect.stringMatching(/^the task notification step failed, no implementation for clock\.now/)])
+    expect(w.logs).toEqual(['the task notification step failed, no implementation for clock.now'])
   })
 
   // The engine sends one notification per task, so a task the failed step left listed would read as running for good.
@@ -607,8 +616,8 @@ describe('bg-tasks', () => {
     await background($, 'sleep 600')
     await w.clock.advance(30_000)
     expect(w.logs).toEqual([
-      expect.stringMatching(/^the new task step failed, /),
-      expect.stringMatching(/^the redraw step failed, /),
+      'the new task step failed, no implementation for clock.now',
+      'the redraw step failed, no implementation for clock.now',
     ])
   })
 
@@ -625,9 +634,9 @@ describe('bg-tasks', () => {
     w.storeGetFails = undefined
     w.clockFails = undefined
     expect(w.logs).toEqual([
-      expect.stringMatching(/^the new task step failed, .*store\.get/),
-      expect.stringMatching(/^the new task step failed, .*clock\.now/),
-      expect.stringMatching(/^the new task step failed, .*store\.get/),
+      'the new task step failed, no implementation for store.get',
+      'the new task step failed, no implementation for clock.now',
+      'the new task step failed, no implementation for store.get',
     ])
   })
 
@@ -639,7 +648,7 @@ describe('bg-tasks', () => {
     w.clockFails = true
     await w.clock.advance(30_000)
     await w.clock.advance(30_000)
-    expect(w.logs).toEqual([expect.stringMatching(/^the redraw step failed, .*clock\.now/)])
+    expect(w.logs).toEqual(['the redraw step failed, no implementation for clock.now'])
     w.clockFails = undefined
     await w.clock.advance(12 * MINUTE)
     expect(w.statuses.at(-1)).toBe('1 running · oldest 13m (npm run dev)')
@@ -661,10 +670,22 @@ describe('bg-tasks', () => {
     await w.clock.settle()
     expect(w.stopped).toEqual(['b1', 'b2'])
     expect(w.logs).toHaveLength(2)
-    expect(w.logs[0]).toMatch(/^stopped: sleep 600; the redraw step failed, .*clock\.now/)
+    expect(w.logs[0]).toBe('stopped: sleep 600; the redraw step failed, no implementation for clock.now')
     expect(w.logs[1]).toBe(w.logs[0])
     w.clockFails = undefined
     expect((await $.command.run(run('list'))).text).toBe('on\nno background shell task is running')
+  })
+
+  // The engine puts its own error class and the mod's name in front of a failure's text, and the engine
+  // already prints the mod's name in front of every answer, so the reason reads without them.
+  test('a stop the engine fails says why in the words the engine gave, and keeps the task', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await background($, 'sleep 600')
+    w.failsBeneath = true
+    expect((await $.command.run(run('stop b1'))).text).toBe('not stopped: sleep 600: no implementation for tool.call')
+    w.failsBeneath = undefined
+    expect((await $.command.run(run('list'))).text).toBe('on\nb1     <1m  model  sleep 600')
   })
 
   test('a command, a stop or a notification that fails beneath the mod reaches the caller as it came, with no line from the mod', async ($, on) => {
