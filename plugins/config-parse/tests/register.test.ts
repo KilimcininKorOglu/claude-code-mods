@@ -44,6 +44,8 @@ type World = {
   unreadable?: true
   python: { exitCode: number; stderr: string }
   pythonDown?: true
+  gitDown?: true
+  existsFails?: true
   storeFails?: true
   storeSetFails?: true
   cwdFails?: true
@@ -135,11 +137,17 @@ function world(on: On): World {
     if (w.unreadable === true) throw new Error('EACCES')
     return { value: w.file } as never
   })
-  on('fs.exists', () => ({ value: w.gone !== true }) as never)
+  on('fs.exists', () => {
+    if (w.existsFails === true) throw new Error('EIO: the volume did not answer')
+    return { value: w.gone !== true } as never
+  })
   on('fs.stat', (_, e) => statAnswer(w, e.path, e.resolve))
   on('process.run', (_, e) => {
     w.argv.push(e.argv)
-    if (e.argv[0] === 'git') return gitAnswer(w, e.init?.cwd ?? w.cwd)
+    if (e.argv[0] === 'git') {
+      if (w.gitDown === true) throw new Error('git did not finish in time')
+      return gitAnswer(w, e.init?.cwd ?? w.cwd)
+    }
     return pythonAnswer(w, e.init?.cwd)
   })
   on('tool.call', { tool: 'Edit' }, () => editTool(w))
@@ -333,6 +341,52 @@ describe('config-parse', () => {
     await edit($, 'a.yml')
     await edit($, 'Cargo.toml')
     expect(w.pythonCwd).toEqual(['/', '/'])
+  })
+
+  // shownRootOf: where git does not answer, paths are shown against the session's own directory.
+  test('a session outside a repository, or where git fails, shows paths against its own directory', async ($, on) => {
+    const w = world(on)
+    w.top = '/Users/other'
+    w.cwd = `${ROOT}/web`
+    await $.session.start({ surface: null, isInteractive: true, cwd: w.cwd })
+    w.file = '{"a": 1,}'
+    await $.tool.call({ tool: 'Edit', file_path: `${ROOT}/web/a.json`, old_string: 'a', new_string: 'b' } as never)
+    expect(w.logs.at(-1)).toMatch(/^a\.json does not parse as JSON: /)
+    w.gitDown = true
+    await $.session.start({ surface: null, isInteractive: true, cwd: w.cwd })
+    await $.tool.call({ tool: 'Edit', file_path: `${ROOT}/web/b.json`, old_string: 'a', new_string: 'b' } as never)
+    expect(w.logs.at(-1)).toMatch(/^b\.json does not parse as JSON: /)
+    expect(w.logs.filter(l => l.includes('failed'))).toEqual([])
+  })
+
+  // AGENTS.md "sidebar": a pane that does not take the line leaves it to the transcript.
+  withSidebar('a closed pane leaves the finding to the transcript line', async ($, on) => {
+    const w = world(on)
+    const bar: Bar = { open: false, sections: [], cleared: [] }
+    seatSidebar(on, bar)
+    await started($)
+    w.file = '{"a": 1,}'
+    await edit($, 'package.json')
+    expect(bar.sections).toEqual([])
+    expect(w.logs).toHaveLength(1)
+    expect(w.logs[0]).toMatch(/^package\.json does not parse as JSON: /)
+  })
+
+  // README "What it does" 5: a path that could not be measured is not gone, so its finding is measured again.
+  test('a file whose presence cannot be measured is not closed as gone, and closes once it parses', async ($, on) => {
+    const w = world(on)
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    const end = (turnId: string) => $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId, reason: 'answer' })
+    await started($)
+    w.file = '{"a": 1,}'
+    await edit($, 'package.json')
+    w.existsFails = true
+    await end('t1')
+    expect((await $.command.run(run(''))).text).toBe('on · mode note · package.json does not parse')
+    w.file = '{"a": 1}'
+    await end('t2')
+    expect(w.logs.at(-1)).toBe('package.json parses as JSON again')
+    expect(w.logs.filter(l => l.includes('is gone'))).toEqual([])
   })
 
   withSidebar('the sidebar takes the finding, and the fix clears it with a green line', async ($, on) => {
