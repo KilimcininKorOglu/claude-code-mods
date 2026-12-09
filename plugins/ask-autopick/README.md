@@ -17,6 +17,7 @@ You start a long task, walk away, and come back an hour later to find the sessio
        ask-autopick: no answer in 10 min, picked the recommended option: Renk? → Mavi (Önerilen)
 
 6. Some questions are never picked: one whose first option is not marked, one where a second option is marked too, and one that takes several answers (`multiSelect`). Those wait for you, and one yellow entry tells you so.
+7. If the mod's own step fails, for example because it cannot read its settings, the question waits for you and one transcript line says why: `the question step failed, <error>`. A question you close without an answer reaches whoever asked it as closed, with no line from the mod.
 
 In the live check, a question left open got `Mavi (Önerilen)` after 1 minute and after 5 minutes, and the model carried on with it.
 
@@ -43,7 +44,8 @@ Function hooks are early access. Claude Code loads them by default, so there is 
 Validated with `claude plugin validate`:
 
     ❯ ./register.ts hooks: session.start, command.run{command=ask-autopick}, tool.call{tool=/"^AskUserQuestion$"/}
-    ❯ ./register.ts calls: $.clock.after (via answerOrPick), $.command.register, $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand), $.ui.log (via toPerson)
+    ❯ ./register.ts gating hook with .catch: tool.call{tool=/"^AskUserQuestion$"/}
+    ❯ ./register.ts calls: $.clock.after (via answerOrPick), $.command.register, $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand), $.ui.log
 
 Reach L2: it drives Claude, because a pick answers a question for you.
 

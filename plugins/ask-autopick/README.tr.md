@@ -17,6 +17,7 @@ Uzun bir işi başlatıp bilgisayarın başından ayrıldığınızı düşünü
        ask-autopick: no answer in 10 min, picked the recommended option: Renk? → Mavi (Önerilen)
 
 6. Üç tür soruda hiçbir seçenek seçilmez: ilk seçeneği işaretsiz olan sorular, ikinci bir seçeneği de işaretli olan sorular ve birden çok cevap alan (`multiSelect`) sorular. Bu sorular sizi beklemeye devam eder. Durumu gösteren sarı bir kayıt yazılır.
+7. Mod'un kendi adımı başarısız olursa soru sizi bekler. Örneğin mod ayarlarını okuyamazsa bu olur. Transcript'e nedeni gösteren bir satır yazılır: `the question step failed, <hata>`. Cevap vermeden kapattığınız bir soru, soruyu sorana kapatılmış olarak ulaşır. Mod bu durumda satır yazmaz.
 
 Canlı testte açık bırakılan bir soru hem 1. hem de 5. dakikada `Mavi (Önerilen)` cevabını aldı. Model işe bu cevapla devam etti.
 
@@ -43,7 +44,8 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 `claude plugin validate` ile doğrulandı:
 
     ❯ ./register.ts hooks: session.start, command.run{command=ask-autopick}, tool.call{tool=/"^AskUserQuestion$"/}
-    ❯ ./register.ts calls: $.clock.after (via answerOrPick), $.command.register, $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand), $.ui.log (via toPerson)
+    ❯ ./register.ts gating hook with .catch: tool.call{tool=/"^AskUserQuestion$"/}
+    ❯ ./register.ts calls: $.clock.after (via answerOrPick), $.command.register, $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand), $.ui.log
 
 Reach L2: mod bir soruyu sizin yerinize cevaplayabilir.
 
