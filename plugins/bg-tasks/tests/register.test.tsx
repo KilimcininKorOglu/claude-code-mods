@@ -531,6 +531,25 @@ describe('bg-tasks', () => {
     expect(bar.sections.filter(s => s.title.startsWith('task ')).map(s => s.lines[0]?.text)).toEqual(['sleep 15 · finished after 1m'])
   })
 
+  // Each message is its own text, so an opening a message quotes and never closes cannot reach into the
+  // engine's notification in a later message.
+  withSidebar('a notification after a message that quotes an unclosed opening still closes its task', async ($, on) => {
+    const w = world(on)
+    const bar: Bar = { open: true, sections: [], clears: 0 }
+    seatSidebar(on, bar)
+    on('turn.complete', (_, e) => ({ text: e.answer }))
+    await started($)
+    await background($, 'sleep 15', { tool_use_id: 'toolu_sleep', agentId: 'a1' })
+    await w.clock.advance(MINUTE)
+    w.agentMessages = [
+      { role: 'user', text: 'the log said <task-notification><task-id>b9</task-id> and stopped' },
+      { role: 'user', text: notification('b1', 'completed', 'toolu_sleep') },
+    ]
+    await $.turn.complete({ ...TURN, agentId: 'a1' } as never)
+    expect((await $.command.run(run('list'))).text).toBe('on\nno background shell task is running')
+    expect(bar.sections.filter(s => s.title.startsWith('task ')).map(s => s.lines[0]?.text)).toEqual(['sleep 15 · finished after 1m'])
+  })
+
   // Another window's `off` must take the list out of this window's sidebar at once, as `off` here does.
   withSidebar('a mod another window turned off leaves the sidebar at the next hook that reads the setting', async ($, on) => {
     const w = world(on)

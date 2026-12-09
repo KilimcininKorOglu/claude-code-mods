@@ -191,10 +191,11 @@ async function pressStop($: EngineInterface, state: State, task: Task): Promise<
  * Drops the tasks a notification reports as ended and writes each into the stream. A task already
  * dropped is not found again, so a notification read on two paths writes one entry. With `checked`, the
  * text comes from a channel anyone can write to (a queued message, a subagent's messages), so a block
- * closes a task only when it names the Bash call that started it.
+ * closes a task only when it names the Bash call that started it. Each text is read on its own, so an
+ * opening one message never closes cannot take in a block of the next.
  */
-async function closeEnded($: EngineInterface, state: State, text: string, checked: boolean): Promise<void> {
-  await closeTasks($, state, endedTasks(text).flatMap(ended => {
+async function closeEnded($: EngineInterface, state: State, texts: readonly string[], checked: boolean): Promise<void> {
+  await closeTasks($, state, texts.flatMap(endedTasks).flatMap(ended => {
     const task = state.tasks.get(ended.id)
     return task === undefined || (checked && !namesItsCall(task, ended)) ? [] : [{ task, status: ended.status }]
   }))
@@ -218,7 +219,7 @@ async function closeTasks($: EngineInterface, state: State, ended: { task: Task;
 async function afterAgentTurn($: EngineInterface, state: State, agentId: string): Promise<void> {
   if (!hasAgentTask(state.tasks.values(), agentId)) return
   const messages = await $.session.messages({ agentId })
-  if (!('deny' in messages)) await closeEnded($, state, messages.filter(m => m.role === 'user').map(m => m.text).join('\n'), true)
+  if (!('deny' in messages)) await closeEnded($, state, messages.filter(m => m.role === 'user').map(m => m.text), true)
   await closeTasks($, state, endingWith(state.tasks.values(), agentId).map(task => ({ task, status: 'killed' })))
 }
 
@@ -312,14 +313,14 @@ export const register: Register = on => {
 
   // The engine pins this origin, so only its own notification reaches the hook here.
   on('prompt.submit', { origin: { kind: 'task-notification' } }, async ($, e, next) => {
-    await closeEnded($, state, e.text, false)
+    await closeEnded($, state, [e.text], false)
     return next(e)
   }).catch(($, e, next) => goOn($, state, 'task notification', next, () => next(e)))
 
   // A subagent reads the notification of its own task inside its loop, never as a main-loop prompt. A
   // person's or a peer's queued message arrives here with the same engine origin, so the text is checked.
   on('prompt.attachment', { type: 'queued_command' }, async ($, e, next) => {
-    await closeEnded($, state, e.text, true)
+    await closeEnded($, state, [e.text], true)
     return next(e)
   })
 
