@@ -386,6 +386,19 @@ describe('hygiene deletions', () => {
     assert.equal(w.read(kept.id).status, 'deleted')
     w.close()
   })
+
+  test('an automatic run removes for good the tombstones deleted more than 90 days ago, and a run asked for without the option removes none', async () => {
+    const w = world()
+    const plain = await remembered(w, { text: 'The old worker drains the job queue on shutdown' })
+    await w.run(op => deleteMemory(op, { id: plain.id, reason: 'test', force: true }))
+    assert.equal((await hygieneAt(w, 89, {}, { automatic: true })).purged, 0, 'deleted 89 days ago')
+    assert.equal((await hygieneAt(w, 91, {})).purged, 0, 'a run asked for keeps the tombstones unless it names the days')
+    assert.equal(w.read(plain.id).status, 'deleted')
+    assert.equal((await hygieneAt(w, 91, { purgeDeletedAfterDays: 120 }, { automatic: true })).purged, 0, 'days given to the run win')
+    assert.equal((await hygieneAt(w, 91, {}, { automatic: true })).purged, 1)
+    assert.equal(readMemory(w.project.db, plain.id), undefined)
+    w.close()
+  })
 })
 
 describe('hygiene runs', () => {

@@ -111,8 +111,11 @@ const remindersStep: Step = async (job, report) => {
   report.sessionsForgotten = await transaction(job.op.store, () => forgetSessions(job.op, gone))
 }
 
+/** The days after which an automatic run (a session end, the daily cleanup) removes a tombstone for good: the user's rule. */
+export const AUTOMATIC_PURGE_DAYS = 90
+
 const purgeStep: Step = async (job, report) => {
-  const days = job.options.purgeDeletedAfterDays
+  const days = job.options.purgeDeletedAfterDays ?? (job.automatic ? AUTOMATIC_PURGE_DAYS : undefined)
   if (days === undefined) return
   const cutoff = new Date(Date.parse(job.op.now) - days * DAY_MS).toISOString()
   report.purged = await transaction(job.op.store, () => purgeDeleted(job.op, cutoff))
