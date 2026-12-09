@@ -178,11 +178,10 @@ async function closeEnded($: EngineInterface, state: State, text: string, checke
 /** Drops the tasks that ended and writes each into the stream by the status it ended in. */
 async function closeTasks($: EngineInterface, state: State, ended: { task: Task; status: string }[]): Promise<void> {
   if (ended.length === 0) return
+  // The engine sends one notification per task, so an ended task leaves the list before any call that can fail.
+  for (const { task } of ended) state.tasks.delete(task.id)
   const now = await $.clock.now()
-  for (const { task, status } of ended) {
-    state.tasks.delete(task.id)
-    await toFinished($, task, status, now)
-  }
+  for (const { task, status } of ended) await toFinished($, task, status, now)
   await changed($, state)
 }
 

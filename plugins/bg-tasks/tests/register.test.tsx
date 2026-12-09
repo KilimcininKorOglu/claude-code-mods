@@ -504,6 +504,18 @@ describe('bg-tasks', () => {
     expect(w.logs).toEqual([expect.stringMatching(/^the task notification step failed, no implementation for clock\.now/)])
   })
 
+  // The engine sends one notification per task, so a task the failed step left listed would read as running for good.
+  test('a task whose notification step fails is still taken off the list', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await background($, 'sleep 600')
+    await background($, 'npm run dev')
+    w.clockFails = true
+    await $.prompt.submit({ text: notification('b1', 'completed'), origin: { kind: 'task-notification' } } as never)
+    w.clockFails = undefined
+    expect((await $.command.run(run('list'))).text).toBe('on\nb2     <1m  model  npm run dev')
+  })
+
   test('a command, a stop or a notification that fails beneath the mod reaches the caller as it came, with no line from the mod', async ($, on) => {
     const w = world(on)
     await started($)
