@@ -1,6 +1,6 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 
-import { bareError, denyText, doneLog, envError, isGuarded, isJsonc, isMissingTool, isSpawnMissing, jsoncText, jsonError, kindOf, logText, modeOf, noteText, pythonCode, pythonError, sectionKey, shownPath, sidebarLines } from '../hooks/parse'
+import { bareError, denyText, doneLog, envError, failsClosed, isGuarded, isJsonc, isMissingTool, isSpawnMissing, jsoncText, jsonError, kindOf, logText, modeOf, noteText, pythonCode, pythonError, sectionKey, shownPath, sidebarLines } from '../hooks/parse'
 
 tier('user')
 
@@ -195,5 +195,14 @@ describe('parse', () => {
     expect(shownPath('/Users/u/app/src/a.json', '/Users/u/app/')).toBe('src/a.json')
     expect(shownPath('/other/a.json', '/Users/u/app')).toBe('/other/a.json')
     expect(sectionKey('src/a.json')).toBe('src-a.json')
+  })
+
+  test('a failed gate stops the command only while the mod is on, in deny mode, with a finding open', () => {
+    // Measured live: a gate that runs out of time after closing the last open finding reaches its catch with
+    // none open; no finding is left to stop the command for.
+    expect(failsClosed(true, 'deny', 1)).toBe(true)
+    expect(failsClosed(true, 'deny', 0)).toBe(false)
+    expect(failsClosed(false, 'deny', 1)).toBe(false)
+    expect(failsClosed(true, 'note', 1)).toBe(false)
   })
 })

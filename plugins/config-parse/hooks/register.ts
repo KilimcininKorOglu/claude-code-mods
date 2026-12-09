@@ -1,6 +1,6 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, ProcessRunResult, Register, ToolCallResult } from 'claude-code'
-import { bareError, denyText, doneLines, doneLog, envError, goneLines, goneLog, isGuarded, isJsonc, isMissingTool, isSpawnMissing, jsoncText, jsonError, kindOf, logText, modeOf, noteText, openNote, pythonCode, pythonError, sectionKey, shownPath, sidebarLines, type Kind, type Line, type Mode } from './parse'
+import { bareError, denyText, doneLines, doneLog, envError, failsClosed, goneLines, goneLog, isGuarded, isJsonc, isMissingTool, isSpawnMissing, jsoncText, jsonError, kindOf, logText, modeOf, noteText, openNote, pythonCode, pythonError, sectionKey, shownPath, sidebarLines, type Kind, type Line, type Mode } from './parse'
 
 const ENABLED_KEY = 'enabled'
 const MODE_KEY = 'mode'
@@ -198,17 +198,6 @@ async function recheckOpen($: EngineInterface, state: State): Promise<void> {
 }
 
 /**
- * Whether a guarded command waits when the gate itself failed: by the settings the last read left,
- * because the failure may be the store, and an unmeasured gate must not let the command run. The catch
- * is reached only with `next` uncalled, so the command is guarded and a finding is open: the gate passes
- * every other command on through `next`, and every step after a finding closes either is caught or is
- * `$.ui.log`, which never throws into the hook.
- */
-function failsClosed(state: State): boolean {
-  return state.enabled && state.mode === 'deny'
-}
-
-/**
  * The failure as the person reads it. The engine hands the same failure to the Edit hook bare and to the
  * Write hook behind a `HooksError: ` prefix; dropping it lets `logOnce` see one failure, not two.
  */
@@ -309,7 +298,8 @@ export const register: Register = on => {
     if (state.open.size === 0) return next(e)
     return { deny: denyText([...state.open.keys()]) }
   }).catch((_, e, next) => {
-    if (next.called || !failsClosed(state)) return next(e)
+    // A guarded command fails the gate before `next`; one it does not guard goes on at once.
+    if (next.called || !failsClosed(state.enabled, state.mode, state.open.size)) return next(e)
     return { deny: `stopped: the gate could not measure the open files (${failureText(next.error)}). Run the command again; there is no way around this gate.` }
   })
 }
