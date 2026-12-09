@@ -334,7 +334,7 @@ export const register: Register = on => {
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     const stop = await gate($, state, e.command)
     return stop === undefined ? next(e) : { deny: stop }
-  }).catch(($, e, next) => {
+  }).catch((_, e, next) => {
     if (next.called || !failsClosed(state, e.command)) return next(e)
     return { deny: `stopped: the gate could not measure the open workflows (${failureText(next.error)}). Run the command again; there is no way around this gate.` }
   })
