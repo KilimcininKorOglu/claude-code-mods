@@ -164,7 +164,7 @@ A file with a mistake still keeps its good rules, and one transcript line names 
 
 - `gain` reads the records in `~/.claude/bash-diet/gain/`, one file per session and day, kept for 90 days. Each report gives the measured characters before and after. The token figure is an estimate at four characters per token; `history` and `graph` give characters only.
 - `cost` prices the tokens kept out of the context at the model's list prices of November 2026: once at the cache write rate, and again at the cache read rate for each later request. Haiku 5.5 bills a prompt over 100,000 tokens higher, and the mod does not know each request's size, so it names both amounts for it.
-- `discover` and `learn` read this project's transcripts of the last 30 days by default. `discover all` reads every project's; it answers at once, and its report follows in the log, one entry per line.
+- `discover` and `learn` read this project's transcripts of the last 30 days by default. `discover all` reads every project's; it answers at once, and its report follows in the log, one entry per line. When the reading fails, the log says so at every run.
 - `learn` counts only a single command that failed on an unknown flag, a missing command, a missing argument or a syntax error, followed within three calls by a similar command that worked. `learn write` writes the pairs to `.claude/rules/cli-corrections.md` in the repository, which the model reads in later sessions. A command that may carry a credential is never written.
 
 ## Install
@@ -204,7 +204,7 @@ Reach L2: it writes files and runs processes.
 
 - A filter reads the output's known shape. A tool that changes its output format can make a filter keep less than it should; the full output file and `BASH_DIET_RAW=1` are your way back.
 - The middle of a failed command's output over 10,000 characters is dropped by Claude Code before the mod ever sees it. The mod cannot bring it back; it only tells you it was cut.
-- When a step of the mod's own fails, for example when its settings cannot be read or a filter fails, the command and the session start go on as they would without the mod. One line names the failed step, once until the failure changes. When the mod added a flag to a command and then cannot filter its output, the model reads the output as printed, with a note that names the flag. When the command or the session start itself fails, its error reaches you as it came, with no line from the mod.
+- When a step of the mod's own fails, for example when its settings cannot be read or a filter fails, the command and the session start go on as they would without the mod. One line names the failed step. Each step writes its line once until that step fails another way, so two steps that fail at every command write one line each. When the mod added a flag to a command and then cannot filter its output, the model reads the output as printed, with a note that names the flag. When the command or the session start itself fails, its error reaches you as it came, with no line from the mod.
 - A backgrounded command (`run_in_background`) is not filtered, because its result is a task id.
 - A command inside `$(...)`, a heredoc or a process substitution, or one whose output is redirected to a file, is not filtered.
 - A chain of several printing commands gets only the generic cleanup (colour codes, carriage-return redraws, repeated lines).
