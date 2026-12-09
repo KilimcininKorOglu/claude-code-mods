@@ -1,6 +1,6 @@
 import type {} from '../types/sidebar'
 import type { BuiltinToolResults, EngineInterface, Register, ToolCallResult } from 'claude-code'
-import { bareError, byAge, doneLine, doneTitle, endedTasks, endingWith, hasAgentTask, labelOf, listText, namesItsCall, rowText, sectionKey, sidebarLines, statusText, type Task, type Who } from './tasks'
+import { bareError, byAge, doneLine, doneTitle, endedTasks, endingWith, hasAgentTask, labelOf, listText, namesItsCall, paneRowText, sectionKey, sidebarLines, statusText, type Task, type Who } from './tasks'
 
 type Elements = ReturnType<EngineInterface['ui']['resolve']>
 
@@ -262,14 +262,14 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
   return `${state.enabled ? 'on' : 'off'}\n${listText([...state.tasks.values()], await $.clock.now())}`
 }
 
-function paneTree(els: Elements, state: State, now: number, onStop: (task: Task) => void) {
+function paneTree(els: Elements, state: State, now: number | undefined, onStop: (task: Task) => void) {
   const { Box, Button, Text } = els
   const tasks = byAge(state.tasks.values())
   return (
     <Box flexDirection="column">
       {tasks.length === 0 ? <Text>No background shell task is running.</Text> : <Text dimColor>{'   age  who    command'}</Text>}
       {tasks.map((t, i) => (
-        <Button key={`stop:${t.id}`} plain {...(i === 0 ? { autoFocus: true as const } : {})} label={`[ stop ] ${rowText(t, now)}`} onPress={() => onStop(t)} />
+        <Button key={`stop:${t.id}`} plain {...(i === 0 ? { autoFocus: true as const } : {})} label={`[ stop ] ${paneRowText(t, now)}`} onPress={() => onStop(t)} />
       ))}
       {state.message === undefined ? null : <Text dimColor>{state.message}</Text>}
     </Box>
@@ -333,9 +333,11 @@ export const register: Register = on => {
     return r
   }).catch(($, e, next) => goOn($, state, 'subagent turn end', next, () => next(e)))
 
+  // A failed step draws the rows with no age, so the stop buttons stay. Another mod's pane passes `next`
+  // first, so its failure replays as it came and never gets this mod's rows.
   on('ui.render', { component: 'Pane' }, async ($, e, next) => {
     if (e.requestId !== PANE_ID) return next(e)
     const now = await $.clock.now()
     return paneTree($.ui.resolve(e), state, now, task => void pressStop($, state, task))
-  })
+  }).catch(($, e, next) => goOn($, state, 'pane', next, async () => next.called ? next(e) : paneTree($.ui.resolve(e), state, undefined, task => void pressStop($, state, task))))
 }

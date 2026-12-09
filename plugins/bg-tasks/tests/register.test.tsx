@@ -504,6 +504,28 @@ describe('bg-tasks', () => {
     expect((await ui.find({ type: 'Button', key: 'stop:b1' }))?.props.label).toBe('[ stop ]    12m  model  npm run dev')
   })
 
+  // A pane whose clock cannot be read keeps its stop buttons, so a runaway task can still be stopped there.
+  test('a pane whose clock cannot be read draws its rows with no age, says so once, and still stops a task', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await background($, 'npm run dev')
+    await $.command.run(run(''))
+    w.clockFails = true
+    const ui = await pane($)
+    expect((await ui.find({ type: 'Button', key: 'stop:b1' }))?.props.label).toBe('[ stop ]      ?  model  npm run dev')
+    await ui.unmount()
+    const again = await pane($)
+    expect((await again.find({ type: 'Button', key: 'stop:b1' }))?.props.label).toBe('[ stop ]      ?  model  npm run dev')
+    expect(w.logs).toEqual(['the pane step failed, no implementation for clock.now'])
+    await again.press({ key: 'stop:b1' })
+    await w.clock.settle()
+    expect(w.stopped).toEqual(['b1'])
+    expect(w.logs).toEqual(['the pane step failed, no implementation for clock.now', 'stopped: npm run dev; the redraw step failed, no implementation for clock.now'])
+    w.clockFails = undefined
+    await background($, 'sleep 600')
+    expect((await again.find({ type: 'Button', key: 'stop:b2' }))?.props.label).toBe('[ stop ]    <1m  model  sleep 600')
+  })
+
   // A queued message is engine-origin whoever wrote it, so a <task-notification> block a person or a peer
   // typed would take a running task off the list. The engine's own block names the Bash call that started
   // the task (measured: every shell notification's <tool-use-id> is that call's id), which forged text lacks.

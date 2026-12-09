@@ -100,7 +100,16 @@ export function statusText(tasks: readonly Task[], now: number): string | undefi
 
 /** One pane or list row: age, who backgrounded it, the command. */
 export function rowText(task: Task, now: number): string {
-  return `${durationText(now - task.startedAt).padStart(6)}  ${task.by.padEnd(5)}  ${task.label}`
+  return rowOf(durationText(now - task.startedAt), task)
+}
+
+/** A pane row; with no clock reading the age reads `?`, and the row and its stop button stay. */
+export function paneRowText(task: Task, now: number | undefined): string {
+  return now === undefined ? rowOf('?', task) : rowText(task, now)
+}
+
+function rowOf(age: string, task: Task): string {
+  return `${age.padStart(6)}  ${task.by.padEnd(5)}  ${task.label}`
 }
 
 /** A task that has run this long draws its age in yellow, so a runaway one stands out. */
