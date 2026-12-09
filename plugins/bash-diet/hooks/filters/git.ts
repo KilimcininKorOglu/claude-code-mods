@@ -2,8 +2,35 @@ import { anyLonger, CAP_INVENTORY, CAP_LIST, CAP_WARNINGS, capped, collapseBlank
 import { cleanup } from './generic'
 import { compactDiff, splitAtDiff } from './diff'
 
-/** Options after which git prints its own compact or machine format; the filter leaves it alone. */
-const STATUS_OWN_FORMAT = ['-s', '--short', '--porcelain', '-z', '--null']
+/**
+ * The long status options that pick a format, and whether that format is git's own compact or machine one,
+ * which the filter leaves alone. git takes any prefix of a name that names one option.
+ */
+const STATUS_FORMATS: [name: string, isOwn: boolean][] = [
+  ['short', true], ['porcelain', true], ['null', true], ['long', false], ['no-short', false], ['no-porcelain', false],
+]
+
+/**
+ * The format one status argument picks: own, long, or none. A bundle of short options picks git's own format
+ * when it holds `s` or `z`; no `-u` mode git takes has either letter.
+ */
+function statusFormatOf(arg: string): boolean | undefined {
+  if (arg.startsWith('--')) {
+    const name = arg.slice(2).split('=')[0] ?? ''
+    return STATUS_FORMATS.find(([n]) => n.startsWith(name))?.[1]
+  }
+  return /^-[a-zA-Z]*[sz]/.test(arg) ? true : undefined
+}
+
+/** Whether git status prints a format of its own: the last format option before `--` decides, as in git. */
+function isOwnStatusFormat(args: string[]): boolean {
+  let own = false
+  for (const arg of args) {
+    if (arg === '--') break
+    own = statusFormatOf(arg) ?? own
+  }
+  return own
+}
 const DIFF_OWN_FORMAT = ['--stat', '--numstat', '--shortstat', '--name-only', '--name-status', '--summary', '--word-diff', '--color-words', '--raw', '--check', '--dirstat', '--compact-summary', '-z', '--quiet', '--exit-code', '--no-patch', '-s']
 const LOG_OWN_FORMAT = ['--oneline', '--pretty', '--format', '--graph', '-p', '--patch', '-u', '--stat', '--numstat', '--shortstat', '--name-only', '--name-status', '--raw', '-z']
 const LOG_LIMIT = ['-n', '--max-count', '--since', '--after', '--until', '--before', '--author', '--grep', '-S', '-G', '-L']
@@ -126,7 +153,7 @@ function statusFilter(text: string): FilterResult {
 }
 
 function status(input: { args: string[]; text: string }): FilterResult {
-  return hasArg(input.args, ...STATUS_OWN_FORMAT) ? cleanup(input.text) : statusFilter(input.text)
+  return isOwnStatusFormat(input.args) ? cleanup(input.text) : statusFilter(input.text)
 }
 
 // ------------------------------------------------------------------------------------------ diff, show
@@ -351,7 +378,7 @@ function remote(input: { args: string[]; text: string }): FilterResult {
 
 export const GIT: FilterTable = {
   // The long format is read by git's English lines; a format of its own reads the same in every language.
-  'git status': { run: status, env: args => (hasArg(args, ...STATUS_OWN_FORMAT) ? undefined : ['LC_ALL=C']) },
+  'git status': { run: status, env: args => (isOwnStatusFormat(args) ? undefined : ['LC_ALL=C']) },
   'git diff': { run: diff },
   'git show': { run: show },
   'git log': { run: log, flags: logFlags },

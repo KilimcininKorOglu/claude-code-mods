@@ -52,6 +52,18 @@ describe('git status', () => {
     }
   })
 
+  test('a status reads its format as git does: a bundle of short options, a shortened name and the last format option decide', () => {
+    // Measured with git 2.55.0 in a scratch repository: each of these prints the short or porcelain format.
+    for (const args of ['-sb', '-bs', '-sz', '-vs', '-suno', '--porc', '--p', '--shor', '--nul', '--porc=v2', '--long --porcelain', '--no-short -s']) {
+      expect(planFor(`git status ${args}`)?.env, args).toEqual([])
+    }
+    // Each of these prints the long format; `--` ends the options, and a path is no option.
+    for (const args of ['-uno', '-v', '-s --long', '--porcelain --long', '--no-short', '-s --no-short', '-s --no-porcelain', '--lon', '-- -s', 'docs']) {
+      expect(planFor(`git status ${args}`)?.env, args).toEqual(['LC_ALL=C'])
+    }
+    expect(run('git status', STATUS, ['-s', '--long']).text).toBe(run('git status', STATUS).text)
+  })
+
   // Captured from git 2.55.0: the Turkish catalog, `status.short=true` set in the git config with no -s on
   // the command line, and `status.showStash` with `status.submoduleSummary` in English.
   const TURKISH_STAGED = 'Üzerinde bulunulan dal: master\n\nHenüz bir işleme yok\n\nİşlenecek değişiklikler:\n  (hazırlıktan çıkarmak için "git rm --cached <dosya>..." kullanın)\n\tyeni dosya:           b.txt\n\nİzlenmeyen dosyalar:\n  (işlenecekler arasına koymak için "git add <dosya>..." kullanın)\n\talfa-dosyasi.txt\n\tbeta-dosyasi.txt\n\n'
