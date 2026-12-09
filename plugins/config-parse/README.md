@@ -59,6 +59,7 @@ Reach L2: it reads files and runs a process.
 
 - The check runs after the write, so a broken file exists until the next edit fixes it. No edit is ever denied; in `deny` mode only a commit, a push and a merge stop.
 - The `deny` mode has no bypass. When a finding cannot be fixed, you turn the gate off with `/config-parse mode note`.
+- A gate that fails (an error, or its hook runs out of time) stops the command in `deny` mode with `stopped: the gate could not measure the open files (<reason>)` while a finding is open; running the command again measures again. A gate that runs out of time after it closed the last open finding lets the command run, because no finding is left to stop it for.
 - While a finding stands in `deny` mode, no commit, push or merge runs, even one that does not hold the broken file or only asks git. Telling those apart means reading the command as the shell would, and braces, globs, `$X`, backquotes and backslashes each turned such a command into a real commit.
 - A git command run through a wrapper, an alias or a script that the mod cannot read as `git commit|push|merge` passes the gate.
 - A configuration file that is itself a link keeps its own name, so an edit through the link and an edit of the file it points to are two findings.

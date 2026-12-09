@@ -59,6 +59,7 @@ Reach L2: mod dosya okur ve bir process çalıştırır.
 
 - Kontrol yazma işleminden sonra çalışır. Bu yüzden bozuk dosya, bir sonraki düzenleme onu düzeltene kadar diskte kalır. Hiçbir düzenleme reddedilmez. `deny` modunda sadece commit, push ve merge durdurulur.
 - `deny` modunu atlamanın bir yolu yoktur. Bir sorun düzeltilemiyorsa gate'i `/config-parse mode note` ile siz kapatırsınız.
+- Gate'in kendisi hata verirse ya da hook'un süresi dolarsa, açık bir bulgu varken komut `deny` modunda `stopped: the gate could not measure the open files (<neden>)` metniyle durdurulur. Komut yeniden çalıştırılınca ölçüm tekrarlanır. Gate son açık bulguyu kapattıktan sonra süresi dolarsa komut çalışır, çünkü durdurmak için bir bulgu kalmamıştır.
 - `deny` modunda bir sorun açık kaldığı sürece hiçbir commit, push veya merge çalışmaz. Bozuk dosyayı içermeyen ya da git'ten sadece bilgi isteyen bir komut da durdurulur. Bu komutları ayırt etmek için komutu shell'in okuduğu gibi okumak gerekir. Süslü parantez, glob, `$X`, backquote ve backslash, böyle bir komutu her seferinde gerçek bir commit'e çevirdi.
 - Bir git komutu modun `git commit|push|merge` olarak tanıyamadığı bir wrapper, alias ya da script ile çalışırsa gate'ten geçer.
 - Kendisi bir link olan yapılandırma dosyası kendi adını korur. Bu yüzden link üzerinden yapılan düzenleme ile link'in gösterdiği dosyanın düzenlenmesi iki ayrı sorun açar.
