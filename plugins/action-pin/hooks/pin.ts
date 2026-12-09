@@ -197,6 +197,16 @@ export function modeOf(arg: string): Mode | undefined {
   return arg === 'note' || arg === 'deny' ? arg : undefined
 }
 
+/**
+ * Whether a guarded command stops when the gate failed before it let the command go: by the settings and
+ * findings the last read left, because the failure may be the store, and an unmeasured gate must not let the
+ * command run. A gate that runs out of time fails at any step it waits on, also after it closed the last open
+ * finding; with none left, nothing stands to stop the command for.
+ */
+export function failsClosed(enabled: boolean, mode: Mode, openCount: number): boolean {
+  return enabled && mode === 'deny' && openCount > 0
+}
+
 /** The deny text both the model and the person read: which refs still move, and the one way out. */
 export function denyText(refs: readonly string[]): string {
   const rows = refs.slice(0, MAX_NAMED)

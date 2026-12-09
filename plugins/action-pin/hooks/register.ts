@@ -1,6 +1,6 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
-import { bareError, commitUrl, denyText, doneLines, doneLog, doneTitle, isGuarded, isWorkflow, logText, MAX_NAMED, modeOf, noteText, openNote, openRefs, refOf, sectionKey, shownPath, sidebarLines, unpinnedUses, type Line, type Mode, type Unpinned } from './pin'
+import { bareError, commitUrl, denyText, doneLines, doneLog, doneTitle, failsClosed, isGuarded, isWorkflow, logText, MAX_NAMED, modeOf, noteText, openNote, openRefs, refOf, sectionKey, shownPath, sidebarLines, unpinnedUses, type Line, type Mode, type Unpinned } from './pin'
 
 const ENABLED_KEY = 'enabled'
 const MODE_KEY = 'mode'
@@ -228,15 +228,6 @@ async function setMode($: EngineInterface, state: State, word: string): Promise<
   return mode === 'deny' ? 'mode deny: git commit, push and merge stop while an action is used by a moving ref' : 'mode note: the actions are only reported'
 }
 
-/**
- * Whether a guarded command waits when the gate itself failed: by the settings and findings the last
- * read left, because the failure may be the store, and an unmeasured gate must not let the command run.
- * The gate fails before `next` only on a guarded command: one it does not guard goes on at once.
- */
-function failsClosed(state: State): boolean {
-  return state.enabled && state.mode === 'deny' && state.open.size > 0
-}
-
 function failureText(error: { message?: string }): string {
   // A hook cut at its budget fails with no message (`{ kind: 'timeout' }`).
   return bareError(error.message ?? 'it took too long')
@@ -315,7 +306,8 @@ export const register: Register = on => {
     const stop = await gate($, state, e.command)
     return stop === undefined ? next(e) : { deny: stop }
   }).catch((_, e, next) => {
-    if (next.called || !failsClosed(state)) return next(e)
+    // A guarded command fails the gate before `next`; one it does not guard goes on at once.
+    if (next.called || !failsClosed(state.enabled, state.mode, state.open.size)) return next(e)
     return { deny: `stopped: the gate could not measure the open workflows (${failureText(next.error)}). Run the command again; there is no way around this gate.` }
   })
 

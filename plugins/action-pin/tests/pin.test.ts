@@ -1,6 +1,6 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 
-import { bareError, commitUrl, denyText, doneLines, isGuarded, isWorkflow, logText, modeOf, noteText, openRefs, refOf, shownPath, sidebarLines, unpinnedUse, unpinnedUses } from '../hooks/pin'
+import { bareError, commitUrl, denyText, doneLines, failsClosed, isGuarded, isWorkflow, logText, modeOf, noteText, openRefs, refOf, shownPath, sidebarLines, unpinnedUse, unpinnedUses } from '../hooks/pin'
 
 tier('user')
 
@@ -137,5 +137,14 @@ describe('pin', () => {
     expect(denyText(['actions/checkout@v4'])).toBe(
       'stopped: 1 action(s) are used by a moving ref: actions/checkout@v4. Pin each to the commit SHA of that ref, with the ref as a trailing comment, then run the command again; there is no way around this gate.',
     )
+  })
+
+  test('a failed gate stops the command only while the mod is on, in deny mode, with a finding open', () => {
+    // Measured live: a gate that runs out of time after closing the last open finding reaches its catch with
+    // none open, and the catch's next(e) runs the command; no finding is left to stop it for.
+    expect(failsClosed(true, 'deny', 1)).toBe(true)
+    expect(failsClosed(true, 'deny', 0)).toBe(false)
+    expect(failsClosed(false, 'deny', 1)).toBe(false)
+    expect(failsClosed(true, 'note', 1)).toBe(false)
   })
 })
