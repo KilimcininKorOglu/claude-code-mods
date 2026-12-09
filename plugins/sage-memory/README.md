@@ -215,6 +215,7 @@ Reach L3, starts a long-lived local process, sends turns to a model, and downloa
 - Without embeddings, a question in one language finds a memory in another only through shared terms.
 - The model reads the first 512 tokens of a text, so a single sentence longer than that is found by its opening and its words alone.
 - Claude Code's LSP tool has no rename, so a renamed symbol does not move its anchor.
+- A project store whose `project.json` cannot be read, or describes another store, is left out until the file is fixed: its memories are not reminded, nothing merges it, and one red line per session says why.
 
 ## Development
 

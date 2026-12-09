@@ -430,6 +430,7 @@ Eşik artık 0.45'tir. 300 kayıtlık sentetik bir bench'te, İngilizce, Türkç
 - Embedding olmadan, bir dildeki bir soru başka bir dildeki bir kaydı sadece ortak terimlerle bulur.
 - Model bir metnin ilk 512 token'ını okur. Bu yüzden bundan uzun tek bir cümle sadece başlangıcıyla ve kelimeleriyle bulunur.
 - Claude Code'un LSP tool'unda rename yoktur. Bu yüzden adı değiştirilen bir symbol, anchor'ını taşımaz.
+- `project.json` dosyası okunamayan ya da başka bir store'u anlatan bir proje store'u, dosya düzelene kadar dışarıda kalır. Kayıtları hatırlatılmaz, hiçbir birleştirme onu almaz. Nedeni her oturumda bir kez kırmızı bir satırla yazılır.
 
 ## Geliştirme
 
