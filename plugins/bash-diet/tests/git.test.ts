@@ -42,6 +42,35 @@ describe('git status', () => {
   test('a short or porcelain status is left to the cleanup', () => {
     expect(run('git status', ' M a.ts\n?? b.ts\n', ['-s']).text).toBe(' M a.ts\n?? b.ts')
   })
+
+  // Captured from git 2.55.0: the Turkish catalog, `status.short=true` set in the git config with no -s on
+  // the command line, and `status.showStash` with `status.submoduleSummary` in English.
+  const TURKISH_STAGED = 'Üzerinde bulunulan dal: master\n\nHenüz bir işleme yok\n\nİşlenecek değişiklikler:\n  (hazırlıktan çıkarmak için "git rm --cached <dosya>..." kullanın)\n\tyeni dosya:           b.txt\n\nİzlenmeyen dosyalar:\n  (işlenecekler arasına koymak için "git add <dosya>..." kullanın)\n\talfa-dosyasi.txt\n\tbeta-dosyasi.txt\n\n'
+  const TURKISH_CLEAN = 'Üzerinde bulunulan dal: main\nDalınız "origin/main" ile güncel.\n\nİşlenecek bir şey yok, çalışma ağacı temiz\n'
+  const SHORT_INDENTED = ' M modul-a.txt\n M modul-b.txt\n M modul-c.txt\n'
+  const SHORT_COLUMN_ZERO = 'A  a.txt\n?? b.txt\n?? "\\303\\274\\303\\247gen.txt"\n'
+  const SUBMODULE_SUMMARY = "On branch main\nYour branch is up to date with 'origin/main'.\n\nChanges to be committed:\n  (use \"git restore --staged <file>...\" to unstage)\n\tnew file:   .gitmodules\n\tnew file:   sub\n\nChanges not staged for commit:\n  (use \"git add <file>...\" to update what will be committed)\n  (use \"git restore <file>...\" to discard changes in working directory)\n\tmodified:   a.txt\n\nSubmodule changes to be committed:\n\n* sub 0000000...f72effb (3):\n  > third change\n\nYour stash currently has 1 entry\n"
+
+  test('a file line the filter cannot place keeps the whole status', () => {
+    for (const [raw, files] of [[TURKISH_STAGED, ['b.txt', 'alfa-dosyasi.txt', 'beta-dosyasi.txt']], [SHORT_INDENTED, ['modul-a.txt', 'modul-b.txt', 'modul-c.txt']]] as const) {
+      const out = run('git status', raw).text
+      for (const f of files) expect(out).toContain(f)
+    }
+  })
+
+  test('only git saying there is nothing to commit reads as clean', () => {
+    const tr = run('git status', TURKISH_CLEAN).text
+    expect(tr).toContain('İşlenecek bir şey yok, çalışma ağacı temiz')
+    expect(tr).not.toContain('clean, nothing to commit')
+    expect(run('git status', SHORT_COLUMN_ZERO).text).toBe('A  a.txt\n?? b.txt\n?? "\\303\\274\\303\\247gen.txt"')
+    expect(run('git status', 'On branch main\nnothing to commit (create/copy files and use "git add" to track)\n').text).toBe('* main\nclean, nothing to commit')
+  })
+
+  test('a heading the filter does not know ends the section above it, so its lines are not filed there', () => {
+    const out = run('git status', SUBMODULE_SUMMARY).text
+    expect(out.indexOf('> third change')).toBeGreaterThan(out.indexOf('* sub 0000000...f72effb (3):'))
+    expect(out).toContain('Your stash currently has 1 entry')
+  })
 })
 
 describe('git diff and show', () => {

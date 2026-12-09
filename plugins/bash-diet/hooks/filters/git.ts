@@ -53,7 +53,21 @@ function tracking(t: string): string | undefined {
   return /is up to date with/.test(t) ? '' : undefined
 }
 
-type Status = { head: string; track: string; states: string[]; sections: { name: string; items: string[] }[]; other: string[] }
+/**
+ * A long-format status as read so far. `open` is whether the last section still takes file lines; `clean`
+ * is whether git said there is nothing to commit; `lost` is whether a file line had no section to go to,
+ * which happens with another language or with `status.short` set in the git config.
+ */
+type Status = {
+  head: string
+  track: string
+  states: string[]
+  sections: { name: string; items: string[] }[]
+  other: string[]
+  open: boolean
+  clean: boolean
+  lost: boolean
+}
 
 function entry(t: string): string {
   const m = /^([a-z ]+):\s+(.*)$/.exec(t)
@@ -76,22 +90,29 @@ function headerLine(s: Status, t: string): boolean {
 function statusLine(s: Status, raw: string): void {
   const t = raw.trim()
   if (t === '' || isHint(t) || headerLine(s, t)) return
-  if (SECTIONS[t] !== undefined) { s.sections.push({ name: SECTIONS[t] ?? t, items: [] }); return }
-  if (/^\s/.test(raw)) indentedLine(s, t)
-  else if (!/^(nothing to commit|Your branch|and have|\(use)/.test(t)) s.other.push(t)
+  if (SECTIONS[t] !== undefined) { s.sections.push({ name: SECTIONS[t] ?? t, items: [] }); s.open = true; return }
+  if (/^\s/.test(raw)) { indentedLine(s, t); return }
+  // A heading this table does not know (a submodule summary, another language) takes the lines below it.
+  s.open = false
+  if (/^nothing to commit/.test(t)) s.clean = true
+  else if (!/^(Your branch|and have|\(use)/.test(t)) s.other.push(t)
 }
 
 /**
  * An indented line: a file of the open section, or, above every section, a rebase todo entry, which the
- * state line already names.
+ * state line already names. Any other indented line belongs to nothing the filter read.
  */
 function indentedLine(s: Status, t: string): void {
-  s.sections[s.sections.length - 1]?.items.push(entry(t))
+  const section = s.open ? s.sections[s.sections.length - 1] : undefined
+  if (section !== undefined) section.items.push(entry(t))
+  else if (s.states.length === 0) s.lost = true
 }
 
+/** The long-format summary; a status with a file line it could not place is left whole to the cleanup. */
 function statusFilter(text: string): FilterResult {
-  const s: Status = { head: '', track: '', states: [], sections: [], other: [] }
+  const s: Status = { head: '', track: '', states: [], sections: [], other: [], open: false, clean: false, lost: false }
   for (const line of linesOf(text)) statusLine(s, line)
+  if (s.lost) return cleanup(text)
   const top = s.head === '' ? [] : [`* ${s.head}${s.track === '' ? '' : ` [${s.track}]`}`]
   const out = [...s.states, ...top]
   let elided = false
@@ -100,7 +121,7 @@ function statusFilter(text: string): FilterResult {
     out.push(sec.name, ...c.lines)
     elided ||= c.elided
   }
-  if (s.sections.length === 0) out.push('clean, nothing to commit')
+  if (s.sections.length === 0 && s.clean) out.push('clean, nothing to commit')
   return { text: [...out, ...s.other].join('\n'), elided }
 }
 
