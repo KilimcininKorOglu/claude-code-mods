@@ -296,6 +296,22 @@ describe('bash-diet', () => {
     expect([...w.files.keys()].filter(k => k.endsWith('.tmp'))).toEqual([])
   })
 
+  // Each step keeps its own last line, so two steps that fail in the same call do not write each other's
+  // line again at every call.
+  test('two steps that fail in every call write one line each', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.exitCode = 2
+    w.stdout = `${'x'.repeat(600)}\n${'again\n'.repeat(30)}`
+    w.refused = '/Users/u/'
+    await bash($, './build.sh')
+    await bash($, './build.sh')
+    expect(w.logs).toEqual([
+      expect.stringMatching(/^the full output was not kept: /),
+      expect.stringMatching(/^the saving was not recorded: /),
+    ])
+  })
+
   // The line naming the full output file is part of what the model reads, so the saving is measured with
   // it: a small cut it eats up changes the output for no gain, and the file it would name is not written.
   test('a cut whose full-output line eats the saving leaves the output as it is, and keeps no file', async ($, on) => {

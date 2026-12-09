@@ -28,7 +28,8 @@ type State = {
   rawChars: number
   shownChars: number
   dir?: string
-  lastError?: string
+  /** The last failure line written for each step, so the same one is logged once. */
+  lastErrors: Map<string, string>
   /** The person's rule files: the project's first, then the global one. */
   files: RuleFile[]
   trusted: Record<string, string>
@@ -62,15 +63,18 @@ function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
-/** Logs a line once until a different one comes, so a failure every call repeats writes one line. */
-function logOnce($: EngineInterface, state: State, text: string): void {
-  if (text !== state.lastError) $.ui.log(text)
-  state.lastError = text
+/**
+ * Logs a step's line once until that step writes a different one, so a failure at every call writes one
+ * line per step, also while two steps fail in the same call or in turn.
+ */
+function logOnce($: EngineInterface, state: State, step: string, text: string): void {
+  if (text !== state.lastErrors.get(step)) $.ui.log(text)
+  state.lastErrors.set(step, text)
 }
 
-/** Logs a failure once until a different one comes; the call's own result is never lost to it. */
+/** Logs a failure once until that step fails another way; the call's own result is never lost to it. */
 function report($: EngineInterface, state: State, what: string, err: unknown): void {
-  logOnce($, state, `${what}: ${errorText(err)}`)
+  logOnce($, state, what, `${what}: ${errorText(err)}`)
 }
 
 /** A hook failure as one line: what was thrown, or the time limit when nothing was. */
@@ -85,11 +89,11 @@ function failureText(error: { message?: string }): string {
  */
 async function goOn<R>($: EngineInterface, state: State, step: string, failure: { error: { message?: string }; called: boolean }, replay: () => Promise<R>): Promise<R> {
   if (!failure.called) {
-    logOnce($, state, `the ${step} step failed, ${failureText(failure.error)}`)
+    logOnce($, state, step, `the ${step} step failed, ${failureText(failure.error)}`)
     return replay()
   }
   const r = await replay()
-  logOnce($, state, `the ${step} step failed, ${failureText(failure.error)}`)
+  logOnce($, state, step, `the ${step} step failed, ${failureText(failure.error)}`)
   return r
 }
 
@@ -608,14 +612,14 @@ async function shrunk($: EngineInterface, state: State, command: string, plan: P
   try {
     return await shrink($, state, command, plan, flagged, r)
   } catch (err) {
-    logOnce($, state, `the filter step failed, ${errorText(err)}`)
+    logOnce($, state, 'filter', `the filter step failed, ${errorText(err)}`)
     if (!flagged || r.deny !== undefined) return r
     return { ...r, context: [...(r.context ?? []), flagNote(plan.flags)] } as ToolCallResult<'Bash'>
   }
 }
 
 export const register: Register = on => {
-  const state: State = { enabled: true, excludes: [], calls: 0, rawChars: 0, shownChars: 0, files: [], trusted: {}, records: [] }
+  const state: State = { enabled: true, excludes: [], calls: 0, rawChars: 0, shownChars: 0, lastErrors: new Map(), files: [], trusted: {}, records: [] }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
