@@ -64,7 +64,11 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 `claude plugin validate` ile doğrulandı:
 
     ❯ ./register.tsx hooks: session.start, command.run{command=bg-tasks}, tool.call{tool=Bash}, tool.call{tool=TaskStop}, prompt.submit{origin has {kind=task-notification}}, prompt.attachment{type=queued_command}, turn.complete, ui.render{component=Pane} (default matcher key: plugin)
-    ❯ ./register.tsx calls: $.clock.every, $.clock.now, $.command.register, $.session.messages (via afterAgentTurn), $.sidebar.clear (via offSidebar), $.sidebar.set (via toFinished, toSidebar), $.store.get (via readSettings), $.store.set (via runCommand), $.tool.call (via stopTask), $.ui.close (via togglePane), $.ui.invalidate (via changed), $.ui.open (via togglePane), $.ui.panes (via togglePane), $.ui.resolve, $.ui.status (via showStatus)
+    ❯ ./register.tsx answers its own command: command.run{command=bg-tasks}
+    ❯ ./register.tsx gating hook with .catch: tool.call{tool=Bash}
+    ❯ ./register.tsx gating hook with .catch: tool.call{tool=TaskStop}
+    ❯ ./register.tsx gating hook with .catch: prompt.submit{origin has {kind=task-notification}}
+    ❯ ./register.tsx calls: $.clock.every, $.clock.now, $.command.register, $.session.messages (via afterAgentTurn), $.sidebar.clear (via offSidebar), $.sidebar.set (via toFinished, toSidebar), $.store.get (via readSettings), $.store.set (via runCommand), $.tool.call (via stopTask), $.ui.close (via togglePane), $.ui.invalidate (via changed), $.ui.log (via logOnce), $.ui.open (via togglePane), $.ui.panes (via togglePane), $.ui.resolve, $.ui.status (via showStatus)
 
 Reach L2: mod bir tool çağırır.
 
@@ -79,6 +83,7 @@ Reach L2: mod bir tool çağırır.
 - Sadece mod yüklüyken başlatılan task'lar listelenir. Bir resume, `/reload-plugins` ya da güncellemeden önce başlatılan task'ları mod bilmez.
 - Sadece arka plan shell'leri listelenir. Subagent'lar, workflow'lar ve monitor'ler listelenmez.
 - Session meşgulken biten bir task'ın bildirimi sırada bekler. Bu task, bildirim gelene kadar listede kalır.
+- Mod'un kendi adımlarından biri başarısız olursa (örneğin saat okunamazsa) Bash çağrısı, TaskStop çağrısı ve task bildirimi mod yokmuş gibi devam eder. Biten bir task yine listeden çıkar. Adım başarısız olurken başlatılan bir task listelenmez. Başarısız adımın adını veren tek bir satır yazılır. Hata değişene kadar bu satır bir kez yazılır. 30 saniyelik yeniden çizim ya da pane'den durdurmadan sonraki yeniden çizim başarısız olursa da aynı türden bir satır yazılır. Sonraki yeniden çizim tekrar dener. Çağrının ya da bildirimin kendisi başarısız olursa hatası size olduğu gibi ulaşır ve mod satır yazmaz.
 
 ## Geliştirme
 
