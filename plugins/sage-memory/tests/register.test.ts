@@ -277,6 +277,16 @@ describe('sage-memory', () => {
     expect((await $.command.run(run('setup'))).text).toBe(`the command failed: ${NEWER}`)
   })
 
+  withSidebar('a daemon that cannot be started again shows as failed, not ready', async ($, on) => {
+    const w = world(on)
+    await $.session.start(START)
+    w.lost = 'token'
+    w.launchError = NEWER
+    await $.command.run(run('setup'))
+    expect((await $.command.run(run(''))).text).toBe(`on · daemon failed: ${NEWER}`)
+    expect(w.lines.at(-1)).toStartWith(`daemon failed: ${NEWER}`)
+  })
+
   withSidebar("the section counts the active memories of the project's store and the global one, and a failed count read says so", async ($, on) => {
     const w = world(on)
     const stats = (active: number) => ({ total: active + 3, byStatus: { active, stale: 3 }, byKind: {}, edges: 0 })

@@ -426,9 +426,21 @@ function relink($: EngineInterface, state: State): Promise<void> {
   return state.relinking
 }
 
+/** A relaunch that fails leaves the window failed, so its line stops saying ready and the minute retry takes it up. */
 async function relaunch($: EngineInterface, state: State): Promise<void> {
   if (state.layout === undefined) throw new Error('the daemon is not connected')
-  state.token = await launch($, state.layout)
+  try {
+    state.token = await launch($, state.layout)
+  } catch (err) {
+    await markFailed($, state, err)
+    await show($, state)
+    throw err
+  }
+}
+
+async function markFailed($: EngineInterface, state: State, err: unknown): Promise<void> {
+  state.link = { state: 'failed', error: errorText(err) }
+  state.failedAt = await $.clock.now()
 }
 
 /** One daemon route, for this project and this session: its value, or an error that names the route. A daemon that is gone is started again once. */
@@ -463,8 +475,7 @@ async function linkUp($: EngineInterface, state: State): Promise<void> {
     const status = await ask<EmbedStatus>($, state, '/embed/status', {})
     state.link = { state: 'ready', pid: daemon.pid, embedding: status.embedding, setup: status.setup }
   } catch (err) {
-    state.link = { state: 'failed', error: errorText(err) }
-    state.failedAt = await $.clock.now()
+    await markFailed($, state, err)
   }
   await show($, state)
 }
