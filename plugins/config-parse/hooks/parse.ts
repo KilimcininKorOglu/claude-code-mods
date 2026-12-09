@@ -135,11 +135,13 @@ const GIT_FLAG = String.raw`(?:\s+-[cC]\s+\S+|\s+--(?:git-dir|work-tree|namespac
 
 /** A `git commit`, `git push` or `git merge` the model runs, not one it only asks about. */
 const GUARDED = new RegExp(String.raw`(^|[\s;&|(])git(?:${GIT_FLAG})*\s+(commit|push|merge)\b`)
-const ASKING = /\s(--dry-run|--help|-h)(\s|$)/
 
-/** Whether the gate stops this command while a finding is open. */
+/**
+ * Whether the gate stops this command while a finding is open: a commit, a push or a merge, unless the
+ * command is that one call alone and its own options only ask (`isAsking`).
+ */
 export function isGuarded(command: string): boolean {
-  return GUARDED.test(command) && !ASKING.test(command)
+  return GUARDED.test(command) && !isAsking(command)
 }
 
 /** Whether the command is a `git commit`, the one guarded command whose own files can be measured. */
@@ -325,6 +327,85 @@ export function isNarrowable(command: string): boolean {
   const words = soleWords(command)
   const call = words === undefined ? undefined : gitCall(words)
   return call !== undefined && call.sub === 'commit' && !call.isElsewhere && commitsIndexAlone(call.args)
+}
+
+/**
+ * The options of each guarded command, from its `-h` usage: the long ones that take the next word as their
+ * value, the short ones that take the rest of their cluster or else the next word, and the short ones whose
+ * value is optional and only ever the rest of their cluster (`-Sh` signs with the key `h`).
+ */
+const ASK_OPTIONS: Record<string, { long: readonly string[]; short: string; attached: string }> = {
+  commit: {
+    long: ['file', 'author', 'date', 'message', 'reedit-message', 'reuse-message', 'squash', 'fixup', 'trailer', 'template', 'cleanup', 'pathspec-from-file', 'unified', 'inter-hunk-context'],
+    short: 'FmcCtU',
+    attached: 'Su',
+  },
+  push: { long: ['repo', 'receive-pack', 'exec', 'push-option', 'recurse-submodules'], short: 'o', attached: '' },
+  merge: { long: ['cleanup', 'strategy', 'strategy-option', 'message', 'file', 'into-name'], short: 'sXmF', attached: 'S' },
+}
+
+/** What one word says to git: help (git prints it and stops), a dry run or its cancel, or a value in the next word. */
+type AskStep = 'help' | 'dry' | 'wet' | 'value' | undefined
+
+/** A cluster of short options: `h` before any letter that takes a value asks for help. */
+function shortStep(word: string, options: { short: string; attached: string }): AskStep {
+  for (let i = 1; i < word.length; i++) {
+    const c = word[i] ?? ''
+    if (c === 'h') return 'help'
+    if (options.attached.includes(c)) return undefined
+    if (options.short.includes(c)) return i === word.length - 1 ? 'value' : undefined
+  }
+  return undefined
+}
+
+/**
+ * One word among a guarded command's arguments. Only `--dry-run` and `--help` in full ask; git also takes a
+ * long option cut to a prefix (gitcli(7)), so a prefix of `--no-dry-run` cancels the dry run and a prefix of
+ * an option that takes a value takes the next word. A prefix several options share fails in git, so reading
+ * it either way leaves the gate shut.
+ */
+function askStep(word: string, options: (typeof ASK_OPTIONS)[string]): AskStep {
+  if (word === '--help') return 'help'
+  if (word === '--dry-run') return 'dry'
+  if (!word.startsWith('-')) return undefined
+  if (!word.startsWith('--')) return shortStep(word, options)
+  const name = word.slice(2)
+  if ('no-dry-run'.startsWith(name)) return 'wet'
+  return options.long.some(o => o.startsWith(name)) ? 'value' : undefined
+}
+
+/**
+ * Characters the shell may rewrite before git reads the words: a comment, a parameter, command or arithmetic
+ * expansion, a `$'…'` string, a brace expansion and a glob. Each turned a `--dry-run` call into a real commit
+ * in zsh and in bash (`# --dry-run`, `$X` holding `--no-dry-run`, `--{no-dry-run,quiet}`, `--no-dry-r*` beside
+ * a file of that name), so a command holding one is never read as only asking. A zsh `(…)` glob group and a
+ * backquote are refused by `BREAKS` already; a `~` expands to a directory, never to an option.
+ */
+const REWRITTEN = /[#$*?[{]/
+
+/**
+ * Whether the command is one `git commit`, `git push` or `git merge` alone whose own options only ask: a
+ * `-h` or `--help` among them, or a `--dry-run` no later `--no-dry-run` cancels. A word after `--` and an
+ * option's value are not options, and a call joined to another command is not asked alone.
+ */
+function isAsking(command: string): boolean {
+  if (REWRITTEN.test(command)) return false
+  const words = soleWords(command)
+  const call = words === undefined ? undefined : gitCall(words)
+  const options = call === undefined ? undefined : ASK_OPTIONS[call.sub]
+  return call !== undefined && options !== undefined && onlyAsks(call.args, options)
+}
+
+/** Whether these arguments, up to `--`, hold a help option or a dry run that is not cancelled after it. */
+function onlyAsks(args: readonly string[], options: (typeof ASK_OPTIONS)[string]): boolean {
+  let isDry = false
+  for (let i = 0; i < args.length && args[i] !== '--'; i++) {
+    const step = askStep(args[i] ?? '', options)
+    if (step === 'help') return true
+    if (step === 'dry' || step === 'wet') isDry = step === 'dry'
+    if (step === 'value') i++
+  }
+  return isDry
 }
 
 /** What the deny says: why the command stopped, and the one setting that turns the gate off. */

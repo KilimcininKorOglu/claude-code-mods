@@ -421,6 +421,57 @@ describe('config-parse', () => {
     expect((await $.command.run(run('mode x'))).text).toBe('mode expects note or deny')
   })
 
+  test('a sole git commit, push or merge that only asks runs while a file does not parse', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.file = '{"a": 1,}'
+    await edit($, 'package.json')
+    await $.command.run(run('mode deny'))
+    // Measured with git 2.55: each leaves HEAD where it was. The last --dry-run or --no-dry-run wins, -h and
+    // --help stop git wherever they stand among the options, and merge refuses --dry-run as unknown.
+    const asks = [
+      'git commit --dry-run', 'git commit -m "a b" --dry-run', 'git commit --no-dry-run --dry-run -m x', 'git commit --help -m x',
+      'git commit -m x -h', 'git commit -qh', 'git commit --message=x --dry-run', 'git commit -mfix --dry-run',
+      'git push --dry-run origin main', 'git merge -h', 'git merge --dry-run main',
+      'git -c user.name=x commit --dry-run', 'git -C sub commit --dry-run', 'GIT_TRACE=1 git push --dry-run',
+    ]
+    for (const command of asks) expect([command, (await bash($, command)).result]).toEqual([command, 'ran'])
+  })
+
+  test('an ask word that is not the call\'s own option stops the command, because git runs it for real', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.file = '{"a": 1,}'
+    await edit($, 'package.json')
+    await $.command.run(run('mode deny'))
+    const stopped = 'stopped: 1 file(s) do not parse: package.json. Fix them and run the command again; there is no way around this gate.'
+    // Measured with git 2.55: a quoted word, an option's value (also of an abbreviated option or one whose
+    // value is attached), a word after --, and a --dry-run a later --no-dry-run cancels each made a real commit
+    // or merge. A call joined to another command is not asked alone, so it stops too, and so does a git
+    // command other than commit, push or merge whose own run pushes (here each rebased commit's exec).
+    const real = [
+      'git push origin chore', 'git rebase main -x "make; git push origin main" --exec -h',
+      'git commit -m "fix --dry-run note"', 'git commit -m -h', 'git commit -m --dry-run', 'git commit -m --help', 'git commit --mess -h',
+      'git commit -Sh -m x', 'git commit --dry-run --no-dry-run -m x', 'git commit --dry-run --no-dry -m x', 'git commit -m x -- --dry-run',
+      'git merge --no-ff -m -h side', 'git push -o --dry-run origin main', 'git push --repo -h',
+      // `git push -h` lists a mandatory value for --recurse-submodules, so git reads --dry-run as that value.
+      'git push --recurse-submodules --dry-run origin main',
+      'git commit -m x && ls -h', 'git commit --dry-run && git push', 'git push --dry-run | tail', 'cd sub && git commit --dry-run',
+      'git status --help && git commit -m x', 'git push --dry-run >out', 'git commit --dry-run <in', 'git commit --dry-run ; git push',
+      'git push --dry-run & git commit -m x', 'git push --dry-run\ngit commit -m x', 'git commit --dry-run `git push`',
+      // Measured in zsh and bash, with a file named --no-dry-run in the directory for the globs: the shell
+      // rewrites each word below before git reads it, and each made a real commit.
+      'git commit -m x # --dry-run', "git commit --dry-run $'--no-dry-run' -m x", 'git commit --dry-run --{no-dry-run,quiet} -m x',
+      'git commit --dry-run --no-dry-r* -m x', 'git commit --dry-run --no-dry-ru? -m x', 'git commit --dry-run --no-dry-ru[n] -m x',
+      'git commit --dry-run --no-dry-ru\\n -m x', 'git commit --dry-run "--no-dry-run" -m x',
+      // A zsh glob group --no-dry-r(u)n made a real commit the same way. A lone ( or ) fails in the shell, so
+      // each one alone stops the call, and the group stops with it.
+      'git commit --dry-run --no-dry-ru(n -m x', 'git commit --dry-run --no-dry-run) -m x',
+    ]
+    for (const command of real) expect([command, (await bash($, command)).deny]).toEqual([command, stopped])
+    expect((await $.command.run(run(''))).text).toBe('on · mode deny · package.json does not parse')
+  })
+
   test('a gate that cannot measure stops a guarded command in deny mode, and lets the rest run', async ($, on) => {
     const w = world(on)
     await started($)
