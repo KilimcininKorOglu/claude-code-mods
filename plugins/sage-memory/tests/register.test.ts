@@ -50,6 +50,8 @@ type World = {
   toolText: string
   /** How the daemon is lost until the launcher runs again: its socket refuses, it refuses the token, or it answers 503 while closing. */
   lost?: 'socket' | 'token' | 'closing'
+  /** The reason the launcher gives when it does not start the daemon, as when a newer one runs. */
+  launchError?: string
   tools: string[]
   asked: { system: string; prompt: string; model: string; maxTokens?: number; timeoutMs?: number }[]
   modelText?: string
@@ -90,6 +92,11 @@ function lostAnswer(lost: World['lost']): { value: unknown } | undefined {
   if (lost === 'closing') return { value: { status: 503, ok: false, headers: {}, text: JSON.stringify({ ok: false, error: 'the daemon is closing' }) } }
   if (lost === 'token') return { value: { status: 401, ok: false, headers: {}, text: JSON.stringify({ ok: false, error: 'unauthorized' }) } }
   return undefined
+}
+
+/** The launcher's last line: the daemon ready, or the reason it was not started. */
+function launchLine(w: World): string {
+  return w.launchError === undefined ? LAUNCH_OK : JSON.stringify({ ready: false, error: w.launchError })
 }
 
 /** The world's answer to a job model call by the system prompt it names. */
@@ -141,7 +148,7 @@ function world(on: On): World {
       const common = e.argv.includes('--git-common-dir')
       return { value: { exitCode: 0, stdout: common ? '/src/my app/.git\n' : '/src/my app\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
-    const stdout = e.argv[1] === '-p' ? w.node : LAUNCH_OK
+    const stdout = e.argv[1] === '-p' ? w.node : launchLine(w)
     if (e.argv.includes('--dir')) w.lost = undefined
     return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
@@ -257,6 +264,17 @@ describe('sage-memory', () => {
     expect(w.argvs.filter(a => a.includes('--dir'))).toHaveLength(2)
     expect(w.logs).toEqual([])
     expect(String(stats.text)).toMatch(/^project: 2 memories/)
+  })
+
+  // A window whose hooks are older than the daemon another window started cannot start it again; the person must read why.
+  const NEWER = 'the daemon of pid 7 is newer (version 9.0.0, protocol 99) than this plugin (version 0.1.0, protocol 1)'
+
+  withSidebar('a command whose daemon cannot be started again answers with the reason', async ($, on) => {
+    const w = world(on)
+    await $.session.start(START)
+    w.lost = 'token'
+    w.launchError = NEWER
+    expect((await $.command.run(run('setup'))).text).toBe(`the command failed: ${NEWER}`)
   })
 
   withSidebar("the section counts the active memories of the project's store and the global one, and a failed count read says so", async ($, on) => {

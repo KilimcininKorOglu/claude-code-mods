@@ -2590,7 +2590,10 @@ export const register: Register = on => {
     return r
   })
 
-  on('command.run', { command: 'sage-memory' }, async ($, e) => ({ text: await runCommand($, state, String(e.args ?? '')) }))
+  // A throw here would reach the person only as "no answer came back", so the reason is the answer.
+  on('command.run', { command: 'sage-memory' }, async ($, e) => ({
+    text: await runCommand($, state, String(e.args ?? '')).catch((err: unknown) => `the command failed: ${errorText(err)}`),
+  }))
 
   // Each turn follows an on or off another window stored, before it would recall anything.
   on('turn.start', async ($, e, next) => {
