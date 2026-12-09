@@ -11,7 +11,7 @@ disable-model-invocation: true
 
 Optimize the sage-memory notes of this scope: $ARGUMENTS (empty means `project`; `all` means `global` then `project`).
 
-Apply the changes directly. Do not show a plan for approval first. Every deleted or superseded note stays recoverable with `mcp__sage-memory__recover`, so the store is never at risk. Read every note yourself; do not delegate the reading or the grouping to another agent, because each merge or delete decision needs the full note text.
+Apply the changes directly. Do not show a plan for approval first. Every deleted note stays recoverable with `mcp__sage-memory__recover` for 90 days, and every superseded note for good, so the store is never at risk. Read every note yourself; do not delegate the reading or the grouping to another agent, because each merge or delete decision needs the full note text.
 
 ## 1. Locate the store and count
 
@@ -111,6 +111,6 @@ Start with the active count before and after. Then list:
 - the anchors set per trigger kind (event and note count), and the anchors fixed or removed;
 - every reminder hook a note now replaces, with the note ID;
 - anything only the user can do (for example rotating a leaked secret that a note records);
-- that deleted and superseded notes stay recoverable with `mcp__sage-memory__recover`.
+- that deleted notes stay recoverable with `mcp__sage-memory__recover` for 90 days, and superseded notes for good.
 
 The report names no later or separate pass and no "remaining semantic scan": every overlap this run found is resolved in it. A note the run could not decide is named with the one reason it could not, not parked for later.

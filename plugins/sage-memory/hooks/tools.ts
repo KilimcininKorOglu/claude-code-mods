@@ -191,7 +191,7 @@ export const TOOLS: readonly ToolDef[] = [
   {
     name: 'delete',
     listed: true,
-    description: 'Delete one memory you confirmed is wrong or obsolete when no correct value replaces it. Needs force: true; the reason goes to the audit log, and recover undoes it.',
+    description: 'Delete one memory you confirmed is wrong or obsolete when no correct value replaces it. Needs force: true; the reason goes to the audit log, and recover undoes it for 90 days.',
     inputSchema: object(
       {
         id: text('The memory id.'),
