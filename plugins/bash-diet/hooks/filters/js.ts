@@ -10,11 +10,15 @@ const FAILURE_LINES = 12
 
 // -------------------------------------------------------------------------------------- package managers
 
-/** An npm run, exec or install: npm's chatter goes, deprecation warnings become one count. */
-function npm(input: { text: string }): FilterResult {
+/**
+ * An npm run, exec or install: npm's chatter goes, deprecation warnings become one count. A failed
+ * call that leaves nothing else keeps what it printed, since `ok` or a bare count would hide the failure.
+ */
+function npm(input: { text: string; exitCode: number }): FilterResult {
   const lines = linesOf(input.text).filter(l => !NPM_NOISE.test(l))
   const deprecated = lines.filter(l => /^npm warn deprecated /.test(l)).length
   const kept = lines.filter(l => !/^npm warn deprecated /.test(l) && l.trim() !== '')
+  if (kept.length === 0 && input.exitCode !== 0) return cleanup(input.text)
   const tail = deprecated > 0 ? [`(${plural(deprecated, 'deprecation warning')})`] : []
   return whole([...(kept.length === 0 && tail.length === 0 ? ['ok'] : kept), ...tail])
 }
@@ -26,10 +30,14 @@ function tree(input: { text: string }): FilterResult {
   return { text: c.lines.join('\n'), elided: c.elided }
 }
 
-/** pnpm, bun and yarn installs: progress lines and bars go; what was added and every warning stay. */
-function install(input: { text: string }): FilterResult {
+/**
+ * pnpm, bun and yarn installs: progress lines and bars go; what was added and every warning stay. A
+ * failed install that leaves nothing else keeps what it printed.
+ */
+function install(input: { text: string; exitCode: number }): FilterResult {
   const kept = linesOf(input.text).filter(l => l.trim() !== '' && !/^(Progress: |Packages: [+-]|[+-]{2,}$|Already up to date|Lockfile is up to date|Resolving dependencies|Resolved, downloaded and extracted|\[\d+(\.\d+)?m?s\] )/.test(l.trim()) && !NPM_NOISE.test(l))
-  return whole(kept.length === 0 ? ['ok'] : kept)
+  if (kept.length > 0) return whole(kept)
+  return input.exitCode === 0 ? whole(['ok']) : cleanup(input.text)
 }
 
 /** pnpm's subcommands: the classifier keeps the subcommand apart from the arguments, so each has its own entry. */

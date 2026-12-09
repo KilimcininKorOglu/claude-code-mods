@@ -51,6 +51,21 @@ describe('package managers', () => {
     expect(run('npm install', install).text).toBe('added 383 packages in 19s\n(2 deprecation warnings)')
   })
 
+  // `ok` claims the call succeeded, so a call that failed keeps what it printed. The npm run output was
+  // captured from npm 12 with a script that exits 3; the other two inputs are built for the test.
+  test('a failed npm or install call that leaves nothing after its noise says what it printed, never ok', () => {
+    const planned = (cmd: string, text: string, exitCode: number): string => {
+      const plan = planFor(cmd)
+      if (plan === undefined) throw new Error(`no plan for ${cmd}`)
+      return runFilter(plan, text, exitCode, false).text
+    }
+    expect(planned('npm run x', 'npm notice run p@1.0.0 x\nnpm notice run exit 3\n', 3)).toBe('npm notice run p@1.0.0 x\nnpm notice run exit 3')
+    expect(planned('npm install', 'npm warn deprecated inflight@1.0.6: This module is not supported.\n', 1)).toBe('npm warn deprecated inflight@1.0.6: This module is not supported.')
+    expect(planned('pnpm install', 'Progress: resolved 1, reused 0, downloaded 0, added 0\n', 1)).toBe('Progress: resolved 1, reused 0, downloaded 0, added 0')
+    expect(planned('npm run x', 'npm notice run p@1.0.0 x\nnpm notice run true\n', 0)).toBe('ok')
+    expect(planned('pnpm install', 'Progress: resolved 1, reused 0, downloaded 0, added 0\n', 0)).toBe('ok')
+  })
+
   test('pnpm and bun installs drop progress; lists stay as rows', () => {
     // Through the plan, as the hook runs it: the subcommand is classified apart from the arguments.
     const planned = (cmd: string, text: string): string => {
