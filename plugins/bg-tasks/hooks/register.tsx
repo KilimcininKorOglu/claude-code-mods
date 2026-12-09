@@ -175,6 +175,11 @@ async function stopTask($: EngineInterface, state: State, task: Task): Promise<v
   await changed($, state)
 }
 
+/** The answer of a step whose work was done before its redraw failed: it says both. */
+function redrawFailed(result: string, err: unknown): string {
+  return `${result}; the redraw step failed, ${errorText(err)}`
+}
+
 /**
  * A pane press, which nothing awaits. A redraw that fails leaves the pane as it was, so the person reads
  * the stop's result nowhere else: the line carries it and is written at every press, not once per step.
@@ -183,7 +188,7 @@ async function pressStop($: EngineInterface, state: State, task: Task): Promise<
   try {
     await stopTask($, state, task)
   } catch (err) {
-    $.ui.log(`${state.message ?? task.label}; the redraw step failed, ${errorText(err)}`)
+    $.ui.log(redrawFailed(state.message ?? task.label, err))
   }
 }
 
@@ -242,8 +247,27 @@ async function togglePane($: EngineInterface, state: State): Promise<string> {
 async function stopById($: EngineInterface, state: State, id: string): Promise<string> {
   const task = state.tasks.get(id)
   if (task === undefined) return `no running task with id ${id}`
-  await stopTask($, state, task)
+  try {
+    await stopTask($, state, task)
+  } catch (err) {
+    // stopTask answers a failed stop itself, so what reaches here is the redraw after the stop.
+    return redrawFailed(state.message ?? task.label, err)
+  }
   return state.message ?? `stopped ${task.label}`
+}
+
+/** Stores an on or an off before the redraw, so a redraw that fails keeps the answer that it took. */
+async function setEnabled($: EngineInterface, state: State, enabled: boolean): Promise<string> {
+  await $.store.set(ENABLED_KEY, enabled)
+  state.enabled = enabled
+  if (!enabled) state.tasks.clear()
+  const result = enabled ? 'on: background shell tasks started from now on are listed' : 'off: background tasks are not listed'
+  try {
+    await changed($, state)
+  } catch (err) {
+    return redrawFailed(result, err)
+  }
+  return result
 }
 
 async function runCommand($: EngineInterface, state: State, args: string): Promise<string> {
@@ -251,13 +275,7 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
   // The pane, a stop and the list start from the setting as the store holds it.
   await syncSettings($, state)
   if (word.startsWith('stop ')) return stopById($, state, word.slice(5).trim())
-  if (word === 'on' || word === 'off') {
-    await $.store.set(ENABLED_KEY, word === 'on')
-    state.enabled = word === 'on'
-    if (!state.enabled) state.tasks.clear()
-    await changed($, state)
-    return word === 'on' ? 'on: background shell tasks started from now on are listed' : 'off: background tasks are not listed'
-  }
+  if (word === 'on' || word === 'off') return setEnabled($, state, word === 'on')
   if (word !== 'list') return word === '' ? togglePane($, state) : USAGE
   return `${state.enabled ? 'on' : 'off'}\n${listText([...state.tasks.values()], await $.clock.now())}`
 }

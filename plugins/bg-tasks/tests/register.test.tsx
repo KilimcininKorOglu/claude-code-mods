@@ -856,6 +856,33 @@ describe('bg-tasks', () => {
     expect((await $.command.run(run('list'))).text).toBe('on\nno background shell task is running')
   })
 
+  // A sidebar stop button runs `/bg-tasks stop <id>`; the stop is done before the redraw, so its answer
+  // says what was done and why the screen did not follow.
+  test('a stop command whose redraw fails says it stopped the task and why the redraw failed', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await background($, 'sleep 600')
+    w.clockFails = true
+    expect((await $.command.run(run('stop b1'))).text).toBe('stopped: sleep 600; the redraw step failed, no implementation for clock.now')
+    expect(w.stopped).toEqual(['b1'])
+    w.clockFails = undefined
+    expect((await $.command.run(run('list'))).text).toBe('on\nno background shell task is running')
+  })
+
+  // The setting is stored before the redraw, so an on or an off whose redraw fails says the setting took.
+  test('an on or an off whose redraw fails says the setting is stored and why the redraw failed', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await background($, 'sleep 600')
+    w.clockFails = true
+    expect((await $.command.run(run('off'))).text).toBe('off: background tasks are not listed; the redraw step failed, no implementation for clock.now')
+    expect(w.store.get('enabled')).toBe(false)
+    expect((await $.command.run(run('on'))).text).toBe('on: background shell tasks started from now on are listed; the redraw step failed, no implementation for clock.now')
+    expect(w.store.get('enabled')).toBe(true)
+    w.clockFails = undefined
+    expect((await $.command.run(run('list'))).text).toBe('on\nno background shell task is running')
+  })
+
   // The engine puts its own error class and the mod's name in front of a failure's text, and the engine
   // already prints the mod's name in front of every answer, so the reason reads without them.
   test('a stop the engine fails says why in the words the engine gave, and keeps the task', async ($, on) => {
