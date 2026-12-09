@@ -249,10 +249,10 @@ type State = {
 
 /**
  * What one loop's context holds: the text it shows, the reminded memories it has not used yet, the
- * ids a tool reminder picked, marked at the pick so a parallel call does not pick them again, and
- * whether the user's global rules went to it.
+ * ids a tool reminder picked, marked at the pick so a parallel call does not pick them again,
+ * whether the user's global rules went to it, and whether a call is opening its context now.
  */
-type Loop = { visible: string; reminded: Memory[]; claimed: Set<string>; global: boolean; held: Set<string>; globSent: Set<string>; globPending: Set<string>; guardDenied: Set<string>; role?: LoopRole }
+type Loop = { visible: string; reminded: Memory[]; claimed: Set<string>; global: boolean; opening: boolean; held: Set<string>; globSent: Set<string>; globPending: Set<string>; guardDenied: Set<string>; role?: LoopRole }
 
 /** The role and mode a subagent was spawned with, held on its loop until the daemon has recorded them. */
 type LoopRole = { role: string; mode?: string }
@@ -856,7 +856,7 @@ async function isReady(state: State): Promise<boolean> {
 function loopOf(state: State, key: string): Loop {
   const found = state.loops.get(key)
   if (found !== undefined) return found
-  const loop: Loop = { visible: '', reminded: [], claimed: new Set(), global: false, held: new Set(), globSent: new Set(), globPending: new Set(), guardDenied: new Set() }
+  const loop: Loop = { visible: '', reminded: [], claimed: new Set(), global: false, opening: false, held: new Set(), globSent: new Set(), globPending: new Set(), guardDenied: new Set() }
   state.loops.set(key, loop)
   return loop
 }
@@ -1023,13 +1023,26 @@ async function spawnTriggers($: EngineInterface, state: State): Promise<string |
 
 /**
  * What opens a main-loop context: the global rules it does not hold yet, then the session rules
- * when this call is the one that started the context.
+ * when this call is the one that started the context. The other calls of the batch that starts it
+ * send nothing: the mark is set before the first await, so the batch carries the opening once.
  */
-async function contextOpening($: EngineInterface, state: State, loopKey: string, atPrompt: boolean): Promise<string[]> {
-  const starting = loopKey === MAIN_LOOP && !loopOf(state, MAIN_LOOP).global
-  const rules = await guarded($, 'the global rules', () => globalRules($, state, loopKey, atPrompt))
-  if (!starting || !loopOf(state, MAIN_LOOP).global) return entries(rules)
-  return entries(rules, await guarded($, 'the session rules', () => triggerBlock($, state, MAIN_LOOP, { event: 'session' }, 'global')))
+async function contextOpening($: EngineInterface, state: State, atPrompt: boolean): Promise<string[]> {
+  const loop = loopOf(state, MAIN_LOOP)
+  const starting = !loop.global
+  if (starting && loop.opening) return []
+  loop.opening = starting
+  try {
+    const rules = await guarded($, 'the global rules', () => globalRules($, state, MAIN_LOOP, atPrompt))
+    if (!starting || !loopOf(state, MAIN_LOOP).global) return entries(rules)
+    return entries(rules, await guarded($, 'the session rules', () => triggerBlock($, state, MAIN_LOOP, { event: 'session' }, 'global')))
+  } finally {
+    loop.opening = false
+  }
+}
+
+/** What a tool's result opens a context with: the main loop's opening, or nothing for a subagent's tool. */
+async function openingAfterTool($: EngineInterface, state: State, agentId: string | undefined): Promise<string[]> {
+  return agentId === undefined ? contextOpening($, state, false) : []
 }
 
 /** The rules a tool's result fires: every tool trigger, and the tool_error ones when the call failed. */
@@ -1109,7 +1122,7 @@ function joined(first: string | undefined, second: string | undefined): string |
 
 /**
  * The user's global rules the main-loop context does not hold yet: all of them with its first prompt,
- * or with the first file tool after a compaction started it over in the middle of a turn; with each
+ * or with the first tool of any kind after a compaction started it over in the middle of a turn; with each
  * later prompt, a rule written or rewritten since (in this window or another). The daemon answers from
  * what it recorded for this loop, so a reloaded module does not send the held rules again. A
  * subagent's loop gets them in its spawn prompt instead, and after a compaction from `subagentRules`. A failed read leaves the context without
@@ -1192,7 +1205,7 @@ const GUARDED_TOOLS = /^(Edit|Write|NotebookEdit|MultiEdit)$/
  */
 async function beforePrompt($: EngineInterface, state: State, text: string): Promise<string[]> {
   await follow($, state)
-  const opening = await contextOpening($, state, MAIN_LOOP, true)
+  const opening = await contextOpening($, state, true)
   const prompt = await guarded($, 'the prompt rules', () => triggerBlock($, state, MAIN_LOOP, { event: 'prompt' }, 'prompt'))
   const related = await guarded($, 'the reminder with the prompt', () => promptRelated($, state, text))
   return entries(opening, prompt, related)
@@ -2466,9 +2479,7 @@ export const register: Register = on => {
     await guarded($, 'connecting again', () => retryLink($, state))
     // Counted before this call's own reminder joins the loop, so a memory is not used by the call that brought it.
     await guarded($, 'counting the used memories', () => countUse($, state, e.agentId ?? MAIN_LOOP, 'tool_anchor', reminded => actedOn(call, reminded)))
-    // A compaction in the middle of a turn started the main loop over: its first file tool brings the global rules back.
-    const opening = await contextOpening($, state, e.agentId ?? MAIN_LOOP, false)
-    return withToolContext(r, entries(opening, await guarded($, 'the reminder after the tool', () => afterCall($, state, call, e.agentId ?? MAIN_LOOP))))
+    return withToolContext(r, entries(undefined, await guarded($, 'the reminder after the tool', () => afterCall($, state, call, e.agentId ?? MAIN_LOOP))))
   })
 
   // Beneath the file reminder, so the rules a tool's result fires come with every tool, its failures too.
@@ -2480,12 +2491,15 @@ export const register: Register = on => {
     // here: its hook is registered above this one and answers without calling next.
     const denied = 'deny' in r && r.deny !== undefined
     const isError = denied || ('isError' in r && r.isError === true)
-    const text = await guarded($, 'the rules the tool fires', () => toolTriggers($, state, callOfTool(e, r), isError, e.agentId ?? MAIN_LOOP))
-    if (denied) return withToolContext(r, entries(undefined, text))
-    // Every tool kind carries it, so a subagent that only runs Bash gets its rules back after a compaction too.
     const agentId = e.agentId
+    // A compaction in the middle of a turn started the main loop over, and a turn may run Bash alone:
+    // the first tool of any kind brings the global and session rules back.
+    const opening = await openingAfterTool($, state, agentId)
+    const text = await guarded($, 'the rules the tool fires', () => toolTriggers($, state, callOfTool(e, r), isError, agentId ?? MAIN_LOOP))
+    if (denied) return withToolContext(r, entries(opening, text))
+    // Every tool kind carries it, so a subagent that only runs Bash gets its rules back after a compaction too.
     const rules = agentId === undefined ? undefined : await guarded($, 'the global rules after a compaction', () => subagentRules($, state, agentId))
-    return withToolContext(r, entries(undefined, rules, text))
+    return withToolContext(r, entries(opening, rules, text))
   })
 
   on('prompt.submit', async ($, e, next) => {

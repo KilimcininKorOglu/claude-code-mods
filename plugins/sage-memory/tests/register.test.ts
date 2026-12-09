@@ -1,4 +1,4 @@
-import { describe, expect, mock, test, tier, type MockClock, type Plugin, type TestBody } from 'claude-code/testing'
+import { describe, expect, mock, test, tier, type Engine, type MockClock, type Plugin, type TestBody } from 'claude-code/testing'
 import type { CommandRunInput, On, UiPane } from 'claude-code'
 import type { Memory } from '../hooks/shared/model'
 import { TOOLS } from '../hooks/tools'
@@ -637,7 +637,8 @@ describe('memory reminders', () => {
     w.toolFails = true
     const failed = contextOf(await $.tool.call({ tool: 'Bash', command: 'false' } as never)).join('\n')
     expect(failed).toContain('<memory id="t2"')
-    expect(bodiesOf(w, '/remind/trigger').map(b => [b.event, b.tool])).toEqual([['tool', 'Bash'], ['tool', 'mcp__docs__read'], ['tool_error', 'Bash']])
+    // The first tool of a context also opens it and asks for the session rules, which this test does not cover.
+    expect(bodiesOf(w, '/remind/trigger').filter(b => b.event !== 'session').map(b => [b.event, b.tool])).toEqual([['tool', 'Bash'], ['tool', 'mcp__docs__read'], ['tool_error', 'Bash']])
   })
 
   withSidebar("a tool trigger reads the tool's paths and the text an edit writes; this mod's own tools fire nothing", async ($, on) => {
@@ -666,6 +667,78 @@ describe('memory reminders', () => {
     expect((await $.prompt.submit(typed('after the compaction'))).context?.join('\n')).toContain('<memory id="t3"')
     for (const n of [1, 2]) await $.agent.spawn({ tool_use_id: `t${n}`, prompt: 'Find the idle timeout.', description: 'find', subagentType: 'Explore', permissionMode: 'default' } as never)
     expect(w.spawned.filter(prompt => prompt.includes('<memory id="t4"') && prompt.endsWith('Find the idle timeout.'))).toHaveLength(2)
+  })
+
+  /** A world where a compaction in the middle of a turn started the main loop over after its first prompt. */
+  const compactedMidTurn = async ($: Engine, on: On): Promise<World> => {
+    const w = readyWorld(on)
+    const PLAIN = memory('g1', 'Never commit secrets.', { scope: 'global' })
+    const SESSION = memory('t3', 'Read AGENTS.md before the first change of a session.', { scope: 'global', anchors: [{ type: 'trigger', on: 'session' }] })
+    w.routes.set('/remind/global', globalRoute(w, () => [PLAIN, SESSION]))
+    w.routes.set('/remind/trigger', triggerRoute({ session: [SESSION] }))
+    await $.session.start(START)
+    await $.prompt.submit(typed('first'))
+    await $.classic.SessionStart({ source: 'compact', session_id: 'sess-1' } as never)
+    return w
+  }
+
+  // A compaction in the middle of a turn leaves no prompt to carry the opening, and a turn may run Bash alone.
+  withSidebar('after a compaction in the middle of a turn, the first tool of any kind brings the global and session rules back, once', async ($, on) => {
+    await compactedMidTurn($, on)
+    const bash = contextOf(await $.tool.call({ tool: 'Bash', command: 'ls' } as never)).join('\n')
+    expect(bash.match(/<memory id="g1"/g)).toHaveLength(1)
+    expect(bash.match(/<memory id="t3"/g)).toHaveLength(1)
+    const next = contextOf(await $.tool.call({ tool: 'Bash', command: 'pwd' } as never)).join('\n')
+    expect(next).not.toContain('<memory id="g1"')
+    expect(next).not.toContain('<memory id="t3"')
+    const prompt = (await $.prompt.submit(typed('after the compaction'))).context?.join('\n') ?? ''
+    expect(prompt).not.toContain('<memory id="g1"')
+    expect(prompt).not.toContain('<memory id="t3"')
+  })
+
+  // A deny from a hook beneath reaches the model as a failed call, which it reads like any other result.
+  withSidebar('a call a hook beneath denies, first after a compaction in the middle of a turn, brings the global and session rules back', async ($, on) => {
+    await compactedMidTurn($, on)
+    const denied = await $.tool.call({ tool: 'Bash', command: GATED } as never)
+    expect('deny' in denied && denied.deny).toBe(GATE_TEXT)
+    const text = contextOf(denied).join('\n')
+    expect(text).toContain('<memory id="g1"')
+    expect(text).toContain('<memory id="t3"')
+  })
+
+  withSidebar('an opening whose global rules cannot be read after a compaction is tried again at the next tool', async ($, on) => {
+    const w = await compactedMidTurn($, on)
+    const rules = w.routes.get('/remind/global') as (body: Record<string, unknown>) => Memory[]
+    let failing = 1
+    w.routes.set('/remind/global', (body: Record<string, unknown>) => (failing-- > 0 ? undefined : rules(body)))
+    // The session rules wait for the global ones, so the opening goes whole, once.
+    const failed = contextOf(await $.tool.call({ tool: 'Bash', command: 'ls' } as never)).join('\n')
+    expect(failed).not.toContain('<memory id="g1"')
+    expect(failed).not.toContain('<memory id="t3"')
+    const next = contextOf(await $.tool.call({ tool: 'Bash', command: 'pwd' } as never)).join('\n')
+    expect(next).toContain('<memory id="g1"')
+    expect(next).toContain('<memory id="t3"')
+  })
+
+  withSidebar("a subagent's tool after a compaction of the main loop leaves the main loop's opening to the main loop's next tool", async ($, on) => {
+    const w = await compactedMidTurn($, on)
+    w.routes.set('/remind/subagent', { audience: [], task: [] })
+    await $.agent.spawn({ tool_use_id: 't1', prompt: 'Find the idle timeout.', description: 'find', subagentType: 'Explore', permissionMode: 'default' } as never)
+    expect(w.spawned[0]).toContain('<memory id="g1"')
+    const agent = contextOf(await $.tool.call({ tool: 'Bash', command: 'ls', agentId: 'agent-7' } as never)).join('\n')
+    expect(agent).not.toContain('<memory id="g1"')
+    expect(agent).not.toContain('<memory id="t3"')
+    const main = contextOf(await $.tool.call({ tool: 'Bash', command: 'pwd' } as never)).join('\n')
+    expect(main).toContain('<memory id="g1"')
+    expect(main).toContain('<memory id="t3"')
+  })
+
+  withSidebar('two tools of one batch, first after a compaction in the middle of a turn, bring the global and session rules once between them', async ($, on) => {
+    await compactedMidTurn($, on)
+    const results = await Promise.all([$.tool.call({ tool: 'Bash', command: 'ls' } as never), $.tool.call({ tool: 'Bash', command: 'pwd' } as never)])
+    const both = results.map(r => contextOf(r).join('\n')).join('\n')
+    expect(both.match(/<memory id="g1"/g)).toHaveLength(1)
+    expect(both.match(/<memory id="t3"/g)).toHaveLength(1)
   })
 
   // A trigger rule holds at every match, outside every budget: a context past 95% still gets it.
@@ -714,7 +787,7 @@ describe('memory reminders', () => {
     const context = contextOf(r).join('\n')
     expect(context.match(/<memory id="t1"/g)).toHaveLength(1)
     expect(context.match(/<memory id="t2"/g)).toHaveLength(1)
-    expect(bodiesOf(w, '/remind/trigger').map(b => [b.event, b.tool])).toEqual([['tool_error', 'Bash']])
+    expect(bodiesOf(w, '/remind/trigger').filter(b => b.event !== 'session').map(b => [b.event, b.tool])).toEqual([['tool_error', 'Bash']])
   })
 
   // AGENTS.md: every active global memory goes after a compaction and to every subagent.
@@ -970,7 +1043,7 @@ describe('memory reminders', () => {
     // The rules are no relevance decision, so the section counts them apart from the reminders.
     expect(w.lines.filter(line => line.startsWith('daemon ready')).at(-1)).toContain('global rules 2')
     expect((await $.prompt.submit(typed('and 3 + 3?'))).context).toBe(undefined)
-    // A compaction in the middle of a turn: the next file tool brings the rules back, before the next prompt.
+    // A compaction in the middle of a turn: the next tool of any kind brings the rules back, before the next prompt.
     await $.classic.SessionStart({ source: 'compact', session_id: 'sess-1' } as never)
     const read = await $.tool.call({ tool: 'Read', file_path: '/a.ts' } as never)
     expect(('context' in read ? read.context ?? [] : []).join('\n')).toContain('<memory id="g1"')
