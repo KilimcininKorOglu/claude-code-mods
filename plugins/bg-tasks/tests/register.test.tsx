@@ -612,6 +612,25 @@ describe('bg-tasks', () => {
     ])
   })
 
+  // A step says a failure once, so a new one must still reach the person, also one it said before another.
+  test('a step that fails another way says so again, and the same way again stays quiet', async ($, on) => {
+    const w = world(on)
+    await started($)
+    const fail = async (how: 'store' | 'clock') => {
+      w.storeGetFails = how === 'store' ? true : undefined
+      w.clockFails = how === 'clock' ? true : undefined
+      await background($, 'sleep 600')
+    }
+    for (const how of ['store', 'store', 'clock', 'clock', 'store'] as const) await fail(how)
+    w.storeGetFails = undefined
+    w.clockFails = undefined
+    expect(w.logs).toEqual([
+      expect.stringMatching(/^the new task step failed, .*store\.get/),
+      expect.stringMatching(/^the new task step failed, .*clock\.now/),
+      expect.stringMatching(/^the new task step failed, .*store\.get/),
+    ])
+  })
+
   // A failure nobody awaits ends as an unhandled rejection and stops nothing from failing the same way again.
   test('a redraw that fails on the tick writes one line, and the next tick redraws again', async ($, on) => {
     const w = world(on)
