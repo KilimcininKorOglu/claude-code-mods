@@ -98,7 +98,9 @@ function world(on: On, store: Record<string, unknown> = {}): World {
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('tool.call', { tool: /^AskUserQuestion$/ }, (_, e) => new Promise((resolve, reject) => {
     w.asked++
-    const q = (e as unknown as { questions: { question: string }[] }).questions[0]?.question ?? ''
+    // A call outside the tool's schema reaches the dialog too, so its questions may be no list.
+    const questions = (e as unknown as { questions?: unknown }).questions
+    const q = Array.isArray(questions) ? (questions[0] as { question?: string } | undefined)?.question ?? '' : ''
     w.answer = label => resolve({ result: { answers: { [q]: label } } } as never)
     w.dismiss = () => reject(new Error('the dialog was dismissed'))
   }))
@@ -206,6 +208,45 @@ describe('ask-autopick', () => {
     w.answer?.('Kırmızı')
     expect(((await call) as Answered).context).toBe(undefined)
     expect(w.logs).toEqual([])
+  })
+
+  test('a call whose questions are no list is the engine\'s to refuse, with no entry from the mod', async ($, on) => {
+    const w = world(on, { enabled: true, minutes: 1 })
+    await started($)
+    for (const questions of ['Renk?', { 0: COLOR }, null, undefined]) {
+      const call = $.tool.call({ tool: 'AskUserQuestion', questions } as never)
+      await w.clock.advance(30 * 60_000)
+      w.answer?.('Kırmızı')
+      const r = (await call) as Answered
+      expect(r.result?.answers, JSON.stringify(questions)).toEqual({ '': 'Kırmızı' })
+      expect(r.context, JSON.stringify(questions)).toBe(undefined)
+    }
+    expect(w.asked).toBe(4)
+    expect(w.logs).toEqual([])
+  })
+
+  test('a stored setting the mod never writes reads as off and as the 10-minute wait, and stays stored', async ($, on) => {
+    const w = world(on)
+    await started($)
+    for (const enabled of ['true', 1, {}]) {
+      w.store.set('enabled', enabled)
+      expect((await $.command.run(run(''))).text, JSON.stringify(enabled)).toBe('off · questions wait for you; /ask-autopick on picks the recommended option after 10 min')
+      expect(w.store.get('enabled')).toBe(enabled)
+    }
+    w.store.set('enabled', true)
+    for (const minutes of ['5', 0, 121, 1.5, -3, Number.NaN, 1e3, null]) {
+      w.store.set('minutes', minutes)
+      expect((await $.command.run(run(''))).text, String(minutes)).toBe('on · a question unanswered for 10 min gets its recommended option')
+      expect(w.store.get('minutes')).toBe(minutes)
+    }
+    // The question waits the default too: a '5' read as 5 minutes would pick halfway.
+    w.store.set('minutes', '5')
+    const call = ask($, [COLOR])
+    await w.clock.advance(5 * 60_000)
+    expect(w.logs).toEqual([])
+    await w.clock.advance(5 * 60_000)
+    expect(((await call) as Answered).context?.[0]).toContain('did not answer within 10 minutes')
+    expect(w.logs).toEqual(['no answer in 10 min, picked the recommended option: Renk? → Mavi (Recommended)'])
   })
 
   test('a question with no single recommended option waits, and says so', async ($, on) => {
