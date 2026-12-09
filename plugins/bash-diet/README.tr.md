@@ -146,6 +146,7 @@ Sizin kuralınız, aynı komut için modun kendi filtresinden önce çalışır.
 - `strip_lines_matching` eşleşen satırları atar, `keep_lines_matching` sadece eşleşen satırları tutar. Bir kural bu ikisinden sadece birini kullanır.
 - `match_output`, çıktının tamamı `pattern` ile eşleşiyorsa ve `unless` ile eşleşmiyorsa sadece `message` ile cevap verir.
 - `head_lines` ve `tail_lines` çıktının iki ucunu tutar ve aralarına bir sayı yazar. Ardından `max_lines` satır sayısını sınırlar.
+- Hiç satır kalmazsa ve komut 0 koduyla bittiyse sonuç `on_empty` metnidir. Başarısız bir komutun hiç satırı kalmazsa komutun yazdığı çıktı korunur.
 
 Hatalı bir dosyanın doğru kuralları yine çalışır. Tek bir transcript satırı her hatayı gösterir. `/bash-diet filters` iki dosyayı, kurallarını ve yerleşik kuralları listeler.
 

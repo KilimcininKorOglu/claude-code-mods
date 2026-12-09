@@ -146,6 +146,7 @@ Your rule comes before the mod's own filter for the same command. The steps run 
 - `strip_lines_matching` drops the lines it matches, `keep_lines_matching` keeps only those. A rule takes one of the two.
 - `match_output` answers with `message` alone when the whole output matches `pattern` and does not match `unless`.
 - `head_lines` and `tail_lines` keep both ends with a count between them. `max_lines` then caps the lines.
+- `on_empty` is the result when no line is left and the command exited with 0. A failed command that leaves no line keeps what it printed.
 
 A file with a mistake still keeps its good rules, and one transcript line names every mistake. `/bash-diet filters` lists both files, their rules and the built-in rules.
 
