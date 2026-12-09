@@ -87,10 +87,26 @@ type World = {
   failRegister?: boolean
   /** The session start fails beneath the mod. */
   failStart?: boolean
+  /** `$.clock.after` cannot set a timer. */
+  failTimer?: boolean
+}
+
+/** The test's `on`, with the `clock.after` hook `mock.clock` registers made to fail while `fails` answers true. */
+function failingTimer(on: On, fails: () => boolean): On {
+  const register = on as unknown as (...args: unknown[]) => unknown
+  return ((event: string, ...rest: unknown[]) => {
+    if (event !== 'clock.after') return register(event, ...rest)
+    const answer = rest.at(-1) as (...args: unknown[]) => unknown
+    const guarded = (...args: unknown[]): unknown => {
+      if (fails()) throw new Error('the timer cannot be set')
+      return answer(...args)
+    }
+    return register(event, ...rest.slice(0, -1), guarded)
+  }) as unknown as On
 }
 
 function world(on: On, store: Record<string, unknown> = {}): World {
-  const w: World = { clock: mock.clock(on), logs: [], store: new Map(Object.entries(store)), asked: 0 }
+  const w: World = { clock: mock.clock(failingTimer(on, () => w.failTimer === true)), logs: [], store: new Map(Object.entries(store)), asked: 0 }
   on('store.get', async (_, e) => {
     if (w.failStore === true) throw new Error('the store cannot be read')
     // The person answers while the mod reads its settings once the wait ran out.
@@ -298,12 +314,15 @@ describe('ask-autopick', () => {
     expect(w.logs).toEqual(['the question step failed, no implementation for store.get'])
   })
 
-  test('a wait whose last settings read fails leaves the open question to the person, asked once, and says why', async ($, on) => {
+  test('a wait whose last settings read fails says why while the question still waits, and leaves it to the person', async ($, on) => {
     const w = world(on, { enabled: true, minutes: 1 })
     await started($)
     const call = ask($, [COLOR])
     await w.clock.advance(30_000)
     w.failStore = true
+    await w.clock.advance(30_000)
+    // The line comes when the wait runs out, not once the person answers.
+    expect(w.logs).toEqual(['the question step failed, no implementation for store.get'])
     await w.clock.advance(30 * 60_000)
     w.answer?.('Kırmızı')
     const r = (await call) as Answered
@@ -311,6 +330,20 @@ describe('ask-autopick', () => {
     expect(r.context).toBe(undefined)
     expect(w.asked).toBe(1)
     expect(w.logs).toEqual(['the question step failed, no implementation for store.get'])
+  })
+
+  test('a wait whose timer the engine refuses never runs out, so the question stays for the person', async ($, on) => {
+    const w = world(on, { enabled: true, minutes: 1 })
+    await started($)
+    // The engine reports the refused timer itself (`$.clock.after refused`); the mod never sees it.
+    w.failTimer = true
+    const call = ask($, [COLOR])
+    await w.clock.advance(30 * 60_000)
+    w.answer?.('Kırmızı')
+    const r = (await call) as Answered
+    expect(r.result?.answers).toEqual({ 'Renk?': 'Kırmızı' })
+    expect(r.context).toBe(undefined)
+    expect(w.asked).toBe(1)
   })
 
   test('a dismissed question reaches the caller as dismissed, with no line from the mod, on or off', async ($, on) => {

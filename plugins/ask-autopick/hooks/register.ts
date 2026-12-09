@@ -37,9 +37,19 @@ async function toPerson($: EngineInterface, key: string, line: Line): Promise<vo
 }
 
 /**
+ * Leaves the open question to the person and says why at once, not once the person answers. Every question a
+ * failure leaves unpicked gets its own line.
+ */
+function leaveToPerson($: EngineInterface, error: unknown, pending: Promise<ToolCallResult>): Promise<ToolCallResult> {
+  $.ui.log(`the question step failed, ${bareError(error instanceof Error ? error.message : String(error))}`)
+  return pending
+}
+
+/**
  * The person's answer, or the recommended options once the wait ran out. The dialog waits in `pending`; a
  * pick answers the call in its place, and the engine closes the dialog and settles `pending` as rejected
- * (measured on 2.1.339).
+ * (measured on 2.1.339). A timer the engine refuses never reaches the mod: the engine reports it and the
+ * wait does not run out, so the question stays for the person.
  */
 async function answerOrPick($: EngineInterface, minutes: number, questions: Question[], answers: Record<string, string>, pending: Promise<ToolCallResult>): Promise<ToolCallResult> {
   let answered: ToolCallResult | undefined
@@ -54,7 +64,12 @@ async function answerOrPick($: EngineInterface, minutes: number, questions: Ques
   const first = await Promise.race([pending, expired]).finally(() => timer?.cancel())
   if (first !== 'expired') return first
   // Turned off in another window during the wait: the question stays for the person.
-  const now = await readSettings($)
+  let now: Settings
+  try {
+    now = await readSettings($)
+  } catch (error) {
+    return leaveToPerson($, error, pending)
+  }
   // An answer that landed while the settings were read is the person's.
   if (answered !== undefined) return answered
   if (!now.enabled) return pending
