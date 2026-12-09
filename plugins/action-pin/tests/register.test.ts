@@ -52,6 +52,10 @@ type World = {
   bashFails: boolean
   /** Every path `$.fs.stat` was asked; `statDown` makes it fail, `statWithheld` answers no real path. */
   stats: string[]; statDown: boolean; statWithheld: boolean
+  /** The request to api.github.com fails before any answer, as a network error does. */
+  fetchRejects: boolean
+  /** `$.fs.exists` fails, so whether a workflow is there is not measured. */
+  existsFails: boolean
 }
 
 /** macOS reaches /tmp through a link to /private/tmp. */
@@ -64,6 +68,12 @@ function statAnswer(w: World, path: string, resolve: boolean) {
   // A real path ends in no `/`.
   const real = realPath(path).replace(/\/+$/, '')
   return { value: { kind: 'dir', size: 0, mtimeMs: 0, isLink: false, ...(resolve && !w.statWithheld ? { realPath: real } : {}) } } as never
+}
+
+/** `$.fs.exists` as the world answers it: whether the file is there, or a look that fails. */
+function existsAnswer(w: World, path: string) {
+  if (w.existsFails) throw new Error('EIO: the volume did not answer')
+  return { value: w.files.has(path) }
 }
 
 function bashTool(w: World) {
@@ -100,6 +110,7 @@ function editTool(w: World) {
 /** api.github.com as the world answers it, once `holdUntil` requests are open at once. */
 async function githubAnswer(w: World, url: string) {
   w.urls.push(url)
+  if (w.fetchRejects) throw new Error('ECONNREFUSED')
   const open = new Promise<void>(resolve => w.held.push(resolve))
   if (w.held.length >= w.holdUntil) for (const go of w.held.splice(0)) go()
   await open
@@ -108,7 +119,7 @@ async function githubAnswer(w: World, url: string) {
 }
 
 function world(on: On): World {
-  const w: World = { urls: [], logs: [], fails: false, holdUntil: 1, held: [], readFails: false, storeFails: false, files: new Map(), store: new Map(), toolFails: false, registerFails: false, commands: [], startFails: false, setFails: false, bashFails: false, stats: [], statDown: false, statWithheld: false }
+  const w: World = { urls: [], logs: [], fails: false, holdUntil: 1, held: [], readFails: false, storeFails: false, files: new Map(), store: new Map(), toolFails: false, registerFails: false, commands: [], startFails: false, setFails: false, bashFails: false, stats: [], statDown: false, statWithheld: false, fetchRejects: false, existsFails: false }
   on('store.get', (_, e) => {
     if (w.storeFails) throw new Error('the store is not readable')
     return { value: w.store.get(e.key) }
@@ -118,7 +129,7 @@ function world(on: On): World {
   on('command.register', (_, e) => registerAnswer(w, e.name))
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('http.fetch', (_, e) => githubAnswer(w, e.url))
-  on('fs.exists', (_, e) => ({ value: w.files.has(e.path) }))
+  on('fs.exists', (_, e) => existsAnswer(w, e.path))
   on('fs.stat', (_, e) => statAnswer(w, e.path, e.resolve === true))
   on('fs.read', (_, e) => {
     const text = w.files.get(e.path)
@@ -136,6 +147,17 @@ function world(on: On): World {
 function gitAnswer(argv: readonly string[]) {
   const stdout = argv.includes('--show-toplevel') ? `${ROOT}\n` : ''
   return { value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout, stderr: '' } }
+}
+
+/** How git answers `rev-parse --show-toplevel` where it gives no repository root. */
+type GitFault = { mode: 'throws' | 'exit' | 'empty' }
+
+/** git that fails to run, exits non-zero with text on stdout, or answers no path. */
+function faultyGit(fault: GitFault) {
+  if (fault.mode === 'throws') throw new Error('git: command not found')
+  const exitCode = fault.mode === 'exit' ? 128 : 0
+  const stdout = fault.mode === 'exit' ? '/Users/u\n' : ''
+  return { value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode, stdout, stderr: '' } }
 }
 
 async function started($: Engine): Promise<void> {
@@ -240,6 +262,54 @@ describe('action-pin', () => {
     await started($)
     await $.tool.call({ tool: 'Edit', file_path: '/Users/u/infra/.github/workflows/ci.yml', old_string: '', new_string: '  - uses: actions/checkout@v4' } as never)
     expect(w.logs).toEqual([`infra/.github/workflows/ci.yml uses actions by a moving ref: actions/checkout@v4 → ${SHA}`])
+  })
+
+  test('where git gives no repository root, a workflow is shown against the session directory', async ($, on) => {
+    const w = world(on)
+    const fault: GitFault = { mode: 'exit' }
+    on('process.run', () => faultyGit(fault))
+    for (const [mode, name] of [['exit', 'ci'], ['empty', 'release'], ['throws', 'lint']] as const) {
+      fault.mode = mode
+      await started($)
+      await edit($, `.github/workflows/${name}.yml`, '', '  - uses: actions/checkout@v4')
+    }
+    // Each edit also reads the workflows left open, which the world does not hold, so they close as gone.
+    expect(w.logs.filter(l => l.includes(' uses actions by a moving ref: '))).toEqual(['ci', 'release', 'lint'].map(n => `.github/workflows/${n}.yml uses actions by a moving ref: actions/checkout@v4 → ${SHA}`))
+  })
+
+  test('a lookup whose request fails is logged once, and the note still asks for a pin', async ($, on) => {
+    const w = world(on)
+    w.fetchRejects = true
+    await started($)
+    const r = await edit($, WORKFLOW, '', '  - uses: actions/cache@v4')
+    expect(r.context?.[0]).toContain('actions/cache@v4. A tag or a branch can be moved')
+    expect(r.context?.[0]).toContain('Pin each to the commit SHA of that tag')
+    await edit($, '.github/workflows/release.yml', '', '  - uses: actions/cache@v4')
+    expect(w.urls).toEqual(['https://api.github.com/repos/actions/cache/commits/v4', 'https://api.github.com/repos/actions/cache/commits/v4'])
+    expect(w.logs.filter(l => l.startsWith('a commit SHA was not resolved'))).toEqual(['a commit SHA was not resolved: no implementation for http.fetch'])
+  })
+
+  test('a workflow whose presence cannot be measured keeps its finding, and closes once it is measured gone', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await edit($, WORKFLOW, '', '  - uses: actions/checkout@v4')
+    await $.command.run(run('mode deny'))
+    // The workflow is gone, but the look at it fails: nothing is proven, so the gate holds.
+    w.existsFails = true
+    expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m x' } as never)).deny).toContain('actions/checkout@v4')
+    w.existsFails = false
+    expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m x' } as never)).result).toBe('ok')
+    expect(w.logs.at(-1)).toBe(`${WORKFLOW} is no longer there: actions/checkout@v4`)
+  })
+
+  withSidebar('a closed sidebar leaves the finding to the transcript line', async ($, on) => {
+    const w = world(on)
+    const bar: Bar = { open: false, sections: [] }
+    seatSidebar(on, bar)
+    await started($)
+    await edit($, WORKFLOW, '', '  - uses: actions/checkout@v4')
+    expect(bar.sections).toEqual([])
+    expect(w.logs).toEqual([`${WORKFLOW} uses actions by a moving ref: actions/checkout@v4 → ${SHA}`])
   })
 
   test('no note for a pinned, local or container use, another file, or when off', async ($, on) => {
