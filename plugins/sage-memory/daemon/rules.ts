@@ -37,7 +37,7 @@ const MAX_VALUE_CHARS = 256
 const SECRET = new RegExp(
   [
     '-----BEGIN [A-Z ]*PRIVATE KEY-----',
-    '\\b(?:api[_-]?key|secret|token|password)\\b\\s*[:=]\\s*[\'"]?[A-Za-z0-9_\\-./+=]{16,}',
+    '\\b(?:api[_-]?key|secret|token|password)\\b\\s*[:=]\\s*[\'"]?[A-Za-z0-9_\\-./+=]{8,}',
     '\\b[A-Za-z0-9_]{20,}\\.[A-Za-z0-9_-]{20,}\\.[A-Za-z0-9_-]{20,}\\b',
     '\\b(?:sk-(?:ant-)?|gh[pousr]_|github_pat_|xox[baprs]-)[A-Za-z0-9_-]{16,}\\b',
     '\\bAKIA[0-9A-Z]{16}\\b',

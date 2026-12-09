@@ -28,6 +28,15 @@ describe('what remember refuses', () => {
     assert.doesNotThrow(() => rejectSecrets({ text: 'Tokens expire after one hour; refresh them with the session cookie' }))
   })
 
+  test('a key-value secret of 8 characters or more is refused, a shorter value or a plain sentence is not', () => {
+    for (const text of ['password: abcd1234', "secret = 'hunter22'", 'api_key="Zx9.k-2/"', 'token: q1w2e3r4t5y6']) {
+      assert.throws(() => rejectSecrets({ text }), /looks like it holds a secret/, text)
+    }
+    for (const text of ['password: abc1234', "secret = 'hunter2'", 'password: the panel stores only a hash']) {
+      assert.doesNotThrow(() => rejectSecrets({ text }), text)
+    }
+  })
+
   test('progress chatter is refused outside the session scope, and a WIP word as a subject is not chatter', () => {
     assert.equal(isEphemeral('TODO implement retries'), true)
     assert.equal(isEphemeral('still working on the parser'), true)
