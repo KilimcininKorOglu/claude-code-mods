@@ -64,19 +64,30 @@ export function envError(text: string): string | undefined {
 }
 
 /**
+ * The first lines of every python program. `python3 -c` puts '' (the working directory, which is the
+ * repository) first on the module path, so a planted `yaml.py` or `tomllib.py` would run in place of the
+ * real module; `sys` is a builtin and loads from no directory. `-P` would do the same, but python before
+ * 3.11 fails on it, and `-I` would also hide a PyYAML installed with `pip --user`.
+ */
+const SAFE_PATH = ['import sys', 'sys.path[:]=[p for p in sys.path if p]']
+
+/**
  * The YAML program: every document of a `---` stream is read, and an application tag (`!Ref`, `!GetAtt`,
  * `!vault`) builds nothing instead of failing, because both are valid YAML that `safe_load` refuses.
  */
 const YAML_CODE = [
-  'import sys,yaml',
+  ...SAFE_PATH,
+  'import yaml',
   'class L(yaml.SafeLoader):pass',
   'L.add_multi_constructor("",lambda l,s,n:None)',
   'for _ in yaml.load_all(open(sys.argv[1],"rb"),L):pass',
 ].join('\n')
 
+const TOML_CODE = [...SAFE_PATH, 'import tomllib', 'tomllib.load(open(sys.argv[1],"rb"))'].join('\n')
+
 /** The python program that parses one file of this kind; it prints nothing and fails on a bad file. */
 export function pythonCode(kind: 'yaml' | 'toml'): string {
-  return kind === 'yaml' ? YAML_CODE : 'import sys,tomllib;tomllib.load(open(sys.argv[1],"rb"))'
+  return kind === 'yaml' ? YAML_CODE : TOML_CODE
 }
 
 /** Whether the failure is a missing python or a missing module, so the kind is skipped instead of reported. */

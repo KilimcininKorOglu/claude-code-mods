@@ -70,6 +70,19 @@ describe('parse', () => {
     expect(pythonError('    raise TOMLDecodeError("Invalid value", src, pos)\ntomllib.TOMLDecodeError: Invalid value (at line 1, column 5)')).toBe('tomllib.TOMLDecodeError: Invalid value (at line 1, column 5)')
   })
 
+  test('drops the working directory from the module path before it imports a module of the repository\'s reach', async () => {
+    // `python3 -c` puts '' (the working directory, the repository) first on sys.path, so a planted yaml.py
+    // or tomllib.py would run in place of the real module; only `sys`, a builtin, may come before the drop.
+    for (const kind of ['yaml', 'toml'] as const) {
+      const lines = pythonCode(kind).split(/[\n;]/)
+      const drop = lines.findIndex(l => l === 'sys.path[:]=[p for p in sys.path if p]')
+      const firstImport = lines.findIndex(l => /^import /.test(l) && l !== 'import sys')
+      expect(drop, kind).toBeGreaterThanOrEqual(0)
+      expect(firstImport, kind).toBeGreaterThan(drop)
+      expect(lines.slice(0, drop).every(l => l === 'import sys'), kind).toBe(true)
+    }
+  })
+
   test('writes one text for the model and one for the person, and one sidebar line', async () => {
     expect(noteText('json', 'package.json', 'Unexpected token }')).toBe('config-parse: package.json does not parse as JSON after this edit: Unexpected token }. Fix the file before you go on; a build or a service that reads it fails on this.')
     expect(logText('json', 'package.json', 'Unexpected token }')).toBe('package.json does not parse as JSON: Unexpected token }')
