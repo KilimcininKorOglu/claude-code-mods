@@ -505,6 +505,15 @@ describe('action-pin', () => {
     expect(w.logs.filter(l => l.startsWith('the edit was not checked'))).toHaveLength(1)
   })
 
+  test('a write whose check fails stands, and the person reads that it was not checked', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.storeFails = true
+    const r = await $.tool.call({ tool: 'Write', file_path: `${ROOT}/${WORKFLOW}`, content: '  - uses: actions/checkout@v4' } as never)
+    expect(r.result).toBe('ok')
+    expect(w.logs).toEqual(['the edit was not checked: no implementation for store.get'])
+  })
+
   test('a lookup and an edit check that fail in turn write one line each', async ($, on) => {
     const w = world(on)
     w.fails = true
