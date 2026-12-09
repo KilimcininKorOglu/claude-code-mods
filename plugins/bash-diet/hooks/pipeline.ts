@@ -45,7 +45,7 @@ export function planFor(command: string, rules: readonly Rule[] = []): Plan | un
 
 /** A plan that runs a data rule; a rule asks for no flags and no variables. */
 function rulePlan(rule: Rule, target: Target): Plan {
-  return { family: `${rule.source} rule ${rule.name}`, filter: { run: input => applyRule(rule, input.text) }, args: target.words.slice(1), flags: [], env: [], target, nameEnd: -1 }
+  return { family: `${rule.source} rule ${rule.name}`, filter: { run: input => applyRule(rule, input.text, input.exitCode) }, args: target.words.slice(1), flags: [], env: [], target, nameEnd: -1 }
 }
 
 /**

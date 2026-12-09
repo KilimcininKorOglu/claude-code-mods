@@ -7,6 +7,7 @@
  */
 
 import { cutLine, stripAnsi, type FilterResult } from './filters/common'
+import { cleanup } from './filters/generic'
 
 /** Where a rule came from; a project rule runs only while its file is trusted. */
 export type RuleSource = 'project' | 'global' | 'builtin'
@@ -181,8 +182,11 @@ function cut(rule: Rule, lines: string[]): { lines: string[]; elided: boolean } 
   return { lines: capped, elided: over || ends !== undefined || short.some((l, i) => l !== lines[i]) }
 }
 
-/** Runs a rule over a command's output. */
-export function applyRule(rule: Rule, text: string): FilterResult {
+/**
+ * Runs a rule over a command's output. `on_empty` says the command succeeded, so a failed call that
+ * leaves nothing keeps what it printed, as the cleanup leaves it.
+ */
+export function applyRule(rule: Rule, text: string, exitCode: number): FilterResult {
   const raw = text.replace(/\n+$/, '').split('\n')
   const clean = rule.stripAnsi ? raw.map(stripAnsi) : raw
   const lines = clean.map(line => rule.replace.reduce((l, r) => l.replace(r.pattern, r.replacement), line))
@@ -190,5 +194,6 @@ export function applyRule(rule: Rule, text: string): FilterResult {
   if (message !== undefined) return { text: message, elided: true }
   const c = cut(rule, selected(rule, lines))
   const out = c.lines.join('\n')
-  return { text: out.trim() === '' && rule.onEmpty !== undefined ? rule.onEmpty : out, elided: c.elided }
+  if (out.trim() !== '' || rule.onEmpty === undefined) return { text: out, elided: c.elided }
+  return exitCode === 0 ? { text: rule.onEmpty, elided: c.elided } : cleanup(text)
 }

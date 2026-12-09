@@ -24,21 +24,36 @@ function shown(command: string, raw: string): { text: string; family: string; sa
 describe('rule language', () => {
   test('the steps run in their order: replace, match_output, lines, cut, on_empty', () => {
     const r = rule({ match_command: '^x', replace: [{ pattern: '\\d+ms', replacement: 'Nms' }], strip_lines_matching: ['^debug'], truncate_lines_at: 12, max_lines: 2 })
-    expect(applyRule(r, 'debug a\nstep 12ms\nstep 7ms done here and more\nlast\n')).toEqual({ text: 'step Nms\nstep Nms do…\n… +1 more lines', elided: true })
-    expect(applyRule(rule({ match_command: '^x', keep_lines_matching: ['^ok'], on_empty: 'x: nothing' }), 'no\nnope\n')).toEqual({ text: 'x: nothing', elided: false })
+    expect(applyRule(r, 'debug a\nstep 12ms\nstep 7ms done here and more\nlast\n', 0)).toEqual({ text: 'step Nms\nstep Nms do…\n… +1 more lines', elided: true })
+    expect(applyRule(rule({ match_command: '^x', keep_lines_matching: ['^ok'], on_empty: 'x: nothing' }), 'no\nnope\n', 0)).toEqual({ text: 'x: nothing', elided: false })
+  })
+
+  // `on_empty` claims the command succeeded, so a call that failed keeps what it printed. The inputs are
+  // built for the test: a person's rule, and the built-in cmake --build rule on a link step that failed.
+  test('a failed call whose lines a rule drops says what it printed, never the on_empty text', () => {
+    const own = [rule({ match_command: '^deploy( |$)', keep_lines_matching: ['^step'], on_empty: 'deploy: done' })]
+    const run = (cmd: string, raw: string, exitCode: number): string => {
+      const plan = planFor(cmd, own)
+      if (plan === undefined) throw new Error(`no plan for ${cmd}`)
+      return runFilter(plan, raw, exitCode, false).text
+    }
+    expect(run('deploy prod', 'connecting\nnope\n', 3)).toBe('connecting\nnope')
+    expect(run('deploy prod', 'connecting\nnope\n', 0)).toBe('deploy: done')
+    expect(run('cmake --build build', '[ 50%] Linking C executable t\n', 2)).toBe('[ 50%] Linking C executable t')
+    expect(run('cmake --build build', '[ 50%] Linking C executable t\n', 0)).toBe('cmake --build: done')
   })
 
   test('match_output answers with its message unless the unless pattern also matches', () => {
     const r = rule({ match_command: '^x', match_output: [{ pattern: 'up to date', message: 'x: up to date', unless: '(?i)error' }] })
-    expect(applyRule(r, 'checking\nall up to date\n').text).toBe('x: up to date')
-    expect(applyRule(r, 'ERROR: disk\nall up to date\n').text).toBe('ERROR: disk\nall up to date')
+    expect(applyRule(r, 'checking\nall up to date\n', 0).text).toBe('x: up to date')
+    expect(applyRule(r, 'ERROR: disk\nall up to date\n', 0).text).toBe('ERROR: disk\nall up to date')
   })
 
   test('head and tail keep both ends with a count between, and say when nothing was cut', () => {
     const r = rule({ match_command: '^x', head_lines: 2, tail_lines: 1 })
     const ten = Array.from({ length: 10 }, (_, i) => `l${i}`).join('\n')
-    expect(applyRule(r, ten)).toEqual({ text: 'l0\nl1\n… 7 lines left out\nl9', elided: true })
-    expect(applyRule(r, 'a\nb\nc')).toEqual({ text: 'a\nb\nc', elided: false })
+    expect(applyRule(r, ten, 0)).toEqual({ text: 'l0\nl1\n… 7 lines left out\nl9', elided: true })
+    expect(applyRule(r, 'a\nb\nc', 0)).toEqual({ text: 'a\nb\nc', elided: false })
   })
 
   test('a rule matches the command words after variables and wrappers, a leading (?i) ignores case', () => {
