@@ -24,9 +24,40 @@ export function pathsOf(out: string): string[] {
   return [...new Set(paths)].sort()
 }
 
+/** The short escapes git's C quoting writes; every other quoted character is written in octal. */
+const ESCAPES: Readonly<Record<string, string>> = {
+  '\u0007': '\\a', '\b': '\\b', '\t': '\\t', '\n': '\\n', '\v': '\\v', '\f': '\\f', '\r': '\\r', '"': '\\"', '\\': '\\\\',
+}
+
+/** A character git quotes: a C0 or C1 control character, DEL, a double quote or a backslash. */
+function isQuoted(ch: string): boolean {
+  const c = ch.codePointAt(0) ?? 0
+  return c < 0x20 || (c >= 0x7f && c <= 0x9f) || ch === '"' || ch === '\\'
+}
+
+/** One quoted character as git writes it: its short escape, or the octal of each of its UTF-8 bytes. */
+function escaped(ch: string): string {
+  const named = ESCAPES[ch]
+  if (named !== undefined) return named
+  const c = ch.codePointAt(0) ?? 0
+  // Only C0, DEL and C1 reach here: one UTF-8 byte below 0x80, two (0xC2 and itself) above it.
+  const bytes = c < 0x80 ? [c] : [0xc2, c]
+  return bytes.map(b => `\\${b.toString(8).padStart(3, '0')}`).join('')
+}
+
+/**
+ * A path as `git status` shows it: one that holds a control character, a double quote or a backslash is
+ * C-quoted, so a crafted file name cannot start a new line or a terminal sequence in a text that names it.
+ */
+export function quotePath(path: string): string {
+  const chars = [...path]
+  if (!chars.some(isQuoted)) return path
+  return `"${chars.map(ch => (isQuoted(ch) ? escaped(ch) : ch)).join('')}"`
+}
+
 /** The paths the texts name, and how many were left out. */
 function shown(paths: readonly string[]): string {
-  const first = paths.slice(0, NAMED).join(', ')
+  const first = paths.slice(0, NAMED).map(quotePath).join(', ')
   const rest = paths.length - NAMED
   return rest > 0 ? `${first} and ${rest} more` : first
 }
