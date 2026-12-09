@@ -625,9 +625,10 @@ async function shrunk($: EngineInterface, state: State, command: string, plan: P
 export const register: Register = on => {
   const state: State = { enabled: true, excludes: [], calls: 0, rawChars: 0, shownChars: 0, lastErrors: new Map(), files: [], trusted: {}, records: [] }
 
+  // Reads no setting: each step that acts on one reads the store itself, so a store that does not answer
+  // here does not keep the command from being registered.
   on('session.start', async ($, e, next) => {
     const r = await next(e)
-    await readSettings($, state)
     const places = await locate($)
     state.places = places
     state.files = ruleFilesOf(places)
@@ -641,7 +642,7 @@ export const register: Register = on => {
     await Promise.all([pruneRecall($, state), pruneGain($, state), seedGain($, state)])
     await showGain($, state)
     return r
-  })
+  }).catch(($, e, next) => goOn($, state, 'startup', next, () => next(e)))
 
   // The note reaches the model at startup, resume, /clear and after a compaction, while the mod is on.
   on('classic.SessionStart', async ($, e, next) => {

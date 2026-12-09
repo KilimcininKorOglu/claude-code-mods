@@ -45,8 +45,10 @@ type World = {
   storeFails?: true
   /** Whether the engine answers a Bash call with a record whose stdout is not text, which fails the filter after the command ran. */
   malformed?: true
-  /** Whether the Bash tool or the classic session start fails on its own, beneath the mod. */
+  /** Whether the Bash tool or a session start fails on its own, beneath the mod. */
   failsBeneath?: true
+  /** Whether the engine refuses the mod's command, which fails the mod's own session start step. */
+  registerFails?: true
   /** Whether a transcript cannot be streamed, which fails the reading of `discover`. */
   spawnFails?: true
 }
@@ -62,8 +64,15 @@ function world(on: On): World {
     return { value: undefined }
   })
   mock.env(on, { TMPDIR: `${TMP}/`, HOME: '/Users/u' })
-  on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('command.register', (_, e) => { w.registered = true; return { value: { command: e.name } } })
+  on('session.start', (_, e) => {
+    if (w.failsBeneath === true) throw new Error('the session start failed beneath')
+    return { cwd: e.cwd }
+  })
+  on('command.register', (_, e) => {
+    if (w.registerFails === true) throw new Error('the command was not registered')
+    w.registered = true
+    return { value: { command: e.name } }
+  })
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('ui.status', (_, e) => { w.statuses.push(e.text); return { value: undefined } })
   on('session.root', () => ({ value: '/Users/u/app' }))
@@ -626,7 +635,31 @@ describe('bash-diet', () => {
     // The command the mod added a flag to ran once: the failure ran nothing again.
     expect(w.ran).toEqual(['git log -10'])
     await expect($.classic.SessionStart({ source: 'startup' } as never)).rejects.toThrow(/^no implementation for classic\.SessionStart/)
+    await expect(started($)).rejects.toThrow(/^no implementation for session\.start/)
     expect(w.logs.filter(l => l.includes('step failed'))).toEqual([])
+  })
+
+  // The settings are read by each step that acts on them, so a store that does not answer at the session
+  // start costs nothing there: the command is registered and the filter reads the store at the next call.
+  test('a session start whose store cannot be read registers the command, and the filter reads the store at the next call', async ($, on) => {
+    const w = world(on)
+    w.storeFails = true
+    await started($)
+    expect(w.registered).toBe(true)
+    expect(w.logs.filter(l => l.includes('step failed'))).toEqual([])
+    w.storeFails = undefined
+    w.stdout = NOISY
+    expect(stdoutOf(await bash($, './build.sh'))).toBe('step\nretrying (×40)\ndone')
+  })
+
+  test('a session start whose own step fails goes on, says so once, and the filter still works', async ($, on) => {
+    const w = world(on)
+    w.registerFails = true
+    await started($)
+    await started($)
+    expect(w.logs.filter(l => l.includes('step failed'))).toEqual(['the startup step failed, no implementation for command.register'])
+    w.stdout = NOISY
+    expect(stdoutOf(await bash($, './build.sh'))).toBe('step\nretrying (×40)\ndone')
   })
 
   test('a session start whose settings cannot be read goes on without the note, with one line', async ($, on) => {
