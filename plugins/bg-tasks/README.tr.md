@@ -68,7 +68,7 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
     ❯ ./register.tsx gating hook with .catch: tool.call{tool=Bash}
     ❯ ./register.tsx gating hook with .catch: tool.call{tool=TaskStop}
     ❯ ./register.tsx gating hook with .catch: prompt.submit{origin has {kind=task-notification}}
-    ❯ ./register.tsx calls: $.clock.every, $.clock.now, $.command.register, $.session.messages (via afterAgentTurn), $.sidebar.clear (via offSidebar), $.sidebar.set (via toFinished, toSidebar), $.store.get (via readSettings), $.store.set (via runCommand), $.tool.call (via stopTask), $.ui.close (via togglePane), $.ui.invalidate (via changed), $.ui.log (via logOnce, pressStop), $.ui.open (via togglePane), $.ui.panes (via togglePane), $.ui.resolve, $.ui.status (via showStatus)
+    ❯ ./register.tsx calls: $.clock.every, $.clock.now, $.command.register, $.session.messages (via afterAgentTurn), $.sidebar.clear (via offSidebar), $.sidebar.set (via toFinished, toSidebar), $.store.get (via readSettings), $.store.set (via setEnabled), $.tool.call (via stopTask), $.ui.close (via togglePane), $.ui.invalidate (via changed), $.ui.log (via logOnce, pressStop), $.ui.open (via togglePane), $.ui.panes (via togglePane), $.ui.resolve, $.ui.status (via showStatus)
 
 Reach L2: mod bir tool çağırır.
 
@@ -83,7 +83,10 @@ Reach L2: mod bir tool çağırır.
 - Sadece mod yüklüyken başlatılan task'lar listelenir. Bir resume, `/reload-plugins` ya da güncellemeden önce başlatılan task'ları mod bilmez.
 - Sadece arka plan shell'leri listelenir. Subagent'lar, workflow'lar ve monitor'ler listelenmez.
 - Session meşgulken biten bir task'ın bildirimi sırada bekler. Bu task, bildirim gelene kadar listede kalır.
-- Mod'un kendi adımlarından biri başarısız olursa (örneğin saat okunamazsa) Bash çağrısı, TaskStop çağrısı ve task bildirimi mod yokmuş gibi devam eder. Biten bir task yine listeden çıkar. Adım başarısız olurken başlatılan bir task listelenmez. Başarısız adımın adını veren tek bir satır yazılır. Her adım kendi satırını bir kez yazar. Aynı adım farklı bir hata vermedikçe satır tekrar yazılmaz. Böylece sırayla başarısız olan iki adım, her biri için tek satır yazar. 30 saniyelik yeniden çizim başarısız olursa da aynı türden bir satır yazılır. Sonraki yeniden çizim tekrar dener. Pane'den durdurmadan sonraki yeniden çizim başarısız olursa pane eski hâliyle kalır. Bu yüzden her basış, durdurmanın sonucunu veren bir satır yazar. Çağrının ya da bildirimin kendisi başarısız olursa hatası size olduğu gibi ulaşır ve mod satır yazmaz.
+- Mod'un kendi adımlarından biri başarısız olursa (örneğin saat okunamazsa) session'ın başlaması, Bash çağrısı, TaskStop çağrısı ve task bildirimi mod yokmuş gibi devam eder. Biten bir task yine listeden çıkar. Adım başarısız olurken başlatılan bir task listelenmez. Başarısız adımın adını veren tek bir satır yazılır. Her adım kendi satırını bir kez yazar. Aynı adım farklı bir hata vermedikçe satır tekrar yazılmaz. Böylece sırayla başarısız olan iki adım, her biri için tek satır yazar. 30 saniyelik yeniden çizim başarısız olursa da aynı türden bir satır yazılır. Sonraki yeniden çizim tekrar dener. Pane'den durdurmadan sonraki yeniden çizim başarısız olursa pane eski hâliyle kalır. Bu yüzden her basış, durdurmanın sonucunu veren bir satır yazar. Çağrının ya da bildirimin kendisi başarısız olursa hatası size olduğu gibi ulaşır ve mod satır yazmaz.
+- Pane çizilirken saat okunamazsa pane satırları yaş yerine `?` ile gösterir. Bir satıra basmak o task'ı yine durdurur. Pane adımının başarısız olduğunu tek bir satır söyler.
+- `/bg-tasks stop <id>` (sidebar butonu), `on` ya da `off` işini yaptıktan sonra yeniden çizim başarısız olursa yapılan iş geri alınmaz. Komut, sonucunu ve başarısız adımı birlikte yazar. Örnek: `stopped: sleep 600; the redraw step failed, ...`. Store bir `on` ya da `off` yazımını reddederse komut başarısız olur ve ayar eski hâliyle kalır.
+- Bir subagent'ın mesajları turn'ünün sonunda okunamazsa o subagent içinde biten bir task listede kalır. Bunu her subagent için tek bir satır, engine'in verdiği nedenle söyler.
 
 ## Geliştirme
 
