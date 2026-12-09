@@ -168,6 +168,15 @@ describe('filter plumbing', () => {
     expect(patternError('')).toBe('expects a command prefix or a ^regex')
   })
 
+  // The store is shared by every window and can hold what this version's exclude never writes: a regex
+  // that does not compile excludes nothing, and the entries after it still apply.
+  test('an exclude regex that does not compile matches nothing, and the other excludes still match', () => {
+    expect(isExcluded(['^('], ['git', 'log'])).toBe(false)
+    expect(isExcluded(['^(', 'npm'], ['npm', 'test'])).toBe(true)
+    expect(isExcluded(['^(', '^git (log|diff)'], ['git', 'diff'])).toBe(true)
+    expect(isExcluded(['^(', 'npm'], ['git', 'log'])).toBe(false)
+  })
+
   // The engine prints the mod's name in front of every log line, so a line that kept the engine's own
   // `bash-diet: ` or `HooksError: ` in front of the failure would name the mod twice.
   test('an engine failure loses the prefixes the engine puts in front of it, and keeps the rest as it came', () => {

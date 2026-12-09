@@ -590,18 +590,21 @@ async function setExcludes($: EngineInterface, state: State, excludes: string[])
   state.excludes = excludes
 }
 
-/** `/bash-diet exclude <p>`, `include <p>` and `excludes`. */
+/**
+ * `/bash-diet exclude <p>`, `include <p>` and `excludes`. An include of a stored entry needs no valid
+ * pattern, so an entry this version would refuse (a hand edit, another window) can still be taken back.
+ */
 async function exclude($: EngineInterface, state: State, word: string, pattern: string): Promise<string> {
   if (word === 'excludes') return state.excludes.length === 0 ? 'no excludes' : state.excludes.join('\n')
+  if (word === 'include' && state.excludes.includes(pattern)) {
+    await setExcludes($, state, state.excludes.filter(p => p !== pattern))
+    return `included: ${pattern} is filtered again`
+  }
   const error = patternError(pattern)
   if (error !== undefined) return `${word} ${error}`
-  if (word === 'exclude') {
-    if (!state.excludes.includes(pattern)) await setExcludes($, state, [...state.excludes, pattern])
-    return `excluded: ${pattern} runs unfiltered`
-  }
-  if (!state.excludes.includes(pattern)) return `${pattern} is not excluded`
-  await setExcludes($, state, state.excludes.filter(p => p !== pattern))
-  return `included: ${pattern} is filtered again`
+  if (word === 'include') return `${pattern} is not excluded`
+  if (!state.excludes.includes(pattern)) await setExcludes($, state, [...state.excludes, pattern])
+  return `excluded: ${pattern} runs unfiltered`
 }
 
 async function setEnabled($: EngineInterface, state: State, enabled: boolean): Promise<string> {

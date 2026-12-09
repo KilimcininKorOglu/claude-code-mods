@@ -125,11 +125,13 @@ export function patternError(pattern: string): string | undefined {
 /**
  * Whether an exclude matches a command: a plain pattern matches the command's words from the start at a
  * word boundary (`npm` matches `npm test`, not `npmx`), a `^` pattern is a regex over the same words.
+ * A stored regex that does not compile matches nothing, because the store is shared with other windows
+ * and hand edits, and one bad entry must not turn the filter off for every command.
  */
 export function isExcluded(patterns: string[], words: string[]): boolean {
   const text = words.join(' ')
   return patterns.some(p => {
-    if (p.startsWith('^')) return new RegExp(p).test(text)
+    if (p.startsWith('^')) return patternError(p) === undefined && new RegExp(p).test(text)
     return text === p || text.startsWith(`${p} `)
   })
 }

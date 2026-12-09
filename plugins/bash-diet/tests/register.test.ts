@@ -298,6 +298,25 @@ describe('bash-diet', () => {
     expect((await $.command.run(run(''))).text).toMatch(/^off/)
   })
 
+  // The store is hostile input: another window or a hand edit can leave a regex there that does not compile.
+  // It must not turn the filter off for every command, and include must be able to take it back.
+  test('a stored exclude that does not compile leaves the filter on, and include takes it back', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.stdout = NOISY
+    w.store.set('excludes', ['^(', './build.sh'])
+    expect(stdoutOf(await bash($, './other.sh'))).toBe('step\nretrying (×40)\ndone')
+    expect(stdoutOf(await bash($, './build.sh'))).toBe(NOISY)
+    expect((await $.command.run(run('include ^)'))).text).toContain('not a valid regex')
+    expect(w.store.get('excludes')).toEqual(['^(', './build.sh'])
+    expect((await $.command.run(run('exclude ^)'))).text).toContain('not a valid regex')
+    expect(w.store.get('excludes')).toEqual(['^(', './build.sh'])
+    expect((await $.command.run(run('include ./other.sh'))).text).toBe('./other.sh is not excluded')
+    expect(w.store.get('excludes')).toEqual(['^(', './build.sh'])
+    expect((await $.command.run(run('include ^('))).text).toBe('included: ^( is filtered again')
+    expect(w.store.get('excludes')).toEqual(['./build.sh'])
+  })
+
   // The README: the full-output directory keeps files for 30 days, the saving records for 90 days.
   test('a session start prunes full outputs past 30 days and saving records past 90 days, with no rm process', async ($, on) => {
     const w = world(on)
