@@ -56,7 +56,12 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 `claude plugin validate` ile doğrulandı:
 
     ❯ ./register.ts hooks: session.start, command.run{command=action-pin}, turn.complete, prompt.submit, tool.call{tool=Bash}, tool.call{tool=Edit}, tool.call{tool=Write}
-    ❯ ./register.ts calls: $.command.register, $.fs.exists (via isThere), $.fs.read (via stillMoving), $.http.fetch (via resolveSha), $.process.run (via isStaged, shownRootOf), $.session.cwd (via heldByIndex), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log
+    ❯ ./register.ts answers its own command: command.run{command=action-pin}
+    ❯ ./register.ts gating hook with .catch: prompt.submit
+    ❯ ./register.ts gating hook with .catch: tool.call{tool=Bash}
+    ❯ ./register.ts gating hook with .catch: tool.call{tool=Edit}
+    ❯ ./register.ts gating hook with .catch: tool.call{tool=Write}
+    ❯ ./register.ts calls: $.command.register, $.fs.exists (via isThere), $.fs.read (via stillMoving), $.http.fetch (via resolveSha), $.process.run (via isStaged, shownRootOf), $.session.cwd (via heldByIndex), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via gate, report, toPerson, uncheckedEdit)
 
 Reach L3: network'e erişir.
 
@@ -74,7 +79,7 @@ Reach L3: network'e erişir.
 - Bir kez çözülen SHA session boyunca saklanır. Bu yüzden session sırasında taşınan bir tag için ilk cevap kullanılır.
 - Sorun, workflow bu action'ları bir ref ile kullanmayı bıraktığında kapanır. Okunamayan bir dosya sorunu açık tutar.
 - `deny` modunu atlamanın bir yolu yoktur. Bir sorun düzeltilemiyorsa gate'i `/action-pin mode note` ile siz kapatırsınız.
-- Gate'in kendisi hata verirse ya da hook'un süresi dolarsa komut `deny` modunda `stopped: the gate could not measure the open workflows (<neden>)` metniyle durdurulur. Komut yeniden çalıştırılınca ölçüm tekrarlanır. Kontrolü hata veren bir Edit veya Write çağrısı ise geçerli kalır ve size `the edit was not checked: <neden>` satırı gösterilir.
+- Gate'in kendisi hata verirse ya da hook'un süresi dolarsa komut `deny` modunda `stopped: the gate could not measure the open workflows (<neden>)` metniyle durdurulur. Komut yeniden çalıştırılınca ölçüm tekrarlanır. Kontrolü hata veren bir Edit veya Write çağrısı ise geçerli kalır ve size `the edit was not checked: <neden>` satırı gösterilir. Edit veya Write çağrısının kendisi başarısız olursa hata size olduğu gibi ulaşır. Mod bu durumda satır yazmaz.
 - Gate komutun metnini okur. `git commit` komutunu gizleyen bir script ya da alias ile yapılan commit durdurulmaz.
 - Yalnız session'ın repository'sinde çalışan tek ve düz bir `git commit` komutu index'e göre daraltılır. `-a`, `-i`, `-o`, `-p`, `--pathspec-from-file` veya pathspec verilen bir commit, index'te henüz olmayan dosyaları da commit eder. Zincirlenmiş bir komut (`git add x && git commit`) commit'ten önce dosya ekler. Bu yüzden önceden okunan index, commit'in kullandığı index değildir. `-C`, `--git-dir`, `--work-tree`, `GIT_DIR` veya `GIT_INDEX_FILE` ile çalışan bir commit başka bir index kullanır. Bu commit'lerde açık sorunların hepsi geçerlidir. Deny metni modele önce dosyaları stage etmesini, sonra `git commit` komutunu tek başına çalıştırmasını söyler.
 - Kendi `--dry-run`, `--help` veya `-h` seçeneğiyle çalışan bir `git commit`, `git push` ya da `git merge` komutu `deny` modunda da çalışır, çünkü hiçbir şeyi değiştirmez. Bu kural yalnız komut tek bir git çağrısıysa geçerlidir. Aynı kelime zincirlenmiş bir komutta, tırnak içindeki bir mesajda, bir seçeneğin değeri olarak veya `--` işaretinden sonra yazılırsa gate açılmaz.
