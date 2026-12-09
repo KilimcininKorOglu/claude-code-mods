@@ -290,8 +290,10 @@ export const register: Register = on => {
   // The note goes to the model alone; the person reads the pane, which carries the same finding.
   on('prompt.submit', async (_, e, next) => {
     if (!state.owed || state.open.size === 0) return next(e)
+    const r = await next({ ...e, context: [...(e.context ?? []), openNote([...state.open.keys()])] })
+    // Only a prompt that went through carried the note: one that failed beneath leaves it owed.
     state.owed = false
-    return next({ ...e, context: [...(e.context ?? []), openNote([...state.open.keys()])] })
+    return r
   }).catch(($, e, next) => goOn($, state, 'prompt', `the prompt step failed, ${failureText(next.error)}`, () => next(e)))
 
   /*

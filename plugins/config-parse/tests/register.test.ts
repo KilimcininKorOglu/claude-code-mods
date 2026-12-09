@@ -579,6 +579,31 @@ describe('config-parse', () => {
     expect(w.logs).toHaveLength(said)
   })
 
+  // The note is owed until a prompt carries it to the model; one that failed beneath never got there.
+  test('a prompt that fails beneath the mod leaves the note owed, so the next prompt carries it, and only that one', async ($, on) => {
+    const w = world(on)
+    let beneath = false
+    const notes: string[][] = []
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    on('prompt.submit', (_, e) => {
+      if (beneath) throw new Error('the prompt failed beneath')
+      notes.push([...(e.context ?? [])])
+      return { text: e.text }
+    })
+    const prompt = (text: string) => $.prompt.submit({ text, origin: { kind: 'composer' }, wait: false })
+    await started($)
+    w.file = '{"a": 1,}'
+    await edit($, 'package.json')
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+    beneath = true
+    await expect(prompt('lost')).rejects.toThrow(/^no implementation for prompt\.submit/)
+    beneath = false
+    await prompt('again')
+    expect(notes).toEqual([['config-parse: 1 file(s) still do not parse: package.json. Fix them.']])
+    await prompt('after')
+    expect(notes.at(-1)).toEqual([])
+  })
+
   test('the turn end measures the open file again and the next prompt carries the note', async ($, on) => {
     const w = world(on)
     const notes: string[][] = []
