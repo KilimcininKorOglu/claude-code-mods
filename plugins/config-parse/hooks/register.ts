@@ -209,11 +209,14 @@ async function scopeOf($: EngineInterface, state: State, command: string): Promi
 }
 
 /**
- * Whether a guarded command waits when the gate itself failed: by the settings and findings the last
- * read left, because the failure may be the store, and an unmeasured gate must not let the command run.
+ * Whether a guarded command waits when the gate itself failed: by the settings the last read left,
+ * because the failure may be the store, and an unmeasured gate must not let the command run. The catch
+ * is reached only with `next` uncalled, so the command is guarded and a finding is open: the gate passes
+ * every other command on through `next`, and every step after a finding closes either is caught or is
+ * `$.ui.log`, which never throws into the hook.
  */
-function failsClosed(state: State, command: string): boolean {
-  return state.enabled && state.mode === 'deny' && state.open.size > 0 && isGuarded(command)
+function failsClosed(state: State): boolean {
+  return state.enabled && state.mode === 'deny'
 }
 
 /**
@@ -319,7 +322,7 @@ export const register: Register = on => {
     }
     return { deny: denyText(scoped) }
   }).catch((_, e, next) => {
-    if (next.called || !failsClosed(state, e.command)) return next(e)
+    if (next.called || !failsClosed(state)) return next(e)
     return { deny: `stopped: the gate could not measure the open files (${failureText(next.error)}). Run the command again; there is no way around this gate.` }
   })
 }
