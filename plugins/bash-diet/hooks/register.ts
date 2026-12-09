@@ -287,8 +287,9 @@ async function shrink($: EngineInterface, state: State, command: string, plan: P
 }
 
 /**
- * The command with the plan's flags and variables, when the permission check reads it as it reads the
- * command the model wrote; an addition that would raise a new prompt is left out, and the filter reads
+ * The command with the plan's flags and variables, when the permission check allows both it and the
+ * command the model wrote without asking anyone. Auto mode's classifier judged the command the model wrote
+ * and refuses a changed one, so a command that asks or is denied runs as written, and the filter reads
  * plain output.
  */
 async function withPlanFlags($: EngineInterface, command: string, plan: Plan): Promise<string> {
@@ -298,7 +299,7 @@ async function withPlanFlags($: EngineInterface, command: string, plan: Plan): P
     $.tool.check({ tool: 'Bash', input: { command } }),
     $.tool.check({ tool: 'Bash', input: { command: next } }),
   ])
-  return before.decision === after.decision ? next : command
+  return before.decision === 'allow' && after.decision === 'allow' ? next : command
 }
 
 /** The repository the session started in (its root where git does not answer) and the config directory. */

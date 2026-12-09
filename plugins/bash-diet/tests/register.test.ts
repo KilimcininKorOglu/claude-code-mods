@@ -553,6 +553,24 @@ describe('bash-diet', () => {
     expect(w.ran).toEqual(['LC_ALL=C git status', 'git status'])
   })
 
+  // Auto mode's classifier judged the command the model wrote and refuses a changed one, so an addition
+  // stands only where the permission check allows both forms without asking anyone.
+  test('a command the permission check does not allow as written runs as written, whatever it says of the addition', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.stdout = 'On branch main\nnothing to commit, working tree clean\n'
+    w.decisions['git status'] = 'ask'
+    w.decisions['LC_ALL=C git status'] = 'ask'
+    await bash($, 'git status')
+    w.decisions['LC_ALL=C git status'] = 'allow'
+    await bash($, 'git status')
+    w.decisions['git status'] = 'deny'
+    w.decisions['LC_ALL=C git status'] = 'deny'
+    await bash($, 'git status')
+    // The mod checks both forms; the engine's own check then names the command the mod handed down.
+    expect(w.checks.filter((_, i) => i % 3 === 2)).toEqual(['git status', 'git status', 'git status'])
+  })
+
   test('a command the mod adds nothing to asks the permission check nothing', async ($, on) => {
     const w = world(on)
     await started($)
