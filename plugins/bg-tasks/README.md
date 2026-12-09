@@ -68,7 +68,7 @@ Validated with `claude plugin validate`:
     ❯ ./register.tsx gating hook with .catch: tool.call{tool=Bash}
     ❯ ./register.tsx gating hook with .catch: tool.call{tool=TaskStop}
     ❯ ./register.tsx gating hook with .catch: prompt.submit{origin has {kind=task-notification}}
-    ❯ ./register.tsx calls: $.clock.every, $.clock.now, $.command.register, $.session.messages (via afterAgentTurn), $.sidebar.clear (via offSidebar), $.sidebar.set (via toFinished, toSidebar), $.store.get (via readSettings), $.store.set (via runCommand), $.tool.call (via stopTask), $.ui.close (via togglePane), $.ui.invalidate (via changed), $.ui.log (via logOnce), $.ui.open (via togglePane), $.ui.panes (via togglePane), $.ui.resolve, $.ui.status (via showStatus)
+    ❯ ./register.tsx calls: $.clock.every, $.clock.now, $.command.register, $.session.messages (via afterAgentTurn), $.sidebar.clear (via offSidebar), $.sidebar.set (via toFinished, toSidebar), $.store.get (via readSettings), $.store.set (via runCommand), $.tool.call (via stopTask), $.ui.close (via togglePane), $.ui.invalidate (via changed), $.ui.log (via logOnce, pressStop), $.ui.open (via togglePane), $.ui.panes (via togglePane), $.ui.resolve, $.ui.status (via showStatus)
 
 Reach L2: it calls a tool.
 
@@ -83,7 +83,7 @@ Reach L2: it calls a tool.
 - Only tasks started while the mod is loaded are listed. After a resume, a `/reload-plugins` or an update, tasks started earlier are unknown to it.
 - Only background shells are listed; subagents, workflows and monitors are not.
 - A task that ends while its notification is still queued (the session was busy) stays listed until the notification arrives.
-- When a step of the mod's own fails, for example when the clock cannot be read, the Bash call, the TaskStop call and the task notification go on as they would without the mod, and an ended task still leaves the list. A task started while its step fails is not listed. One line names the failed step, once until the failure changes. A failed redraw on the 30-second tick or after a stop in the pane writes the same kind of line, and the next tick redraws again. When the call or the notification itself fails, its error reaches you as it came, with no line from the mod.
+- When a step of the mod's own fails, for example when the clock cannot be read, the Bash call, the TaskStop call and the task notification go on as they would without the mod, and an ended task still leaves the list. A task started while its step fails is not listed. One line names the failed step. Each step writes its line once until that step fails another way, so two steps that fail in turn write one line each. A failed redraw on the 30-second tick writes the same kind of line, and the next tick redraws again. A failed redraw after a stop in the pane leaves the pane as it was, so each press writes a line with the stop's result. When the call or the notification itself fails, its error reaches you as it came, with no line from the mod.
 
 ## Development
 
