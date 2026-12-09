@@ -1,5 +1,6 @@
 import { describe, expect, mock, test, tier, type Engine, type Plugin, type TestBody } from 'claude-code/testing'
 import type { CommandRunInput, On } from 'claude-code'
+import { savingText } from '../hooks/text'
 import { callRows } from './transcript'
 
 tier('user')
@@ -190,7 +191,8 @@ function world(on: On): World {
     w.files.delete(e.path)
     return { value: undefined }
   })
-  on('fs.read', (_, e) => {
+  on('fs.read', async (_, e) => {
+    await passPark(w, `read:${e.path}`)
     const text = w.files.get(e.path)
     if (text === undefined || w.readFails.has(e.path)) throw new Error(`ENOENT ${e.path}`)
     return { value: text }
@@ -951,6 +953,75 @@ describe('bash-diet', () => {
     expect(w.registered).toBe(true)
     expect(w.logs).toEqual([expect.stringMatching(/^the saving records of this session were not read: no implementation for fs\.read/)])
     expect((await $.command.run(run(''))).text).toBe('on · no Bash result shrunk yet')
+  })
+
+  // The person's choice: a records file the start could not read is read again before each record, and is
+  // written only once a read succeeds, with its own records first; while it cannot be read it stays as it was.
+  test('a saving records file the start could not read stays as it was, and keeps its records once it reads again', async ($, on) => {
+    const w = world(on)
+    const yesterday = `${GAIN_DIR}/2026-09-24-s1.jsonl`, today = `${GAIN_DIR}/2026-09-25-s1.jsonl`
+    const old = { at: w.clock.now() - 60_000, project: 'app', family: 'git status', raw: 400, shown: 100 }
+    put(w, yesterday, JSON.stringify({ ...old, at: w.clock.now() - 86_400_000 }))
+    put(w, today, JSON.stringify(old))
+    w.readFails.add(today)
+    await started($)
+    w.stdout = NOISY
+    const first = stdoutOf(await bash($, './build.sh'))
+    expect(w.files.get(today)).toBe(JSON.stringify(old))
+    w.readFails.delete(today)
+    const second = stdoutOf(await bash($, './build.sh'))
+    // Yesterday's record, today's, the result shrunk while the file could not be read, and this one.
+    const raw = 2 * old.raw + 2 * NOISY.length, shown = 2 * old.shown + first.length + second.length
+    expect(w.statuses.at(-1)).toBe(`4 result(s) shrunk · ${savingText(raw, shown)}`)
+    await bash($, './build.sh')
+    const kept = (w.files.get(today) ?? '').split('\n').filter(l => l !== '').map(l => JSON.parse(l) as Record<string, unknown>)
+    expect(kept).toHaveLength(3)
+    expect(kept[0]).toEqual(old)
+    expect(kept[1]).toMatchObject({ at: w.clock.now(), project: 'app', raw: NOISY.length, shown: second.length })
+    expect(w.logs).toEqual([expect.stringMatching(/^the saving records of this session were not read: no implementation for fs\.read/)])
+  })
+
+  // A records file read before another one fails is not taken back a second time once both read.
+  test('a records file read before another one fails is taken back once, once both read', async ($, on) => {
+    const w = world(on)
+    const today = `${GAIN_DIR}/2026-09-25-s1.jsonl`, yesterday = `${GAIN_DIR}/2026-09-24-s1.jsonl`
+    const old = { at: w.clock.now() - 60_000, project: 'app', family: 'git status', raw: 400, shown: 100 }
+    put(w, today, JSON.stringify(old))
+    put(w, yesterday, JSON.stringify({ ...old, at: w.clock.now() - 86_400_000 }))
+    w.readFails.add(yesterday)
+    await started($)
+    w.readFails.delete(yesterday)
+    w.stdout = NOISY
+    await bash($, './build.sh')
+    // Yesterday's record, today's and this one.
+    expect(w.statuses.at(-1)).toMatch(/^3 result\(s\) shrunk/)
+    const kept = (w.files.get(today) ?? '').split('\n').filter(l => l !== '').map(l => JSON.parse(l) as Record<string, unknown>)
+    expect(kept).toHaveLength(2)
+    expect(kept[0]).toEqual(old)
+  })
+
+  // Two results shrunk at once both wait for the one read, so no record is taken back twice.
+  test('two results shrunk while the records file is read take its records back once', async ($, on) => {
+    const w = world(on)
+    const today = `${GAIN_DIR}/2026-09-25-s1.jsonl`
+    const old = { at: w.clock.now() - 60_000, project: 'app', family: 'git status', raw: 400, shown: 100 }
+    put(w, today, JSON.stringify(old))
+    w.readFails.add(today)
+    await started($)
+    w.readFails.delete(today)
+    w.stdout = NOISY
+    const read = park(w, `read:${today}`)
+    const first = bash($, './build.sh')
+    await read.reached
+    const second = bash($, './build.sh')
+    // The second result has every other answer at once, so settling lets it reach the records read while
+    // the first read is still held there.
+    await w.clock.settle()
+    read.release()
+    await Promise.all([first, second])
+    const kept = (w.files.get(today) ?? '').split('\n').filter(l => l !== '').map(l => JSON.parse(l) as Record<string, unknown>)
+    expect(kept.filter(r => r.raw === old.raw)).toHaveLength(1)
+    expect(kept).toHaveLength(3)
   })
 
   // AGENTS.md "State mods": the section stands in the sidebar and the status line is cleared while the pane

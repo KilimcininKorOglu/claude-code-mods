@@ -36,6 +36,10 @@ type State = {
   /** Where the saving records go, this session's id and project, and its records so far. */
   gain?: { dir: string; sessionId: string; project: string }
   records: GainRecord[]
+  /** Whether this session's gain files were read, so a record may be written over them. */
+  seeded: boolean
+  /** The read of the gain files in flight, which a second caller waits for instead of reading again. */
+  seeding?: Promise<void>
   places?: Places
 }
 
@@ -279,6 +283,7 @@ async function shrink($: EngineInterface, state: State, command: string, plan: P
   if (text === undefined) return r
   const before = unfiltered(r, out)
   if (previewStays(out, filtered, text, before)) return r
+  await seedGain($, state)
   state.calls += 1
   state.rawChars += before.length
   state.shownChars += text.length
@@ -333,7 +338,8 @@ function ruleFilesOf(p: Places): RuleFile[] {
 /** Writes this session's records of the day to its file; a failure is logged once. */
 async function recordGain($: EngineInterface, state: State, family: string, raw: number, shown: number): Promise<void> {
   const g = state.gain
-  if (g === undefined) return
+  // Until the session's own records were read, writing the day file would put this record over them.
+  if (g === undefined || !state.seeded) return
   try {
     const at = await $.clock.now()
     state.records.push({ at, project: g.project, family, raw, shown })
@@ -355,16 +361,26 @@ const gainFiles = async ($: EngineInterface, dir: string): Promise<string[]> => 
 /**
  * Takes back this session's records and counts from its gain files, so a reloaded module (an edit, an
  * update, `/reload-plugins`) neither overwrites the records written before it nor restarts the count.
+ * A read that fails is tried again before the next result is counted.
  */
 async function seedGain($: EngineInterface, state: State): Promise<void> {
-  const g = state.gain
-  if (g === undefined || state.records.length > 0) return
+  if (state.gain === undefined || state.seeded) return
+  state.seeding ??= readOwnGain($, state, state.gain).finally(() => { state.seeding = undefined })
+  await state.seeding
+}
+
+/** Takes this session's records back and adds them to what was counted since the start. */
+async function readOwnGain($: EngineInterface, state: State, g: NonNullable<State['gain']>): Promise<void> {
   try {
     const own = (await gainFiles($, g.dir)).filter(n => n.endsWith(`-${g.sessionId}.jsonl`))
-    for (const name of own) state.records.push(...recordsOf(await $.fs.read(`${g.dir}/${name}`)).records)
-    state.calls = state.records.length
-    state.rawChars = state.records.reduce((n, r) => n + r.raw, 0)
-    state.shownChars = state.records.reduce((n, r) => n + r.shown, 0)
+    // Read into a list of its own: a later file that fails leaves nothing behind to be read twice.
+    const old: GainRecord[] = []
+    for (const name of own) old.push(...recordsOf(await $.fs.read(`${g.dir}/${name}`)).records)
+    state.records.push(...old)
+    state.calls += old.length
+    state.rawChars += old.reduce((n, r) => n + r.raw, 0)
+    state.shownChars += old.reduce((n, r) => n + r.shown, 0)
+    state.seeded = true
   } catch (err) {
     report($, state, 'the saving records of this session were not read', err)
   }
@@ -665,7 +681,7 @@ async function shrunk($: EngineInterface, state: State, command: string, plan: P
 }
 
 export const register: Register = on => {
-  const state: State = { enabled: true, excludes: [], calls: 0, rawChars: 0, shownChars: 0, lastErrors: new Map(), files: [], trusted: {}, records: [] }
+  const state: State = { enabled: true, excludes: [], calls: 0, rawChars: 0, shownChars: 0, lastErrors: new Map(), files: [], trusted: {}, records: [], seeded: false }
 
   // Reads no setting: each step that acts on one reads the store itself, so a store that does not answer
   // here does not keep the command from being registered.
