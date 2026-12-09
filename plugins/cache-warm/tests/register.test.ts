@@ -318,6 +318,41 @@ describe('keep warm', () => {
     expect(w.statuses.at(-1)).toBe(undefined)
   })
 
+  withSidebar('a closed sidebar leaves the window state to the status line', async ($, on) => {
+    const w = world(on, [])
+    const bar: Bar = { open: false, sections: [] }
+    seatSidebar(on, bar)
+    await $.session.start(session)
+    await $.command.run(run('cache-warm'))
+    expect(bar.sections).toEqual([])
+    expect(w.statuses.at(-1)).toBe('6h left · waiting for the first turn')
+  })
+
+  withSidebar('an open sidebar takes each ping entry into its stream, and the transcript stays clean', async ($, on) => {
+    const w = world(on, [warm])
+    const bar: Bar = { open: true, sections: [] }
+    seatSidebar(on, bar)
+    await $.session.start(session)
+    await $.command.run(run('cache-warm'))
+    await $.turn.complete(turn())
+    await w.clock.advance(50 * MIN)
+    expect(w.forks).toBe(1)
+    expect(bar.sections.filter(s => s.key === 'ping').map(s => s.lines)).toEqual([['ping sent · read 200k · wrote 0 · $0.05']])
+    expect(w.logs.filter(l => l.startsWith('ping'))).toEqual([])
+  })
+
+  withSidebar('a closed sidebar leaves each ping entry to the transcript line', async ($, on) => {
+    const w = world(on, [warm])
+    const bar: Bar = { open: false, sections: [] }
+    seatSidebar(on, bar)
+    await $.session.start(session)
+    await $.command.run(run('cache-warm'))
+    await $.turn.complete(turn())
+    await w.clock.advance(50 * MIN)
+    expect(w.forks).toBe(1)
+    expect(w.logs.filter(l => l.startsWith('ping'))).toEqual(['ping sent · read 200k · wrote 0 · $0.05'])
+  })
+
   withSidebar('the section carries the last transcript line under the window state', async ($, on) => {
     const w = world(on, [warm])
     const bar: Bar = { open: true, sections: [] }
@@ -1377,6 +1412,17 @@ describe('keep warm after a resume', () => {
     expect(w.logs.every(l => !l.startsWith('the cache expired'))).toBe(true)
     const entry = bar.sections.filter(s => s.key === 'event').at(-1)
     expect(entry?.lines[0]).toMatch(/^the cache expired while the session was closed\. The first message will re-write 300,000 tokens, about \$/)
+  })
+
+  withSidebar('while the watcher is off, a closed sidebar drops the cold-resume line, and the transcript stays clean', async ($, on) => {
+    const bar: Bar = { open: false, sections: [] }
+    seatSidebar(on, bar)
+    const w = world(on, [], { store: [] })
+    on('classic.SessionStart', () => ({}))
+    await $.session.start(session)
+    await $.classic.SessionStart(resumed(2 * 3600))
+    expect(w.logs.filter(l => l.startsWith('the cache expired'))).toEqual([])
+    expect(bar.sections).toEqual([])
   })
 
   withSidebar('while always runs, the cold-resume line stays a transcript line', async ($, on) => {
