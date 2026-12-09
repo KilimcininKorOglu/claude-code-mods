@@ -683,6 +683,20 @@ describe('always', () => {
     expect(w.logs).toEqual([expect.stringMatching(/^the minute's redraw failed, /), expect.stringMatching(/^the minute's redraw failed, /)])
   })
 
+  test('a redraw that fails another way within a streak says so at once', async ($, on) => {
+    const w = world(on, [], { store: [['always', true]] })
+    await $.session.start(session)
+    w.failStore = true
+    await w.clock.advance(2 * MIN)
+    w.failStore = false
+    w.failClock = true
+    await w.clock.advance(2 * MIN)
+    expect(w.logs).toEqual([
+      "the minute's redraw failed, no implementation for store.get",
+      "the minute's redraw failed, no implementation for clock.now",
+    ])
+  })
+
   test('a ping step whose stop fails as well is reported, not lost', async ($, on) => {
     const w = world(on, [warm], { store: [['always', true]] })
     await $.session.start({ ...session, isInteractive: false })
@@ -1023,6 +1037,42 @@ describe('store per session', () => {
     const r = await $.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'composer' } })
     expect(r).toMatchObject({ text: 'go on' })
     expect(w.logs.at(-1)).toMatch(/^the prompt step failed, no implementation for \S+$/)
+  })
+
+  test('a prompt step that fails the same way again says nothing new, and one that fails another way says so at once', async ($, on) => {
+    const w = world(on, [warm, warm, warm], { store: [['deadline:S1', START + 2 * HOUR], ['window:S1', 2 * HOUR]] })
+    await $.session.start({ ...session, isInteractive: false })
+    await $.turn.complete(turn())
+    await w.clock.advance(3 * HOUR)
+    w.failStore = true
+    await $.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'composer' } })
+    await $.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'composer' } })
+    w.failStore = false
+    w.failClock = true
+    await $.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'composer' } })
+    expect(w.logs.filter(l => l.includes('step failed'))).toEqual([
+      'the prompt step failed, no implementation for store.get',
+      'the prompt step failed, no implementation for clock.now',
+    ])
+  })
+
+  test('a prompt step and a compaction step that fail in turn write one line each', async ($, on) => {
+    const w = world(on, [warm, warm, warm], { store: [['deadline:S1', START + 2 * HOUR], ['window:S1', 2 * HOUR]] })
+    await $.session.start({ ...session, isInteractive: false })
+    await $.turn.complete(turn())
+    await w.clock.advance(3 * HOUR)
+    // The prompt fails at its first store read, the compaction at its clock: two steps, two kinds.
+    w.failStore = true
+    w.failClock = true
+    const messages = [{ role: 'user' as const, text: 'old', toolUses: [] }]
+    await $.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'composer' } })
+    await $.session.compact({ trigger: 'manual', messages })
+    await $.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'composer' } })
+    await $.session.compact({ trigger: 'manual', messages })
+    expect(w.logs.filter(l => l.includes('step failed'))).toEqual([
+      'the prompt step failed, no implementation for store.get',
+      'the compaction step failed, no implementation for clock.now',
+    ])
   })
 
   test('a message that fails beneath the mod reaches the caller as it came, with no line from the mod', async ($, on) => {

@@ -98,10 +98,19 @@ function hookFailureText(error: HookFailure): string {
  * too, and its replay rejects again: that rejection is the caller's as it came, with no line from the mod.
  * Every hook here calls `next` first, so the replay always returns what that call settled to.
  */
-async function reportHookFailure<R>($: EngineInterface, step: string, error: HookFailure, replay: () => Promise<R>): Promise<R> {
+async function reportHookFailure<R>($: EngineInterface, s: State, step: string, error: HookFailure, replay: () => Promise<R>): Promise<R> {
   const r = await replay()
-  $.ui.log(`the ${step} step failed, ${hookFailureText(error)}`)
+  logOnce($, s, step, `the ${step} step failed, ${hookFailureText(error)}`)
   return r
+}
+
+/**
+ * Writes a failure line once per step: the same failure again says nothing new, so a store that stays down
+ * does not write a line at every message, and a failure of another kind is said at once.
+ */
+function logOnce($: EngineInterface, s: State, step: string, text: string): void {
+  if (text !== s.lastErrors.get(step)) $.ui.log(text)
+  s.lastErrors.set(step, text)
 }
 
 function disarm(s: State): void {
@@ -287,16 +296,16 @@ async function redraw($: EngineInterface, s: State): Promise<void> {
 }
 
 /**
- * Reports the first failure of a streak only: a store that stays unreadable fails the redraw every minute,
- * and a line per minute would bury the transcript. A redraw that runs through ends the streak.
+ * Reports a failure once per streak: a store that stays unreadable fails the redraw every minute, and a line
+ * per minute would bury the transcript. A failure of another kind is said at once, and a redraw that runs
+ * through ends the streak.
  */
 async function redrawEachMinute($: EngineInterface, s: State): Promise<void> {
   try {
     await redraw($, s)
-    s.redrawFailing = false
+    s.lastErrors.delete('redraw')
   } catch (err) {
-    if (!s.redrawFailing) $.ui.log(`the minute's redraw failed, ${errorText(err)}`)
-    s.redrawFailing = true
+    logOnce($, s, 'redraw', `the minute's redraw failed, ${errorText(err)}`)
   }
 }
 
@@ -701,14 +710,14 @@ export const register: Register = on => {
       scheduleKeepWarm($, s)
     }
     return r
-  }).catch(($, e, next) => reportHookFailure($, 'session start', next.error, () => next(e)))
+  }).catch(($, e, next) => reportHookFailure($, s, 'session start', next.error, () => next(e)))
 
   // Only the origin is read; the prompt text passes through untouched.
   on('prompt.submit', async ($, e, next) => {
     const r = await next(e)
     await renewWindow($, s, (e.origin as { kind?: string } | undefined)?.kind)
     return r
-  }).catch(($, e, next) => reportHookFailure($, 'prompt', next.error, () => next(e)))
+  }).catch(($, e, next) => reportHookFailure($, s, 'prompt', next.error, () => next(e)))
 
   on('command.run', { command: 'cache-warm' }, async ($, e) => ({ text: await warmCommand($, s, String(e.args ?? '')) }))
 
@@ -736,5 +745,5 @@ export const register: Register = on => {
     disarm(s)
     await showStatus($, s)
     return r
-  }).catch(($, e, next) => reportHookFailure($, 'compaction', next.error, () => next(e)))
+  }).catch(($, e, next) => reportHookFailure($, s, 'compaction', next.error, () => next(e)))
 }
