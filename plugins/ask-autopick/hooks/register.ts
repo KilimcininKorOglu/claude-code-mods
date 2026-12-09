@@ -53,8 +53,8 @@ function leaveToPerson($: EngineInterface, error: unknown, pending: Promise<Tool
  */
 async function answerOrPick($: EngineInterface, minutes: number, questions: Question[], answers: Record<string, string>, pending: Promise<ToolCallResult>): Promise<ToolCallResult> {
   let answered: ToolCallResult | undefined
-  // Records the person's answer for the look after the settings read; a rejection reaches the call
-  // through the race or the return below, not through this branch.
+  // Records the person's answer for the look after the settings read. Its rejection branch also keeps the
+  // dialog a pick abandons handled; a rejection the call must see reaches it through the race or a return.
   pending.then(r => { answered = r }, () => undefined)
   let timer: { cancel: () => void } | undefined
   const expired = new Promise<'expired'>(resolve => {
@@ -73,8 +73,6 @@ async function answerOrPick($: EngineInterface, minutes: number, questions: Ques
   // An answer that landed while the settings were read is the person's.
   if (answered !== undefined) return answered
   if (!now.enabled) return pending
-  // The abandoned dialog settles on its own; its result is not the call's any more.
-  pending.catch(() => undefined)
   // The entry goes out on a timer, so no await stands between the last look at the dialog and the pick.
   const line = pickedLine(minutes, answers)
   $.clock.after(0, () => { void toPerson($, 'picked', line) })
