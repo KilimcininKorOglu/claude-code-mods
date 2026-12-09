@@ -185,8 +185,12 @@ Function hooks are early access. Claude Code loads them by default, so there is 
 Validated with `claude plugin validate`:
 
     ❯ ./register.ts hooks: session.start, classic.SessionStart, command.run{command=bash-diet}, tool.call{tool=Bash}, tool.call{tool=?}
-    ❯ ./register.ts calls: $.clock.after (via discoverAll), $.clock.now (via gainCommand, pruneGain, pruneRecall, recordGain, transcriptsOf), $.command.register, $.env.get (via locate, recallDir), $.fs.exists (via gainFiles, pruneRecall, refreshFile, removeAll, transcriptDirs), $.fs.list (via gainFiles, pruneRecall, transcriptDirs, transcriptsOf), $.fs.read (via gainCommand, refreshFile, seedGain, wholeText), $.fs.remove (via removeAll), $.fs.rename (via writeWhole), $.fs.stat (via refreshFile), $.fs.write (via writeWhole), $.process.run (via topLevelOf), $.process.spawn (via callsIn), $.session.id, $.session.model (via costCommand), $.session.root (via locate), $.session.usage (via costCommand)
-    ❯ ./register.ts calls: $.sidebar.set (via showGain), $.store.get (via readSettings), $.store.set (via setEnabled, setExcludes, setTrusted), $.tool.check (via withPlanFlags), $.ui.log (via activeRules, discoverAll, refreshFile, report), $.ui.status (via showGain)
+    ❯ ./register.ts answers its own command: command.run{command=bash-diet}
+    ❯ ./register.ts gating hook with .catch: classic.SessionStart
+    ❯ ./register.ts gating hook with .catch: tool.call{tool=Bash}
+    ❯ ./register.ts gating hook with .catch: tool.call{tool=?}
+    ❯ ./register.ts calls: $.clock.after (via discoverAll), $.clock.now (via gainCommand, pruneGain, pruneRecall, recordGain, transcriptsOf), $.command.register, $.env.get (via locate, recallDir), $.fs.exists (via filesIn, pruneRecall, refreshFile, removeAll, transcriptDirs), $.fs.list (via filesIn, pruneRecall, transcriptDirs, transcriptsOf), $.fs.read (via gainCommand, refreshFile, seedGain, wholeText), $.fs.remove (via removeAll), $.fs.rename (via writeWhole), $.fs.stat (via refreshFile), $.fs.write (via writeWhole), $.process.run (via topLevelOf), $.process.spawn (via callsIn), $.session.id, $.session.model (via costCommand), $.session.root (via locate), $.session.usage (via costCommand)
+    ❯ ./register.ts calls: $.sidebar.set (via showGain), $.store.get (via readSettings), $.store.set (via setEnabled, setExcludes, setTrusted), $.tool.check (via withPlanFlags), $.ui.log (via activeRules, discoverAll, logOnce, refreshFile), $.ui.status (via showGain)
 
 Reach L2: it writes files and runs processes.
 
@@ -200,6 +204,7 @@ Reach L2: it writes files and runs processes.
 
 - A filter reads the output's known shape. A tool that changes its output format can make a filter keep less than it should; the full output file and `BASH_DIET_RAW=1` are your way back.
 - The middle of a failed command's output over 10,000 characters is dropped by Claude Code before the mod ever sees it. The mod cannot bring it back; it only tells you it was cut.
+- When a step of the mod's own fails, for example when its settings cannot be read or a filter fails, the command and the session start go on as they would without the mod. One line names the failed step, once until the failure changes. When the mod added a flag to a command and then cannot filter its output, the model reads the output as printed, with a note that names the flag. When the command or the session start itself fails, its error reaches you as it came, with no line from the mod.
 - A backgrounded command (`run_in_background`) is not filtered, because its result is a task id.
 - A command inside `$(...)`, a heredoc or a process substitution, or one whose output is redirected to a file, is not filtered.
 - A chain of several printing commands gets only the generic cleanup (colour codes, carriage-return redraws, repeated lines).

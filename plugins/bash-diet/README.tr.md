@@ -185,8 +185,12 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 `claude plugin validate` ile doğrulandı:
 
     ❯ ./register.ts hooks: session.start, classic.SessionStart, command.run{command=bash-diet}, tool.call{tool=Bash}, tool.call{tool=?}
-    ❯ ./register.ts calls: $.clock.after (via discoverAll), $.clock.now (via gainCommand, pruneGain, pruneRecall, recordGain, transcriptsOf), $.command.register, $.env.get (via locate, recallDir), $.fs.exists (via gainFiles, pruneRecall, refreshFile, removeAll, transcriptDirs), $.fs.list (via gainFiles, pruneRecall, transcriptDirs, transcriptsOf), $.fs.read (via gainCommand, refreshFile, seedGain, wholeText), $.fs.remove (via removeAll), $.fs.rename (via writeWhole), $.fs.stat (via refreshFile), $.fs.write (via writeWhole), $.process.run (via topLevelOf), $.process.spawn (via callsIn), $.session.id, $.session.model (via costCommand), $.session.root (via locate), $.session.usage (via costCommand)
-    ❯ ./register.ts calls: $.sidebar.set (via showGain), $.store.get (via readSettings), $.store.set (via setEnabled, setExcludes, setTrusted), $.tool.check (via withPlanFlags), $.ui.log (via activeRules, discoverAll, refreshFile, report), $.ui.status (via showGain)
+    ❯ ./register.ts answers its own command: command.run{command=bash-diet}
+    ❯ ./register.ts gating hook with .catch: classic.SessionStart
+    ❯ ./register.ts gating hook with .catch: tool.call{tool=Bash}
+    ❯ ./register.ts gating hook with .catch: tool.call{tool=?}
+    ❯ ./register.ts calls: $.clock.after (via discoverAll), $.clock.now (via gainCommand, pruneGain, pruneRecall, recordGain, transcriptsOf), $.command.register, $.env.get (via locate, recallDir), $.fs.exists (via filesIn, pruneRecall, refreshFile, removeAll, transcriptDirs), $.fs.list (via filesIn, pruneRecall, transcriptDirs, transcriptsOf), $.fs.read (via gainCommand, refreshFile, seedGain, wholeText), $.fs.remove (via removeAll), $.fs.rename (via writeWhole), $.fs.stat (via refreshFile), $.fs.write (via writeWhole), $.process.run (via topLevelOf), $.process.spawn (via callsIn), $.session.id, $.session.model (via costCommand), $.session.root (via locate), $.session.usage (via costCommand)
+    ❯ ./register.ts calls: $.sidebar.set (via showGain), $.store.get (via readSettings), $.store.set (via setEnabled, setExcludes, setTrusted), $.tool.check (via withPlanFlags), $.ui.log (via activeRules, discoverAll, logOnce, refreshFile), $.ui.status (via showGain)
 
 Reach L2: dosya yazar ve process çalıştırır.
 
@@ -200,6 +204,7 @@ Reach L2: dosya yazar ve process çalıştırır.
 
 - Bir filtre, çıktının bilinen biçimini okur. Çıktı biçimini değiştiren bir araç, filtrenin gerekenden az satır tutmasına neden olabilir. Bu durumda tam çıktı dosyasını ve `BASH_DIET_RAW=1` kullanabilirsiniz.
 - 10.000 karakteri aşan başarısız bir komut çıktısının ortası, mod onu görmeden önce Claude Code tarafından atılır. Mod bu kısmı geri getiremez. Sadece çıktının kesildiğini gösterir.
+- Modun kendi adımlarından biri başarısız olursa komut ve session başlangıcı mod yokmuş gibi devam eder. Örneğin ayarlar okunamazsa veya bir filtre başarısız olursa bu olur. Mod başarısız adımı tek bir satırla yazar. Hata değişmedikçe bu satırı tekrar yazmaz. Mod bir komuta flag ekledikten sonra çıktıyı filtreleyemezse model çıktıyı olduğu gibi okur. Model ayrıca eklenen flag'in adını veren bir not alır. Komutun veya session başlangıcının kendisi başarısız olursa hata size olduğu gibi ulaşır. Mod bu durumda satır yazmaz.
 - Arka planda çalıştırılan bir komut (`run_in_background`) filtrelenmez, çünkü onun sonucu bir task id'sidir.
 - `$(...)`, bir heredoc ya da process substitution içindeki bir komut ve çıktısı bir dosyaya yönlendirilen bir komut filtrelenmez.
 - Çıktı yazdıran birden çok komuttan oluşan bir zincir sadece genel temizlikten geçer (renk kodları, carriage return ile yeniden çizilen satırlar, tekrarlanan satırlar).
