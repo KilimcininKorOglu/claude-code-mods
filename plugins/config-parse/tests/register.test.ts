@@ -34,9 +34,13 @@ const run = (args: string): CommandRunInput => ({
   command: 'config-parse', args, origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 },
 })
 
+/** A git repository: its root and the paths its index holds, relative to the root. */
+type Repo = { top: string; staged: string[] }
+
 /**
  * The text every read answers with, what python answers, what the index holds, the lines logged, the
- * repository root git answers, and the store every window shares, which a test writes as another window.
+ * repository root git answers, the session's current directory, a second repository a `cd` can reach, and
+ * the store every window shares, which a test writes as another window.
  */
 type World = {
   file: string
@@ -48,12 +52,66 @@ type World = {
   cwdFails?: true
   toolFails?: true
   bashFails?: true
+  gitDown?: true
+  indexBroken?: true
   pythonCwd: (string | undefined)[]
   staged: string[]
   argv: (readonly string[])[]
   logs: string[]
   top: string
+  cwd: string
+  other?: Repo
   store: Map<string, unknown>
+}
+
+/** git's own path resolution on macOS, where `/tmp` is a link to `/private/tmp`. */
+const realPath = (p: string) => p.replace(/^\/tmp\//, '/private/tmp/')
+
+const gitOut = (exitCode: number, stdout: string, stderr = '') =>
+  ({ value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode, stdout, stderr } })
+
+/** The repository a directory is in, as git finds it through the real path. */
+function repoOf(w: World, cwd: string): Repo | undefined {
+  const dir = realPath(`${cwd}/`)
+  const repos = [{ top: w.top, staged: w.staged }, ...(w.other === undefined ? [] : [w.other])]
+  return repos.find(r => dir.startsWith(`${r.top}/`))
+}
+
+/** A pathspec as git reads it without `--literal-pathspecs`: `*`, `?` and `[...]` are glob characters. */
+function globOf(spec: string): RegExp {
+  const body = spec.replace(/\[[^\]]*\]|[*?]|[.+^${}()|\\]/g, t => (t === '*' ? '.*' : t === '?' ? '.' : t.startsWith('[') ? t : `\\${t}`))
+  return new RegExp(`^${body}$`)
+}
+
+/** git 2.55's answer to a path outside the repository: English only under `LC_ALL=C`. */
+function outsideText(path: string, top: string, env: Record<string, string> | undefined): string {
+  return env?.LC_ALL === 'C'
+    ? `fatal: ${path}: '${path}' is outside repository at '${top}'`
+    : `onulmaz: ${path}: '${path}', '${top}' konumunda depo dışında`
+}
+
+/** `git diff --cached --name-only -z`, answered with the exit codes and texts git 2.55 gave in a measured repository. */
+function diffAnswer(w: World, argv: readonly string[], cwd: string, env: Record<string, string> | undefined) {
+  const repo = repoOf(w, cwd)
+  if (repo === undefined) return gitOut(129, '', "error: unknown option `cached'\nusage: git diff --no-index [<options>] <path> <path> [<pathspec>...]")
+  if (w.indexBroken === true) return gitOut(128, '', `fatal: ${repo.top}/.git/index: index file smaller than expected`)
+  const at = argv.indexOf('--')
+  if (at < 0) return gitOut(0, repo.staged.map(f => `${f}\0`).join(''))
+  const path = realPath(argv[at + 1] ?? '')
+  if (!path.startsWith(`${repo.top}/`)) return gitOut(128, '', outsideText(path, repo.top, env))
+  const spec = path.slice(repo.top.length + 1)
+  const held = repo.staged.filter(f => (argv.includes('--literal-pathspecs') ? f === spec : globOf(spec).test(f)))
+  return gitOut(0, held.map(f => `${f}\0`).join(''))
+}
+
+/** What git answers: the root of the directory's repository, or the index; a run cut at its limit throws. */
+function gitAnswer(w: World, argv: readonly string[], cwd: string, env: Record<string, string> | undefined) {
+  if (argv.includes('--show-toplevel')) {
+    const repo = repoOf(w, cwd)
+    return repo === undefined ? gitOut(128, '', 'fatal: not a git repository (or any of the parent directories): .git') : gitOut(0, `${repo.top}\n`)
+  }
+  if (w.gitDown === true) throw new Error('git did not finish in time')
+  return diffAnswer(w, argv, cwd, env)
 }
 
 /** What python answers: a run cut at its limit, or the exit; the directory it ran in is kept. */
@@ -76,7 +134,7 @@ function bashTool(w: World) {
 }
 
 function world(on: On): World {
-  const w: World = { file: '', python: { exitCode: 0, stderr: '' }, pythonCwd: [], staged: ['package.json', '.env'], argv: [], logs: [], top: ROOT, store: new Map() }
+  const w: World = { file: '', python: { exitCode: 0, stderr: '' }, pythonCwd: [], staged: ['package.json', '.env'], argv: [], logs: [], top: ROOT, cwd: ROOT, store: new Map() }
   on('store.get', (_, e) => {
     if (w.storeFails === true) throw new Error('the store file is locked')
     return { value: w.store.get(e.key) }
@@ -88,7 +146,7 @@ function world(on: On): World {
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.cwd', () => {
     if (w.cwdFails === true) throw new Error('the session directory is gone')
-    return { value: ROOT }
+    return { value: w.cwd }
   })
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
@@ -99,10 +157,7 @@ function world(on: On): World {
   on('fs.exists', () => ({ value: w.gone !== true }) as never)
   on('process.run', (_, e) => {
     w.argv.push(e.argv)
-    if (e.argv[0] === 'git') {
-      const out = e.argv.includes('--show-toplevel') ? `${w.top}\n` : w.staged.join('\0')
-      return { value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: out, stderr: '' } }
-    }
+    if (e.argv[0] === 'git') return gitAnswer(w, e.argv, e.init?.cwd ?? w.cwd, e.init?.env)
     return pythonAnswer(w, e.init?.cwd)
   })
   on('tool.call', { tool: 'Edit' }, () => editTool(w))
@@ -419,6 +474,82 @@ describe('config-parse', () => {
     expect((await bash($, 'git add package.json && git commit -m fix')).deny).toContain('package.json')
     // A pathspec commits the file from the working tree, staged or not.
     expect((await bash($, 'git commit -m fix package.json')).deny).toContain('package.json')
+  })
+
+  test('a commit after a cd into another repository stops on the broken file that index holds', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.other = { top: '/Users/u/other', staged: ['package.json'] }
+    w.file = '{"a": 1,}'
+    await $.tool.call({ tool: 'Edit', file_path: '/Users/u/other/package.json', old_string: 'a', new_string: 'b' } as never)
+    await $.command.run(run('mode deny'))
+    w.staged = ['src/main.ts']
+    // The commit runs where the session is now, so it records the other repository's index.
+    w.cwd = '/Users/u/other'
+    expect((await bash($, 'git commit -m fix')).deny).toContain('package.json')
+  })
+
+  test('a commit after a cd into another repository runs when that index holds none of the open files', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.file = '{"a": 1,}'
+    await edit($, 'package.json')
+    await $.command.run(run('mode deny'))
+    w.staged = ['package.json']
+    w.other = { top: '/Users/u/other', staged: ['src/main.ts'] }
+    w.cwd = '/Users/u/other'
+    // The broken file is outside the repository the commit records.
+    expect((await bash($, 'git commit -m other')).result).toBe('ran')
+    w.cwd = ROOT
+    expect((await bash($, 'git commit -m fix')).deny).toContain('package.json')
+  })
+
+  test('a commit stops on a staged broken file whose path reaches the session through a link', async ($, on) => {
+    const w = world(on)
+    // macOS reaches /tmp through a link to /private/tmp, and git answers with the real path.
+    w.top = '/private/tmp/proj'
+    w.cwd = '/tmp/proj'
+    w.staged = ['package.json']
+    await $.session.start({ surface: null, isInteractive: true, cwd: '/tmp/proj' })
+    w.file = '{"a": 1,}'
+    await $.tool.call({ tool: 'Edit', file_path: '/tmp/proj/package.json', old_string: 'a', new_string: 'b' } as never)
+    await $.command.run(run('mode deny'))
+    expect((await bash($, 'git commit -m fix')).deny).toContain('package.json')
+  })
+
+  test('a broken file whose name holds glob characters is not taken for a staged file its name matches', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.file = '{"a": 1,}'
+    await edit($, 'app/[id]/config.json')
+    await $.command.run(run('mode deny'))
+    // `app/[id]/config.json` read as a glob matches `app/i/config.json`; the index holds only that file.
+    w.staged = ['app/i/config.json']
+    expect((await bash($, 'git commit -m other')).result).toBe('ran')
+    w.staged = ['app/[id]/config.json']
+    expect((await bash($, 'git commit -m fix')).deny).toContain('app/[id]/config.json')
+  })
+
+  test('a commit stops on every open file when git cannot say what the index holds', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.file = '{"a": 1,}'
+    await edit($, 'package.json')
+    await $.command.run(run('mode deny'))
+    w.staged = ['src/main.ts']
+    // The session moved out of every repository: git answers no index (exit 129).
+    w.cwd = '/Users/u/scratch'
+    expect((await bash($, 'git commit -m other')).deny).toContain('package.json')
+    // The index file is damaged: exit 128 with another text than a path outside the repository.
+    w.cwd = ROOT
+    w.indexBroken = true
+    expect((await bash($, 'git commit -m other')).deny).toContain('package.json')
+    // git does not finish in time.
+    w.indexBroken = undefined
+    w.gitDown = true
+    expect((await bash($, 'git commit -m other')).deny).toContain('package.json')
+    w.gitDown = undefined
+    expect((await bash($, 'git commit -m other')).result).toBe('ran')
   })
 
   test('the turn end measures the open file again and the next prompt carries the note', async ($, on) => {

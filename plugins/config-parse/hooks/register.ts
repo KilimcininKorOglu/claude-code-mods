@@ -177,20 +177,37 @@ async function recheckOpen($: EngineInterface, state: State): Promise<void> {
   }
 }
 
+/** git's answer to a path outside the repository, with exit 128 as every fatal error; `LC_ALL=C` keeps it in English. */
+const OUTSIDE = " is outside repository at '"
+
 /**
- * The files this commit holds, by absolute path, or undefined when git did not answer. Read before the
- * command runs, so it is the index as the commit will take it.
+ * Whether the index of the repository at `cwd` holds `path`, or undefined when git did not say. git resolves
+ * the path itself, so a link such as `/tmp` to `/private/tmp` still matches; `--literal-pathspecs` keeps a
+ * `[`, `*` or `?` in the name from matching another file. A path outside the repository is not in its index.
+ */
+async function isStaged($: EngineInterface, cwd: string, path: string): Promise<boolean | undefined> {
+  const r = await $.process.run(['git', '--literal-pathspecs', 'diff', '--cached', '--name-only', '-z', '--', path], { cwd, env: { LC_ALL: 'C' } })
+  if (r.exitCode === 0) return r.stdout !== ''
+  return r.stderr.includes(OUTSIDE) ? false : undefined
+}
+
+/**
+ * The open files this commit holds, by absolute path, or undefined when git did not answer. Read before the
+ * command runs and where the session is now, because the commit records the index of the repository a Bash
+ * `cd` moved it to.
  */
 async function stagedPaths($: EngineInterface, state: State): Promise<Set<string> | undefined> {
   try {
-    const cwd = state.root ?? (await $.session.cwd())
-    const top = await $.process.run(['git', 'rev-parse', '--show-toplevel'], { cwd })
-    const staged = await $.process.run(['git', 'diff', '--cached', '--name-only', '-z'], { cwd })
-    if (top.exitCode !== 0 || staged.exitCode !== 0) return undefined
-    const base = top.stdout.trim()
-    return new Set(staged.stdout.split('\0').filter(Boolean).map(p => `${base}/${p}`))
+    const cwd = await $.session.cwd()
+    const staged = new Set<string>()
+    for (const { path } of state.open.values()) {
+      const held = await isStaged($, cwd, path)
+      if (held === undefined) return undefined
+      if (held) staged.add(path)
+    }
+    return staged
   } catch {
-    // No git here, or the command did not run: the findings are not narrowed.
+    // The directory is gone, or git did not run: the findings are not narrowed.
     return undefined
   }
 }

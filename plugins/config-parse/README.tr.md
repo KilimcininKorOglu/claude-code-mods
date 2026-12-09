@@ -17,7 +17,7 @@
        config-parse: 1 file(s) still do not parse: package.json. Fix them.
 
    Bu not her prompt'ta değil, her turn'de bir kez gönderilir. Bu not olmasaydı sorun sadece düzenleme anında bir kez gösterilirdi. Sonra pane'de kalırdı ve model onu unuturdu. Size yeni bir satır gösterilmez, çünkü pane aynı sorunu zaten gösterir.
-8. `deny` modunda bir dosya parse edilemediği sürece `git commit`, `git push` ve `git merge` komutları da durdurulur. Mod bir komutu durdurmadan önce açık bütün dosyaları yeniden parse eder. Model dosyaları düzelttiyse komut otomatik olarak çalışır. Tek başına çalışan ve index'i commit eden bir `git commit` sadece kendi dosyalarından sorumludur (bkz. Sınırlar). Mod bunun için index'i okur (`git diff --cached --name-only -z`). Commit açık dosyaların hiçbirini içermiyorsa çalışır. Kaç sorunun hâlâ açık olduğu tek bir satırla gösterilir. `push` ve `merge` için okunacak bir index yoktur. Bu yüzden bu komutlarda bütün sorunlar geçerlidir. Bu gate'i atlamanın bir yolu yoktur. `--dry-run`, `--help` ve `-h` çalışır. Ancak bozuk bir dosyanın gerçek commit'i dosya düzeltilene kadar bekler. Varsayılan mod `note` modudur ve hiçbir işlemi durdurmaz.
+8. `deny` modunda bir dosya parse edilemediği sürece `git commit`, `git push` ve `git merge` komutları da durdurulur. Mod bir komutu durdurmadan önce açık bütün dosyaları yeniden parse eder. Model dosyaları düzelttiyse komut otomatik olarak çalışır. Tek başına çalışan ve index'i commit eden bir `git commit` sadece kendi dosyalarından sorumludur (bkz. Sınırlar). Mod bunun için açık her dosyayı git'e sorar. Git, session'ın şu an bulunduğu repository'nin index'inde bu dosyanın olup olmadığını söyler (`git --literal-pathspecs diff --cached --name-only -z -- <dosya>`). Index açık dosyaların hiçbirini içermiyorsa commit çalışır. Kaç sorunun hâlâ açık olduğu tek bir satırla gösterilir. `push` ve `merge` için okunacak bir index yoktur. Bu yüzden bu komutlarda bütün sorunlar geçerlidir. Bu gate'i atlamanın bir yolu yoktur. `--dry-run`, `--help` ve `-h` çalışır. Ancak bozuk bir dosyanın gerçek commit'i dosya düzeltilene kadar bekler. Varsayılan mod `note` modudur ve hiçbir işlemi durdurmaz.
 
 Canlı testte sonunda fazladan bir virgül olan bir JSON dosyası için not gönderildi (`Property name must be a string literal`). `a: 1: 2` ile bozulan bir YAML dosyası için python hatası gösterildi. Ardından yapılan `a: 1` Write çağrısı sorunu `parses as YAML again` ile kapattı.
 
@@ -45,15 +45,15 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 `claude plugin validate` ile doğrulandı:
 
     ❯ ./register.ts hooks: session.start, command.run{command=config-parse}, tool.call{tool=Edit}, tool.call{tool=Write}, turn.complete, prompt.submit, tool.call{tool=Bash}
-    ❯ ./register.ts calls: $.command.register, $.fs.exists (via isGone), $.fs.read (via fileText), $.process.run (via pythonCheck, shownRootOf, stagedPaths), $.session.cwd, $.sidebar.clear (via closeOne), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log
+    ❯ ./register.ts calls: $.command.register, $.fs.exists (via isGone), $.fs.read (via fileText), $.process.run (via isStaged, pythonCheck, shownRootOf), $.session.cwd, $.sidebar.clear (via closeOne), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log
 
 Reach L2: mod dosya okur ve bir process çalıştırır.
 
     1. Okur:         her Edit ve Write çağrısının path'ini, her Bash çağrısının komutunu, düzenlenen JSON ve .env dosyalarının metnini; turn sonunda açık her dosyayı yeniden
-    2. Çalıştırır:   YAML ve TOML dosyaları için argv ile python3 -c; dosyaları repository köküne göre göstermek için session başında bir kez git rev-parse --show-toplevel; deny modunda bir commit sırasında git rev-parse --show-toplevel ve git diff --cached --name-only -z
+    2. Çalıştırır:   YAML ve TOML dosyaları için argv ile python3 -c; dosyaları repository köküne göre göstermek için session başında bir kez git rev-parse --show-toplevel; deny modunda bir commit sırasında açık her dosya için bir kez LC_ALL=C ile git --literal-pathspecs diff --cached --name-only -z -- <dosya>
     3. Gönderir:     modele dosya adını ve parse hatasını; sorun açık kaldığı sürece bir sonraki prompt'la bir not daha; makineden dışarı hiçbir şey çıkmaz
     4. Saklar:       açık/kapalı ayarını ve modu $.store içinde
-    5. Düşman girdi: path tool çağrısından gelir ve python'a hiçbir zaman bir shell üzerinden değil, tek bir argv öğesi olarak verilir; python programı sabit bir metindir ve sys.argv[1] değerini okur
+    5. Düşman girdi: path tool çağrısından gelir ve python'a hiçbir zaman bir shell üzerinden değil, tek bir argv öğesi olarak verilir; python programı sabit bir metindir ve sys.argv[1] değerini okur; git path'i -- sonrasında tek bir argv öğesi olarak alır ve harfi harfine okur
 
 ## Sınırlar
 
@@ -61,7 +61,7 @@ Reach L2: mod dosya okur ve bir process çalıştırır.
 - `deny` modunu atlamanın bir yolu yoktur. Bir sorun düzeltilemiyorsa gate'i `/config-parse mode note` ile siz kapatırsınız.
 - Bir git komutu modun `git commit|push|merge` olarak tanıyamadığı bir wrapper, alias ya da script ile çalışırsa gate'ten geçer.
 - Bir commit, sadece tek başına çalışıyorsa ve index'i olduğu gibi commit ediyorsa index'e göre daraltılır. Şu commit'ler daraltılmaz ve bunlarda açık sorunların hepsi geçerlidir: başka bir komutla zincirlenen commit (`git add x && git commit -m y`); pathspec verilen commit; `-a`, `-i`, `-o`, `-p`, `--all`, `--include`, `--only`, `--interactive`, `--patch` veya `--pathspec-from-file` seçeneğini alan commit (`--patc` gibi kısaltılmış biçimler de dahil); başka bir repository, work tree veya index üzerinde çalışan commit (`-C`, `--git-dir`, `--work-tree`, `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_COMMON_DIR`). Bu commit'lerin her biri, önceden okunan index'te olmayan dosyaları commit edebilir.
-- Index komut çalışmadan önce okunur. Bu okuma ile komutun çalışması arasında dosyaları değişen bir commit, okuma anındaki index'e göre ölçülür.
+- Index komut çalışmadan önce, session'ın o an bulunduğu dizinde okunur. Bu okuma ile komutun çalışması arasında dosyaları değişen bir commit, okuma anındaki index'e göre ölçülür. Git bir dosya için cevap vermezse (repository yoksa, index bozuksa ya da komut zamanında bitmezse) commit daraltılmaz.
 - `.env` satırının sadece biçimi kontrol edilir. Yanlış bir değer, eksik bir tırnak ya da tekrarlanan bir key sorun sayılmaz.
 - Yorumlu bir JSON dosyası, modun tanımadığı bir adla kaydedilmişse bozuk olarak gösterilir. Bu, 1. maddedeki listenin dışındaki bir `.json` adıdır. Böyle bir dosya katı kurallarla okunur.
 - YAML ve TOML için `python3` gerekir. `python3` olmayan bir bilgisayarda bu dosyalar hiçbir zaman kontrol edilmez.
