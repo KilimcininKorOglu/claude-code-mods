@@ -18,7 +18,7 @@ GitHub Actions'ta `actions/checkout@v4` olarak yazılan bir adım, workflow'un �
 
        action-pin: .github/workflows/ci.yml uses actions by a moving ref: actions/checkout@v4 → 08c6903cd8c0fde910a37f88322edcfb5dd907a8
 
-   Not ve satır ayrı kanallardan gider. Model satırı görmez. Siz de notu görmezsiniz. Workflow path'i, session'ın başladığı git repository'sinin köküne göre yazılır. Dosya repository dışındaysa path, session'ın dizinine göre yazılır. Bu path aynı zamanda sidebar kaydının key'idir. Böylece her workflow'un kendi kaydı olur. Kök dizin session başında bir kez okunur, çünkü Bash'te çalışan bir `cd` session'ın dizinini değiştirir.
+   Not ve satır ayrı kanallardan gider. Model satırı görmez. Siz de notu görmezsiniz. Workflow path'i, session'ın başladığı git repository'sinin köküne göre yazılır. Dosya repository dışındaysa path, session'ın dizinine göre yazılır. Bu path aynı zamanda sidebar kaydının key'idir. Böylece her workflow'un kendi kaydı olur. Kök dizin session başında bir kez okunur, çünkü Bash'te çalışan bir `cd` session'ın dizinini değiştirir. Mod önce workflow'un dizinini gerçek path'ine çevirir. Bu yüzden `/tmp/x/.github/workflows/ci.yml` ve `/private/tmp/x/.github/workflows/ci.yml` tek bir workflow'dur ve tek bir sorun açar.
 6. [sidebar](../sidebar) açıksa sorun transcript yerine sidebar'ın stream'ine yazılır. Böylece transcript temiz kalır. Önce workflow kırmızı renkte yazılır. Ardından her action için bir satır gelir. Bu satırda action adı varsayılan renkte, değişken ref kırmızı, ref'in gösterdiği commit gri renktedir. Sidebar yoksa satır yukarıdaki gibi transcript'e yazılır.
 7. Sorun, workflow bu action'ları sabitleyene kadar açık kalır. Mod sonraki her Edit ve Write çağrısından sonra açık bütün workflow'ları yeniden okur. Bütün ref'leri sabitlenen workflow'un sorunu kapanır. Silinen bir workflow'un sorunu da kapanır, çünkü dosya artık hiçbir action kullanmaz. Dosya yerinde duruyor ama okunamıyorsa sorun açık kalır, çünkü okunamayan bir dosya hiçbir şeyi kanıtlamaz:
 
@@ -61,11 +61,11 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
     ❯ ./register.ts gating hook with .catch: tool.call{tool=Bash}
     ❯ ./register.ts gating hook with .catch: tool.call{tool=Edit}
     ❯ ./register.ts gating hook with .catch: tool.call{tool=Write}
-    ❯ ./register.ts calls: $.command.register, $.fs.exists (via isThere), $.fs.read (via stillMoving), $.http.fetch (via resolveSha), $.process.run (via shownRootOf), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via logOnce, report, toPerson)
+    ❯ ./register.ts calls: $.command.register, $.fs.exists (via isThere), $.fs.read (via stillMoving), $.fs.stat (via landedPath), $.http.fetch (via resolveSha), $.process.run (via shownRootOf), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via logOnce, report, toPerson)
 
 Reach L3: network'e erişir.
 
-    1. Okur:         her Edit ve Write çağrısının path'ini ve eklediği metni; Bash komutunun metnini; sorun açık kaldığı sürece ve turn sonunda açık her workflow'u yeniden
+    1. Okur:         her Edit ve Write çağrısının path'ini ve eklediği metni; düzenlemenin değişken ref eklediği her workflow'un dizininin gerçek path'ini; Bash komutunun metnini; sorun açık kaldığı sürece ve turn sonunda açık her workflow'u yeniden
     2. Çalıştırır:   session başında bir kez git rev-parse --show-toplevel (workflow'ları repository köküne göre göstermek için)
     3. Gönderir:     herkese açık action adını ve ref'ini (örneğin actions/checkout ve v4) api.github.com'a; her düzenleme için en fazla 10 tane, her biri session başına bir kez; token, repository içeriği ya da dosya path'i göndermez
     4. Saklar:       açık/kapalı ayarını ve modu $.store içinde; çözülen SHA'lar session boyunca bellekte kalır
@@ -82,6 +82,7 @@ Reach L3: network'e erişir.
 - Gate'in kendisi hata verirse ya da hook'un süresi dolarsa komut `deny` modunda `stopped: the gate could not measure the open workflows (<neden>)` metniyle durdurulur. Komut yeniden çalıştırılınca ölçüm tekrarlanır. Kontrolü hata veren bir Edit veya Write çağrısı ise geçerli kalır ve size `the edit was not checked: <neden>` satırı gösterilir. Bu satır, kontrol farklı bir nedenle hata verene kadar bir kez yazılır. Sorgu hatası ve kontrol hatası kendi satırlarını ayrı tutar. Bu yüzden ikisi sırayla hata verse de her biri bir kez yazılır. Edit veya Write çağrısının kendisi başarısız olursa hata size olduğu gibi ulaşır. Mod bu durumda satır yazmaz.
 - Gate komutun metnini okur. `git commit` komutunu gizleyen bir script ya da alias ile yapılan commit durdurulmaz.
 - `deny` modunda açık bir workflow sorunu olduğu sürece her commit durdurulur. Session'ın düzenlediği başka bir repository'deki sorun da buna dahildir.
+- Kendisi bir link olan workflow kendi adını korur. Bu yüzden link üzerinden yapılan düzenleme ile link'in gösterdiği dosyanın düzenlenmesi iki ayrı sorun açar.
 
 ## Geliştirme
 

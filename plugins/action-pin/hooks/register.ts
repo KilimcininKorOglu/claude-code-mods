@@ -15,7 +15,7 @@ const HEADERS = { Accept: 'application/vnd.github.sha', 'User-Agent': 'action-pi
  * this session, so one workflow does not ask GitHub twice, the refs the model is owed a note for, the last
  * failure line written for each step, so the same one is logged once, every lookup line written since the
  * last edit whose every lookup resolved, and the root every workflow is shown against, read once at the
- * session's start (`shownRootOf`).
+ * session's start (`shownRootOf`). An open workflow is keyed by the path it lands at (`landedPath`).
  */
 type State = { enabled: boolean; mode: Mode; shas: Map<string, string>; open: Map<string, string[]>; owed: string[]; lastErrors: Map<string, string>; lookupErrors: Set<string>; root?: string }
 
@@ -168,16 +168,35 @@ async function closeResolved($: EngineInterface, state: State, skip?: string): P
   return left
 }
 
+/**
+ * Where an edited workflow lands: its directory resolved, with the name the tool gave. `/tmp/x/...` and
+ * `/private/tmp/x/...` are then one finding, shown against the root git answers with its real path. The
+ * path as given when the directory cannot be resolved. The Edit and Write tools take absolute paths only,
+ * and a workflow's directory is never the disk's root, so the name follows a `/` that is not the first.
+ */
+async function landedPath($: EngineInterface, path: string): Promise<string> {
+  const cut = path.lastIndexOf('/')
+  try {
+    const dir = await $.fs.stat(path.slice(0, cut + 1), { resolve: true })
+    return dir.realPath === undefined ? path : `${dir.realPath}/${path.slice(cut + 1)}`
+  } catch {
+    // The directory was not resolved: the path is used as the tool gave it.
+    return path
+  }
+}
+
 /** Adds the note to an edit that pins an action to a moving ref, and closes what a later edit fixed. */
-async function afterEdit($: EngineInterface, state: State, path: string, before: string, after: string, r: ToolCallResult): Promise<ToolCallResult> {
+async function afterEdit($: EngineInterface, state: State, given: string, before: string, after: string, r: ToolCallResult): Promise<ToolCallResult> {
   if (r.deny !== undefined || r.isError === true) return r
   await readSettings($, state)
   if (!state.enabled) return r
-  const found = isWorkflow(path) ? unpinnedUses(before, after) : []
+  // The given path names the workflow; its resolved directory may not hold `.github/workflows`.
+  const found = isWorkflow(given) ? unpinnedUses(before, after) : []
   if (found.length === 0) {
     await closeResolved($, state)
     return r
   }
+  const path = await landedPath($, given)
   const uses = await withShas($, state, found)
   state.open.set(path, openRefs(state.open.get(path), uses))
   // The note goes to the model, the finding to the person: neither reads the other's channel.

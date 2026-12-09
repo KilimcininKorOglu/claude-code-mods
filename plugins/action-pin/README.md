@@ -18,7 +18,7 @@ A GitHub Actions step written as `actions/checkout@v4` runs whatever code that t
 
        action-pin: .github/workflows/ci.yml uses actions by a moving ref: actions/checkout@v4 → 08c6903cd8c0fde910a37f88322edcfb5dd907a8
 
-   The note and the line are separate channels: the model never reads the line, and you never read the note. The workflow is shown relative to the git repository the session started in, or to the session's directory outside a repository. That path also keys its sidebar entry, so each workflow keeps an entry of its own. The root is read once at the session's start, because a Bash `cd` moves the session's own directory.
+   The note and the line are separate channels: the model never reads the line, and you never read the note. The workflow is shown relative to the git repository the session started in, or to the session's directory outside a repository. That path also keys its sidebar entry, so each workflow keeps an entry of its own. The root is read once at the session's start, because a Bash `cd` moves the session's own directory. The workflow's directory is resolved to its real path first, so `/tmp/x/.github/workflows/ci.yml` and `/private/tmp/x/.github/workflows/ci.yml` are one workflow with one finding.
 6. With the [sidebar](../sidebar) open, the finding goes into its stream instead and the transcript stays clean. The workflow comes first in red, then one line per action: the action in the default colour, the moving ref red, the commit it points at faint. Without the sidebar, the line lands in the transcript as above.
 7. A finding stays open until the workflow pins those actions. After each later Edit or Write the mod reads every open workflow again, and one whose refs are all pinned closes. A workflow that is no longer there closes too, because it uses no action any more. One that is there but cannot be read keeps its finding, because an unread file proves nothing:
 
@@ -61,11 +61,11 @@ Validated with `claude plugin validate`:
     ❯ ./register.ts gating hook with .catch: tool.call{tool=Bash}
     ❯ ./register.ts gating hook with .catch: tool.call{tool=Edit}
     ❯ ./register.ts gating hook with .catch: tool.call{tool=Write}
-    ❯ ./register.ts calls: $.command.register, $.fs.exists (via isThere), $.fs.read (via stillMoving), $.http.fetch (via resolveSha), $.process.run (via shownRootOf), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via logOnce, report, toPerson)
+    ❯ ./register.ts calls: $.command.register, $.fs.exists (via isThere), $.fs.read (via stillMoving), $.fs.stat (via landedPath), $.http.fetch (via resolveSha), $.process.run (via shownRootOf), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via logOnce, report, toPerson)
 
 Reach L3: it reaches the network.
 
-    1. Reads:    the path and the new text of each Edit and Write; the Bash command text; each open workflow again while a finding stands, also at the turn's end
+    1. Reads:    the path and the new text of each Edit and Write; the real path of the directory of each workflow an edit gives a moving ref; the Bash command text; each open workflow again while a finding stands, also at the turn's end
     2. Runs:     git rev-parse --show-toplevel once at the session's start, to show workflows against the repository root
     3. Sends:    the public action name and its ref (for example actions/checkout and v4) to api.github.com, at most 10 per edit, once each per session; no token, no repository content, no file path
     4. Persists: in $.store, the on/off setting and the mode; the resolved SHAs live in memory for one session
@@ -82,6 +82,7 @@ Reach L3: it reaches the network.
 - A gate that fails (an error, or its hook runs out of time) stops the command in `deny` mode with `stopped: the gate could not measure the open workflows (<reason>)`; running the command again measures again. An Edit or Write whose check fails stands, and you read `the edit was not checked: <reason>` once until the check fails another way. A failed lookup and a failed check each keep their own line, so the two failing in turn write one line each. An Edit or Write that fails on its own reaches you as it failed, with no line from the mod.
 - The gate reads the command text. A commit through a script or an alias that hides `git commit` is not stopped.
 - In `deny` mode a commit stops while any workflow finding is open, also one in another repository the session edited.
+- A workflow that is itself a link keeps its own name, so an edit through the link and an edit of the file it points to are two findings.
 
 ## Development
 

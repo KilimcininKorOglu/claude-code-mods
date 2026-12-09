@@ -50,6 +50,20 @@ type World = {
   setFails: boolean
   /** Bash fails beneath the mod. */
   bashFails: boolean
+  /** Every path `$.fs.stat` was asked; `statDown` makes it fail, `statWithheld` answers no real path. */
+  stats: string[]; statDown: boolean; statWithheld: boolean
+}
+
+/** macOS reaches /tmp through a link to /private/tmp. */
+const realPath = (p: string) => p.replace(/^\/tmp\//, '/private/tmp/')
+
+/** `$.fs.stat(dir, { resolve: true })`: where the directory lands, a look that fails, or one with no real path. */
+function statAnswer(w: World, path: string, resolve: boolean) {
+  w.stats.push(path)
+  if (w.statDown) throw new Error('EIO: the volume did not answer')
+  // A real path ends in no `/`.
+  const real = realPath(path).replace(/\/+$/, '')
+  return { value: { kind: 'dir', size: 0, mtimeMs: 0, isLink: false, ...(resolve && !w.statWithheld ? { realPath: real } : {}) } } as never
 }
 
 function bashTool(w: World) {
@@ -94,7 +108,7 @@ async function githubAnswer(w: World, url: string) {
 }
 
 function world(on: On): World {
-  const w: World = { urls: [], logs: [], fails: false, holdUntil: 1, held: [], readFails: false, storeFails: false, files: new Map(), store: new Map(), toolFails: false, registerFails: false, commands: [], startFails: false, setFails: false, bashFails: false }
+  const w: World = { urls: [], logs: [], fails: false, holdUntil: 1, held: [], readFails: false, storeFails: false, files: new Map(), store: new Map(), toolFails: false, registerFails: false, commands: [], startFails: false, setFails: false, bashFails: false, stats: [], statDown: false, statWithheld: false }
   on('store.get', (_, e) => {
     if (w.storeFails) throw new Error('the store is not readable')
     return { value: w.store.get(e.key) }
@@ -105,6 +119,7 @@ function world(on: On): World {
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('http.fetch', (_, e) => githubAnswer(w, e.url))
   on('fs.exists', (_, e) => ({ value: w.files.has(e.path) }))
+  on('fs.stat', (_, e) => statAnswer(w, e.path, e.resolve === true))
   on('fs.read', (_, e) => {
     const text = w.files.get(e.path)
     if (w.readFails) throw new Error('EACCES')
@@ -154,6 +169,56 @@ describe('action-pin', () => {
     await edit($, WORKFLOW, '', '  - uses: actions/checkout@v4')
     expect(bar.sections).toEqual([{ key: '.github-workflows-ci.yml', lines: [WORKFLOW, `actions/checkout@v4 → ${SHA}`] }])
     expect(w.logs).toEqual([])
+  })
+
+  test('a workflow reached through a link and by its real path is one finding, shown against the root', async ($, on) => {
+    const w = world(on)
+    // macOS reaches /tmp through a link to /private/tmp; the session's directory is the real path.
+    await $.session.start({ surface: null, isInteractive: true, cwd: '/private/tmp/proj' })
+    const real = `/private/tmp/proj/${WORKFLOW}`
+    const r = await $.tool.call({ tool: 'Write', file_path: `/tmp/proj/${WORKFLOW}`, content: '  - uses: actions/checkout@v4' } as never)
+    expect(r.context?.[0]).toContain(`actions/checkout@v4 → ${SHA}`)
+    // The file the edit wrote is not read again, so its finding stands though the world holds no such file.
+    expect(w.logs).toEqual([`${WORKFLOW} uses actions by a moving ref: actions/checkout@v4 → ${SHA}`])
+    await $.tool.call({ tool: 'Edit', file_path: real, old_string: '', new_string: '  - uses: actions/checkout@v4' } as never)
+    expect(w.logs).toHaveLength(2)
+    expect((await $.command.run(run(''))).text).toBe('on · mode note · 1 workflow(s) still use a moving ref')
+    // Pinned through the link, the one finding closes.
+    w.files.set(real, `  - uses: actions/checkout@${SHA} # v4\n`)
+    await $.tool.call({ tool: 'Write', file_path: `/tmp/proj/${WORKFLOW}`, content: `  - uses: actions/checkout@${SHA} # v4` } as never)
+    expect(w.logs.slice(2)).toEqual([`every action of ${WORKFLOW} is pinned to a commit now: actions/checkout@v4`])
+    expect((await $.command.run(run(''))).text).toBe('on · mode note · no workflow is open')
+  })
+
+  test('a directory that cannot be resolved leaves the path as the tool gave it, and the finding still opens', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.files.set(`${ROOT}/${WORKFLOW}`, '  - uses: actions/checkout@v4\n')
+    w.statDown = true
+    expect((await edit($, WORKFLOW, '', '  - uses: actions/checkout@v4')).context?.[0]).toContain('actions/checkout@v4')
+    // A look that answers no real path.
+    w.statDown = false
+    w.statWithheld = true
+    expect((await edit($, '.github/workflows/lint.yml', '', '  - uses: actions/cache@v4')).context?.[0]).toContain('actions/cache@v4')
+    expect(w.logs).toEqual([
+      `${WORKFLOW} uses actions by a moving ref: actions/checkout@v4 → ${SHA}`,
+      `.github/workflows/lint.yml uses actions by a moving ref: actions/cache@v4 → ${SHA}`,
+    ])
+    expect((await $.command.run(run(''))).text).toBe('on · mode note · 2 workflow(s) still use a moving ref')
+  })
+
+  test('no directory is resolved for a file that is not a workflow, an edit that adds no moving ref, or while the mod is off', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await edit($, 'src/ci.yml', '', '  - uses: actions/checkout@v4')
+    await edit($, WORKFLOW, '', `  - uses: actions/checkout@${SHA} # v4`)
+    await $.command.run(run('off'))
+    await edit($, WORKFLOW, '', '  - uses: actions/checkout@v4')
+    expect(w.stats).toEqual([])
+    // Once on, the workflow's directory is resolved, not the file: a workflow that is a link keeps its own name.
+    await $.command.run(run('on'))
+    await edit($, WORKFLOW, '', '  - uses: actions/checkout@v4')
+    expect(w.stats).toEqual([`${ROOT}/.github/workflows`])
   })
 
   withSidebar('two workflows under a long directory keep one sidebar key each', async ($, on) => {
