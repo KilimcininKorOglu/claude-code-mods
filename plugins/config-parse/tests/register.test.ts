@@ -47,6 +47,7 @@ type World = {
   storeFails?: true
   cwdFails?: true
   toolFails?: true
+  bashFails?: true
   pythonCwd: (string | undefined)[]
   staged: string[]
   argv: (readonly string[])[]
@@ -66,6 +67,12 @@ function pythonAnswer(w: World, cwd: string | undefined) {
 function editTool(w: World) {
   if (w.toolFails === true) throw new Error('the tool failed beneath')
   return { result: 'ok' } as never
+}
+
+/** What the Bash tool answers: the command ran, or Bash failed on its own. */
+function bashTool(w: World) {
+  if (w.bashFails === true) throw new Error('bash failed beneath')
+  return { result: 'ran' } as never
 }
 
 function world(on: On): World {
@@ -100,7 +107,7 @@ function world(on: On): World {
   })
   on('tool.call', { tool: 'Edit' }, () => editTool(w))
   on('tool.call', { tool: 'Write' }, () => editTool(w))
-  on('tool.call', { tool: 'Bash' }, () => ({ result: 'ran' }) as never)
+  on('tool.call', { tool: 'Bash' }, () => bashTool(w))
   return w
 }
 
@@ -297,6 +304,31 @@ describe('config-parse', () => {
     await $.command.run(run('mode note'))
     w.storeFails = true
     expect((await bash($, 'git commit -m wip')).result).toBe('ran')
+  })
+
+  test('a gate that cannot measure stops nothing once the person turned the mod off', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.file = '{"a": 1,}'
+    await edit($, 'package.json')
+    await $.command.run(run('mode deny'))
+    await $.command.run(run('off'))
+    w.storeFails = true
+    const r = await bash($, 'git commit -m wip')
+    expect(r.deny).toBe(undefined)
+    expect(r.result).toBe('ran')
+  })
+
+  test('a command that Bash fails on its own reaches the caller as it came, with no deny from the gate', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.file = '{"a": 1,}'
+    await edit($, 'package.json')
+    await $.command.run(run('mode deny'))
+    // The index holds another file, so the gate lets the commit go to Bash, which fails beneath.
+    w.staged = ['src/main.ts']
+    w.bashFails = true
+    await expect(bash($, 'git commit -m other')).rejects.toThrow(/^no implementation for tool\.call/)
   })
 
   test('an edit whose check fails stands, and the person reads once that it was not checked', async ($, on) => {
