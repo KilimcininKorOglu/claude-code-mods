@@ -460,9 +460,9 @@ async function registerCommands($: EngineInterface): Promise<void> {
 
 async function warmCommand($: EngineInterface, s: State, args: string): Promise<string> {
   const command = parseWarmArgs(args)
+  if (command.kind === 'error') return command.text
+  await loadStored($, s)
   switch (command.kind) {
-    case 'error':
-      return command.text
     case 'status':
       await followAlways($, s)
       return statusText(s, await $.clock.now()) ?? idleText(s)
@@ -483,10 +483,22 @@ async function warmCommand($: EngineInterface, s: State, args: string): Promise<
   }
 }
 
+/**
+ * Starts the conversation /clear opens. The old window is ended in any case, also when its keys cannot be
+ * deleted, so nothing of the old session's id or window carries into the new one; the new session has
+ * nothing stored yet, so it is read as soon as its id is.
+ */
 async function clearSession($: EngineInterface, s: State): Promise<void> {
-  await stop($, s, null)
-  resetForClear(s)
+  try {
+    // Also when the start could not read the old window: its keys are this id's, and they end here.
+    await stop($, s, null)
+  } finally {
+    resetForClear(s)
+    s.sid = ''
+    s.loaded = false
+  }
   s.sid = await $.session.id()
+  s.loaded = true
   // stop drew the state before the reset; the pane shows the cleared one either way.
   if (await readAlways($, s)) await startEndless($, s)
   else await showStatus($, s)
@@ -611,6 +623,41 @@ async function startStored($: EngineInterface, s: State, now: number): Promise<v
 }
 
 /**
+ * Reads the session id and what the store holds for it, once. Every hook and command that acts on the
+ * window waits for this first, so one that comes while the session start still reads waits for that same
+ * read instead of acting on a window that is not there yet; a read that failed is tried again by the next.
+ */
+async function loadStored($: EngineInterface, s: State): Promise<void> {
+  if (s.loaded) return
+  s.loading ??= readStored($, s).finally(() => { s.loading = undefined })
+  await s.loading
+}
+
+async function readStored($: EngineInterface, s: State): Promise<void> {
+  s.sid = await $.session.id()
+  const now = await $.clock.now()
+  await prune($, now)
+  await pruneRequests($, s, now)
+  await restore($, s, now)
+  await readFast($, s)
+  // A reload gets no classic.SessionStart, and a ping can come before the first turn names the model.
+  s.model ??= await $.session.model()
+  await startStored($, s, now)
+  s.loaded = true
+}
+
+/** Whether the stored state is read; a read that fails is said once, and the hook acts on nothing. */
+async function isLoaded($: EngineInterface, s: State): Promise<boolean> {
+  try {
+    await loadStored($, s)
+    return true
+  } catch (err) {
+    logOnce($, s, 'load', `the stored window of this session was not read, ${errorText(err)}; the next message, turn or command reads it again`)
+    return false
+  }
+}
+
+/**
  * Sends the keep-warm message after a resume. The resumed process has no reply to fork, so no ping can
  * go before one comes, and the cache would lapse an hour after the last request while the person wrote
  * nothing. The message is a real turn: it reads the cache, and its end arms the ping again. It runs from
@@ -618,6 +665,7 @@ async function startStored($: EngineInterface, s: State, now: number): Promise<v
  * or failed submit is reported.
  */
 async function keepWarmAfterResume($: EngineInterface, s: State): Promise<void> {
+  if (!(await isLoaded($, s))) return
   await followAlways($, s)
   const now = await $.clock.now()
   if (!wantsKeepWarm(s, now)) return
@@ -668,26 +716,19 @@ async function seedFromTranscript($: EngineInterface, s: State, now: number): Pr
 export const register: Register = on => {
   const s = freshState()
 
+  // The steps that cannot fail come first, and the command registration last, so a store or a registration
+  // that fails leaves the timers and the stored window running.
   on('session.start', async ($, e, next) => {
     const r = await next(e)
-    s.sid = await $.session.id()
     s.interactive = e.isInteractive
-    const now = await $.clock.now()
-    await prune($, now)
-    await pruneRequests($, s, now)
-    await restore($, s, now)
-    await readFast($, s)
-    // A reload gets no classic.SessionStart, and a ping can come before the first turn names the model.
-    s.model ??= await $.session.model()
-    await startStored($, s, now)
-    await registerCommands($)
-    // A -p run draws nothing, so only an interactive session redraws on a timer, and only while a window runs.
-    if (e.isInteractive) $.clock.every(REDRAW_MS, () => { if (hasWindow(s)) void redrawEachMinute($, s) })
-    await showStatus($, s)
     s.started = true
     scheduleKeepWarm($, s)
+    // A -p run draws nothing, so only an interactive session redraws on a timer, and only while a window runs.
+    if (e.isInteractive) $.clock.every(REDRAW_MS, () => { if (hasWindow(s)) void redrawEachMinute($, s) })
+    if (await isLoaded($, s)) await showStatus($, s)
+    await registerCommands($)
     return r
-  })
+  }).catch(($, e, next) => reportHookFailure($, s, 'session start', next.error, () => next(e)))
 
   // /clear arrives only through the classic seam, and a resume brings the
   // fields Claude Code computes for settings hooks.
@@ -698,42 +739,39 @@ export const register: Register = on => {
       await clearSession($, s)
       return r
     }
-    // The last ping this session kept, also when this seam runs before session.start restored it.
-    s.sid ||= await $.session.id()
-    s.lastRead ??= pingRecordOf(await $.store.get(lastKey(s)))
-    const line = seedFromResume(s, e, await $.clock.now())
-    s.model ??= await $.session.model()
-    if (line) await logEvent($, s, line, eventShort(line))
     // The conditions are read when the timer fires, which scheduleKeepWarm starts after session.start too.
-    if (e.source === 'resume') {
-      s.keepWarmDue = true
-      scheduleKeepWarm($, s)
-    }
+    if (e.source === 'resume') s.keepWarmDue = true
+    // The last ping this session kept, also when this seam runs before session.start read it.
+    const ready = await isLoaded($, s)
+    const line = seedFromResume(s, e, await $.clock.now())
+    if (line && ready) await logEvent($, s, line, eventShort(line))
+    scheduleKeepWarm($, s)
     return r
   }).catch(($, e, next) => reportHookFailure($, s, 'session start', next.error, () => next(e)))
 
   // Only the origin is read; the prompt text passes through untouched.
   on('prompt.submit', async ($, e, next) => {
     const r = await next(e)
-    await renewWindow($, s, (e.origin as { kind?: string } | undefined)?.kind)
+    if (await isLoaded($, s)) await renewWindow($, s, (e.origin as { kind?: string } | undefined)?.kind)
     return r
   }).catch(($, e, next) => reportHookFailure($, s, 'prompt', next.error, () => next(e)))
 
   on('command.run', { command: 'cache-warm' }, async ($, e) => ({ text: await warmCommand($, s, String(e.args ?? '')) }))
 
   on('command.run', { command: 'cache-status' }, async $ => {
+    await loadStored($, s)
     await followAlways($, s)
     return { text: card(s, await $.clock.now()) }
   })
 
   on('turn.step', async function* ($, e, next) {
-    if (!e.agentId) await stampRequest($, s)
+    if (!e.agentId && (await isLoaded($, s))) await stampRequest($, s)
     yield* next(e)
   })
 
   on('turn.complete', async ($, e, next) => {
     const r = await next(e)
-    if (!e.agentId) await afterTurn($, s, e.durationMs, e.usage)
+    if (!e.agentId && (await isLoaded($, s))) await afterTurn($, s, e.durationMs, e.usage)
     return r
   })
 

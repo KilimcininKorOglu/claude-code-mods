@@ -89,7 +89,39 @@ type World = {
    * as `no implementation for <event>`.
    */
   failBeneath?: boolean
+  /** The session id `$.session.id()` answers; /clear starts a conversation under another one. */
+  sid: string
+  /** Every store key the mod set or deleted, in order. */
+  writes: string[]
+  /** `$.session.id()` rejects. */
+  failSid?: boolean
+  /** `$.command.register` rejects. */
+  failRegister?: boolean
+  /** A store read held until the test releases it. */
+  park?: { key: string; arrive: () => void; gate: Promise<void> }
 }
+
+/** Keeps the next read of `key` waiting until the test releases it; `reached` settles once a hook is held there. */
+function park(w: World, key: string): { reached: Promise<void>; release: () => void } {
+  let arrive = (): void => undefined
+  let release = (): void => undefined
+  const reached = new Promise<void>(r => { arrive = r })
+  const gate = new Promise<void>(r => { release = r })
+  w.park = { key, arrive, gate }
+  return { reached, release }
+}
+
+/** Holds a read at the parked key once; every other read passes at once. */
+async function passPark(w: World, key: string): Promise<void> {
+  const p = w.park
+  if (p === undefined || p.key !== key) return
+  w.park = undefined
+  p.arrive()
+  await p.gate
+}
+
+/** Store keys written under no session id, which a session whose id was never read would write. */
+const keysWithNoId = (w: World) => w.writes.filter(k => k.endsWith(':'))
 
 const storeFailure = () => new Error('the store cannot be read')
 
@@ -122,31 +154,42 @@ function world(on: On, answers: ForkAnswer[], opts: { store?: [string, unknown][
     transcripts: new Map(),
     transcriptPath: TRANSCRIPT,
     sent: [],
+    sid: opts.sid ?? 'S1',
+    writes: [],
   }
   on('session.info', () => ({ value: { transcriptPath: w.transcriptPath } }))
   on('settings.read', () => ({ value: w.settings }))
   on('fs.exists', (_, e) => ({ value: w.transcripts.has(e.path) }))
   on('fs.stat', (_, e) => ({ value: { kind: 'file' as const, size: 1, mtimeMs: w.transcripts.get(e.path) ?? 0, isLink: false } }))
-  on('store.get', (_, e) => {
+  on('store.get', async (_, e) => {
+    await passPark(w, e.key)
     if (w.failStore === true) throw storeFailure()
     return { value: w.store.get(e.key) }
   })
   on('store.set', (_, e) => {
     if (w.failStore === true) throw storeFailure()
+    w.writes.push(e.key)
     w.store.set(e.key, e.value)
     return { value: undefined }
   })
   on('store.delete', (_, e) => {
     if (w.failStore === true) throw storeFailure()
+    w.writes.push(e.key)
     w.store.delete(e.key)
     return { value: undefined }
   })
   on('store.keys', () => ({ value: [...w.store.keys()] }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('session.id', () => ({ value: opts.sid ?? 'S1' }))
+  on('session.id', () => {
+    if (w.failSid === true) throw new Error('the session id cannot be read')
+    return { value: w.sid }
+  })
   on('session.model', () => ({ value: 'claude-fable-5-1' }))
   on('session.usage', () => ({ value: { startedAt: START, context: { window: 1_000_000, tokens: w.live.tokens }, rateLimits: [] } }))
-  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('command.register', (_, e) => {
+    if (w.failRegister === true) throw new Error('the command cannot be registered')
+    return { value: { command: e.name } }
+  })
   on('turn.complete', (_, e) => ({ text: e.answer }))
   on('turn.step', async function* (_, e) {
     return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn' as const, usage: usage() }
@@ -707,11 +750,14 @@ describe('always', () => {
   })
 
   test('a resume whose step fails is reported, not lost', async ($, on) => {
-    const w = resumeWorld(on, [['request:S1', START - 30 * MIN]])
+    // With no window and no always, the cold-resume line reads the always switch before it is written.
+    const w = world(on, [], { store: [] })
+    on('classic.SessionStart', () => ({}))
+    w.live.tokens = 300_000
     await $.session.start({ ...session, isInteractive: false })
     w.failStore = true
-    await $.classic.SessionStart(resumed(30 * 60))
-    expect(w.logs.at(-1)).toMatch(/^the session start step failed, no implementation for \S+$/)
+    await $.classic.SessionStart(resumed(2 * 3600))
+    expect(w.logs.at(-1)).toBe('the session start step failed, no implementation for store.get')
   })
 
   test('a resume that fails beneath the mod reaches the caller as it came, with no line from the mod', async ($, on) => {
@@ -1134,7 +1180,7 @@ function resumeWorld(on: On, store: [string, unknown][]): World {
 }
 
 /** The fields Claude Code sends for a /clear. */
-const cleared = () => ({ session_id: 'S1', transcript_path: '/t', cwd: '/work', hook_event_name: 'SessionStart', source: 'clear' }) as never
+const cleared = (sid = 'S1') => ({ session_id: sid, transcript_path: '/t', cwd: '/work', hook_event_name: 'SessionStart', source: 'clear' }) as never
 
 describe('clear', () => {
   withSidebar('/clear draws the pane again from the cleared state, not from the tally it dropped', async ($, on) => {
@@ -1290,5 +1336,174 @@ describe('keep warm after a resume', () => {
     await $.classic.SessionStart(resumed(2 * 3600))
     expect(w.logs.some(l => l.startsWith('the cache expired while the session was closed'))).toBe(true)
     expect(bar.sections.some(s => s.key === 'event')).toBe(false)
+  })
+})
+
+/** A 90-minute window with 80 minutes left, whose last request was ten minutes ago: its ping is due in 40 minutes. */
+const STORED_WINDOW: [string, unknown][] = [['deadline:S1', START + 80 * MIN], ['window:S1', 90 * MIN], ['request:S1', START - 10 * MIN]]
+const notRead = (call: string) => `the stored window of this session was not read, no implementation for ${call}; the next message, turn or command reads it again`
+
+describe('a store that cannot be read at the session start', () => {
+  test('a session start that cannot read the store draws nothing, says so once, and the first turn that reads it runs the stored window', async ($, on) => {
+    const w = world(on, [warm], { store: STORED_WINDOW })
+    w.live.tokens = 300_000
+    w.failStore = true
+    await $.session.start(session)
+    expect(w.statuses).toEqual([])
+    await $.turn.complete(turn())
+    w.failStore = false
+    await $.turn.complete(turn())
+    expect(w.logs.filter(l => l.includes('was not read'))).toEqual([notRead('store.get')])
+    expect([w.store.get('deadline:S1'), w.store.get('window:S1')]).toEqual([START + 80 * MIN, 90 * MIN])
+    await w.clock.advance(50 * MIN)
+    expect(w.forks).toBe(1)
+  })
+
+  test('a session whose id cannot be read at its start writes no key until the id is read', async ($, on) => {
+    const w = world(on, [], { store: [] })
+    w.failSid = true
+    await $.session.start(session)
+    w.failSid = false
+    await $.command.run(run('cache-warm', '2h'))
+    await $.turn.complete(turn())
+    expect(keysWithNoId(w)).toEqual([])
+    expect(w.store.get('deadline:S1')).toBe(START + 2 * HOUR)
+    expect(w.logs.filter(l => l.includes('was not read'))).toEqual([notRead('session.id')])
+  })
+
+  test('a command the engine refuses to register is said once, and the stored window still pings on time', async ($, on) => {
+    const w = world(on, [warm], { store: STORED_WINDOW })
+    w.live.tokens = 300_000
+    w.failRegister = true
+    await $.session.start(session)
+    expect(w.logs.filter(l => l.includes('step failed'))).toEqual(['the session start step failed, no implementation for command.register'])
+    await w.clock.advance(40 * MIN - 1000)
+    expect(w.forks).toBe(0)
+    await w.clock.advance(1000)
+    expect(w.forks).toBe(1)
+  })
+
+  test('an off that comes while the start reads the stored window ends that window, and the read brings it back nowhere', async ($, on) => {
+    const w = world(on, [warm], { store: STORED_WINDOW })
+    w.live.tokens = 300_000
+    const held = park(w, 'window:S1')
+    const start = $.session.start(session)
+    await held.reached
+    const off = $.command.run(run('cache-warm', 'off'))
+    await w.clock.settle()
+    held.release()
+    await start
+    expect((await off).text).toBe('off')
+    await w.clock.advance(HOUR)
+    expect(w.forks).toBe(0)
+    expect(['deadline:S1', 'every:S1', 'window:S1'].filter(k => w.store.has(k))).toEqual([])
+  })
+
+  test('/cache-status reads the stored state first, so always pings one period after the stored request', async ($, on) => {
+    const w = world(on, [warm], { store: [['always', true], ['request:S1', START - 10 * MIN]] })
+    w.live.tokens = 300_000
+    w.failStore = true
+    await $.session.start(session)
+    w.failStore = false
+    await $.command.run(run('cache-status'))
+    await w.clock.advance(40 * MIN)
+    expect(w.forks).toBe(1)
+  })
+
+  test('a request of a turn reads the stored window, so a long turn pings one period after it', async ($, on) => {
+    const w = world(on, [warm], { store: STORED_WINDOW })
+    w.live.tokens = 300_000
+    w.failStore = true
+    await $.session.start(session)
+    w.failStore = false
+    await step($)
+    await w.clock.advance(50 * MIN)
+    expect(w.forks).toBe(1)
+  })
+
+  test('a message of the person reads the stored window, which then pings on time', async ($, on) => {
+    const w = world(on, [warm], { store: STORED_WINDOW })
+    w.live.tokens = 300_000
+    w.failStore = true
+    await $.session.start(session)
+    w.failStore = false
+    await $.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'composer' } })
+    await w.clock.advance(40 * MIN)
+    expect(w.forks).toBe(1)
+  })
+
+  test('a resume reads the stored state, so it can say the cache expired while the session was closed', async ($, on) => {
+    const w = world(on, [], { store: [['always', true]] })
+    on('classic.SessionStart', () => ({}))
+    w.live.tokens = 300_000
+    w.failStore = true
+    await $.session.start(session)
+    w.failStore = false
+    await $.classic.SessionStart(resumed(2 * 3600))
+    expect(w.logs.some(l => l.startsWith('the cache expired while the session was closed'))).toBe(true)
+  })
+
+  test('a resume that cannot read the stored state says only that, and claims nothing of the cache', async ($, on) => {
+    // A ping 10 minutes ago read the cache; the record of it sits in the store the resume cannot read.
+    const ping = { kind: 'ping', read: 300_000, write: 0, usd: 0, at: START - 10 * MIN }
+    const w = world(on, [], { store: [['last:S1', ping]] })
+    on('classic.SessionStart', () => ({}))
+    w.live.tokens = 300_000
+    w.failStore = true
+    await $.classic.SessionStart(resumed(2 * 3600))
+    expect(w.logs).toEqual(['the stored window of this session was not read, no implementation for store.get; the next message, turn or command reads it again'])
+  })
+
+  test('the keep-warm wait reads the stored window once the store answers, and sends the message for it', async ($, on) => {
+    const w = world(on, [warm], { store: [['deadline:S1', START + 5 * HOUR], ['window:S1', 6 * HOUR], ['request:S1', START - 30 * MIN]] })
+    on('classic.SessionStart', () => ({}))
+    w.live.tokens = 300_000
+    w.failStore = true
+    await $.session.start(session)
+    await $.classic.SessionStart(resumed(30 * 60))
+    w.failStore = false
+    await w.clock.advance(3000)
+    expect(w.sent).toEqual([KEEP_WARM_TEXT])
+  })
+
+  test('the stored state is read once: a window armed by hand under always runs on past the next turn', async ($, on) => {
+    const w = world(on, [warm], { store: [['always', true]] })
+    await $.session.start(session)
+    await $.command.run(run('cache-warm', '2h'))
+    await $.turn.complete(turn())
+    expect(w.statuses.at(-1)).toMatch(/^2h left/)
+  })
+
+  test('a /clear whose old window cannot be deleted leaves no old id behind: the next turn writes under the new one', async ($, on) => {
+    const w = world(on, [warm], { sid: 'A', store: [] })
+    on('classic.SessionStart', () => ({}))
+    await $.session.start(session)
+    await $.command.run(run('cache-warm', '1h'))
+    w.sid = 'B'
+    w.failStore = true
+    await $.classic.SessionStart(cleared('B'))
+    w.failStore = false
+    await $.turn.complete(turn())
+    expect([w.store.has('request:A'), w.store.has('request:B')]).toEqual([false, true])
+  })
+
+  test('a mistyped argument gets its usage also while the stored window cannot be read, and changes nothing', async ($, on) => {
+    const w = world(on, [warm], { store: [['deadline:S1', START + 5 * HOUR], ['window:S1', 6 * HOUR]] })
+    w.failStore = true
+    await $.session.start(session)
+    const before = [...w.store.entries()]
+    const r = await $.command.run(run('cache-warm', 'soon'))
+    expect([r.text, [...w.store.entries()]]).toEqual(['expects a window such as 6h or 90m, or always, off, or status', before])
+  })
+
+  test('a /clear ends the old window in the store also when the session start could not read it', async ($, on) => {
+    const w = world(on, [warm], { sid: 'A', store: [['deadline:A', START + 5 * HOUR], ['window:A', 6 * HOUR], ['every:A', 20 * MIN]] })
+    on('classic.SessionStart', () => ({}))
+    w.failStore = true
+    await $.session.start(session)
+    w.failStore = false
+    w.sid = 'B'
+    await $.classic.SessionStart(cleared('B'))
+    expect(['deadline:A', 'window:A', 'every:A'].filter(k => w.store.has(k))).toEqual([])
   })
 })

@@ -96,6 +96,13 @@ export interface State {
   keepWarmDue: boolean
   /** The last failure line written per step, so the same failure again says nothing new. */
   lastErrors: Map<string, string>
+  /**
+   * The session id and what the store holds for it were read. Until then no hook writes a key, because
+   * a key written with no id, or a window written over the one stored, would lose the stored state.
+   */
+  loaded: boolean
+  /** The read of the stored state in flight, which every hook that needs it waits for instead of starting another. */
+  loading?: Promise<void>
 }
 
 /** The rates the session bills now: its model, at fast mode rates while the setting says so. */
@@ -107,7 +114,7 @@ export function freshState(): State {
   return {
     sid: '', deadline: 0, endless: false, window: 0, renew: null, every: PING_AFTER_MS, always: false, lastRequestAt: 0, model: null, fast: false, ctx: 0,
     compacted: false, coldWrites: [], pending: null, lastRead: null, stopped: null, pinging: false, waitingReply: false, interactive: false, resumedAt: 0,
-    started: false, keepWarmDue: false, lastErrors: new Map(),
+    started: false, keepWarmDue: false, lastErrors: new Map(), loaded: false,
   }
 }
 
