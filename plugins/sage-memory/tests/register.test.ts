@@ -149,7 +149,8 @@ function world(on: On): World {
       return { value: { exitCode: 0, stdout: common ? '/src/my app/.git\n' : '/src/my app\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
     const stdout = e.argv[1] === '-p' ? w.node : launchLine(w)
-    if (e.argv.includes('--dir')) w.lost = undefined
+    // Only a launch that started the daemon brings it back; a refused one leaves it lost.
+    if (e.argv.includes('--dir') && w.launchError === undefined) w.lost = undefined
     return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('session.id', () => ({ value: 'sess-1' }))
