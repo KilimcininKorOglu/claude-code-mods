@@ -103,7 +103,7 @@ Section'da süre satırının altında gri renkte ikinci bir satır vardır. Bu 
 
 **Bir transcript satırı.** Satır şu durumlarda yazılır: soğuk bir cache write bir süre başlattığında ya da bir resume soğuk başladığında. Bu satır modele gönderilmez. Mod çalışmıyorken (süre yok, `always` kapalı) satır sidebar'ın stream'ine yazılır. Transcript'e hiçbir şey yazılmaz. Sidebar kapalıysa bu satır gösterilmez. Mod çalışırken yazılan satır değişmez.
 
-**Zamanlanmış bir iş ya da bir hook başarısız olduğunda bir transcript satırı.** Bu iş ping adımı, keep-warm mesajı ya da session başlangıcı, prompt veya compaction adımı olabilir. Satır hatayı da gösterir, örneğin `the prompt step failed, <hata>`. Başarısız bir hook olayı durdurmaz. Mesaj, resume ya da compaction yine devam eder. Dakikalık yeniden çizim kendi satırını (`the minute's redraw failed, <hata>`) her hata serisinde bir kez yazar. Satır ancak başarılı bir çizimden sonra yeniden yazılır.
+**Zamanlanmış bir iş ya da bir hook başarısız olduğunda bir transcript satırı.** Bu iş ping adımı, keep-warm mesajı ya da session başlangıcı, prompt veya compaction adımı olabilir. Satır hatayı da gösterir, örneğin `the prompt step failed, <hata>`. Başarısız bir hook olayı durdurmaz. Mesaj, resume ya da compaction yine devam eder. Olayın kendisi başarısız olursa hata size olduğu gibi ulaşır. Örneğin Claude Code bir compaction'ı bitiremezse bu olur. Mod bu durumda satır yazmaz. Dakikalık yenileme kendi satırını (`the minute's redraw failed, <hata>`) üst üste gelen hatalarda bir kez yazar. Satır ancak başarılı bir yenilemeden sonra yeniden yazılır.
 
 ## Fiyatlar
 
@@ -138,10 +138,13 @@ Modu yerel bir checkout'tan tek bir session için yüklemek için:
 `claude plugin validate` ile doğrulandı:
 
     ❯ ./register.ts hooks: session.start, classic.SessionStart, prompt.submit, command.run{command=cache-warm}, command.run{command=cache-status}, turn.step, turn.complete, session.compact
+    ❯ ./register.ts answers its own command: command.run{command=cache-warm}
+    ❯ ./register.ts answers its own command: command.run{command=cache-status}
     ❯ ./register.ts gating hook with .catch: classic.SessionStart
     ❯ ./register.ts gating hook with .catch: prompt.submit
     ❯ ./register.ts gating hook with .catch: session.compact
-    ❯ ./register.ts calls: $.clock.after (via arm, scheduleKeepWarm), $.clock.every, $.clock.now, $.command.register (via registerCommands), $.fs.exists (via seedFromTranscript), $.fs.stat (via seedFromTranscript), $.model.fork (via forkPing), $.prompt.submit (via keepWarmAfterResume), $.session.id, $.session.info (via seedFromTranscript), $.session.model, $.session.usage, $.settings.read (via readFast), $.sidebar.set (via logEvent, toSidebar, toStream), $.store.delete (via prune, pruneRequests, startEndless, startWindow, stop), $.store.get, $.store.keys (via prune, pruneRequests), $.store.set (via afterTurn, keepLastRead, startWindow, warmCommand), $.ui.log, $.ui.status (via showStatusAt)
+    ❯ ./register.ts calls: $.clock.after (via arm, scheduleKeepWarm), $.clock.every, $.clock.now, $.command.register (via registerCommands), $.fs.exists (via seedFromTranscript), $.fs.stat (via seedFromTranscript), $.model.fork (via forkPing), $.prompt.submit (via keepWarmAfterResume), $.session.id, $.session.info (via seedFromTranscript), $.session.model, $.session.usage, $.settings.read (via readFast), $.sidebar.set (via logEvent, toSidebar, toStream), $.store.delete (via prune, pruneRequests, startEndless, startWindow, stop), $.store.get, $.store.keys (via prune, pruneRequests), $.store.set (via afterTurn, keepLastRead, startWindow, warmCommand)
+    ❯ ./register.ts calls: $.ui.log (via guarded, logEvent, redrawEachMinute, reportHookFailure, seedFromTranscript, toStream), $.ui.status (via showStatusAt)
 
 Reach L2: mod Claude adına model isteği ve mesaj gönderir.
 
