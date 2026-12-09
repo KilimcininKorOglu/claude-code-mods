@@ -215,6 +215,46 @@ describe('commit-cadence', () => {
     expect(bar.sections).toHaveLength(2)
   })
 
+  withSidebar('a module loaded after off still clears the red entries the one before it drew', async ($, on) => {
+    // What an earlier module left after `off`: no paths, the keys of what it drew.
+    const store: Record<string, unknown> = { 'open:/work': { paths: [], keys: ['dirty-2'] } }
+    const w = world(on, store)
+    const bar: Bar = { open: true, sections: [], cleared: [] }
+    seatSidebar(on, bar)
+    await started($)
+    w.status = ''
+    await $.turn.complete(turn())
+    expect(bar.cleared).toEqual(['dirty-2'])
+    expect(bar.sections).toEqual([{ lines: [{ text: 'the working tree is clean again', kind: 'ok' }] }])
+    expect(store['open:/work']).toBe(undefined)
+  })
+
+  test('off in another window forgets the stored paths too, so a later module reports the tree again', async ($, on) => {
+    const store: Record<string, unknown> = {}
+    const w = world(on, store)
+    await started($)
+    w.status = DIRTY
+    await $.turn.complete(turn())
+    expect(store['open:/work']).toEqual({ paths: ['src/app.ts', 'src/new.ts'], keys: ['dirty-2'] })
+    store.enabled = false
+    await $.turn.complete(turn())
+    // The same as this window's own `off`: the paths are gone, the keys of the red entries stay.
+    expect(store['open:/work']).toEqual({ paths: [], keys: ['dirty-2'] })
+    expect(w.logs).toEqual(['2 uncommitted file(s): src/app.ts, src/new.ts'])
+  })
+
+  test('a module loaded while off forgets the stored paths and keeps the keys', async ($, on) => {
+    const store: Record<string, unknown> = { enabled: false, 'open:/work': { paths: ['src/app.ts', 'src/new.ts'], keys: ['dirty-2'] } }
+    const w = world(on, store)
+    await started($)
+    expect(store['open:/work']).toEqual({ paths: [], keys: ['dirty-2'] })
+    store.enabled = true
+    w.status = DIRTY
+    await $.turn.complete(turn())
+    // Turned on again, the same tree is reported again, as after this window's own `off`.
+    expect(w.logs).toEqual(['2 uncommitted file(s): src/app.ts, src/new.ts'])
+  })
+
   test('a setting another window stored applies here at the next hook that acts on it', async ($, on) => {
     const store: Record<string, unknown> = {}
     const w = world(on, store)

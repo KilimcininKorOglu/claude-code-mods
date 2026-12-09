@@ -53,13 +53,15 @@ function forgetOpen(state: State): void {
 
 /**
  * Reads the on/off setting from the store, which every window shares, so a change made in another
- * window applies here at the next hook that acts on it. A mod turned off there forgets its finding here
- * too, as `off` does.
+ * window applies here at the next hook that acts on it. A mod turned off there forgets its paths here
+ * too, as `off` does, in the store as well, so a module loaded later does not take them back.
  */
 async function readSettings($: EngineInterface, state: State): Promise<void> {
   const was = state.enabled
   state.enabled = (await $.store.get(ENABLED_KEY)) !== false
-  if (was && !state.enabled) forgetOpen(state)
+  if (!was || state.enabled || state.open.length === 0) return
+  forgetOpen(state)
+  await saveOpen($, state)
 }
 
 /** The finding the person reads: the sidebar while it is open, else one transcript line. */
@@ -176,8 +178,9 @@ export const register: Register = on => {
       argumentHint: '[on | off]',
       immediate: true,
     })
-    await readSettings($, state)
+    // The stored finding comes first, so a mod that is off forgets its paths and keeps the keys of its red entries.
     await loadOpen($, state)
+    await readSettings($, state)
     return r
   }).catch(($, e, next) => goOn($, state, 'session start', next, () => next(e)))
 
