@@ -593,11 +593,14 @@ async function setExcludes($: EngineInterface, state: State, excludes: string[])
 /**
  * `/bash-diet exclude <p>`, `include <p>` and `excludes`. An include of a stored entry needs no valid
  * pattern, so an entry this version would refuse (a hand edit, another window) can still be taken back.
+ * The command's words reach here joined by single spaces, so an entry is compared with its own spacing
+ * collapsed the same way, and every spelling of the pattern goes.
  */
 async function exclude($: EngineInterface, state: State, word: string, pattern: string): Promise<string> {
   if (word === 'excludes') return state.excludes.length === 0 ? 'no excludes' : state.excludes.join('\n')
-  if (word === 'include' && state.excludes.includes(pattern)) {
-    await setExcludes($, state, state.excludes.filter(p => p !== pattern))
+  const kept = state.excludes.filter(p => p.trim().split(/\s+/).join(' ') !== pattern)
+  if (word === 'include' && kept.length < state.excludes.length) {
+    await setExcludes($, state, kept)
     return `included: ${pattern} is filtered again`
   }
   const error = patternError(pattern)

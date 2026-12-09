@@ -317,6 +317,18 @@ describe('bash-diet', () => {
     expect(w.store.get('excludes')).toEqual(['./build.sh'])
   })
 
+  test('include takes back a stored entry whose words another window spaced apart with spaces or a tab', async ($, on) => {
+    const w = world(on); await started($)
+    w.store.set('excludes', ['npm  test', 'cargo\tbuild', './build.sh'])
+    expect((await $.command.run(run('include npm test'))).text).toBe('included: npm test is filtered again')
+    expect(w.store.get('excludes')).toEqual(['cargo\tbuild', './build.sh'])
+    expect((await $.command.run(run('include cargo build'))).text).toBe('included: cargo build is filtered again')
+    expect(w.store.get('excludes')).toEqual(['./build.sh'])
+    w.store.set('excludes', ['npm  test', 'npm test', './build.sh'])
+    expect((await $.command.run(run('include npm test'))).text).toBe('included: npm test is filtered again')
+    expect(w.store.get('excludes')).toEqual(['./build.sh'])
+  })
+
   // The README: the full-output directory keeps files for 30 days, the saving records for 90 days.
   test('a session start prunes full outputs past 30 days and saving records past 90 days, with no rm process', async ($, on) => {
     const w = world(on)
