@@ -1141,6 +1141,40 @@ describe('keep warm after a resume', () => {
     expect(w.statuses.at(-1)).toMatch(/^always · ping in 50m · last ping read 200k/)
   })
 
+  test('a resumed window with no always sends the keep-warm message before any ping, and pings one period after its turn', async ($, on) => {
+    const w = world(on, [warm], { store: [['deadline:S1', START + 5 * HOUR], ['window:S1', 6 * HOUR], ['request:S1', START - 30 * MIN]] })
+    on('classic.SessionStart', () => ({}))
+    w.live.tokens = 300_000
+    await $.session.start(session)
+    await $.classic.SessionStart(resumed(30 * 60))
+    await w.clock.advance(3000)
+    expect(w.sent).toEqual([KEEP_WARM_TEXT])
+    expect(w.forks).toBe(0)
+    await $.turn.complete(turn())
+    await w.clock.advance(49 * MIN)
+    expect(w.forks).toBe(0)
+    await w.clock.advance(MIN)
+    expect(w.forks).toBe(1)
+  })
+
+  test('a resumed window with no keep-warm message forks nothing before a reply, also when armed again, and pings one period after it', async ($, on) => {
+    const w = world(on, [warm], { store: [['deadline:S1', START + 5 * HOUR], ['window:S1', 6 * HOUR], ['request:S1', START - 30 * MIN]] })
+    on('classic.SessionStart', () => ({}))
+    w.live.tokens = 300_000
+    await $.session.start({ ...session, isInteractive: false })
+    await $.classic.SessionStart(resumed(30 * 60))
+    await w.clock.advance(20 * MIN)
+    expect(w.forks).toBe(0)
+    await $.command.run(run('cache-warm', '2h'))
+    await w.clock.advance(5 * MIN)
+    expect(w.forks).toBe(0)
+    await $.turn.complete(turn())
+    await w.clock.advance(49 * MIN)
+    expect(w.forks).toBe(0)
+    await w.clock.advance(MIN)
+    expect(w.forks).toBe(1)
+  })
+
   test('a session.start that settles after the resume\'s wait still sends the keep-warm message, once', async ($, on) => {
     // With many plugins loaded, session.start settled four seconds after classic.SessionStart (2.1.285).
     const w = resumeWorld(on, [['request:S1', START - 30 * MIN]])
