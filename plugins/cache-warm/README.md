@@ -165,6 +165,7 @@ After a minute the status line should read `last ping read <close to your contex
 - The resume logic is covered by hook tests that raise `classic.SessionStart` with the resume fields, and by a live check of a resumed interactive session in tmux. Whether a resume keeps the whole prefix is out of the mod's hands: it re-wrote 42k of 116k tokens in one measured session and 4k in another.
 - The cold-write tally is per session and lives in memory. `/clear` empties it.
 - A command the store refuses fails and changes nothing in the session. A window that a ping or its end stops stops in this session even when the store refuses to delete it; a line says so, and a reload of the session brings the window back and pings it.
+- Once the store holds the `always` switch, `always` is on even when a later step fails. The answer, or a line at a session start, says what failed: the store kept the end of the window the session had (it comes back when another session turns `always` off and this one reloads), or the ping was not set (the first one goes a period after the next turn).
 - Fast mode is read from the `fastMode` setting, the saved preference, not from the request. The mod does not see Claude Code fall back to standard speed within a session (a fast mode rate-limit cooldown, usage credits that ran out, an organization that turned fast mode off). Those turns bill standard rates while the mod prices them as fast.
 - Whether a ping, a `$.model.fork`, runs at fast speed while the session does has not been measured; the mod prices it at the session's rates.
 
