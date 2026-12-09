@@ -53,7 +53,7 @@ Reach L2: mod dosya okur ve bir process çalıştırır.
     2. Çalıştırır:   YAML ve TOML dosyaları için argv ile python3 -c; dosyaları repository köküne göre göstermek için session başında bir kez git rev-parse --show-toplevel
     3. Gönderir:     modele dosya adını ve parse hatasını; sorun açık kaldığı sürece bir sonraki prompt'la bir not daha; makineden dışarı hiçbir şey çıkmaz
     4. Saklar:       açık/kapalı ayarını ve modu $.store içinde
-    5. Düşman girdi: path tool çağrısından gelir ve python'a hiçbir zaman bir shell üzerinden değil, tek bir argv öğesi olarak verilir; python programı sabit bir metindir ve sys.argv[1] değerini okur; Bash komutu sadece `git commit|push|merge` ile karşılaştırılır ve mod onu hiçbir zaman çalıştırmaz
+    5. Düşman girdi: path tool çağrısından gelir ve python'a hiçbir zaman bir shell üzerinden değil, tek bir argv öğesi olarak verilir; python programı sabit bir metindir ve sys.argv[1] değerini okur; Bash komutu sadece git commit, push ve merge ile karşılaştırılır ve mod onu hiçbir zaman çalıştırmaz
 
 ## Sınırlar
 

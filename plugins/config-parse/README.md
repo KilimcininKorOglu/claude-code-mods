@@ -53,7 +53,7 @@ Reach L2: it reads files and runs a process.
     2. Runs:     python3 -c, by argv, on YAML and TOML files; and git rev-parse --show-toplevel once at the session's start, to name files against the repository root
     3. Sends:    the file name and the parse error to the model, and one more note with the next prompt while a finding stands; nothing leaves the machine
     4. Persists: the on/off setting and the mode in $.store
-    5. Hostile input: the path comes from the tool call and reaches python as one argv item, never through a shell; the python program is fixed text and reads sys.argv[1]; the Bash command is only matched against `git commit|push|merge` and never run by the mod
+    5. Hostile input: the path comes from the tool call and reaches python as one argv item, never through a shell; the python program is fixed text and reads sys.argv[1]; the Bash command is only matched against git commit, push and merge, and never run by the mod
 
 ## Limits
 
