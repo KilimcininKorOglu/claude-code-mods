@@ -464,6 +464,7 @@ describe('config-parse', () => {
       'git commit -m x # --dry-run', "git commit --dry-run $'--no-dry-run' -m x", 'git commit --dry-run --{no-dry-run,quiet} -m x',
       'git commit --dry-run --no-dry-r* -m x', 'git commit --dry-run --no-dry-ru? -m x', 'git commit --dry-run --no-dry-ru[n] -m x',
       'git commit --dry-run --no-dry-ru\\n -m x', 'git commit --dry-run "--no-dry-run" -m x',
+      'git commit --dry-run "`echo --no-dry-run`" -m x',
       // A zsh glob group --no-dry-r(u)n made a real commit the same way. A lone ( or ) fails in the shell, so
       // each one alone stops the call, and the group stops with it.
       'git commit --dry-run --no-dry-ru(n -m x', 'git commit --dry-run --no-dry-run) -m x',

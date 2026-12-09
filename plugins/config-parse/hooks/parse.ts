@@ -378,10 +378,11 @@ function askStep(word: string, options: (typeof ASK_OPTIONS)[string]): AskStep {
  * Characters the shell may rewrite before git reads the words: a comment, a parameter, command or arithmetic
  * expansion, a `$'…'` string, a brace expansion and a glob. Each turned a `--dry-run` call into a real commit
  * in zsh and in bash (`# --dry-run`, `$X` holding `--no-dry-run`, `--{no-dry-run,quiet}`, `--no-dry-r*` beside
- * a file of that name), so a command holding one is never read as only asking. A zsh `(…)` glob group and a
- * backquote are refused by `BREAKS` already; a `~` expands to a directory, never to an option.
+ * a file of that name), so a command holding one is never read as only asking. A backquote is here too, because
+ * `BREAKS` reads it only outside quotes, and ``"`echo --no-dry-run`"`` made a real commit in both shells. A zsh
+ * `(…)` glob group is refused by `BREAKS`; a `~` expands to a directory, never to an option.
  */
-const REWRITTEN = /[#$*?[{]/
+const REWRITTEN = /[#$*?[{`]/
 
 /**
  * Whether the command is one `git commit`, `git push` or `git merge` alone whose own options only ask: a
