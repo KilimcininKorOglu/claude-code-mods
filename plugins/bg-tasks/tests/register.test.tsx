@@ -45,8 +45,10 @@ type World = {
   submits: number
   /** Whether `$.clock.now` fails, which fails a step of the mod's own. */
   clockFails?: true
-  /** Whether the Bash tool, the TaskStop tool or a prompt fails on its own, beneath the mod. */
+  /** Whether the session start, the Bash tool, the TaskStop tool or a prompt fails on its own, beneath the mod. */
   failsBeneath?: true
+  /** Whether the engine refuses the mod's command. */
+  registerFails?: true
   /** Whether the store refuses a read or a write, as one that cannot be reached does. */
   storeGetFails?: true
   storeSetFails?: true
@@ -115,8 +117,14 @@ function world(on: On): World {
     w.store.set(e.key, e.value)
     return { value: undefined }
   })
-  on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('session.start', (_, e) => {
+    if (w.failsBeneath === true) throw new Error('the session failed to start beneath')
+    return { cwd: e.cwd }
+  })
+  on('command.register', (_, e) => {
+    if (w.registerFails === true) throw new Error('the command is refused')
+    return { value: { command: e.name } }
+  })
   on('ui.status', (_, e) => { w.statuses.push(e.text); return { value: undefined } })
   on('ui.panes', () => ({ value: w.panes }))
   on('ui.open', (_, e) => {
@@ -657,6 +665,48 @@ describe('bg-tasks', () => {
       'the new task step failed, no implementation for clock.now',
       'the new task step failed, no implementation for store.get',
     ])
+  })
+
+  // Every hook that acts on the setting reads it itself, so the start reads none, and a store that cannot
+  // answer then must not keep the ages from running.
+  test('a session start whose store cannot be read leaves the ages running, with no line', async ($, on) => {
+    const w = world(on)
+    w.storeGetFails = true
+    await started($)
+    w.storeGetFails = undefined
+    await background($, 'npm run dev')
+    await w.clock.advance(12 * MINUTE)
+    expect(w.statuses.at(-1)).toBe('1 running · oldest 12m (npm run dev)')
+    expect(w.logs).toEqual([])
+  })
+
+  // The ages are what the person reads, so the tick is set before the step that can fail on its own.
+  test('a session start whose command the engine refuses goes on with one line, and the ages still run', async ($, on) => {
+    const w = world(on)
+    w.registerFails = true
+    await started($)
+    await background($, 'npm run dev')
+    await w.clock.advance(12 * MINUTE)
+    expect(w.statuses.at(-1)).toBe('1 running · oldest 12m (npm run dev)')
+    expect(w.logs).toEqual(['the session start step failed, no implementation for command.register'])
+  })
+
+  test('a session start that fails beneath the mod reaches the caller as it came, with no line', async ($, on) => {
+    const w = world(on)
+    w.failsBeneath = true
+    await expect(started($)).rejects.toThrow(/^no implementation for session\.start/)
+    expect(w.logs).toEqual([])
+  })
+
+  // The first hook that reads a setting another window stored before this one started acts on it as `off` does.
+  test('a window that starts with the mod off lists nothing and shows nothing', async ($, on) => {
+    const w = world(on)
+    w.store.set('enabled', false)
+    await started($)
+    await background($, 'npm run dev')
+    await w.clock.advance(30_000)
+    expect(w.statuses.every(s => s === undefined)).toBe(true)
+    expect((await $.command.run(run('list'))).text).toBe('off\nno background shell task is running')
   })
 
   // A failure nobody awaits ends as an unhandled rejection and stops nothing from failing the same way again.

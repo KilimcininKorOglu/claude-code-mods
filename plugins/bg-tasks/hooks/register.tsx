@@ -277,14 +277,15 @@ function paneTree(els: Elements, state: State, now: number, onStop: (task: Task)
 export const register: Register = on => {
   const state: State = { tasks: new Map(), enabled: true, lastErrors: new Map() }
 
+  // Every hook that acts on the setting reads it itself, so the start reads none. The tick is set first,
+  // so a command the engine refuses leaves the ages running.
   on('session.start', async ($, e, next) => {
     const r = await next(e)
-    await $.command.register({ name: 'bg-tasks', description: 'Background shell tasks: the pane with stop buttons, list, stop <id>, on, off (bg-tasks)', argumentHint: '[list | stop <id> | on | off]' })
-    await readSettings($, state)
     // The pane draws the ages too, so the tick redraws it with the status line and the sidebar.
     $.clock.every(TICK_MS, () => void tick($, state))
+    await $.command.register({ name: 'bg-tasks', description: 'Background shell tasks: the pane with stop buttons, list, stop <id>, on, off (bg-tasks)', argumentHint: '[list | stop <id> | on | off]' })
     return r
-  })
+  }).catch(($, e, next) => goOn($, state, 'session start', next, () => next(e)))
 
   // The engine prints the plugin name in front of command text and the status line, so the texts do not repeat it.
   on('command.run', { command: 'bg-tasks' }, async ($, e) => ({ text: await runCommand($, state, String(e.args ?? '')) }))
