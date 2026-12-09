@@ -54,7 +54,7 @@ export const MAX_BODY_BYTES = 8 * 1024 * 1024
 
 /** The embedding model and the package that runs it; `/sage-memory setup` installs both. */
 export const EMBED_MODEL = 'Xenova/paraphrase-multilingual-mpnet-base-v2'
-export const TRANSFORMERS_VERSION = '4.3.0'
+export const TRANSFORMERS_VERSION = '4.3.2'
 
 /**
  * The daemon's embeddings: `off` until setup installed the runtime, `available` until the first
