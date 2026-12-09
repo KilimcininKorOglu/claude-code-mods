@@ -41,6 +41,24 @@ describe('parse', () => {
     expect(envError('1BAD=2')).toBe('line 1 is not a setting: 1BAD=2')
   })
 
+  // python-dotenv reads a quoted value up to its closing quote across lines (its quoted-value patterns use
+  // DOTALL); the setting decided that a quote never closed to the file's end is the finding.
+  test('reads a quoted .env value across lines, and a quote never closed is the finding', async () => {
+    expect(envError('A="two words\nmore words"\nB=1\n')).toBe(undefined)
+    expect(envError(`A='two words\nmore words'\n`)).toBe(undefined)
+    expect(envError('A= "two words\nmore words"\n')).toBe(undefined)
+    expect(envError('A="x\ntwo words\nthree words"\nprose here\n')).toBe('line 4 is not a setting: prose here')
+    expect(envError('A=1\nB="two words\nC=2\n')).toBe('line 2 opens a quote that is never closed')
+    expect(envError(`A=1\nB='two words\n`)).toBe('line 2 opens a quote that is never closed')
+    expect(envError('A="say \\"hi\\"\n')).toBe('line 1 opens a quote that is never closed')
+    expect(envError('A="say \\"hi\\""\n')).toBe(undefined)
+    // Inside single quotes a backslash escapes nothing, as in the shell and Compose.
+    expect(envError(`A='C:\\dir\\'\n`)).toBe(undefined)
+    for (const text of [`A=it's fine\n`, 'A=say "hi\n', `# don't\n`, `A="x" # it's\n`, 'A="x"\r\n']) {
+      expect(envError(text), text).toBe(undefined)
+    }
+  })
+
   test('builds the python program of a kind and reads what it printed', async () => {
     // A `---` stream and an application tag are valid YAML: every document is read, and a tag builds nothing.
     expect(pythonCode('yaml')).toContain('yaml.load_all(')

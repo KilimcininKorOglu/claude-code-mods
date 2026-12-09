@@ -52,15 +52,46 @@ export function jsoncText(text: string): string {
 /** A line of a .env file that is not a comment, an empty line or `KEY=value`. */
 const ENV_LINE = /^\s*(export\s+)?[A-Za-z_][A-Za-z0-9_]*\s*=/
 
+/** A setting whose value starts with a quote after `=` and spaces, which python-dotenv reads across lines. */
+const QUOTED = /^\s*(?:export\s+)?[A-Za-z_][A-Za-z0-9_]*\s*=[ \t]*(["'])/
+
+/**
+ * The rest of a quoted value through its closing quote, read from where the quote opened. A backslash
+ * escapes the next character inside double quotes only: python-dotenv also reads `\'` inside single
+ * quotes, but the shell and Compose do not, and a closed `'C:\dir\'` read as open would stop every commit.
+ */
+const DOUBLE_CLOSE = /(?:\\[\s\S]|[^"\\])*"/y
+const SINGLE_CLOSE = /[^']*'/y
+
 /** The first line of a .env text that is not a setting, or undefined when every line is one. */
 export function envError(text: string): string | undefined {
-  const lines = text.split('\n')
-  for (const [i, line] of lines.entries()) {
+  let start = 0
+  let skip = 0
+  for (const [i, line] of text.split('\n').entries()) {
+    const lineStart = start
+    start += line.length + 1
+    if (skip > 0) {
+      skip--
+      continue
+    }
     const trimmed = line.trim()
-    if (trimmed === '' || trimmed.startsWith('#') || ENV_LINE.test(line)) continue
-    return `line ${i + 1} is not a setting: ${trimmed.slice(0, 60)}`
+    if (trimmed === '' || trimmed.startsWith('#')) continue
+    if (!ENV_LINE.test(line)) return `line ${i + 1} is not a setting: ${trimmed.slice(0, 60)}`
+    const more = linesAfter(text, line, lineStart)
+    if (more === undefined) return `line ${i + 1} opens a quote that is never closed`
+    skip = more
   }
   return undefined
+}
+
+/** How many lines past its own a setting's quoted value runs, or undefined when the quote never closes. */
+function linesAfter(text: string, line: string, start: number): number | undefined {
+  const open = QUOTED.exec(line)
+  if (open === null) return 0
+  const closing = open[1] === "'" ? SINGLE_CLOSE : DOUBLE_CLOSE
+  closing.lastIndex = start + open[0].length
+  const closed = closing.exec(text)
+  return closed === null ? undefined : closed[0].split('\n').length - 1
 }
 
 /**
