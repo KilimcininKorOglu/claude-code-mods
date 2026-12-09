@@ -208,6 +208,18 @@ async function scopeOf($: EngineInterface, state: State, command: string): Promi
   return all.filter(([, open]) => staged.has(open.path)).map(([shown]) => shown)
 }
 
+/**
+ * Whether a guarded command waits when the gate itself failed: by the settings and findings the last
+ * read left, because the failure may be the store, and an unmeasured gate must not let the command run.
+ */
+function failsClosed(state: State, command: string): boolean {
+  return state.enabled && state.mode === 'deny' && state.open.size > 0 && isGuarded(command)
+}
+
+function failureText(error: { message?: string }): string {
+  return error.message ?? 'it took too long'
+}
+
 async function setMode($: EngineInterface, state: State, arg: string): Promise<string> {
   const mode = modeOf(arg)
   if (mode === undefined) return 'mode expects note or deny'
@@ -273,7 +285,8 @@ export const register: Register = on => {
 
   /*
    * The gate: in deny mode a commit, push or merge waits until every open file parses again. A commit
-   * answers for its own files alone, so an unrelated file's finding does not stop it.
+   * answers for its own files alone, so an unrelated file's finding does not stop it. The engine skips a
+   * failed hook and runs the command, so a failed gate answers in its `.catch`: closed in deny mode.
    */
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     if (state.open.size === 0 || !isGuarded(e.command)) return next(e)
@@ -287,5 +300,8 @@ export const register: Register = on => {
       return next(e)
     }
     return { deny: denyText(scoped) }
+  }).catch((_, e, next) => {
+    if (next.called || !failsClosed(state, e.command)) return next(e)
+    return { deny: `stopped: the gate could not measure the open files (${failureText(next.error)}). Run the command again; there is no way around this gate.` }
   })
 }

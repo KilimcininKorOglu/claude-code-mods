@@ -44,6 +44,7 @@ type World = {
   unreadable?: true
   python: { exitCode: number; stderr: string }
   pythonDown?: true
+  storeFails?: true
   pythonCwd: (string | undefined)[]
   staged: string[]
   argv: (readonly string[])[]
@@ -61,7 +62,10 @@ function pythonAnswer(w: World, cwd: string | undefined) {
 
 function world(on: On): World {
   const w: World = { file: '', python: { exitCode: 0, stderr: '' }, pythonCwd: [], staged: ['package.json', '.env'], argv: [], logs: [], top: ROOT, store: new Map() }
-  on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
+  on('store.get', (_, e) => {
+    if (w.storeFails === true) throw new Error('the store file is locked')
+    return { value: w.store.get(e.key) }
+  })
   on('store.set', (_, e) => {
     w.store.set(e.key, e.value)
     return { value: undefined }
@@ -257,6 +261,25 @@ describe('config-parse', () => {
     expect(w.logs.at(-1)).toBe('package.json parses as JSON again')
     expect((await $.command.run(run(''))).text).toBe('on · mode deny · no file is open')
     expect((await $.command.run(run('mode x'))).text).toBe('mode expects note or deny')
+  })
+
+  test('a gate that cannot measure stops a guarded command in deny mode, and lets the rest run', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.file = '{"a": 1,}'
+    await edit($, 'package.json')
+    await $.command.run(run('mode deny'))
+    w.storeFails = true
+    const denied = await bash($, 'git commit -m wip')
+    expect(denied.deny).toMatch(/^stopped: the gate could not measure the open files \(.+\)\. Run the command again; there is no way around this gate\.$/)
+    expect(denied.result).toBe(undefined)
+    // A command the gate does not guard still runs.
+    expect((await bash($, 'git status')).result).toBe('ran')
+    // In note mode nothing is stopped, so a gate that cannot measure stops nothing either.
+    w.storeFails = undefined
+    await $.command.run(run('mode note'))
+    w.storeFails = true
+    expect((await bash($, 'git commit -m wip')).result).toBe('ran')
   })
 
   test('a commit that holds none of the open files runs, and a push still stops', async ($, on) => {
