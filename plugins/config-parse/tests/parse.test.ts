@@ -128,6 +128,7 @@ describe('parse', () => {
       'git -P commit -m x', 'git --no-optional-locks commit -m x', 'git --git-dir ../x/.git commit -m x',
       'git --work-tree . commit', 'git --namespace n push', 'git --attr-source HEAD commit', 'git --config-env a.b=HOME push',
       'git -c a=b -P push', 'git -C .. --no-pager merge main', '/usr/bin/git commit -m x', './git push', 'git commit>out.txt',
+      'git -c user.name="A B" commit -m x', `git -C '/a b' commit`, 'git --git-dir="/a b/.git" push',
     ]) {
       expect(isGuarded(command), command).toBe(true)
     }
@@ -137,6 +138,7 @@ describe('parse', () => {
     for (const command of [
       'git merge-base a b', 'git merge-file a b c', 'git merge-tree a b', 'git commit-graph verify', 'git commit-tree HEAD^{tree}',
       'git -P log push', 'git stash push', 'mygit commit',
+      'git -c commit.gpgsign=false log', 'git -c merge.ff=only pull', 'git -c push.default=current status', 'git -C commit status',
     ]) {
       expect(isGuarded(command), command).toBe(false)
     }

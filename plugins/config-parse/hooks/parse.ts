@@ -130,11 +130,18 @@ export function pythonError(stderr: string): string {
   return text.replace(/^\w*(Error|Exception):\s*/, '').slice(0, 300)
 }
 
+/** One shell word, a quoted run counted with it, so `user.name="A B"` is one word. */
+const WORD = String.raw`(?:"[^"]*"|'[^']*'|[^\s"'])+`
+
+/** The global options git(1) gives a value in the next word. */
+const TAKES_VALUE = String.raw`(?:-[cC]|--(?:git-dir|work-tree|namespace|attr-source|config-env))`
+
 /**
- * A global option git takes before the subcommand, so `git -P commit` is still a commit. Only the options
- * git(1) gives a value in the next word may take one, so `git -P log push` is not read as a push.
+ * A global option git takes before the subcommand, so `git -P commit` is still a commit. Only an option
+ * that takes a value has the next word as its value, and it always does, so neither `git -P log push`
+ * nor `git -c commit.gpgsign=false log` is read as a guarded call.
  */
-const GIT_OPTION = String.raw`(?:\s+(?:-[cC]|--(?:git-dir|work-tree|namespace|attr-source|config-env))\s+\S+|\s+-\S+)`
+const GIT_OPTION = String.raw`(?:\s+${TAKES_VALUE}\s+${WORD}|\s+(?!${TAKES_VALUE}\s)-${WORD})`
 
 /**
  * A `git commit`, `git push` or `git merge` anywhere in the command, git also named by a path. The
