@@ -710,6 +710,24 @@ describe('bg-tasks', () => {
     expect(bar.sections.filter(s => s.title.startsWith('task ')).map(s => s.lines[0]?.text)).toEqual(['sleep 120 · killed after <1m'])
   })
 
+  // Each subagent is its own source of the failure, so two agents whose turns alternate say so once each.
+  test('two subagents whose messages cannot be read say so once each while their turns alternate', async ($, on) => {
+    const w = world(on)
+    on('turn.complete', (_, e) => ({ text: e.answer }))
+    await started($)
+    await background($, 'sleep 15', { tool_use_id: 'toolu_1', agentId: 'a1' })
+    await background($, 'sleep 25', { tool_use_id: 'toolu_2', agentId: 'a2' })
+    for (const agentId of ['a1', 'a2', 'a1', 'a2']) {
+      w.messagesDeny = `agent ${agentId} runs in another process`
+      await $.turn.complete({ ...TURN, agentId } as never)
+    }
+    expect(w.logs).toEqual([
+      'the messages of a subagent were not read, so a task that ended there stays listed: agent a1 runs in another process',
+      'the messages of a subagent were not read, so a task that ended there stays listed: agent a2 runs in another process',
+    ])
+    expect((await $.command.run(run('list'))).text).toBe('on\nb1     <1m  model  sleep 15\nb2     <1m  model  sleep 25')
+  })
+
   test('a queued message or a turn end that fails beneath the mod reaches the caller as it came, with no line', async ($, on) => {
     const w = world(on)
     let ran = 0
