@@ -314,6 +314,19 @@ describe('ask-autopick', () => {
     expect(w.logs).toEqual(['the question step failed, no implementation for store.get'])
   })
 
+  test('each question a failure leaves unpicked gets its own line', async ($, on) => {
+    const w = world(on, { enabled: true, minutes: 1 })
+    await started($)
+    w.failStore = true
+    for (const label of ['Kırmızı', 'Mavi (Recommended)']) {
+      const call = ask($, [COLOR])
+      await w.clock.advance(60_000)
+      w.answer?.(label)
+      expect(((await call) as Answered).result?.answers).toEqual({ 'Renk?': label })
+    }
+    expect(w.logs).toEqual(['the question step failed, no implementation for store.get', 'the question step failed, no implementation for store.get'])
+  })
+
   test('a wait whose last settings read fails says why while the question still waits, and leaves it to the person', async ($, on) => {
     const w = world(on, { enabled: true, minutes: 1 })
     await started($)
