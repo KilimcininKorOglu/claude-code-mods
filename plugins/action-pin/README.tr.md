@@ -13,7 +13,7 @@ GitHub Actions'ta `actions/checkout@v4` olarak yazılan bir adım, workflow'un �
 
        action-pin: this edit uses actions by a moving ref: actions/checkout@v4 → 08c6903cd8c0fde910a37f88322edcfb5dd907a8. A tag or a branch can be moved to other code after a review, so a workflow with write access runs whatever it points at then. Write each as the SHA with the tag as a comment, for example: uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v4
 
-   Not en fazla 10 action'ın adını yazar ve sadece bunlar GitHub'da sorgulanır. Geri kalanların sayısı yazılır. GitHub cevap vermezse action SHA olmadan yazılır. Ancak not yine de sabitlemeyi ister. Hata log'a bir kez yazılır. Aynı hata tekrar gelirse yazılmaz. Farklı bir hata gelirse yeniden yazılır. Bütün sorguları çözülen bir düzenlemeden sonra aynı hata da yeniden yazılır.
+   Not en fazla 10 action'ın adını yazar ve sadece bunlar GitHub'da sorgulanır. Geri kalanların sayısı yazılır. GitHub cevap vermezse action SHA olmadan yazılır. Ancak not yine de sabitlemeyi ister. Her hata log'a ilk geldiğinde bir kez yazılır. Bir düzenlemede birkaç action hata verirse (örneğin rate limit yüzünden) her biri bir kez yazılır. Sonraki düzenlemelerde tekrar yazılmaz. Bütün sorguları çözülen bir düzenlemeden sonra hata yeniden yazılır.
 5. Aynı anda transcript'e tek bir satır yazılır. Bu satırla modele ne söylendiğini görürsünüz. Satır workflow'un adını ve action'larını içerir, talimat içermez. Workflow'un adı yazılır, çünkü düzenlemeyi siz değil, model gördü:
 
        action-pin: .github/workflows/ci.yml uses actions by a moving ref: actions/checkout@v4 → 08c6903cd8c0fde910a37f88322edcfb5dd907a8
