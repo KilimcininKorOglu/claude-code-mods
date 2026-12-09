@@ -516,6 +516,22 @@ describe('bg-tasks', () => {
     expect((await $.command.run(run('list'))).text).toBe('on\nb2     <1m  model  npm run dev')
   })
 
+  // Each step keeps its own last line, so a new task and the tick that fail in turn do not write each
+  // other's line again.
+  test('two steps that fail in turn write one line each', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.clockFails = true
+    await background($, 'npm run dev')
+    await w.clock.advance(30_000)
+    await background($, 'sleep 600')
+    await w.clock.advance(30_000)
+    expect(w.logs).toEqual([
+      expect.stringMatching(/^the new task step failed, /),
+      expect.stringMatching(/^the redraw step failed, /),
+    ])
+  })
+
   // A failure nobody awaits ends as an unhandled rejection and stops nothing from failing the same way again.
   test('a redraw that fails on the tick writes one line, and the next tick redraws again', async ($, on) => {
     const w = world(on)

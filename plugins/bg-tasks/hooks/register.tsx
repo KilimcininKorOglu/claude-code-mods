@@ -13,8 +13,8 @@ const USAGE = 'expects nothing (the pane), list, stop <id>, on or off'
 /** How often the status line's ages are redrawn. */
 const TICK_MS = 30_000
 
-/** The running tasks by id, the on/off setting, the last stop's result for the pane, and the last failure line written. */
-type State = { tasks: Map<string, Task>; enabled: boolean; message?: string; lastError?: string }
+/** The running tasks by id, the on/off setting, the last stop's result for the pane, and the last failure line of each step. */
+type State = { tasks: Map<string, Task>; enabled: boolean; message?: string; lastErrors: Map<string, string> }
 
 /**
  * Reads the on/off setting from the store, which every window shares, so a change made in another
@@ -60,10 +60,13 @@ function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
-/** Writes a failure line once, until the failure changes, so a failure that repeats on every call does not flood the log. */
-function logOnce($: EngineInterface, state: State, text: string): void {
-  if (text !== state.lastError) $.ui.log(text)
-  state.lastError = text
+/**
+ * Logs a step's line once until that step writes a different one, so a failure at every call writes one
+ * line per step, also while two steps fail in turn.
+ */
+function logOnce($: EngineInterface, state: State, step: string, text: string): void {
+  if (text !== state.lastErrors.get(step)) $.ui.log(text)
+  state.lastErrors.set(step, text)
 }
 
 /** A hook failure's text; one that ran out of its time carries no message. */
@@ -79,11 +82,11 @@ function failureText(error: { message?: string }): string {
  */
 async function goOn<R>($: EngineInterface, state: State, step: string, failure: { error: { message?: string }; called: boolean }, replay: () => Promise<R>): Promise<R> {
   if (!failure.called) {
-    logOnce($, state, `the ${step} step failed, ${failureText(failure.error)}`)
+    logOnce($, state, step, `the ${step} step failed, ${failureText(failure.error)}`)
     return replay()
   }
   const r = await replay()
-  logOnce($, state, `the ${step} step failed, ${failureText(failure.error)}`)
+  logOnce($, state, step, `the ${step} step failed, ${failureText(failure.error)}`)
   return r
 }
 
@@ -155,7 +158,7 @@ async function tick($: EngineInterface, state: State): Promise<void> {
     await readSettings($, state)
     await changed($, state)
   } catch (err) {
-    logOnce($, state, `the redraw step failed, ${errorText(err)}`)
+    logOnce($, state, 'redraw', `the redraw step failed, ${errorText(err)}`)
   }
 }
 
@@ -259,7 +262,7 @@ function paneTree(els: Elements, state: State, now: number, onStop: (task: Task)
 }
 
 export const register: Register = on => {
-  const state: State = { tasks: new Map(), enabled: true }
+  const state: State = { tasks: new Map(), enabled: true, lastErrors: new Map() }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
@@ -319,6 +322,6 @@ export const register: Register = on => {
     const now = await $.clock.now()
     // Nothing awaits a press, so a failed redraw after the stop is written here rather than lost.
     // stopTask catches the stop itself, so only the redraw can reach this line.
-    return paneTree($.ui.resolve(e), state, now, task => void stopTask($, state, task).catch(err => logOnce($, state, `the redraw step failed, ${errorText(err)}`)))
+    return paneTree($.ui.resolve(e), state, now, task => void stopTask($, state, task).catch(err => logOnce($, state, 'redraw', `the redraw step failed, ${errorText(err)}`)))
   })
 }
