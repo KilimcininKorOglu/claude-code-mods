@@ -130,11 +130,17 @@ export function pythonError(stderr: string): string {
   return text.replace(/^\w*(Error|Exception):\s*/, '').slice(0, 300)
 }
 
-/** The global flags git takes before the subcommand, so `git -c user.name=x commit` is still a commit. */
-const GIT_FLAG = String.raw`(?:\s+-[cC]\s+\S+|\s+--(?:git-dir|work-tree|namespace)=\S+|\s+--(?:no-pager|no-replace-objects|bare|literal-pathspecs|paginate))`
+/**
+ * A global option git takes before the subcommand, so `git -P commit` is still a commit. Only the options
+ * git(1) gives a value in the next word may take one, so `git -P log push` is not read as a push.
+ */
+const GIT_OPTION = String.raw`(?:\s+(?:-[cC]|--(?:git-dir|work-tree|namespace|attr-source|config-env))\s+\S+|\s+-\S+)`
 
-/** A `git commit`, `git push` or `git merge` anywhere in the command. */
-const GUARDED = new RegExp(String.raw`(^|[\s;&|(])git(?:${GIT_FLAG})*\s+(commit|push|merge)\b`)
+/**
+ * A `git commit`, `git push` or `git merge` anywhere in the command, git also named by a path. The
+ * subcommand ends there, so `git merge-base` and `git commit-tree` are not read as a merge or a commit.
+ */
+const GUARDED = new RegExp(String.raw`(^|[\s;&|(])(?:\S*/)?git(?:${GIT_OPTION})*\s+(commit|push|merge)(?![\w-])`)
 
 /**
  * Whether the gate stops this command while a finding is open: every commit, push and merge, also one that

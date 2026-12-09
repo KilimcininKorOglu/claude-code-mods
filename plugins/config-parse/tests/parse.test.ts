@@ -121,6 +121,27 @@ describe('parse', () => {
     }
   })
 
+  // git(1): any global option may stand before the subcommand; -c, -C, --git-dir, --work-tree, --namespace,
+  // --attr-source and --config-env also take their value as the next word (measured on git 2.55).
+  test('knows a commit, push or merge behind any global git option or a path to git', async () => {
+    for (const command of [
+      'git -P commit -m x', 'git --no-optional-locks commit -m x', 'git --git-dir ../x/.git commit -m x',
+      'git --work-tree . commit', 'git --namespace n push', 'git --attr-source HEAD commit', 'git --config-env a.b=HOME push',
+      'git -c a=b -P push', 'git -C .. --no-pager merge main', '/usr/bin/git commit -m x', './git push', 'git commit>out.txt',
+    ]) {
+      expect(isGuarded(command), command).toBe(true)
+    }
+  })
+
+  test('leaves alone a git command whose name only starts with commit, push or merge', async () => {
+    for (const command of [
+      'git merge-base a b', 'git merge-file a b c', 'git merge-tree a b', 'git commit-graph verify', 'git commit-tree HEAD^{tree}',
+      'git -P log push', 'git stash push', 'mygit commit',
+    ]) {
+      expect(isGuarded(command), command).toBe(false)
+    }
+  })
+
   test('says why the command stopped and names the files, the rest counted', async () => {
     expect(denyText(['a.json'])).toBe('stopped: 1 file(s) do not parse: a.json. Fix them and run the command again; there is no way around this gate.')
     expect(denyText(Array.from({ length: 10 }, (_, i) => `f${i}.json`))).toContain('f7.json · 2 more.')
