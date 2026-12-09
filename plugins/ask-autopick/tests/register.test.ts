@@ -353,13 +353,14 @@ describe('ask-autopick', () => {
   test('a question answered within the wait takes no further step, so a store that fails afterwards writes no line', async ($, on) => {
     const w = world(on, { enabled: true, minutes: 1 })
     await started($)
-    for (const q of [COLOR, { question: 'Ad?', options: [{ label: 'a' }, { label: 'b' }] }]) {
+    const cases: [typeof COLOR, string][] = [[COLOR, 'Kırmızı'], [{ question: 'Ad?', options: [{ label: 'a' }, { label: 'b' }] }, 'b']]
+    for (const [q, label] of cases) {
       w.failStore = false
       const call = ask($, [q])
       await w.clock.advance(30_000)
       w.failStore = true
-      w.answer?.(q.options[1].label)
-      expect(((await call) as Answered).result?.answers, q.question).toEqual({ [q.question]: q.options[1].label })
+      w.answer?.(label)
+      expect(((await call) as Answered).result?.answers, q.question).toEqual({ [q.question]: label })
       await w.clock.advance(30 * 60_000)
     }
     expect(w.logs).toEqual([])
