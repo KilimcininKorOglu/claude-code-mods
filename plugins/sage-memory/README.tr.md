@@ -16,6 +16,8 @@ Mod, [memory-save](../memory-save) ile birlikte çalışır. memory-save, sessio
    - Linked worktree'ler aynı store'u paylaşır. Store'un adı `<repository>-<git common dir'in 8 hex karakteri>` biçimindedir. Klasör git deposu değilse hash klasörün kendisinden alınır.
    - Bir klasör sonradan git deposu olunca adı değişir. Bu yüzden bir oturumun açtığı store, aynı kökün diğer store'larını içine alır: tutmadığı her kayıt id'si, tarihleri ve bağlarıyla kopyalanır, diğer store'un dizini silinir. Bir proje klasörünün tek bir store'u olur.
    - Bir oturum, üstündeki bir store'un sahip olduğu bir klasörde açılırsa (örnek: `app/client-ios` içindeki bir git deposu) bu store'ların en dıştakini kullanır. O store, klasörün kendi store'unu da aynı şekilde içine alır. Dosya anchor'ları sahibin köküne göre yeniden yazılır.
+   - Git deposu olmayan bir klasör, altındaki store'ların sahibi ancak en çok 10 tane varsa olur. Daha fazlası varsa yalnızca kendi kökünün store'larını içine alır. Orada açılan bir oturum diğerlerini alttaki store'lar olarak okur.
+   - Birleştirme bir store'un dizinini silmeden önce dizinin tamamını `~/.claude/sage-memory/.merged/<store>-<zaman>` altına kopyalar. Bu kopyaları hiçbir iş silmez. Kopya alınamazsa birleştirme hiçbir kaydı almadan durur.
    - Home dizini ve onun üstündeki klasörler hiçbir projenin sahibi olmaz.
 3. **Memory reminder'ları.** Bir reminder, modelin kayıtlı proje hafızası olarak okuduğu `<memory>` girdilerinden oluşan bir bloktur. System prompt'taki bir not bu bloğu tanıtır.
 
