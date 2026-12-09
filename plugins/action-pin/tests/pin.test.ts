@@ -78,6 +78,31 @@ describe('pin', () => {
     expect(modeOf('note')).toBe('note')
   })
 
+  test('takes git named by a path, and an option value that is quoted or holds a space', () => {
+    // git(1): -c, -C, --git-dir, --work-tree, --namespace, --attr-source and --config-env take the next word as
+    // their value; a shell word may be quoted, so `user.name="A B"` is one value.
+    for (const command of [
+      'git --namespace n push', 'git --attr-source HEAD commit', 'git -c a=b -P push', 'git -C .. --no-pager merge main',
+      '/usr/bin/git commit -m x', './git push', 'git commit>out.txt',
+      'git -c user.name="A B" commit -m x', `git -C '/a b' commit`, 'git --git-dir="/a b/.git" push',
+    ]) {
+      expect(isGuarded(command), command).toBe(true)
+    }
+  })
+
+  test('leaves alone a git command whose name only starts with commit, push or merge', () => {
+    // git(1) lists merge-base, merge-file, merge-tree, commit-graph and commit-tree as subcommands of their own;
+    // the word after a value-taking option is that option's value, not the subcommand.
+    for (const command of [
+      'git merge-base a b', 'git merge-file a b c', 'git merge-tree a b', 'git commit-graph verify', 'git commit-tree HEAD^{tree}',
+      'git -P log push', 'git stash push', 'mygit commit',
+      'git -c commit.gpgsign=false log', 'git -c merge.ff=only pull', 'git -c push.default=current status', 'git -C commit status',
+      ';('.repeat(50000),
+    ]) {
+      expect(isGuarded(command), command.slice(0, 40)).toBe(false)
+    }
+  })
+
   test('a dry run or a help request stops too, because the shell may read its words as another command', () => {
     // The person's decision: while a finding is open every commit, push and merge stops. bash(1) reads
     // `# --dry-run` as a comment, so `git commit # --dry-run` is a real commit; no reading of the words is trusted.
