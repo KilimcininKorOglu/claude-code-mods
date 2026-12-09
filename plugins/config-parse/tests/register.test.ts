@@ -45,6 +45,7 @@ type World = {
   python: { exitCode: number; stderr: string }
   pythonDown?: true
   storeFails?: true
+  toolFails?: true
   pythonCwd: (string | undefined)[]
   staged: string[]
   argv: (readonly string[])[]
@@ -58,6 +59,12 @@ function pythonAnswer(w: World, cwd: string | undefined) {
   w.pythonCwd.push(cwd)
   if (w.pythonDown === true) throw new Error('python3 did not finish in time')
   return { value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: w.python.exitCode, stdout: '', stderr: w.python.stderr } }
+}
+
+/** What the Edit or Write tool answers: it made the edit, or it failed on its own. */
+function editTool(w: World) {
+  if (w.toolFails === true) throw new Error('the tool failed beneath')
+  return { result: 'ok' } as never
 }
 
 function world(on: On): World {
@@ -87,8 +94,8 @@ function world(on: On): World {
     }
     return pythonAnswer(w, e.init?.cwd)
   })
-  on('tool.call', { tool: 'Edit' }, () => ({ result: 'ok' }) as never)
-  on('tool.call', { tool: 'Write' }, () => ({ result: 'ok' }) as never)
+  on('tool.call', { tool: 'Edit' }, () => editTool(w))
+  on('tool.call', { tool: 'Write' }, () => editTool(w))
   on('tool.call', { tool: 'Bash' }, () => ({ result: 'ran' }) as never)
   return w
 }
@@ -280,6 +287,47 @@ describe('config-parse', () => {
     await $.command.run(run('mode note'))
     w.storeFails = true
     expect((await bash($, 'git commit -m wip')).result).toBe('ran')
+  })
+
+  test('an edit whose check fails stands, and the person reads once that it was not checked', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.file = '{"a": 1,}'
+    w.storeFails = true
+    const r = await edit($, 'package.json')
+    expect((r as { result?: string }).result).toBe('ok')
+    expect(w.logs).toHaveLength(1)
+    expect(w.logs[0]).toMatch(/^the edit was not checked: .+/)
+    // The engine words the same store failure apart under a Write (a `HooksError: ` prefix) and an Edit;
+    // Edits and Writes in turn, failing that way again, write no new line.
+    const write = () => $.tool.call({ tool: 'Write', file_path: `${ROOT}/other.json`, content: '{}' } as never)
+    expect(((await write()) as { result?: string }).result).toBe('ok')
+    await edit($, 'package.json')
+    await write()
+    expect(w.logs).toHaveLength(1)
+    w.storeFails = undefined
+    expect((await $.command.run(run(''))).text).toBe('on · mode note · no file is open')
+  })
+
+  test('a write whose check fails stands, and the person reads that it was not checked', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.storeFails = true
+    const r = await $.tool.call({ tool: 'Write', file_path: `${ROOT}/package.json`, content: '{"a": 1,}' } as never)
+    expect((r as { result?: string }).result).toBe('ok')
+    expect(w.logs).toHaveLength(1)
+    expect(w.logs[0]).toMatch(/^the edit was not checked: no implementation for store\.get$/)
+  })
+
+  test('an edit or a write that fails on its own reaches the caller as it came, with no line from the mod', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.toolFails = true
+    const editing = edit($, 'package.json')
+    await expect(editing).rejects.toThrow(/^no implementation for tool\.call/)
+    const writing = $.tool.call({ tool: 'Write', file_path: `${ROOT}/package.json`, content: '{}' } as never)
+    await expect(writing).rejects.toThrow(/^no implementation for tool\.call/)
+    expect(w.logs).toEqual([])
   })
 
   test('a commit that holds none of the open files runs, and a push still stops', async ($, on) => {

@@ -216,8 +216,23 @@ function failsClosed(state: State, command: string): boolean {
   return state.enabled && state.mode === 'deny' && state.open.size > 0 && isGuarded(command)
 }
 
+/**
+ * The failure as the person reads it. The engine hands the same failure to the Edit hook bare and to the
+ * Write hook behind a `HooksError: ` prefix; dropping it lets `logOnce` see one failure, not two.
+ */
 function failureText(error: { message?: string }): string {
-  return error.message ?? 'it took too long'
+  return (error.message ?? 'it took too long').replace(/^HooksError: /, '')
+}
+
+/**
+ * A failed Edit or Write hook's `.catch`: the edit stands and the person reads that it was not checked, once
+ * until the check fails another way. Both hooks call `next` first, so a tool that failed on its own rejects
+ * the replay again, and that rejection reaches the caller as it came, with no line from the mod.
+ */
+async function uncheckedEdit<R>($: EngineInterface, state: State, error: { message?: string }, replay: () => Promise<R>): Promise<R> {
+  const r = await replay()
+  logOnce($, state, 'edit', `the edit was not checked: ${failureText(error)}`)
+  return r
 }
 
 async function setMode($: EngineInterface, state: State, arg: string): Promise<string> {
@@ -259,8 +274,11 @@ export const register: Register = on => {
   // The engine prints the plugin name in front of command text and log lines, so the texts do not repeat it.
   on('command.run', { command: 'config-parse' }, async ($, e) => ({ text: await runCommand($, state, String(e.args ?? '')) }))
 
+  // An edit the tool made stands when its check fails; the person reads that it was not checked.
   on('tool.call', { tool: 'Edit' }, async ($, e, next) => afterEdit($, state, e.file_path, await next(e)))
+    .catch(($, e, next) => uncheckedEdit($, state, next.error, () => next(e)))
   on('tool.call', { tool: 'Write' }, async ($, e, next) => afterEdit($, state, e.file_path, await next(e)))
+    .catch(($, e, next) => uncheckedEdit($, state, next.error, () => next(e)))
 
   /*
    * The turn's end parses every open file again and owes the model a note for what is left, because a
