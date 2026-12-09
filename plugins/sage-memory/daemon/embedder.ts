@@ -136,7 +136,9 @@ function install(layout: Layout, onLine: (line: string) => void, signal: AbortSi
   mkdirSync(layout.runtimeDir, { recursive: true, mode: 0o700 })
   const manifest = join(layout.runtimeDir, 'package.json')
   if (!existsSync(manifest)) writeAtomic(manifest, `${JSON.stringify({ name: 'sage-memory-runtime', private: true, description: 'The embedding runtime /sage-memory setup installs.' }, null, 2)}\n`)
-  return runNpm(['install', '--prefix', layout.runtimeDir, `${PACKAGE}@${TRANSFORMERS_VERSION}`, '--save-exact', '--no-audit', '--no-fund'], onLine, signal)
+  // No package runs an install script. The only ones in the tree fetch onnxruntime's GPU binaries,
+  // which the CPU model never loads (its CPU binaries ship in the package), or print a warning.
+  return runNpm(['install', '--prefix', layout.runtimeDir, `${PACKAGE}@${TRANSFORMERS_VERSION}`, '--save-exact', '--ignore-scripts', '--no-audit', '--no-fund'], onLine, signal)
 }
 
 /** transformers.js under the layout's runtime directory. */

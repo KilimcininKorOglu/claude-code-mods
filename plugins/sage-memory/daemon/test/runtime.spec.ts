@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { layoutOf } from '../../hooks/shared/layout.ts'
@@ -44,5 +44,27 @@ describe('the embedding runtime on disk', () => {
     assert.equal(runtimeWith(undefined, MODEL_FILES).installed(), false)
     assert.equal(runtimeWith(TRANSFORMERS_VERSION, MODEL_FILES.slice(1)).installed(), false)
     assert.equal(runtimeWith('0.0.1', MODEL_FILES.slice(0, -1)).installed(), false)
+  })
+})
+
+describe('the setup install', () => {
+  test('runs npm with no install script of any package, into the runtime directory', async () => {
+    const dir = tempDir()
+    const bin = join(dir, 'bin')
+    const argsFile = join(dir, 'npm-args')
+    mkdirSync(bin)
+    // A stand-in npm on PATH that records its arguments, one per line, and installs nothing.
+    writeFileSync(join(bin, 'npm'), `#!/bin/sh\nprintf '%s\\n' "$@" > '${argsFile}'\n`, { mode: 0o755 })
+    const layout = layoutOf(join(dir, 'store'))
+    const path = process.env.PATH
+    process.env.PATH = `${bin}:${path ?? ''}`
+    try {
+      await transformersRuntime(layout).install(() => undefined, new AbortController().signal)
+    } finally {
+      process.env.PATH = path
+    }
+    const args = readFileSync(argsFile, 'utf8').split('\n')
+    assert.ok(args.includes('--ignore-scripts'), `npm ran with ${args.join(' ')}`)
+    assert.equal(args[args.indexOf('--prefix') + 1], layout.runtimeDir)
   })
 })
