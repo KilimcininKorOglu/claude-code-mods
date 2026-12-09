@@ -13,10 +13,11 @@ const HEADERS = { Accept: 'application/vnd.github.sha', 'User-Agent': 'action-pi
 /**
  * The on/off setting and the mode as the store held them at the last read, the SHAs already resolved in
  * this session, so one workflow does not ask GitHub twice, the refs the model is owed a note for, the last
- * failure line written for each step, so the same one is logged once, and the root every workflow is shown
- * against, read once at the session's start (`shownRootOf`).
+ * failure line written for each step, so the same one is logged once, every lookup line written since the
+ * last edit whose every lookup resolved, and the root every workflow is shown against, read once at the
+ * session's start (`shownRootOf`).
  */
-type State = { enabled: boolean; mode: Mode; shas: Map<string, string>; open: Map<string, string[]>; owed: string[]; lastErrors: Map<string, string>; root?: string }
+type State = { enabled: boolean; mode: Mode; shas: Map<string, string>; open: Map<string, string[]>; owed: string[]; lastErrors: Map<string, string>; lookupErrors: Set<string>; root?: string }
 
 /**
  * Logs a step's line once until that step writes a different one, so a failure at every edit writes one
@@ -70,21 +71,26 @@ async function resolveSha($: EngineInterface, state: State, use: Unpinned): Prom
   return sha
 }
 
-/** Logs a lookup error once until a different one comes. */
+/**
+ * Logs a lookup error the first time it comes, so several actions that fail in one edit, as under a rate
+ * limit, are each logged once and not again at every edit.
+ */
 function report($: EngineInterface, state: State, err: unknown): void {
-  logOnce($, state, 'lookup', `a commit SHA was not resolved: ${errorText(err)}`)
+  const text = `a commit SHA was not resolved: ${errorText(err)}`
+  if (!state.lookupErrors.has(text)) $.ui.log(text)
+  state.lookupErrors.add(text)
 }
 
 /**
  * Each action with its commit; one that GitHub does not answer keeps its ref alone. The lookups run at once,
  * so a slow API holds the edit for one answer's time; their results are taken in the order of the file.
- * The last lookup error is forgotten only when every lookup of the edit resolved, so a lookup that fails
+ * The lookup errors are forgotten only when every lookup of the edit resolved, so a lookup that fails
  * beside one that resolves is not logged again at each edit.
  */
 async function withShas($: EngineInterface, state: State, uses: readonly Unpinned[]): Promise<Unpinned[]> {
   const named = uses.slice(0, MAX_NAMED)
   const settled = await Promise.allSettled(named.map(use => resolveSha($, state, use)))
-  if (settled.every(r => r.status === 'fulfilled')) state.lastErrors.delete('lookup')
+  if (settled.every(r => r.status === 'fulfilled')) state.lookupErrors.clear()
   const out = named.map((use, i) => {
     const r = settled[i]
     if (r?.status === 'fulfilled') return { ...use, sha: r.value }
@@ -288,7 +294,7 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
 }
 
 export const register: Register = on => {
-  const state: State = { enabled: true, mode: 'note', shas: new Map(), open: new Map(), owed: [], lastErrors: new Map() }
+  const state: State = { enabled: true, mode: 'note', shas: new Map(), open: new Map(), owed: [], lastErrors: new Map(), lookupErrors: new Set() }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)

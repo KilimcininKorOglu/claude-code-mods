@@ -355,6 +355,19 @@ describe('action-pin', () => {
     expect(failures).toEqual(['a commit SHA was not resolved: api.github.com answered HTTP 403 for actions/cache@main'])
   })
 
+  test('two lookups that fail in one edit are each logged once across edits', async ($, on) => {
+    const w = world(on)
+    w.fails = true
+    await started($)
+    const both = '  - uses: actions/checkout@v4\n  - uses: actions/cache@main'
+    await $.tool.call({ tool: 'Write', file_path: `${ROOT}/${WORKFLOW}`, content: both } as never)
+    await $.tool.call({ tool: 'Write', file_path: `${ROOT}/${WORKFLOW}`, content: both } as never)
+    expect(w.logs.filter(l => l.startsWith('a commit SHA was not resolved'))).toEqual([
+      'a commit SHA was not resolved: api.github.com answered HTTP 403 for actions/checkout@v4',
+      'a commit SHA was not resolved: api.github.com answered HTTP 403 for actions/cache@main',
+    ])
+  })
+
   test('a lookup that fails beside one that resolves is still logged once', async ($, on) => {
     const w = world(on)
     await started($)
