@@ -1,15 +1,135 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import type { ProjectRef } from '../../hooks/shared/protocol.ts'
 import { ownerOf } from '../merge.ts'
-import { canonical } from '../nested.ts'
+import { canonical, projectRefs } from '../nested.ts'
 import { readMemory, selectMemories } from '../rows.ts'
+import type { Store } from '../stores.ts'
 import { cleanUp } from './support.ts'
-import { world } from './world.ts'
+import { world, type World } from './world.ts'
 
 after(cleanUp)
+
+/** A folder of `count` git repositories, each with a store; the first holds one note. */
+type Folder = { w: World; data: string; parent: ProjectRef; children: ProjectRef[]; noteId: string; formerNoteId?: string }
+
+/** The store the folder had while it was a git repository itself, written before any project below it had one. */
+const formerRef = (root: string): ProjectRef => ({ key: 'projects-22222222', name: 'projects', root, commonDir: join(root, '.git') })
+
+async function folderOf(count: number, isRepository: boolean, wasRepository = false): Promise<Folder> {
+  const w = world()
+  const data = dirname(dirname(w.project.file))
+  const root = join(dirname(w.root), 'projects')
+  mkdirSync(root)
+  const formerNoteId = wasRepository ? (await w.remember({ text: 'The folder kept its notes while it was a git repository.', tags: ['history'] }, w.stores.project(formerRef(root)))).memory.id : undefined
+  const children: ProjectRef[] = []
+  for (let i = 0; i < count; i++) {
+    const childRoot = join(root, `p${i}`)
+    mkdirSync(childRoot, { recursive: true })
+    children.push({ key: `p${i}-0000000${i % 10}`, name: `p${i}`, root: childRoot, commonDir: join(childRoot, '.git') })
+  }
+  const stores = children.map(child => w.stores.project(child))
+  const noteId = (await w.remember({ text: 'The first project deploys on Fridays only.', tags: ['deploy'] }, stores[0])).memory.id
+  w.stores.closeAll()
+  const parent: ProjectRef = { key: 'projects-11111111', name: 'projects', root, commonDir: isRepository ? join(root, '.git') : root }
+  return { w, data, parent, children, noteId, formerNoteId }
+}
+
+/** Every file of a directory with its bytes, to compare a directory before and after. */
+function filesOf(dir: string): Array<[string, string]> {
+  return readdirSync(dir).sort().map(name => [name, readFileSync(join(dir, name)).toString('base64')])
+}
+
+function mergedRows(store: Store): unknown[] {
+  return (store.db.prepare("SELECT detail FROM audit_log WHERE action = 'store.merged'").all() as Array<{ detail: string }>).map(row => JSON.parse(row.detail) as unknown)
+}
+
+const storeDir = (folder: Folder, ref: ProjectRef): string => join(folder.data, ref.key)
+
+// The user's rule: a folder that is no git repository takes in the stores below it only while it holds at most 10 (tosbisim-clone holds 4, GIT-KilimcininKorOglu 105).
+describe('a folder that is no git repository', () => {
+  test('holding more than 10 stores below it, it takes none in and owns none, and leaves each store as it was', async () => {
+    const folder = await folderOf(11, false)
+    const before = filesOf(storeDir(folder, folder.children[0]!))
+    const store = folder.w.stores.project(folder.parent)
+    assert.deepEqual(folder.children.filter(child => !existsSync(storeDir(folder, child))), [])
+    assert.deepEqual(filesOf(storeDir(folder, folder.children[0]!)), before)
+    assert.deepEqual(mergedRows(store), [])
+    assert.equal(readMemory(store.db, folder.noteId), undefined)
+    assert.deepEqual(folder.w.stores.owner(folder.children[0]!), folder.children[0], 'a session in a project below keeps its own store')
+    assert.equal(existsSync(join(folder.data, '.merged')), false, 'nothing merged, nothing kept')
+    folder.w.close()
+  })
+
+  test('holding 10 stores below it, it takes them in and owns them, as tosbisim-clone does', async () => {
+    const folder = await folderOf(10, false)
+    const store = folder.w.stores.project(folder.parent)
+    assert.deepEqual(folder.children.filter(child => existsSync(storeDir(folder, child))), [])
+    assert.equal(readMemory(store.db, folder.noteId)?.text, 'The first project deploys on Fridays only.')
+    assert.equal(mergedRows(store).length, 10)
+    assert.deepEqual(folder.w.stores.owner(folder.children[0]!), folder.parent)
+    folder.w.close()
+  })
+
+  test('holding more than 10 stores below it, it still takes in the store it had while it was a git repository', async () => {
+    const folder = await folderOf(11, false, true)
+    const store = folder.w.stores.project(folder.parent)
+    assert.equal(existsSync(storeDir(folder, formerRef(folder.parent.root))), false)
+    assert.equal(readMemory(store.db, folder.formerNoteId!)?.text, 'The folder kept its notes while it was a git repository.')
+    assert.deepEqual(folder.children.filter(child => !existsSync(storeDir(folder, child))), [])
+    assert.equal(readMemory(store.db, folder.noteId), undefined)
+    folder.w.close()
+  })
+
+  test('the store it had while it was a git repository does not count toward the 10 below it', async () => {
+    const folder = await folderOf(10, false, true)
+    const store = folder.w.stores.project(folder.parent)
+    assert.deepEqual(folder.children.filter(child => existsSync(storeDir(folder, child))), [])
+    assert.equal(readMemory(store.db, folder.noteId)?.text, 'The first project deploys on Fridays only.')
+    assert.equal(mergedRows(store).length, 11)
+    folder.w.close()
+  })
+})
+
+describe('a git repository', () => {
+  test('takes in and owns every store below it, however many', async () => {
+    const folder = await folderOf(11, true)
+    const store = folder.w.stores.project(folder.parent)
+    assert.deepEqual(folder.children.filter(child => existsSync(storeDir(folder, child))), [])
+    assert.equal(mergedRows(store).length, 11)
+    assert.deepEqual(folder.w.stores.owner(folder.children[0]!), folder.parent)
+    folder.w.close()
+  })
+})
+
+describe('the copy a merge keeps', () => {
+  test('each store a merge removes is copied whole under .merged first, and no store list reads the copy', async () => {
+    const folder = await folderOf(1, false)
+    const before = filesOf(storeDir(folder, folder.children[0]!))
+    folder.w.stores.project(folder.parent)
+    assert.equal(statSync(join(folder.data, '.merged')).mode & 0o777, 0o700, 'only the owner reads the kept notes')
+    const kept = readdirSync(join(folder.data, '.merged'))
+    assert.equal(kept.length, 1)
+    assert.match(kept[0]!, /^p0-00000000-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d\.\d{3}Z$/)
+    assert.deepEqual(filesOf(join(folder.data, '.merged', kept[0]!)), before)
+    assert.deepEqual(projectRefs(folder.data).map(ref => ref.key).sort(), [folder.parent.key, 'repo-0000aaaa'])
+    folder.w.close()
+  })
+
+  test('a merge whose copy cannot be kept removes nothing and takes nothing in', async () => {
+    const folder = await folderOf(1, false)
+    const before = filesOf(storeDir(folder, folder.children[0]!))
+    writeFileSync(join(folder.data, '.merged'), 'not a directory\n')
+    assert.throws(() => folder.w.stores.project(folder.parent), /EEXIST/)
+    assert.deepEqual(filesOf(storeDir(folder, folder.children[0]!)), before)
+    const store = folder.w.stores.project(folder.parent)
+    assert.equal(readMemory(store.db, folder.noteId), undefined)
+    assert.deepEqual(mergedRows(store), [])
+    folder.w.close()
+  })
+})
 
 describe('one project folder in two stores', () => {
   // The user's report: a folder that became a git repository kept its notes in a store no session opened again.

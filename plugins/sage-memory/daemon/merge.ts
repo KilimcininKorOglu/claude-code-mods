@@ -1,5 +1,5 @@
 import { homedir } from 'node:os'
-import { rmSync } from 'node:fs'
+import { cpSync, mkdirSync, rmSync } from 'node:fs'
 import { projectDirOf } from '../hooks/shared/layout.ts'
 import type { Memory } from '../hooks/shared/model.ts'
 import type { ProjectRef } from '../hooks/shared/protocol.ts'
@@ -18,12 +18,33 @@ import { openDatabase, type Store } from './stores.ts'
  * it: each memory it does not hold yet is copied with its id, dates and links, its path anchors
  * rebased onto the owner's root, and the emptied store's directory is removed. Byte-identical
  * copies are left to hygiene, which merges them. The home directory and every folder above it own
- * nothing, because a store there would take in every project.
+ * nothing, because a store there would take in every project. A folder that is no git repository
+ * owns the stores below it only while it holds at most `MAX_PLAIN_BELOW` of them (the user's rule:
+ * a project folder such as tosbisim-clone holds 4 repositories, a folder of every project 105).
+ * Each store a merge removes is copied whole under `<dir>/.merged` first, and nothing prunes it.
  */
+
+/** The most stores a folder that is no git repository takes in from below it. */
+export const MAX_PLAIN_BELOW = 10
+
+/** Where a merge keeps the stores it removes; a name no project key can take, so no store list reads it. */
+export const MERGED_DIR = '.merged'
 
 /** Whether `inner` is `outer` or a folder below it, compared by whole path segments. */
 function within(inner: string, outer: string): boolean {
   return inner === outer || inner.startsWith(outer === '/' ? '/' : `${outer}/`)
+}
+
+/** Whether `ref` is a git repository: outside one, the hooks send the folder itself as the common dir. */
+function isRepository(ref: ProjectRef): boolean {
+  return canonical(ref.commonDir) !== canonical(ref.root)
+}
+
+/** Whether `ref`'s store may take in and own the stores below its root, not only those of its root. */
+function ownsBelow(ref: ProjectRef, refs: readonly ProjectRef[]): boolean {
+  if (isRepository(ref)) return true
+  const root = canonical(ref.root)
+  return refs.filter(other => canonical(other.root) !== root && within(canonical(other.root), root)).length <= MAX_PLAIN_BELOW
 }
 
 /** The outermost store on disk whose root holds `ref`'s root, or undefined when none does but `ref`'s own. */
@@ -32,16 +53,25 @@ export function ownerOf(ref: ProjectRef, refs: readonly ProjectRef[], home: stri
   const owners = refs.filter(other => {
     if (other.key === ref.key) return false
     const outer = canonical(other.root)
-    return outer !== root && !isAboveProjects(outer, home) && within(root, outer)
+    return outer !== root && !isAboveProjects(outer, home) && within(root, outer) && ownsBelow(other, refs)
   })
   return owners.sort((a, b) => canonical(a.root).length - canonical(b.root).length)[0]
 }
 
-/** The stores on disk `ref`'s store takes in: those of its root or of a folder below it, except its own. */
+/** The stores on disk `ref`'s store takes in: those of its root, and of a folder below it while it owns those, except its own. */
 export function takenIn(ref: ProjectRef, refs: readonly ProjectRef[], home: string = canonical(homedir())): ProjectRef[] {
   const root = canonical(ref.root)
   if (isAboveProjects(root, home)) return []
-  return refs.filter(other => other.key !== ref.key && within(canonical(other.root), root))
+  const taken = refs.filter(other => other.key !== ref.key && within(canonical(other.root), root))
+  return ownsBelow(ref, refs) ? taken : taken.filter(other => canonical(other.root) === root)
+}
+
+/** Copies the store directory `key`, whole, to `<dir>/.merged/<key>-<time>` and answers where; throws when it cannot, so nothing is removed. */
+function keepCopy(dir: string, key: string, now: string): string {
+  mkdirSync(`${dir}/${MERGED_DIR}`, { recursive: true, mode: 0o700 })
+  const kept = `${dir}/${MERGED_DIR}/${key}-${now.replace(/:/g, '-')}`
+  cpSync(projectDirOf(dir, key), kept, { recursive: true })
+  return kept
 }
 
 /** A memory as the owner's store keeps it: its path anchors rebased from the store it came from. */
@@ -66,12 +96,14 @@ export function takeIn(target: Store, file: string, from: string, to: string, no
   }
 }
 
-/** Takes every store `takenIn` names into `target` and removes their directories. */
+/** Takes every store `takenIn` names into `target` and removes their directories, each kept as a copy first. */
 export function mergeInto(dir: string, ref: ProjectRef, refs: readonly ProjectRef[], target: Store, close: (key: string) => void): void {
   for (const other of takenIn(ref, refs)) {
     const otherDir = projectDirOf(dir, other.key)
     close(other.key)
     const now = new Date().toISOString()
+    // The copy comes before the source is opened again, which would migrate it.
+    const kept = keepCopy(dir, other.key, now)
     target.db.exec('BEGIN IMMEDIATE')
     try {
       const copied = takeIn(target, `${otherDir}/sage.db`, other.root, ref.root, now)
@@ -82,6 +114,6 @@ export function mergeInto(dir: string, ref: ProjectRef, refs: readonly ProjectRe
       throw err
     }
     rmSync(otherDir, { recursive: true, force: true })
-    log(`${ref.key}: took in the store ${other.key} (${other.root}) and removed it`)
+    log(`${ref.key}: took in the store ${other.key} (${other.root}) and removed it; its copy is ${kept}`)
   }
 }
