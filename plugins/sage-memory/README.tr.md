@@ -8,7 +8,7 @@ Mod, [memory-save](../memory-save) ile birlikte çalışır. memory-save, sessio
 
 ## Ne yapar
 
-1. **Bütün session'lar için tek bir daemon.** Session başında mod Node'u kontrol eder (22.18 ya da sonrası, yerleşik TypeScript ve `node:sqlite` ile). Ardından `node daemon/launch.ts` çalıştırılır. Launcher, `daemon/server.ts` dosyasını ayrı bir process olarak başlatır ya da çalışan daemon'u bulur. Daemon bir Unix socket'i dinler. Sadece kendi rastgele token'ını taşıyan bir isteğe cevap verir ve son isteğinden beş dakika sonra kapanır.
+1. **Bütün session'lar için tek bir daemon.** Session başında mod Node'u kontrol eder (22.18 ya da sonrası, yerleşik TypeScript ve `node:sqlite` ile). Ardından `node daemon/launch.ts` çalıştırılır. Launcher, `daemon/main.ts` dosyasını ayrı bir process olarak başlatır ya da çalışan daemon'u bulur. Daemon bir Unix socket'i dinler. Sadece kendi rastgele token'ını taşıyan bir isteğe cevap verir ve son isteğinden beş dakika sonra kapanır.
 2. **İki store.** `~/.claude/sage-memory/global.db`, `global` kayıtlarını tutar. `~/.claude/sage-memory/<proje>/sage.db`, bir repository'nin `project` ve `session` kayıtlarını tutar. Tek bir dosya veya fonksiyon hakkındaki bir kayıt, o dosyayı veya fonksiyonu bir anchor ile adlandırır.
 
    Store'un adı ve sahibi şöyle belirlenir:
@@ -355,7 +355,7 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 
 1. Claude Code'u yeniden başlatın.
 2. `PATH` üzerinde `node` olarak Node.js 22.18 ya da sonrası bulunmalıdır. Daha eski bir Node `daemon failed: needs Node.js 22.18 or later ...` gösterir ve mod başka hiçbir şey yapmaz.
-3. İsteğe bağlı: embedding araması için bir kez `/sage-memory setup` komutunu çalıştırın. Komut `@huggingface/transformers` paketini `npm install` ile `~/.claude/sage-memory/runtime` altına yükler ve modeli indirir: diskte toplam 760 MB, bunun 289 MB'ı model (ölçüldü). Modeli belleğe alan bir process 1,2 GB resident bellek kullandı (bir kez ölçüldü). Setup yapılmazsa arama sadece tam metin aramasıdır. Önceki bir setup'ın modeli `~/.claude/sage-memory/runtime/models/Xenova/` altında kalır. Bir arama cevap verdikten sonra bu model silinebilir.
+3. İsteğe bağlı: embedding araması için bir kez `/sage-memory setup` komutunu çalıştırın. Komut `@huggingface/transformers` paketini `npm install` ile `~/.claude/sage-memory/runtime` altına yükler ve modeli indirir: diskte toplam 760 MB, bunun 289 MB'ı model (ölçüldü). Modeli belleğe alan bir process 1,2 GB resident bellek kullandı (bir kez ölçüldü). Kurulum hiçbir paketin install script'ini çalıştırmaz. Mod daha yeni bir paket sürümü isteyen bir güncelleme alırsa önceki setup'ın kurduğu paket yüklenmeye devam eder ve embedding açık kalır. Setup'ı yeniden çalıştırdığınızda istenen sürüm kurulur. Setup yapılmazsa arama sadece tam metin aramasıdır. Önceki bir setup'ın modeli `~/.claude/sage-memory/runtime/models/Xenova/` altında kalır. Bir arama cevap verdikten sonra bu model silinebilir.
 4. İsteğe bağlı: bir markdown dosyasındaki notları `/sage-memory import` ile içe aktarın (Komut bölümüne bakın).
 5. Bütün kayıtları silmek için hiçbir session çalışmıyorken `~/.claude/sage-memory` dizinini silin.
 6. Kendi `memory-optimize` skill'iniz varsa (`~/.claude/skills/memory-optimize`), onu kaldırın. Aksi halde model aynı işi yapan iki skill okur.
@@ -376,7 +376,7 @@ Reach L3: mod uzun süre çalışan yerel bir process başlatır, turn'leri bir 
     2. Çalıştırır:   node (sürüm kontrolü, launcher, daemon), git rev-parse ve git hash-object, setup sırasında npm install; hepsi argv ile, shell kullanılmadan
     3. Gönderir:     consolidate edilen her turn'ü, curate edilen her dosya grubunu, triage ve compact isteklerini seçtiğiniz modele (varsayılan haiku); setup sırasında npm registry'ye ve Hugging Face'e istekler; daemon ~/.claude/sage-memory içindeki bir Unix socket'i dinler ve browser memory yöneticisi açıkken OS'un seçtiği bir 127.0.0.1 port'unu dinler
     4. Saklar:       kayıtları, kayıtların grafiğini, audit log'u ve reminder kaydını ~/.claude/sage-memory altında SQLite'ta; ayarları modun $.store dosyasında
-    5. Düşman girdi: bir kayıt, bir modelin ya da bir tool'un yazdığı bir metindir ve escape edilmiş bir <memory> bloğu içinde geri verilir; secret'a benzeyen bir metin yazılırken reddedilir; bir kayıt sadece her isteğin token'ını kontrol eden daemon üzerinden değişir
+    5. Düşman girdi: bir kayıt, bir modelin ya da bir tool'un yazdığı bir metindir ve escape edilmiş bir <memory> bloğu içinde geri verilir; secret'a benzeyen bir metin yazılırken reddedilir; bir kayıt sadece daemon üzerinden değişir; daemon her socket isteğinin token'ını, tarayıcıdaki memory yöneticisinin her isteğinde ise `Host` ve `Origin`'in listener'ın kendisi olduğunu kontrol eder (o listener token taşımaz)
 
 ## Ölçümler
 
