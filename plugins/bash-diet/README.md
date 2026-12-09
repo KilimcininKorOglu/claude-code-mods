@@ -210,6 +210,7 @@ Reach L2: it writes files and runs processes.
 - A backgrounded command (`run_in_background`) is not filtered, because its result is a task id.
 - A command inside `$(...)`, a heredoc or a process substitution, or one whose output is redirected to a file, is not filtered.
 - A chain of several printing commands gets only the generic cleanup (colour codes, carriage-return redraws, repeated lines).
+- A command in a pipe or a chain (`npm install | tail -3`, `cd app && npm install`) never gets a success line such as `ok` or a rule's `on_empty`, because the exit code then belongs to the last command, not to it. Its output is cleaned and kept.
 - The current `output-flood` measures the filtered result, whichever order the two mods load in. An older `output-flood` loaded after bash-diet measures the output before the filter, and its note names a size the model never read.
 
 ## Development
