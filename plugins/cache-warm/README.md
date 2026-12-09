@@ -97,7 +97,7 @@ Under the window the section holds a second, faint line: the last transcript lin
 
 **One transcript line**, not sent to the model, when a cold write arms the window or a resume starts cold. While the watcher is off (no window, `always` off), the line goes to the sidebar's stream instead and writes nothing to the transcript; a closed sidebar drops it. The line a running watcher writes is unchanged.
 
-**One transcript line when timed work or a hook fails**: the ping step, the keep-warm message, or the session start, prompt or compaction step, with the error, as `the prompt step failed, <error>`. A failed hook does not stop its event: the message, the resume or the compaction still goes on. When the event itself fails, for example a compaction that Claude Code could not finish, its error reaches you as it came, with no line from the mod. The minute's redraw writes its line, `the minute's redraw failed, <error>`, once per failure streak, and again only after a redraw that ran through.
+**One transcript line when timed work or a hook fails**: the ping step, the keep-warm message, or the session start, prompt or compaction step, with the error, as `the prompt step failed, <error>`. A failed hook does not stop its event: the message, the resume or the compaction still goes on. When the event itself fails, for example a compaction that Claude Code could not finish, its error reaches you as it came, with no line from the mod. A session start, prompt or compaction step that fails the same way again writes no new line; a failure of another kind writes its line at once. The minute's redraw writes its line, `the minute's redraw failed, <error>`, once per failure streak, again after a redraw that ran through, and at once when it fails another way.
 
 ## Prices
 
