@@ -540,7 +540,8 @@ describe('bg-tasks', () => {
     await ui.press({ key: 'stop:b1' })
     await w.clock.settle()
     expect(w.stopped).toEqual(['b1'])
-    expect(w.logs.filter(l => /^the stop step failed, .*clock\.now/.test(l))).toHaveLength(1)
+    // The stop itself took effect, so the line names the redraw that failed after it.
+    expect(w.logs.filter(l => /^the redraw step failed, .*clock\.now/.test(l))).toHaveLength(1)
     w.clockFails = undefined
     expect((await $.command.run(run('list'))).text).toBe('on\nno background shell task is running')
   })
