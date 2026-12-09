@@ -12,10 +12,20 @@ const USAGE = 'expects nothing (the status), on, off or mode note | deny'
 /**
  * The on/off setting, the mode, the files whose finding still stands (by the path shown, each with the
  * path on disk and its kind), whether the model is owed a note for them, the kinds this machine cannot
- * parse, and the root read once at the session's start (`shownRootOf`). A path is shown against that root,
+ * parse, the last failure line of each step (`logOnce`), and the root read once at the session's start (`shownRootOf`). A path is shown against that root,
  * not against `$.session.cwd()`, because a Bash `cd` moves the session's directory.
  */
-type State = { enabled: boolean; mode: Mode; open: Map<string, { path: string; kind: Kind }>; owed: boolean; skipped: Set<Kind>; reported: boolean; root?: string }
+type State = { enabled: boolean; mode: Mode; open: Map<string, { path: string; kind: Kind }>; owed: boolean; skipped: Set<Kind>; lastErrors: Map<string, string>; root?: string }
+
+/**
+ * Writes a failure line only when it differs from the last one of the same step, so a failure that repeats
+ * at every edit and every turn's end is said once, and a new one is said at once. Each file is its own
+ * step, so one file's failure never hides another's.
+ */
+function logOnce($: EngineInterface, state: State, step: string, text: string): void {
+  if (text !== state.lastErrors.get(step)) $.ui.log(text)
+  state.lastErrors.set(step, text)
+}
 
 /**
  * The git repository the session started in, so a file in a sibling directory of a session opened in a
@@ -45,13 +55,12 @@ function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
-/** The file's text after the edit, or undefined when it cannot be read; the first failure is logged. */
+/** The file's text after the edit, or undefined when it cannot be read; the failure is said once per file. */
 async function fileText($: EngineInterface, state: State, path: string): Promise<string | undefined> {
   try {
     return await $.fs.read(path)
   } catch (err) {
-    if (!state.reported) $.ui.log(`the edited file was not read: ${errorText(err)}`)
-    state.reported = true
+    logOnce($, state, `read ${path}`, `the edited file ${path} was not read: ${errorText(err)}`)
     return undefined
   }
 }
@@ -77,7 +86,7 @@ async function pythonCheck($: EngineInterface, state: State, kind: 'yaml' | 'tom
   } catch (err) {
     if (isSpawnMissing(errorText(err))) return skipKind($, state, kind, errorText(err))
     // python3 that did not finish in time is no parse result: the file reads as unread, so the edit and the gate go on.
-    $.ui.log(`${kind.toUpperCase()} file ${path} was not checked: ${errorText(err)}`)
+    logOnce($, state, `python ${path}`, `${kind.toUpperCase()} file ${path} was not checked: ${errorText(err)}`)
     return UNREAD
   }
   if (r.exitCode === 0) return undefined
@@ -225,7 +234,7 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
 }
 
 export const register: Register = on => {
-  const state: State = { enabled: true, mode: 'note', open: new Map(), owed: false, skipped: new Set(), reported: false }
+  const state: State = { enabled: true, mode: 'note', open: new Map(), owed: false, skipped: new Set(), lastErrors: new Map() }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)

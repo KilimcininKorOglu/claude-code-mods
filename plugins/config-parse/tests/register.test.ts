@@ -154,6 +154,42 @@ describe('config-parse', () => {
     expect(w.logs[0]).toMatch(/^YAML file .*deploy\.yml was not checked: /)
   })
 
+  test('a python run that fails the same way again is said once, and a new failure is said again', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.pythonDown = true
+    await edit($, 'deploy.yml')
+    await edit($, 'deploy.yml')
+    expect(w.logs).toHaveLength(1)
+    expect(w.logs[0]).toMatch(/^YAML file .*deploy\.yml was not checked: /)
+  })
+
+  test('a file that cannot be read the same way again is said once, and another file that cannot be read is said too', async ($, on) => {
+    const w = world(on)
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    const end = (turnId: string) => $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId, reason: 'answer' })
+    await started($)
+    w.file = '{"a": 1,}'
+    await edit($, 'package.json')
+    w.unreadable = true
+    await end('t1')
+    await end('t2')
+    expect(w.logs.slice(1)).toHaveLength(1)
+    expect(w.logs[1]).toMatch(/^the edited file .*\/package\.json was not read: /)
+    // Another file's failure is news: the line that said the first one does not hide it.
+    w.unreadable = undefined
+    await edit($, 'other.json')
+    w.unreadable = true
+    await end('t3')
+    expect(w.logs.slice(2).filter(l => l.startsWith('the edited file'))).toHaveLength(1)
+    expect(w.logs.at(-1)).toMatch(/^the edited file .*\/other\.json was not read: /)
+    // Both files fail the same way again at the next turn's end: neither line is said again.
+    const said = w.logs.length
+    await end('t4')
+    expect(w.logs).toHaveLength(said)
+    expect((await $.command.run(run(''))).text).toContain('package.json · other.json does not parse')
+  })
+
   test('a missing python module skips that kind, says so once, and sends no note', async ($, on) => {
     const w = world(on)
     await started($)
@@ -282,7 +318,7 @@ describe('config-parse', () => {
     w.unreadable = true
     await end('t1')
     expect(w.logs).toHaveLength(2)
-    expect(w.logs[1]).toMatch(/^the edited file was not read: /)
+    expect(w.logs[1]).toMatch(/^the edited file .*\/package\.json was not read: /)
     expect((await $.command.run(run(''))).text).toContain('package.json does not parse')
     // A YAML file python cannot open any more is gone, not broken: it closes, and says why.
     w.unreadable = undefined
