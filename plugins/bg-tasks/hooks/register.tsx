@@ -219,7 +219,9 @@ async function closeTasks($: EngineInterface, state: State, ended: { task: Task;
 async function afterAgentTurn($: EngineInterface, state: State, agentId: string): Promise<void> {
   if (!hasAgentTask(state.tasks.values(), agentId)) return
   const messages = await $.session.messages({ agentId })
-  if (!('deny' in messages)) await closeEnded($, state, messages.filter(m => m.role === 'user').map(m => m.text), true)
+  // The engine names the agent in its reason, so another agent's denial is a new line.
+  if ('deny' in messages) logOnce($, state, 'subagent messages', `the messages of a subagent were not read, so a task that ended there stays listed: ${messages.deny}`)
+  else await closeEnded($, state, messages.filter(m => m.role === 'user').map(m => m.text), true)
   await closeTasks($, state, endingWith(state.tasks.values(), agentId).map(task => ({ task, status: 'killed' })))
 }
 

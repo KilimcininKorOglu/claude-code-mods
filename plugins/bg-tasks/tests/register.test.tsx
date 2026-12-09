@@ -49,6 +49,8 @@ type World = {
   failsBeneath?: true
   /** Whether the engine refuses the mod's command. */
   registerFails?: true
+  /** Why the engine reads no message of a subagent, when it reads none. */
+  messagesDeny?: string
   /** Whether the store refuses a read or a write, as one that cannot be reached does. */
   storeGetFails?: true
   storeSetFails?: true
@@ -107,7 +109,7 @@ function world(on: On): World {
   const clock = failingClock(on, () => w.clockFails === true, () => passPark(w, 'clock.now'))
   const w: World = { clock: mock.clock(clock, { now: Date.parse('2026-09-19T10:00:00Z') }), statuses: [], panes: [], stopped: [], consents: [], stopFails: false, next: 0, endsWithAgent: false, agentMessages: [], store: new Map(), timesOut: false, logs: [], submits: 0 }
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
-  on('session.messages', () => ({ value: w.agentMessages }) as never)
+  on('session.messages', () => ({ value: w.messagesDeny === undefined ? w.agentMessages : { deny: w.messagesDeny } }) as never)
   on('store.get', (_, e) => {
     if (w.storeGetFails === true) throw new Error('the store is not readable')
     return { value: w.store.get(e.key) }
@@ -664,6 +666,26 @@ describe('bg-tasks', () => {
     expect(w.logs).toEqual(['the subagent turn end step failed, no implementation for clock.now'])
     w.clockFails = undefined
     expect((await $.command.run(run('list'))).text).toBe('on\nb2     <1m  model  npm run dev')
+  })
+
+  // A subagent whose messages the engine does not hand over leaves its ended task listed, so the person
+  // reads why once, and a task the agent's answer ended still closes.
+  withSidebar('a subagent whose messages cannot be read says so once, and its tasks the answer ended still close', async ($, on) => {
+    const w = world(on)
+    const bar: Bar = { open: true, sections: [], clears: 0 }
+    seatSidebar(on, bar)
+    on('turn.complete', (_, e) => ({ text: e.answer }))
+    await started($)
+    await background($, 'sleep 15', { tool_use_id: 'toolu_1', agentId: 'a1' })
+    w.endsWithAgent = true
+    await $.tool.call({ tool: 'Bash', command: 'sleep 120', run_in_background: true, agentId: 'a1' } as never)
+    w.agentMessages = [{ role: 'user', text: notification('b1', 'completed') }]
+    w.messagesDeny = 'agent a1 runs in another process'
+    await $.turn.complete({ ...TURN, agentId: 'a1' } as never)
+    await $.turn.complete({ ...TURN, agentId: 'a1' } as never)
+    expect(w.logs).toEqual(['the messages of a subagent were not read, so a task that ended there stays listed: agent a1 runs in another process'])
+    expect((await $.command.run(run('list'))).text).toBe('on\nb1     <1m  model  sleep 15')
+    expect(bar.sections.filter(s => s.title.startsWith('task ')).map(s => s.lines[0]?.text)).toEqual(['sleep 120 · killed after <1m'])
   })
 
   test('a queued message or a turn end that fails beneath the mod reaches the caller as it came, with no line', async ($, on) => {
