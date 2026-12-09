@@ -1,6 +1,6 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, HookFailure, Register, ToolCallResult } from 'claude-code'
-import { DEFAULT_MINUTES, minutesOf, pickedLine, pickedNote, picksOf, questionsOf, statusText, USAGE, waitsLine, type Line, type Question } from './pick'
+import { bareError, DEFAULT_MINUTES, minutesOf, pickedLine, pickedNote, picksOf, questionsOf, statusText, USAGE, waitsLine, type Line, type Question } from './pick'
 
 const ENABLED_KEY = 'enabled'
 const MINUTES_KEY = 'minutes'
@@ -21,9 +21,9 @@ async function readSettings($: EngineInterface): Promise<Settings> {
   return { enabled, minutes }
 }
 
-/** Why a hook failed, as its `.catch` handler reads it. */
+/** Why a hook failed, as its `.catch` handler reads it, without the prefixes the engine adds. */
 function hookFailureText(error: HookFailure): string {
-  return error.message ?? 'it took too long'
+  return error.message === undefined ? 'it took too long' : bareError(error.message)
 }
 
 /** What the person reads: an entry in the shared sidebar's stream while it is open, else one transcript line. */

@@ -106,6 +106,14 @@ export function pickedNote(minutes: number): string {
   return `ask-autopick: the person did not answer within ${minutes} minutes, so the recommended option was picked for them. Treat it as a default, not as their decision, and name the pick in your next reply.`
 }
 
+/**
+ * An engine failure without the prefixes the engine puts in front of it: `HooksError: ` and the mod's own
+ * name, which the engine prints in front of every line already.
+ */
+export function bareError(message: string): string {
+  return message.replace(/^HooksError: /, '').replace(/^ask-autopick: /, '')
+}
+
 /** The `/ask-autopick` status. */
 export function statusText(enabled: boolean, minutes: number): string {
   return enabled

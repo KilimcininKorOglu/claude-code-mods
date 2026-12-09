@@ -1,7 +1,7 @@
 import { describe, expect, mock, test, tier, type Engine, type MockClock, type Plugin, type TestBody } from 'claude-code/testing'
 import type { CommandRunInput, On } from 'claude-code'
 
-import { minutesOf, pickedLine, picksOf, waitsLine, waitsLog } from '../hooks/pick'
+import { bareError, minutesOf, pickedLine, picksOf, waitsLine, waitsLog } from '../hooks/pick'
 
 tier('user')
 
@@ -285,8 +285,7 @@ describe('ask-autopick', () => {
     expect(r.result?.answers).toEqual({ 'Renk?': 'Kırmızı' })
     expect(r.context).toBe(undefined)
     expect(w.asked).toBe(1)
-    expect(w.logs.length).toBe(1)
-    expect(w.logs[0]).toMatch(/^the question step failed, /)
+    expect(w.logs).toEqual(['the question step failed, no implementation for store.get'])
   })
 
   test('a wait whose last settings read fails leaves the open question to the person, asked once, and says why', async ($, on) => {
@@ -301,8 +300,7 @@ describe('ask-autopick', () => {
     expect(r.result?.answers).toEqual({ 'Renk?': 'Kırmızı' })
     expect(r.context).toBe(undefined)
     expect(w.asked).toBe(1)
-    expect(w.logs.length).toBe(1)
-    expect(w.logs[0]).toMatch(/^the question step failed, /)
+    expect(w.logs).toEqual(['the question step failed, no implementation for store.get'])
   })
 
   test('a dismissed question reaches the caller as dismissed, with no line from the mod, on or off', async ($, on) => {
@@ -435,6 +433,19 @@ describe('ask-autopick', () => {
     expect(r.result?.answers).toEqual({ 'Renk?': 'Kırmızı' })
     expect(r.context).toBe(undefined)
     expect(w.logs).toEqual([])
+  })
+
+  // AGENTS.md: the engine prints the mod's name in front of each line, so no line says it again.
+  test('an engine failure loses the prefixes the engine put in front of it, and keeps the rest', async () => {
+    // A `$` call fails behind the mod's own name, in the form measured live on config-parse
+    // (`config-parse: $.process.run(python3) failed to start: ENOENT: ...`); the call here is a stand-in.
+    expect(bareError('ask-autopick: $.store.get(enabled) failed: EACCES: permission denied'))
+      .toBe('$.store.get(enabled) failed: EACCES: permission denied')
+    // Measured in claude plugin test on config-parse: a failure in a tool hook can come behind `HooksError: `.
+    expect(bareError('HooksError: no implementation for store.get')).toBe('no implementation for store.get')
+    // A failure with no prefix, and the mod's name later in the text, stay as they are.
+    expect(bareError('it took too long')).toBe('it took too long')
+    expect(bareError('the step ask-autopick: picked was not written')).toBe('the step ask-autopick: picked was not written')
   })
 
   test('the wait is set in minutes, kept, and a value out of range is refused', async ($, on) => {
