@@ -149,6 +149,16 @@ async function changed($: EngineInterface, state: State): Promise<void> {
   $.ui.invalidate('ui.render')
 }
 
+/** The timer's redraw, which nothing awaits: a failure writes one line, and the next tick tries again. */
+async function tick($: EngineInterface, state: State): Promise<void> {
+  try {
+    await readSettings($, state)
+    await changed($, state)
+  } catch (err) {
+    logOnce($, state, `the redraw step failed, ${errorText(err)}`)
+  }
+}
+
 /** Stops one task through the engine's TaskStop tool, on the person's press. */
 async function stopTask($: EngineInterface, state: State, task: Task): Promise<void> {
   try {
@@ -256,7 +266,7 @@ export const register: Register = on => {
     await $.command.register({ name: 'bg-tasks', description: 'Background shell tasks: the pane with stop buttons, list, stop <id>, on, off (bg-tasks)', argumentHint: '[list | stop <id> | on | off]' })
     await readSettings($, state)
     // The pane draws the ages too, so the tick redraws it with the status line and the sidebar.
-    $.clock.every(TICK_MS, () => void readSettings($, state).then(() => changed($, state)))
+    $.clock.every(TICK_MS, () => void tick($, state))
     return r
   })
 

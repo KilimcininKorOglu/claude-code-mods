@@ -516,6 +516,20 @@ describe('bg-tasks', () => {
     expect((await $.command.run(run('list'))).text).toBe('on\nb2     <1m  model  npm run dev')
   })
 
+  // A failure nobody awaits ends as an unhandled rejection and stops nothing from failing the same way again.
+  test('a redraw that fails on the tick writes one line, and the next tick redraws again', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await background($, 'npm run dev')
+    w.clockFails = true
+    await w.clock.advance(30_000)
+    await w.clock.advance(30_000)
+    expect(w.logs).toEqual([expect.stringMatching(/^the redraw step failed, .*clock\.now/)])
+    w.clockFails = undefined
+    await w.clock.advance(12 * MINUTE)
+    expect(w.statuses.at(-1)).toBe('1 running · oldest 13m (npm run dev)')
+  })
+
   test('a command, a stop or a notification that fails beneath the mod reaches the caller as it came, with no line from the mod', async ($, on) => {
     const w = world(on)
     await started($)
