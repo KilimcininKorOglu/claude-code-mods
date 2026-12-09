@@ -530,9 +530,11 @@ async function readSettings($: EngineInterface, state: State): Promise<void> {
   state.trusted = typeof trusted === 'object' && trusted !== null ? (trusted as Record<string, string>) : {}
 }
 
+// Each setter writes the store before the copy every hook reads, so a write the store refuses never reaches a
+// hook still in the middle of its own read.
 async function setTrusted($: EngineInterface, state: State, trusted: Record<string, string>): Promise<void> {
-  state.trusted = trusted
   await $.store.set(TRUSTED_KEY, trusted)
+  state.trusted = trusted
 }
 
 /** `/bash-diet trust`, `untrust` and `filters`. */
@@ -554,8 +556,8 @@ async function ruleCommand($: EngineInterface, state: State, word: string): Prom
 }
 
 async function setExcludes($: EngineInterface, state: State, excludes: string[]): Promise<void> {
-  state.excludes = excludes
   await $.store.set(EXCLUDES_KEY, excludes)
+  state.excludes = excludes
 }
 
 /** `/bash-diet exclude <p>`, `include <p>` and `excludes`. */
@@ -573,8 +575,8 @@ async function exclude($: EngineInterface, state: State, word: string, pattern: 
 }
 
 async function setEnabled($: EngineInterface, state: State, enabled: boolean): Promise<string> {
-  state.enabled = enabled
   await $.store.set(ENABLED_KEY, enabled)
+  state.enabled = enabled
   return enabled ? 'on: Bash results are filtered' : 'off: Bash results reach the model as they are'
 }
 

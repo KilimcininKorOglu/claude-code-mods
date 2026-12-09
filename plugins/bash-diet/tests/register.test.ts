@@ -43,6 +43,10 @@ type World = {
   store: Map<string, unknown>
   /** Whether the store cannot be read, which fails the mod's own step. */
   storeFails?: true
+  /** Whether the store refuses a write, as when the disk is full. */
+  storeSetFails?: true
+  /** The one read the world keeps waiting, so a test can act while a hook is in the middle of its step. */
+  park?: { at: string; arrive: () => void; gate: Promise<void> }
   /** Whether the engine answers a Bash call with a record whose stdout is not text, which fails the filter after the command ran. */
   malformed?: true
   /** Whether the Bash tool or a session start fails on its own, beneath the mod. */
@@ -55,11 +59,13 @@ type World = {
 
 function world(on: On): World {
   const w: World = { stdout: '', stderr: '', exitCode: 0, files: new Map(), ran: [], procs: [], stats: [], writes: [], removeFails: new Map(), logs: [], statuses: [], decisions: {}, checks: [], mtimes: new Map(), registered: false, clock: mock.clock(on, { now: new Date(2026, 8, 25, 14, 30).getTime() }), store: new Map() }
-  on('store.get', (_, e) => {
+  on('store.get', async (_, e) => {
     if (w.storeFails === true) throw new Error('the store is not readable')
+    await passPark(w, `store:${e.key}`)
     return { value: w.store.get(e.key) }
   })
   on('store.set', (_, e) => {
+    if (w.storeSetFails === true) throw new Error('the store refused the write')
     w.store.set(e.key, e.value)
     return { value: undefined }
   })
@@ -91,7 +97,10 @@ function world(on: On): World {
     if (w.gitDown === true && e.argv[0] === 'git') throw new Error('git did not finish in time')
     return { value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: e.argv.includes('--show-toplevel') ? '/Users/u/app\n' : '', stderr: '' } }
   })
-  on('fs.exists', (_, e) => ({ value: w.files.has(e.path) || [...w.files.keys()].some(k => k.startsWith(`${e.path}/`)) }))
+  on('fs.exists', async (_, e) => {
+    await passPark(w, `exists:${e.path}`)
+    return { value: w.files.has(e.path) || [...w.files.keys()].some(k => k.startsWith(`${e.path}/`)) }
+  })
   on('fs.stat', (_, e) => (w.stats.push(e.path), { value: { kind: 'file', size: w.files.get(e.path)?.length ?? 0, mtimeMs: w.mtimes.get(e.path) ?? 1, isLink: false } }))
   on('fs.write', (_, e) => {
     if (w.refused !== undefined && e.path.startsWith(w.refused)) throw new Error(`EACCES ${e.path}`)
@@ -153,6 +162,28 @@ function childrenOf(w: World, dir: string): { name: string; kind: 'file' | 'dir'
   }
   return [...names].map(([name, kind]) => ({ name, kind, size: 0, mtimeMs: w.mtimes.get(`${dir}/${name}`) ?? 1, isLink: false }))
 }
+
+/** Keeps the next call at `at` waiting until the test releases it; `reached` settles once a hook is held there. */
+function park(w: World, at: string): { reached: Promise<void>; release: () => void } {
+  let arrive = (): void => undefined
+  let release = (): void => undefined
+  const reached = new Promise<void>(r => { arrive = r })
+  const gate = new Promise<void>(r => { release = r })
+  w.park = { at, arrive, gate }
+  return { reached, release }
+}
+
+/** Holds a call at the parked point once; every other call passes at once. */
+async function passPark(w: World, at: string): Promise<void> {
+  const p = w.park
+  if (p === undefined || p.at !== at) return
+  w.park = undefined
+  p.arrive()
+  await p.gate
+}
+
+/** What a command answered, or the error it failed with, so a test can release a held call before it asserts. */
+const outcomeOf = ($: Engine, args: string): Promise<unknown> => $.command.run(run(args)).then(r => r.text, (err: unknown) => err)
 
 /** Writes a file as the person would, moving its modification time on. */
 function put(w: World, path: string, text: string): void {
@@ -660,6 +691,86 @@ describe('bash-diet', () => {
     expect(w.logs.filter(l => l.includes('step failed'))).toEqual(['the startup step failed, no implementation for command.register'])
     w.stdout = NOISY
     expect(stdoutOf(await bash($, './build.sh'))).toBe('step\nretrying (×40)\ndone')
+  })
+
+  test('a setting the store refuses to write fails the command and leaves the store as it was', async ($, on) => {
+    const w = world(on)
+    await started($)
+    put(w, PROJECT_RULES, ruleFile('^./build.sh', 'ok'))
+    w.store.set('excludes', ['./deploy.sh'])
+    w.store.set('trusted', { [PROJECT_RULES]: 'sha256-of-an-older-file' })
+    const before = JSON.stringify([...w.store])
+    w.storeSetFails = true
+    const outcomes = []
+    for (const args of ['on', 'off', 'exclude ./build.sh', 'include ./deploy.sh', 'trust', 'untrust']) outcomes.push(String(await outcomeOf($, args)))
+    expect(outcomes).toEqual(Array(6).fill(expect.stringMatching(/no implementation for /)))
+    expect(JSON.stringify([...w.store])).toBe(before)
+  })
+
+  test('a status or a change whose settings cannot be read fails, and changes nothing', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.storeFails = true
+    const outcomes = []
+    for (const args of ['', 'off', 'exclude ./build.sh']) outcomes.push(String(await outcomeOf($, args)))
+    expect(outcomes).toEqual(Array(3).fill(expect.stringMatching(/no implementation for /)))
+    expect(w.store.size).toBe(0)
+  })
+
+  // Every hook reads the settings again, and a command the store refuses must not change what a hook still
+  // in the middle of its read acts on: the store keeps the old setting, so the hook does too.
+  test('an off the store refuses while a Bash call and a session start read the settings leaves both on', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.stdout = NOISY
+    w.storeSetFails = true
+    const filter = park(w, 'store:trusted')
+    const call = bash($, './build.sh')
+    await filter.reached
+    const off = await outcomeOf($, 'off')
+    filter.release()
+    const filtered = stdoutOf(await call)
+    const start = park(w, 'store:trusted')
+    const note = $.classic.SessionStart({ source: 'startup' } as never) as Promise<{ additionalContext?: string[] }>
+    await start.reached
+    const offAgain = await outcomeOf($, 'off')
+    start.release()
+    // Both sites in one assertion, so a failure shows what each of them did.
+    expect({ filtered, notes: (await note).additionalContext?.length }).toEqual({ filtered: 'step\nretrying (×40)\ndone', notes: 1 })
+    expect([String(off), String(offAgain)]).toEqual(Array(2).fill(expect.stringMatching(/no implementation for /)))
+    expect(w.store.has('enabled')).toBe(false)
+  })
+
+  test('an exclude the store refuses while a Bash call reads the settings leaves the call filtered', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.stdout = NOISY
+    w.storeSetFails = true
+    const filter = park(w, 'store:trusted')
+    const call = bash($, './build.sh')
+    await filter.reached
+    const excluded = await outcomeOf($, 'exclude ./build.sh')
+    filter.release()
+    expect(stdoutOf(await call)).toBe('step\nretrying (×40)\ndone')
+    expect(String(excluded)).toMatch(/no implementation for /)
+    expect(w.store.has('excludes')).toBe(false)
+  })
+
+  test('a trust the store refuses while a Bash call reads the rule files leaves the project rule untrusted', async ($, on) => {
+    const w = world(on)
+    await started($)
+    put(w, PROJECT_RULES, ruleFile('^./build.sh', 'ok'))
+    // Each kind of line is long enough that keeping one kind saves more than the least a filter must save.
+    w.stdout = ['noise 1', 'ok one', 'noise 2', 'ok two'].map(l => `${l} ${'.'.repeat(40)}\n`).join('')
+    w.storeSetFails = true
+    const rules = park(w, `exists:${PROJECT_RULES}`)
+    const call = bash($, './build.sh')
+    await rules.reached
+    const trusted = await outcomeOf($, 'trust')
+    rules.release()
+    expect(stdoutOf(await call)).toBe(w.stdout)
+    expect(String(trusted)).toMatch(/no implementation for /)
+    expect(w.store.has('trusted')).toBe(false)
   })
 
   test('a session start whose settings cannot be read goes on without the note, with one line', async ($, on) => {
