@@ -45,6 +45,7 @@ type World = {
   python: { exitCode: number; stderr: string }
   pythonDown?: true
   storeFails?: true
+  cwdFails?: true
   toolFails?: true
   pythonCwd: (string | undefined)[]
   staged: string[]
@@ -78,7 +79,10 @@ function world(on: On): World {
     return { value: undefined }
   })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('session.cwd', () => ({ value: ROOT }))
+  on('session.cwd', () => {
+    if (w.cwdFails === true) throw new Error('the session directory is gone')
+    return { value: ROOT }
+  })
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('fs.read', () => {
@@ -165,7 +169,7 @@ describe('config-parse', () => {
     expect(w.logs[0]).toMatch(/^YAML file .*deploy\.yml was not checked: /)
   })
 
-  test('a python run that fails the same way again is said once, and a new failure is said again', async ($, on) => {
+  test('a python run that fails the same way again is said once, and each file is said on its own', async ($, on) => {
     const w = world(on)
     await started($)
     w.pythonDown = true
@@ -173,6 +177,12 @@ describe('config-parse', () => {
     await edit($, 'deploy.yml')
     expect(w.logs).toHaveLength(1)
     expect(w.logs[0]).toMatch(/^YAML file .*deploy\.yml was not checked: /)
+    // Each file is its own step: two files that fail in turn are each said once, not at every edit.
+    await edit($, 'ci.yml')
+    await edit($, 'deploy.yml')
+    await edit($, 'ci.yml')
+    expect(w.logs).toHaveLength(2)
+    expect(w.logs[1]).toMatch(/^YAML file .*ci\.yml was not checked: /)
   })
 
   test('a file that cannot be read the same way again is said once, and another file that cannot be read is said too', async ($, on) => {
@@ -307,6 +317,22 @@ describe('config-parse', () => {
     expect(w.logs).toHaveLength(1)
     w.storeFails = undefined
     expect((await $.command.run(run(''))).text).toBe('on · mode note · no file is open')
+  })
+
+  test('a check that fails another way is said at once, and the same way again is not', async ($, on) => {
+    // A hooks reload raises no session start, so the root is read at each edit.
+    const w = world(on)
+    w.file = '{"a": 1,}'
+    w.storeFails = true
+    await edit($, 'package.json')
+    w.storeFails = undefined
+    w.cwdFails = true
+    await edit($, 'package.json')
+    await edit($, 'package.json')
+    expect(w.logs).toEqual([
+      'the edit was not checked: no implementation for store.get',
+      'the edit was not checked: no implementation for session.cwd',
+    ])
   })
 
   test('a write whose check fails stands, and the person reads that it was not checked', async ($, on) => {
