@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { insertMoved, movedMemory, removeMoved } from '../move.ts'
 import { backfill, recoverMemory } from '../recover.ts'
@@ -317,6 +318,22 @@ describe('the audit log', () => {
     assert.ok(count >= 1000 && count < 1000 + 256, `${count} rows kept`)
     const [newest] = readAudit(w.project.db, 1)
     assert.deepEqual(newest?.detail, { i: 1299 })
+    w.close()
+  })
+
+  test('it keeps its newest thousand rows also when the store closes and opens again between fewer than 256 writes', () => {
+    const w = world()
+    const ref = { key: 'repo-0000aaaa', name: 'repo', root: w.root, commonDir: join(w.root, '.git') }
+    for (let round = 0; round < 10; round++) {
+      w.close()
+      const store = w.stores.project(ref)
+      for (let i = 0; i < 200; i++) audit(store, '2026-09-01T00:00:00.000Z', 'test.row', { detail: { round, i } })
+    }
+    const store = w.stores.project(ref)
+    const count = (store.db.prepare('SELECT COUNT(*) AS n FROM audit_log').get() as { n: number }).n
+    assert.ok(count >= 1000 && count < 1000 + 256, `${count} rows kept`)
+    const [newest] = readAudit(store.db, 1)
+    assert.deepEqual(newest?.detail, { round: 9, i: 199 })
     w.close()
   })
 })

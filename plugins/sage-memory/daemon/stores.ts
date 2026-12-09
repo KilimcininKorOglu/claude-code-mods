@@ -15,7 +15,7 @@ const REFS_MS = 30_000
  * many queued writes have not finished (a store with one is never closed as idle), and the audit
  * rows written since the audit log was last cut.
  */
-export type Store = { name: string; file: string; db: DatabaseSync; lastUsed: number; queue: Promise<void>; pending: number; auditWrites: number; root?: string }
+export type Store = { name: string; file: string; db: DatabaseSync; lastUsed: number; queue: Promise<void>; pending: number; root?: string }
 
 export type Stores = {
   /** The cross-project store (`global` scope). */
@@ -104,7 +104,7 @@ export function createStores(dir: string): Stores {
 
   const use = (name: string, file: string, root?: string): Store => {
     const known = open.get(name)
-    const store = known ?? { name, file, db: openDatabase(file), lastUsed: 0, queue: Promise.resolve(), pending: 0, auditWrites: 0, root }
+    const store = known ?? { name, file, db: openDatabase(file), lastUsed: 0, queue: Promise.resolve(), pending: 0, root }
     store.lastUsed = Date.now()
     open.set(name, store)
     return store

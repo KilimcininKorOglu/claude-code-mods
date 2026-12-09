@@ -139,7 +139,11 @@ export function writeCandidate(db: DatabaseSync, candidate: Candidate): void {
   )
 }
 
-/** The audit log keeps its last 1000 rows, cut every 256 writes so no write pays for a delete. */
+/**
+ * The audit log keeps its last 1000 rows, cut at every 256th row so no write pays for a delete.
+ * The row id counts the writes: it survives the store closing when idle, which a count kept in
+ * memory did not, so a store reopened between short bursts never reached its cut.
+ */
 const AUDIT_KEEP = 1000
 const AUDIT_CUT_EVERY = 256
 
@@ -147,16 +151,14 @@ export type AuditFields = { memoryId?: string; sessionId?: string; detail?: unkn
 
 export function audit(store: Store, at: string, action: string, fields: AuditFields = {}): void {
   const detail = fields.detail === undefined ? null : JSON.stringify(fields.detail)
-  sql(store.db, 'INSERT INTO audit_log (at, action, memory_id, session_id, detail) VALUES (?, ?, ?, ?, ?)').run(
+  const { lastInsertRowid } = sql(store.db, 'INSERT INTO audit_log (at, action, memory_id, session_id, detail) VALUES (?, ?, ?, ?, ?)').run(
     at,
     action,
     fields.memoryId ?? null,
     fields.sessionId ?? null,
     detail,
   )
-  store.auditWrites++
-  if (store.auditWrites < AUDIT_CUT_EVERY) return
-  store.auditWrites = 0
+  if (Number(lastInsertRowid) % AUDIT_CUT_EVERY !== 0) return
   sql(store.db, 'DELETE FROM audit_log WHERE id NOT IN (SELECT id FROM audit_log ORDER BY id DESC LIMIT ?)').run(AUDIT_KEEP)
 }
 
