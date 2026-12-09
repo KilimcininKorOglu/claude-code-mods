@@ -741,6 +741,46 @@ describe('memory reminders', () => {
     expect(both.match(/<memory id="t3"/g)).toHaveLength(1)
   })
 
+  const PROMPT_AND_SESSION = memory('t9', 'Name each task by its title.', { scope: 'global', anchors: [{ type: 'trigger', on: 'prompt' }, { type: 'trigger', on: 'session' }] })
+  const BASH_AND_SESSION = memory('t9', 'Pass every path after -- in a Bash command.', { scope: 'global', anchors: [{ type: 'trigger', on: 'tool', tools: 'Bash' }, { type: 'trigger', on: 'session' }] })
+
+  withSidebar('a rule bound to the prompt and the session goes once with the prompt that opens a context, and with each prompt after', async ($, on) => {
+    const w = readyWorld(on)
+    w.routes.set('/remind/trigger', triggerRoute({ prompt: [PROMPT_AND_SESSION], session: [PROMPT_AND_SESSION] }))
+    await $.session.start(START)
+    for (const text of ['first', 'second']) {
+      const context = (await $.prompt.submit(typed(text))).context?.join('\n') ?? ''
+      expect(context.match(/<memory id="t9"/g)).toHaveLength(1)
+    }
+  })
+
+  // A rule is left out of the prompt block only where the session block that holds it reached the same result.
+  withSidebar('a rule whose session block could not be sent still comes with the prompt that opens the context', async ($, on) => {
+    const w = readyWorld(on)
+    w.routes.set('/remind/trigger', triggerRoute({ prompt: [PROMPT_AND_SESSION], session: [PROMPT_AND_SESSION] }))
+    w.routes.set('/memory/reminded', (body: Record<string, unknown>) => (body.trigger === 'global' && (body.ids as string[]).includes('t9') ? undefined : { counted: 1, epoch: 2 }))
+    await $.session.start(START)
+    const context = (await $.prompt.submit(typed('first'))).context?.join('\n') ?? ''
+    expect(context.match(/<memory id="t9"/g)).toHaveLength(1)
+  })
+
+  withSidebar('a rule bound to a tool and the session goes once with the first tool after a compaction in the middle of a turn, and with each tool after', async ($, on) => {
+    const w = await compactedMidTurn($, on)
+    w.routes.set('/remind/trigger', triggerRoute({ tool: [BASH_AND_SESSION], session: [BASH_AND_SESSION] }))
+    for (const command of ['ls', 'pwd']) {
+      const context = contextOf(await $.tool.call({ tool: 'Bash', command } as never)).join('\n')
+      expect(context.match(/<memory id="t9"/g)).toHaveLength(1)
+    }
+  })
+
+  // The call of a batch that did not open the context carries no session block, so its tool block keeps the rule.
+  withSidebar('two tools of one batch after a compaction in the middle of a turn carry a rule bound to the tool and the session once each', async ($, on) => {
+    const w = await compactedMidTurn($, on)
+    w.routes.set('/remind/trigger', triggerRoute({ tool: [BASH_AND_SESSION], session: [BASH_AND_SESSION] }))
+    const results = await Promise.all([$.tool.call({ tool: 'Bash', command: 'ls' } as never), $.tool.call({ tool: 'Bash', command: 'pwd' } as never)])
+    for (const result of results) expect(contextOf(result).join('\n').match(/<memory id="t9"/g)).toHaveLength(1)
+  })
+
   // A trigger rule holds at every match, outside every budget: a context past 95% still gets it.
   withSidebar('a nearly full context still gets every trigger rule: with a prompt, after a tool and in a spawn prompt', async ($, on) => {
     const w = readyWorld(on)

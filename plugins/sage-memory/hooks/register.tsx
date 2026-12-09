@@ -995,11 +995,19 @@ async function triggered($: EngineInterface, state: State, loopKey: string, requ
 }
 
 /**
- * The rules a trigger brings for this event, at every match. As with a glob rule, only a rule's first
- * send in a context is recorded, and the loop learns the context holds it.
+ * The rules a trigger brings for this event, at every match, but those `skip` names: the session block
+ * of the same result already holds them.
  */
-async function triggerBlock($: EngineInterface, state: State, loopKey: string, request: TriggerAsk, recordAs: string): Promise<string | undefined> {
+async function triggerBlock($: EngineInterface, state: State, loopKey: string, request: TriggerAsk, recordAs: string, skip: ReadonlySet<string>): Promise<string | undefined> {
   const ranked = await triggered($, state, loopKey, request)
+  return sendTriggered($, state, loopKey, ranked.filter(item => !skip.has(item.memory.id)), recordAs)
+}
+
+/**
+ * The block of the rules a trigger fired. As with a glob rule, only a rule's first send in a context
+ * is recorded, and the loop learns the context holds it.
+ */
+async function sendTriggered($: EngineInterface, state: State, loopKey: string, ranked: readonly Ranked[], recordAs: string): Promise<string | undefined> {
   if (ranked.length === 0) return undefined
   const loop = loopOf(state, loopKey)
   const block = triggerReminder(ranked, loopKey !== MAIN_LOOP)
@@ -1021,34 +1029,47 @@ async function spawnTriggers($: EngineInterface, state: State): Promise<string |
   return ranked.length === 0 ? undefined : triggerReminder(ranked, true).text
 }
 
+/** What opens a context: its entries, and the ids its session block carried, which the same result's other trigger block leaves out. */
+type Opening = { texts: string[]; shown: ReadonlySet<string> }
+
+const NO_OPENING: Opening = { texts: [], shown: new Set() }
+
 /**
  * What opens a main-loop context: the global rules it does not hold yet, then the session rules
  * when this call is the one that started the context. The other calls of the batch that starts it
  * send nothing: the mark is set before the first await, so the batch carries the opening once.
  */
-async function contextOpening($: EngineInterface, state: State, atPrompt: boolean): Promise<string[]> {
+async function contextOpening($: EngineInterface, state: State, atPrompt: boolean): Promise<Opening> {
   const loop = loopOf(state, MAIN_LOOP)
   const starting = !loop.global
-  if (starting && loop.opening) return []
+  if (starting && loop.opening) return NO_OPENING
   loop.opening = starting
   try {
     const rules = await guarded($, 'the global rules', () => globalRules($, state, MAIN_LOOP, atPrompt))
-    if (!starting || !loopOf(state, MAIN_LOOP).global) return entries(rules)
-    return entries(rules, await guarded($, 'the session rules', () => triggerBlock($, state, MAIN_LOOP, { event: 'session' }, 'global')))
+    if (!starting || !loopOf(state, MAIN_LOOP).global) return { texts: entries(rules), shown: NO_OPENING.shown }
+    const session = (await guarded($, 'the session rules', () => sessionOpening($, state))) ?? NO_OPENING
+    return { texts: entries(rules, ...session.texts), shown: session.shown }
   } finally {
     loop.opening = false
   }
 }
 
+/** The session rules, with their ids only once their block was sent: a rule whose block failed stays in the prompt or tool block. */
+async function sessionOpening($: EngineInterface, state: State): Promise<Opening> {
+  const ranked = await triggered($, state, MAIN_LOOP, { event: 'session' })
+  const text = await sendTriggered($, state, MAIN_LOOP, ranked, 'global')
+  return { texts: entries(undefined, text), shown: new Set(ranked.map(item => item.memory.id)) }
+}
+
 /** What a tool's result opens a context with: the main loop's opening, or nothing for a subagent's tool. */
-async function openingAfterTool($: EngineInterface, state: State, agentId: string | undefined): Promise<string[]> {
-  return agentId === undefined ? contextOpening($, state, false) : []
+async function openingAfterTool($: EngineInterface, state: State, agentId: string | undefined): Promise<Opening> {
+  return agentId === undefined ? contextOpening($, state, false) : NO_OPENING
 }
 
 /** The rules a tool's result fires: every tool trigger, and the tool_error ones when the call failed. */
-async function toolTriggers($: EngineInterface, state: State, call: ToolCall, isError: boolean, loopKey: string): Promise<string | undefined> {
+async function toolTriggers($: EngineInterface, state: State, call: ToolCall, isError: boolean, loopKey: string, skip: ReadonlySet<string>): Promise<string | undefined> {
   const request: TriggerAsk = { event: isError ? 'tool_error' : 'tool', tool: call.tool_name, paths: pathsOf(call), text: editedText(call) }
-  return triggerBlock($, state, loopKey, request, 'tools')
+  return triggerBlock($, state, loopKey, request, 'tools', skip)
 }
 
 /**
@@ -1206,9 +1227,9 @@ const GUARDED_TOOLS = /^(Edit|Write|NotebookEdit|MultiEdit)$/
 async function beforePrompt($: EngineInterface, state: State, text: string): Promise<string[]> {
   await follow($, state)
   const opening = await contextOpening($, state, true)
-  const prompt = await guarded($, 'the prompt rules', () => triggerBlock($, state, MAIN_LOOP, { event: 'prompt' }, 'prompt'))
+  const prompt = await guarded($, 'the prompt rules', () => triggerBlock($, state, MAIN_LOOP, { event: 'prompt' }, 'prompt', opening.shown))
   const related = await guarded($, 'the reminder with the prompt', () => promptRelated($, state, text))
-  return entries(opening, prompt, related)
+  return entries(opening.texts, prompt, related)
 }
 
 /** Context entries, each block on its own, the empty ones left out. */
@@ -2495,11 +2516,11 @@ export const register: Register = on => {
     // A compaction in the middle of a turn started the main loop over, and a turn may run Bash alone:
     // the first tool of any kind brings the global and session rules back.
     const opening = await openingAfterTool($, state, agentId)
-    const text = await guarded($, 'the rules the tool fires', () => toolTriggers($, state, callOfTool(e, r), isError, agentId ?? MAIN_LOOP))
-    if (denied) return withToolContext(r, entries(opening, text))
+    const text = await guarded($, 'the rules the tool fires', () => toolTriggers($, state, callOfTool(e, r), isError, agentId ?? MAIN_LOOP, opening.shown))
+    if (denied) return withToolContext(r, entries(opening.texts, text))
     // Every tool kind carries it, so a subagent that only runs Bash gets its rules back after a compaction too.
     const rules = agentId === undefined ? undefined : await guarded($, 'the global rules after a compaction', () => subagentRules($, state, agentId))
-    return withToolContext(r, entries(opening, rules, text))
+    return withToolContext(r, entries(opening.texts, rules, text))
   })
 
   on('prompt.submit', async ($, e, next) => {
