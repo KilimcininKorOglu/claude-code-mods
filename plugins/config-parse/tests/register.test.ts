@@ -408,6 +408,19 @@ describe('config-parse', () => {
     expect((await bash($, 'git commit -am wip')).deny).toContain('package.json')
   })
 
+  test('a commit that stages the broken file as it runs stops, though the index read before it holds none', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.file = '{"a": 1,}'
+    await edit($, 'package.json')
+    await $.command.run(run('mode deny'))
+    w.staged = ['src/main.ts']
+    // The `git add` runs first, so the commit takes the file the index did not hold when the gate read it.
+    expect((await bash($, 'git add package.json && git commit -m fix')).deny).toContain('package.json')
+    // A pathspec commits the file from the working tree, staged or not.
+    expect((await bash($, 'git commit -m fix package.json')).deny).toContain('package.json')
+  })
+
   test('the turn end measures the open file again and the next prompt carries the note', async ($, on) => {
     const w = world(on)
     const notes: string[][] = []

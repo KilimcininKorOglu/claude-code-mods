@@ -1,6 +1,6 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 
-import { denyText, doneLog, envError, isGuarded, isJsonc, isMissingTool, isSpawnMissing, jsoncText, jsonError, kindOf, logText, modeOf, noteText, pythonCode, pythonError, sectionKey, shownPath, sidebarLines } from '../hooks/parse'
+import { denyText, doneLog, envError, isGuarded, isJsonc, isNarrowable, isMissingTool, isSpawnMissing, jsoncText, jsonError, kindOf, logText, modeOf, noteText, pythonCode, pythonError, sectionKey, shownPath, sidebarLines } from '../hooks/parse'
 
 tier('user')
 
@@ -114,6 +114,73 @@ describe('parse', () => {
     }
     for (const command of ['git commit --dry-run', 'git log', 'git status', 'git push --help', 'echo "git commit"', 'gitcommit']) {
       expect(isGuarded(command), command).toBe(false)
+    }
+  })
+
+  // git-commit(1): with no pathspec and no -a, -i, -o, -p, --interactive or --pathspec-from-file, a commit records the index.
+  test('a git commit run alone that records the index is narrowed to it', () => {
+    const heredoc = `git commit -m "$(cat <<'EOF'\nfix(ci): parse the config\n\nIt's the "release" job.\nEOF\n)"`
+    for (const command of [
+      'git commit -m x', 'git commit -q -m "fix: a b"', "git commit -m 'a b'", 'git commit -qm x', 'git commit -mx', heredoc,
+      // A quote inside a `$(` substitution inside double quotes opens a word of its own and closes nothing.
+      'git commit -m "$(echo "a b")"',
+      // Each short option that takes the next word as its value.
+      'git commit -F msg.txt', 'git commit -C HEAD', 'git commit -c HEAD', 'git commit -t tmpl.txt',
+      // Each long option that takes the next word as its value.
+      'git commit --message x', 'git commit --file msg.txt', 'git commit --reuse-message HEAD', 'git commit --reedit-message HEAD',
+      'git commit --template tmpl.txt', 'git commit --author "A <a@example.com>" -m x', 'git commit --date now -m x', 'git commit --fixup HEAD',
+      'git commit --squash HEAD', 'git commit --trailer "Signed-off-by: A" -m x', 'git commit --cleanup strip -m x', 'git commit --message=x --no-verify',
+      // git(1): assignments before git, and git's own options that do not move it to another repository.
+      'GIT_EDITOR=true git commit -m x', 'git -c user.name=x commit -m x', 'git --namespace ns commit -m x', 'git --config-env a=B commit -m x',
+      'git --attr-source HEAD commit -m x', '/usr/bin/git commit -m x',
+    ]) {
+      expect(isNarrowable(command), command).toBe(true)
+    }
+  })
+
+  // bash(1) QUOTING: a quote or an escape keeps a word whole, and a backslash before a newline joins the lines.
+  test('a command is split into words as the shell splits it', () => {
+    for (const command of ['git commit -m "a \\" b"', 'git commit -m a\\ b', 'git commit \\\n  -m x', 'git  commit   -m x']) {
+      expect(isNarrowable(command), command).toBe(true)
+    }
+    // A quote that does not close proves nothing.
+    for (const command of ['git commit -m "x', "git commit -m 'x"]) expect(isNarrowable(command), command).toBe(false)
+  })
+
+  test('a commit chained with another command is not narrowed: the index read before it is not the one it takes', () => {
+    for (const command of [
+      'git add package.json && git commit -m x', 'git commit -m x&&true', 'git commit -m x;true', 'git commit -m x|cat',
+      'git commit -m x\n-q', 'git commit -m x`true`', 'git commit -m x(y', 'git commit -m x)y',
+    ]) {
+      expect(isNarrowable(command), command).toBe(false)
+    }
+  })
+
+  // git-commit(1): a pathspec, -a, -i, -o, -p, --interactive and --pathspec-from-file take files the index does not hold.
+  // gitcli(7): a long option may be cut to a prefix no other option shares, and git reads it as the whole option.
+  test('a commit that takes files from the working tree is not narrowed', () => {
+    for (const command of [
+      'git commit -m x package.json', 'git commit -mx package.json', 'git commit -m x -- -x.json',
+      // A pathspec none of whose letters is a short option that takes files.
+      'git commit -m x README.md',
+      'git commit --all -m x', 'git commit --include -m x', 'git commit --only --amend -m x', 'git commit --interactive',
+      'git commit --patch -m x', 'git commit --pathspec-from-file=list -m x', 'git commit --patc -m x',
+      'git commit -a -m x', 'git commit -am x', 'git commit -i -m x', 'git commit -o --amend -m x', 'git commit -p -m x',
+    ]) {
+      expect(isNarrowable(command), command).toBe(false)
+    }
+  })
+
+  // git(1): -C, --git-dir and --work-tree, and GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE and GIT_COMMON_DIR, point git elsewhere.
+  test('a commit on another repository, work tree or index file is not narrowed', () => {
+    for (const command of [
+      'git -C ../other commit -m x', 'git --git-dir=../other/.git commit -m x', 'git --git-dir ../other/.git commit -m x',
+      'git --work-tree ../other commit -m x', 'git --work-tree=../other commit -m x',
+      'GIT_DIR=../other/.git git commit -m x', 'GIT_WORK_TREE=../w git commit -m x', 'GIT_INDEX_FILE=/tmp/idx git commit -m x', 'GIT_COMMON_DIR=../c git commit -m x',
+      // Only a commit records the index.
+      'git push', 'git merge main', 'git', 'npm commit -m x', 'gitx commit -m x', 'legit commit -m x',
+    ]) {
+      expect(isNarrowable(command), command).toBe(false)
     }
   })
 
