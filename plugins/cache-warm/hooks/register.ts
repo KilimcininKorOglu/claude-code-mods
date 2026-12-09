@@ -240,20 +240,52 @@ async function restore($: EngineInterface, s: State, now: number): Promise<void>
   s.lastRead = pingRecordOf(await $.store.get(lastKey(s)))
 }
 
-async function stop($: EngineInterface, s: State, why: string | null, forgetAlways = false): Promise<void> {
+/** Ends the window in this session only: no ping goes out from here on. */
+function endWindow(s: State, why: string | null): void {
   s.deadline = 0
   s.endless = false
   s.every = PING_AFTER_MS
   s.stopped = why
   disarm(s)
-  await $.store.delete(deadlineKey(s))
+}
+
+/**
+ * Deletes this session's window from the store, its end last: a store that refuses part way still holds
+ * the end, so the window it reads is one that runs, never a length or a period with no window to own them.
+ */
+async function forgetWindow($: EngineInterface, s: State): Promise<void> {
   await $.store.delete(everyKey(s))
   await $.store.delete(windowKey(s))
-  if (forgetAlways) {
-    s.always = false
-    await $.store.delete(KEY_ALWAYS)
+  await $.store.delete(deadlineKey(s))
+}
+
+/**
+ * Stops the window from a timer or a hook: here at once, whatever the store does, so a ping the window no
+ * longer wants is never paid. A store that keeps the window is said once, because a reload reads it back.
+ */
+async function stop($: EngineInterface, s: State, why: string | null): Promise<void> {
+  endWindow(s, why)
+  try {
+    await forgetWindow($, s)
+  } catch (err) {
+    logOnce($, s, 'stop', `the window stopped here, but the store did not delete it, so a reload brings it back and pings it, ${errorText(err)}`)
   }
   await showStatus($, s)
+}
+
+/**
+ * Turns keeping warm off for good. The store goes first: an off it refuses fails and changes nothing here,
+ * so this session and a reload of it run the same window.
+ */
+async function turnOff($: EngineInterface, s: State): Promise<string> {
+  const wasAlways = await readAlways($, s)
+  await $.store.delete(KEY_ALWAYS)
+  await forgetWindow($, s)
+  s.always = false
+  s.renew = null
+  endWindow(s, null)
+  await showStatus($, s)
+  return wasAlways ? 'off, and no longer starts itself in any session' : 'off'
 }
 
 /**
@@ -411,19 +443,33 @@ async function runPing($: EngineInterface, s: State): Promise<void> {
   }
 }
 
-async function startWindow($: EngineInterface, s: State, windowMs: number, every: number): Promise<void> {
+/**
+ * Writes a window to the store and answers its end, which goes last: a new window the store refuses part
+ * way has no end, so no reload reads it as a window, and this session opens nothing.
+ */
+async function storeWindow($: EngineInterface, s: State, windowMs: number, every: number): Promise<number> {
+  const deadline = await $.clock.now() + windowMs
+  if (every === PING_AFTER_MS) await $.store.delete(everyKey(s))
+  else await $.store.set(everyKey(s), every)
+  await $.store.set(windowKey(s), windowMs)
+  await $.store.set(deadlineKey(s), deadline)
+  return deadline
+}
+
+/** Opens in this session the window the store now holds, and arms its ping. */
+async function openWindow($: EngineInterface, s: State, windowMs: number, every: number, deadline: number): Promise<void> {
   // A window armed under always replaces the endless loop until it runs out, so it has an end.
   s.endless = false
   s.every = every
   s.window = windowMs
   s.renew = null
-  s.deadline = await $.clock.now() + windowMs
+  s.deadline = deadline
   s.stopped = null
-  await $.store.set(deadlineKey(s), s.deadline)
-  await $.store.set(windowKey(s), windowMs)
-  if (every === PING_AFTER_MS) await $.store.delete(everyKey(s))
-  else await $.store.set(everyKey(s), every)
   await arm($, s)
+}
+
+async function startWindow($: EngineInterface, s: State, windowMs: number, every: number): Promise<void> {
+  await openWindow($, s, windowMs, every, await storeWindow($, s, windowMs, every))
 }
 
 /**
@@ -466,15 +512,11 @@ async function warmCommand($: EngineInterface, s: State, args: string): Promise<
     case 'status':
       await followAlways($, s)
       return statusText(s, await $.clock.now()) ?? idleText(s)
-    case 'off': {
-      const wasAlways = await readAlways($, s)
-      s.renew = null
-      await stop($, s, null, true)
-      return wasAlways ? 'off, and no longer starts itself in any session' : 'off'
-    }
+    case 'off':
+      return turnOff($, s)
     case 'always':
-      s.always = true
       await $.store.set(KEY_ALWAYS, true)
+      s.always = true
       await startEndless($, s)
       return `always on: a ping every ${fmtDuration(PING_AFTER_MS)} with no end, in this session and in every later session of every project; /cache-warm off turns it off for good`
     case 'arm':
@@ -515,10 +557,12 @@ const USER_ORIGINS: readonly string[] = ['composer', 'bridge', 'sdk']
 async function renewWindow($: EngineInterface, s: State, kind: string | undefined): Promise<void> {
   const again = s.renew
   if (again === null || s.deadline || kind === undefined || !USER_ORIGINS.includes(kind)) return
-  // The line is written before the window starts, so the sidebar's redraw already carries it.
+  const deadline = await storeWindow($, s, again.window, again.every)
+  // The line is written once the store holds the window and before it opens, so the sidebar's redraw
+  // already carries it, and a window the store refused writes none.
   const text = `the ${fmtDuration(again.window)} window ran out; this message arms another one. /cache-warm off stops it.`
   await logEvent($, s, text, eventShort(`window armed again for ${fmtDuration(again.window)}`))
-  await startWindow($, s, again.window, again.every)
+  await openWindow($, s, again.window, again.every, deadline)
 }
 
 /** Scores a turn that re-wrote the context, and keeps the cache warm after it. */
@@ -539,9 +583,11 @@ async function measure($: EngineInterface, s: State, u: TurnUsage, now: number):
   s.coldWrites.push({ tokens: write, usd })
   // The endless loop already keeps this cache; a window with an end would only shorten it.
   if (s.endless || s.deadline >= now + AUTO_WARM_MS) return
-  // The line is written before the window starts, so the sidebar's redraw already carries it.
+  const deadline = await storeWindow($, s, AUTO_WARM_MS, s.every)
+  // The line is written once the store holds the window and before it opens, so the sidebar's redraw
+  // already carries it, and a window the store refused promises nothing.
   await logEvent($, s, `cold write of ${fmtTok(write)} tokens paid (${fmtUsd(usd)}). Keeping the cache warm for ${fmtDuration(AUTO_WARM_MS)}; /cache-warm off stops it.`, coldWriteShort(write, usd))
-  await startWindow($, s, AUTO_WARM_MS, s.every)
+  await openWindow($, s, AUTO_WARM_MS, s.every, deadline)
 }
 
 /**

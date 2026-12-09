@@ -1,5 +1,5 @@
 import { describe, expect, mock, test, tier, type Engine, type MockClock, type Plugin, type TestBody } from 'claude-code/testing'
-import type { CommandRunInput, ModelForkResult, On, SessionStartInput, TurnCompleteInput, TurnUsage } from 'claude-code'
+import type { CommandRunInput, ModelForkResult, On, PromptSubmitInput, SessionStartInput, TurnCompleteInput, TurnUsage } from 'claude-code'
 import { KEEP_WARM_TEXT } from '../hooks/warm'
 
 tier('user')
@@ -82,6 +82,8 @@ type World = {
   drop?: string
   /** Every store read and write fails, as a store file the engine cannot read or write. */
   failStore?: boolean
+  /** The store refuses this write or delete and takes every other one, as a store that fails part way. */
+  refuse?: (op: 'set' | 'delete', key: string) => boolean
   /** `$.clock.now` rejects, as an engine call that fails. */
   failClock?: boolean
   /**
@@ -127,6 +129,9 @@ const keysWithNoId = (w: World) => w.writes.filter(k => k.endsWith(':'))
 
 const storeFailure = () => new Error('the store cannot be read')
 
+/** The line a stop writes when the store keeps the window it ended. */
+const KEPT_WINDOW = 'the window stopped here, but the store did not delete it, so a reload brings it back and pings it, no implementation for store.delete'
+
 /** mock.clock's clock, whose `$.clock.now` answer fails while `failing()` holds; the kit takes one clock.now hook only. */
 function failableClock(on: On, failing: () => boolean): MockClock {
   const register = on as unknown as (event: string, ...rest: unknown[]) => unknown
@@ -170,13 +175,13 @@ function world(on: On, answers: ForkAnswer[], opts: { store?: [string, unknown][
     return { value: w.store.get(e.key) }
   })
   on('store.set', (_, e) => {
-    if (w.failStore === true) throw storeFailure()
+    if (w.failStore === true || w.refuse?.('set', e.key) === true) throw storeFailure()
     w.writes.push(e.key)
     w.store.set(e.key, e.value)
     return { value: undefined }
   })
   on('store.delete', (_, e) => {
-    if (w.failStore === true) throw storeFailure()
+    if (w.failStore === true || w.refuse?.('delete', e.key) === true) throw storeFailure()
     w.writes.push(e.key)
     w.store.delete(e.key)
     return { value: undefined }
@@ -776,13 +781,14 @@ describe('always', () => {
     expect(w.forks).toBe(1)
   })
 
-  test('a ping step whose stop fails as well is reported, not lost', async ($, on) => {
+  test('a ping step that fails stops the loop with its reason, and says once that the store could not forget it', async ($, on) => {
     const w = world(on, [warm], { store: [['always', true]] })
     await $.session.start({ ...session, isInteractive: false })
     await $.turn.complete(turn())
     w.failStore = true
     await w.clock.advance(50 * MIN)
-    expect(w.logs.at(-1)).toMatch(/^the ping step failed, no implementation for \S+$/)
+    expect(w.statuses.at(-1)).toBe('stopped: the ping step failed, no implementation for store.get')
+    expect(w.logs).toEqual([KEPT_WINDOW])
   })
 
   test('a resume whose step fails is reported, not lost', async ($, on) => {
@@ -1132,8 +1138,9 @@ describe('store per session', () => {
     w.failStore = false
     w.failClock = true
     await $.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'composer' } })
+    // The window goes to the store before anything else, so its first write is what fails.
     expect(w.logs.filter(l => l.includes('step failed'))).toEqual([
-      'the prompt step failed, no implementation for store.get',
+      'the prompt step failed, no implementation for store.delete',
       'the prompt step failed, no implementation for clock.now',
     ])
   })
@@ -1143,7 +1150,7 @@ describe('store per session', () => {
     await $.session.start({ ...session, isInteractive: false })
     await $.turn.complete(turn())
     await w.clock.advance(3 * HOUR)
-    // The prompt fails at its first store read, the compaction at its clock: two steps, two kinds.
+    // Both steps fail at their clock: the same failure in two steps is still one line for each step.
     w.failStore = true
     w.failClock = true
     const messages = [{ role: 'user' as const, text: 'old', toolUses: [] }]
@@ -1152,7 +1159,7 @@ describe('store per session', () => {
     await $.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'composer' } })
     await $.session.compact({ trigger: 'manual', messages })
     expect(w.logs.filter(l => l.includes('step failed'))).toEqual([
-      'the prompt step failed, no implementation for store.get',
+      'the prompt step failed, no implementation for clock.now',
       'the compaction step failed, no implementation for clock.now',
     ])
   })
@@ -1541,5 +1548,122 @@ describe('a store that cannot be read at the session start', () => {
     w.sid = 'B'
     await $.classic.SessionStart(cleared('B'))
     expect(['deadline:A', 'window:A', 'every:A'].filter(k => w.store.has(k))).toEqual([])
+  })
+})
+
+const composer: PromptSubmitInput = { text: 'go on', wait: false, origin: { kind: 'composer' } }
+
+describe('a store that refuses part of a change', () => {
+  test('a window the store refuses to arm fails the command, and leaves no window to draw or to ping', async ($, on) => {
+    const w = world(on, [warm])
+    await $.session.start(session)
+    await $.turn.complete(turn())
+    const before = [...w.store.entries()]
+    w.refuse = op => op === 'set'
+    await expect($.command.run(run('cache-warm', '90m'))).rejects.toThrow(/no implementation for /)
+    w.refuse = undefined
+    expect([...w.store.entries()]).toEqual(before)
+    expect((await $.command.run(run('cache-warm', 'status'))).text).toMatch(/^off/)
+    await w.clock.advance(55 * MIN)
+    expect(w.forks).toBe(0)
+  })
+
+  test('a window whose length the store refuses keeps no end in the store, so no reload brings it back', async ($, on) => {
+    const w = world(on, [])
+    await $.session.start(session)
+    w.refuse = (op, key) => op === 'set' && key === 'window:S1'
+    await expect($.command.run(run('cache-warm', '90m'))).rejects.toThrow(/no implementation for /)
+    expect(w.store.has('deadline:S1')).toBe(false)
+  })
+
+  test('an off the store refuses fails, and the window keeps pinging as the store still holds it', async ($, on) => {
+    const w = world(on, [warm])
+    await $.session.start(session)
+    await $.command.run(run('cache-warm', '6h'))
+    await $.turn.complete(turn())
+    const before = [...w.store.entries()]
+    w.refuse = op => op === 'delete'
+    await expect($.command.run(run('cache-warm', 'off'))).rejects.toThrow(/no implementation for /)
+    expect([...w.store.entries()]).toEqual(before)
+    await w.clock.advance(50 * MIN)
+    expect(w.forks).toBe(1)
+  })
+
+  test('an off the store takes only part of keeps the window end until the last, so the window still runs', async ($, on) => {
+    const w = world(on, [warm])
+    await $.session.start(session)
+    await $.command.run(run('cache-warm', '6h'))
+    await $.turn.complete(turn())
+    w.refuse = (op, key) => op === 'delete' && key === 'window:S1'
+    await expect($.command.run(run('cache-warm', 'off'))).rejects.toThrow(/no implementation for /)
+    expect(w.store.has('deadline:S1')).toBe(true)
+    await w.clock.advance(50 * MIN)
+    expect(w.forks).toBe(1)
+  })
+
+  test('a ping that finds the cache gone stops the window with its reason, and says once that the store kept it', async ($, on) => {
+    const w = world(on, [{ read: 0, write: 180_000 }])
+    await $.session.start(session)
+    await $.command.run(run('cache-warm', '3h'))
+    await $.turn.complete(turn())
+    w.refuse = op => op === 'delete'
+    await w.clock.advance(50 * MIN)
+    expect(w.statuses.at(-1)).toBe('stopped: the ping read 0 and wrote 180k tokens ($3.60), the cache was already gone')
+    expect(w.logs.filter(l => l === KEPT_WINDOW)).toEqual([KEPT_WINDOW])
+    await w.clock.advance(2 * HOUR)
+    expect(w.forks).toBe(1)
+  })
+
+  test('a stop whose store fails the same way again says nothing new', async ($, on) => {
+    const w = world(on, [new Error('down'), new Error('down')])
+    await $.session.start(session)
+    w.refuse = op => op === 'delete'
+    for (let i = 0; i < 2; i++) {
+      await $.command.run(run('cache-warm', '1h every 2m'))
+      await $.turn.complete(turn())
+      await w.clock.advance(2 * MIN)
+    }
+    expect([w.forks, w.logs.filter(l => l === KEPT_WINDOW).length]).toEqual([2, 1])
+  })
+
+  test('a window that runs out while the store keeps it is still armed again by the next message', async ($, on) => {
+    const w = world(on, [warm, warm, warm])
+    await $.session.start(session)
+    await $.command.run(run('cache-warm', '3m every 1m'))
+    await $.turn.complete(turn())
+    w.refuse = op => op === 'delete'
+    await w.clock.advance(6 * MIN)
+    w.refuse = undefined
+    await $.prompt.submit(composer)
+    expect(w.store.get('deadline:S1')).toBe(START + 9 * MIN)
+  })
+
+  test('a cold write whose window the store refuses says nothing of keeping the cache warm, and the window it had runs on', async ($, on) => {
+    const w = world(on, [])
+    await $.session.start(session)
+    await $.command.run(run('cache-warm', '90m'))
+    await $.turn.complete(turn())
+    w.refuse = (op, key) => op === 'set' && key === 'deadline:S1'
+    await $.turn.complete(turn({ usage: usage({ cache_read_input_tokens: 0, cache_creation_input_tokens: 200_502 }) }))
+    w.refuse = undefined
+    expect(w.logs.some(l => l.startsWith('cold write of'))).toBe(false)
+    expect((await $.command.run(run('cache-warm', 'status'))).text).toMatch(/^1h 30m left/)
+  })
+
+  withSidebar('a renewal the store refuses writes no renewal line, and the next message renews the window', async ($, on) => {
+    const bar: Bar = { open: true, sections: [] }
+    seatSidebar(on, bar)
+    const w = world(on, [warm, warm, warm])
+    await $.session.start(session)
+    await $.command.run(run('cache-warm', '3m every 1m'))
+    await $.turn.complete(turn())
+    await w.clock.advance(6 * MIN)
+    const renewals = () => bar.sections.filter(s => s.key === 'event' && s.lines[0]?.startsWith('the 3m window ran out')).length
+    w.refuse = (op, key) => op === 'set' && key === 'deadline:S1'
+    await $.prompt.submit(composer)
+    expect(renewals()).toBe(0)
+    w.refuse = undefined
+    await $.prompt.submit(composer)
+    expect([renewals(), w.store.get('deadline:S1')]).toEqual([1, START + 9 * MIN])
   })
 })
