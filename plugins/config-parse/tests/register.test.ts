@@ -34,13 +34,9 @@ const run = (args: string): CommandRunInput => ({
   command: 'config-parse', args, origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 },
 })
 
-/** A git repository: its root and the paths its index holds, relative to the root. */
-type Repo = { top: string; staged: string[] }
-
 /**
- * The text every read answers with, what python answers, what the index holds, the lines logged, the
- * repository root git answers, the session's current directory, a second repository a `cd` can reach, and
- * the store every window shares, which a test writes as another window.
+ * The text every read answers with, what python answers, the lines logged, the repository root git answers,
+ * the session's current directory, and the store every window shares, which a test writes as another window.
  */
 type World = {
   file: string
@@ -52,19 +48,15 @@ type World = {
   cwdFails?: true
   toolFails?: true
   bashFails?: true
-  gitDown?: true
-  indexBroken?: true
   statDown?: true
   statWithheld?: true
   links: Map<string, string>
   stats: string[]
   pythonCwd: (string | undefined)[]
-  staged: string[]
   argv: (readonly string[])[]
   logs: string[]
   top: string
   cwd: string
-  other?: Repo
   store: Map<string, unknown>
 }
 
@@ -74,48 +66,11 @@ const realPath = (p: string) => p.replace(/^\/tmp\//, '/private/tmp/')
 const gitOut = (exitCode: number, stdout: string, stderr = '') =>
   ({ value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode, stdout, stderr } })
 
-/** The repository a directory is in, as git finds it through the real path. */
-function repoOf(w: World, cwd: string): Repo | undefined {
-  const dir = realPath(`${cwd}/`)
-  const repos = [{ top: w.top, staged: w.staged }, ...(w.other === undefined ? [] : [w.other])]
-  return repos.find(r => dir.startsWith(`${r.top}/`))
-}
-
-/** A pathspec as git reads it without `--literal-pathspecs`: `*`, `?` and `[...]` are glob characters. */
-function globOf(spec: string): RegExp {
-  const body = spec.replace(/\[[^\]]*\]|[*?]|[.+^${}()|\\]/g, t => (t === '*' ? '.*' : t === '?' ? '.' : t.startsWith('[') ? t : `\\${t}`))
-  return new RegExp(`^${body}$`)
-}
-
-/** git 2.55's answer to a path outside the repository: English only under `LC_ALL=C`. */
-function outsideText(path: string, top: string, env: Record<string, string> | undefined): string {
-  return env?.LC_ALL === 'C'
-    ? `fatal: ${path}: '${path}' is outside repository at '${top}'`
-    : `onulmaz: ${path}: '${path}', '${top}' konumunda depo dışında`
-}
-
-/** `git diff --cached --name-only -z`, answered with the exit codes and texts git 2.55 gave in a measured repository. */
-function diffAnswer(w: World, argv: readonly string[], cwd: string, env: Record<string, string> | undefined) {
-  const repo = repoOf(w, cwd)
-  if (repo === undefined) return gitOut(129, '', "error: unknown option `cached'\nusage: git diff --no-index [<options>] <path> <path> [<pathspec>...]")
-  if (w.indexBroken === true) return gitOut(128, '', `fatal: ${repo.top}/.git/index: index file smaller than expected`)
-  const at = argv.indexOf('--')
-  if (at < 0) return gitOut(0, repo.staged.map(f => `${f}\0`).join(''))
-  const path = realPath(argv[at + 1] ?? '')
-  if (!path.startsWith(`${repo.top}/`)) return gitOut(128, '', outsideText(path, repo.top, env))
-  const spec = path.slice(repo.top.length + 1)
-  const held = repo.staged.filter(f => (argv.includes('--literal-pathspecs') ? f === spec : globOf(spec).test(f)))
-  return gitOut(0, held.map(f => `${f}\0`).join(''))
-}
-
-/** What git answers: the root of the directory's repository, or the index; a run cut at its limit throws. */
-function gitAnswer(w: World, argv: readonly string[], cwd: string, env: Record<string, string> | undefined) {
-  if (argv.includes('--show-toplevel')) {
-    const repo = repoOf(w, cwd)
-    return repo === undefined ? gitOut(128, '', 'fatal: not a git repository (or any of the parent directories): .git') : gitOut(0, `${repo.top}\n`)
-  }
-  if (w.gitDown === true) throw new Error('git did not finish in time')
-  return diffAnswer(w, argv, cwd, env)
+/** What `git rev-parse --show-toplevel` answers: the root of the repository the directory is in, through the real path. */
+function gitAnswer(w: World, cwd: string) {
+  return realPath(`${cwd}/`).startsWith(`${w.top}/`)
+    ? gitOut(0, `${w.top}\n`)
+    : gitOut(128, '', 'fatal: not a git repository (or any of the parent directories): .git')
 }
 
 /** What python answers: a run cut at its limit, or the exit; the directory it ran in is kept. */
@@ -150,7 +105,7 @@ function bashTool(w: World) {
 }
 
 function world(on: On): World {
-  const w: World = { file: '', python: { exitCode: 0, stderr: '' }, pythonCwd: [], staged: ['package.json', '.env'], argv: [], logs: [], top: ROOT, cwd: ROOT, links: new Map(), stats: [], store: new Map() }
+  const w: World = { file: '', python: { exitCode: 0, stderr: '' }, pythonCwd: [], argv: [], logs: [], top: ROOT, cwd: ROOT, links: new Map(), stats: [], store: new Map() }
   on('store.get', (_, e) => {
     if (w.storeFails === true) throw new Error('the store file is locked')
     return { value: w.store.get(e.key) }
@@ -174,7 +129,7 @@ function world(on: On): World {
   on('fs.stat', (_, e) => statAnswer(w, e.path, e.resolve))
   on('process.run', (_, e) => {
     w.argv.push(e.argv)
-    if (e.argv[0] === 'git') return gitAnswer(w, e.argv, e.init?.cwd ?? w.cwd, e.init?.env)
+    if (e.argv[0] === 'git') return gitAnswer(w, e.init?.cwd ?? w.cwd)
     return pythonAnswer(w, e.init?.cwd)
   })
   on('tool.call', { tool: 'Edit' }, () => editTool(w))
@@ -421,58 +376,34 @@ describe('config-parse', () => {
     expect((await $.command.run(run('mode x'))).text).toBe('mode expects note or deny')
   })
 
-  test('a sole git commit, push or merge that only asks runs while a file does not parse', async ($, on) => {
-    const w = world(on)
-    await started($)
-    w.file = '{"a": 1,}'
-    await edit($, 'package.json')
-    await $.command.run(run('mode deny'))
-    // Measured with git 2.55: each leaves HEAD where it was. The last --dry-run or --no-dry-run wins, -h and
-    // --help stop git wherever they stand among the options, and merge refuses --dry-run as unknown.
-    const asks = [
-      'git commit --dry-run', 'git commit -m "a b" --dry-run', 'git commit --no-dry-run --dry-run -m x', 'git commit --help -m x',
-      'git commit -m x -h', 'git commit -qh', 'git commit --message=x --dry-run', 'git commit -mfix --dry-run',
-      'git push --dry-run origin main', 'git merge -h', 'git merge --dry-run main',
-      'git -c user.name=x commit --dry-run', 'git -C sub commit --dry-run', 'GIT_TRACE=1 git push --dry-run',
-    ]
-    for (const command of asks) expect([command, (await bash($, command)).result]).toEqual([command, 'ran'])
-  })
-
-  test('an ask word that is not the call\'s own option stops the command, because git runs it for real', async ($, on) => {
+  // The gate has no exception: reading a command's words again as the shell would missed braces, globs,
+  // `$X`, backquotes and backslashes, and each of those made a real commit in zsh and bash.
+  test('a commit, push or merge that only asks git stops too while a file does not parse', async ($, on) => {
     const w = world(on)
     await started($)
     w.file = '{"a": 1,}'
     await edit($, 'package.json')
     await $.command.run(run('mode deny'))
     const stopped = 'stopped: 1 file(s) do not parse: package.json. Fix them and run the command again; there is no way around this gate.'
-    // Measured with git 2.55: a quoted word, an option's value (also of an abbreviated option or one whose
-    // value is attached), a word after --, and a --dry-run a later --no-dry-run cancels each made a real commit
-    // or merge. A call joined to another command is not asked alone, so it stops too, and so does a git
-    // command other than commit, push or merge whose own run pushes (here each rebased commit's exec).
-    const real = [
-      'git push origin chore', 'git rebase main -x "make; git push origin main" --exec -h',
-      'git commit -m "fix --dry-run note"', 'git commit -m -h', 'git commit -m --dry-run', 'git commit -m --help', 'git commit --mess -h',
-      'git commit -Sh -m x', 'git commit --dry-run --no-dry-run -m x', 'git commit --dry-run --no-dry -m x', 'git commit -m x -- --dry-run',
-      'git merge --no-ff -m -h side', 'git push -o --dry-run origin main', 'git push --repo -h',
-      // `git push -h` lists a mandatory value for --recurse-submodules, so git reads --dry-run as that value.
-      'git push --recurse-submodules --dry-run origin main',
-      'git commit -m x && ls -h', 'git commit --dry-run && git push', 'git push --dry-run | tail', 'cd sub && git commit --dry-run',
-      'git status --help && git commit -m x', 'git push --dry-run >out', 'git commit --dry-run <in', 'git commit --dry-run ; git push',
-      'git push --dry-run & git commit -m x', 'git push --dry-run\ngit commit -m x', 'git commit --dry-run `git push`',
-      // Measured in zsh and bash, with a file named --no-dry-run in the directory for the globs: the shell
-      // rewrites each word below before git reads it, and each made a real commit.
-      'git commit -m x # --dry-run', "git commit --dry-run $'--no-dry-run' -m x", 'git commit --dry-run --{no-dry-run,quiet} -m x',
-      'git commit --dry-run --no-dry-r* -m x', 'git commit --dry-run --no-dry-ru? -m x', 'git commit --dry-run --no-dry-ru[n] -m x',
-      'git commit --dry-run --no-dry-ru\\n -m x', 'git commit --dry-run "--no-dry-run" -m x',
-      'git commit --dry-run "`echo --no-dry-run`" -m x',
-      // bash(1) QUOTING, measured in zsh and bash: inside double quotes a backslash stays before a character that is
-      // not special, so git reads "\-m" as a pathspec, and a backslash before a newline joins the lines.
-      'git commit -m x --dry-run "\\-m" --no-dry-run', 'git commit --dry-run "--no-dry-\\\nrun" -m x',
-      // A zsh glob group --no-dry-r(u)n made a real commit the same way. A lone ( or ) fails in the shell, so
-      // each one alone stops the call, and the group stops with it.
-      'git commit --dry-run --no-dry-ru(n -m x', 'git commit --dry-run --no-dry-run) -m x',
+    const asks = [
+      'git commit --dry-run', 'git commit -m "a b" --dry-run', 'git commit --help -m x', 'git commit -qh',
+      'git push --dry-run origin main', 'git merge -h', 'git merge --dry-run main', 'GIT_TRACE=1 git push --dry-run',
     ]
-    for (const command of real) expect([command, (await bash($, command)).deny]).toEqual([command, stopped])
+    for (const command of asks) expect([command, (await bash($, command)).deny]).toEqual([command, stopped])
+    expect((await $.command.run(run(''))).text).toBe('on · mode deny · package.json does not parse')
+  })
+
+  test('a commit stops while a file does not parse whatever files it holds, and the gate reads no index', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.file = '{"a": 1,}'
+    await edit($, 'package.json')
+    await $.command.run(run('mode deny'))
+    for (const command of ['git commit -m other', 'git commit -am wip', 'git commit -m fix package.json']) {
+      expect([command, (await bash($, command)).deny]).toEqual([command, 'stopped: 1 file(s) do not parse: package.json. Fix them and run the command again; there is no way around this gate.'])
+    }
+    // The only git the mod runs is the root lookup at the session's start.
+    expect(w.argv.filter(a => a[0] === 'git')).toEqual([['git', 'rev-parse', '--show-toplevel']])
     expect((await $.command.run(run(''))).text).toBe('on · mode deny · package.json does not parse')
   })
 
@@ -514,10 +445,9 @@ describe('config-parse', () => {
     w.file = '{"a": 1,}'
     await edit($, 'package.json')
     await $.command.run(run('mode deny'))
-    // The index holds another file, so the gate lets the commit go to Bash, which fails beneath.
-    w.staged = ['src/main.ts']
+    // The gate lets a command it does not guard go to Bash, which fails beneath.
     w.bashFails = true
-    await expect(bash($, 'git commit -m other')).rejects.toThrow(/^no implementation for tool\.call/)
+    await expect(bash($, 'git status')).rejects.toThrow(/^no implementation for tool\.call/)
   })
 
   test('an edit whose check fails stands, and the person reads once that it was not checked', async ($, on) => {
@@ -575,117 +505,6 @@ describe('config-parse', () => {
     const writing = $.tool.call({ tool: 'Write', file_path: `${ROOT}/package.json`, content: '{}' } as never)
     await expect(writing).rejects.toThrow(/^no implementation for tool\.call/)
     expect(w.logs).toEqual([])
-  })
-
-  test('a commit that holds none of the open files runs, and a push still stops', async ($, on) => {
-    const w = world(on)
-    await started($)
-    w.file = '{"a": 1,}'
-    await edit($, 'package.json')
-    await $.command.run(run('mode deny'))
-    // The index holds another file: the finding stands, and the commit runs.
-    w.staged = ['src/main.ts']
-    expect((await bash($, 'git commit -m other')).result).toBe('ran')
-    expect(w.logs.at(-1)).toBe('1 file(s) still do not parse, and this command holds none of them')
-    // A push holds no index, so every finding stands there.
-    expect((await bash($, 'git push')).deny).toContain('package.json')
-    // The index holds the file now: the commit stops.
-    w.staged = ['package.json']
-    expect((await bash($, 'git commit -m fix')).deny).toContain('package.json')
-    // A `git commit -a` stages as it runs, so the index does not say what it holds and nothing is narrowed.
-    w.staged = ['src/main.ts']
-    expect((await bash($, 'git commit -am wip')).deny).toContain('package.json')
-  })
-
-  test('a commit that stages the broken file as it runs stops, though the index read before it holds none', async ($, on) => {
-    const w = world(on)
-    await started($)
-    w.file = '{"a": 1,}'
-    await edit($, 'package.json')
-    await $.command.run(run('mode deny'))
-    w.staged = ['src/main.ts']
-    // The `git add` runs first, so the commit takes the file the index did not hold when the gate read it.
-    expect((await bash($, 'git add package.json && git commit -m fix')).deny).toContain('package.json')
-    // A pathspec commits the file from the working tree, staged or not.
-    expect((await bash($, 'git commit -m fix package.json')).deny).toContain('package.json')
-  })
-
-  test('a commit after a cd into another repository stops on the broken file that index holds', async ($, on) => {
-    const w = world(on)
-    await started($)
-    w.other = { top: '/Users/u/other', staged: ['package.json'] }
-    w.file = '{"a": 1,}'
-    await $.tool.call({ tool: 'Edit', file_path: '/Users/u/other/package.json', old_string: 'a', new_string: 'b' } as never)
-    await $.command.run(run('mode deny'))
-    w.staged = ['src/main.ts']
-    // The commit runs where the session is now, so it records the other repository's index.
-    w.cwd = '/Users/u/other'
-    expect((await bash($, 'git commit -m fix')).deny).toContain('package.json')
-  })
-
-  test('a commit after a cd into another repository runs when that index holds none of the open files', async ($, on) => {
-    const w = world(on)
-    await started($)
-    w.file = '{"a": 1,}'
-    await edit($, 'package.json')
-    await $.command.run(run('mode deny'))
-    w.staged = ['package.json']
-    w.other = { top: '/Users/u/other', staged: ['src/main.ts'] }
-    w.cwd = '/Users/u/other'
-    // The broken file is outside the repository the commit records.
-    expect((await bash($, 'git commit -m other')).result).toBe('ran')
-    w.cwd = ROOT
-    expect((await bash($, 'git commit -m fix')).deny).toContain('package.json')
-  })
-
-  test('a commit stops on a staged broken file whose path reaches the session through a link', async ($, on) => {
-    const w = world(on)
-    // macOS reaches /tmp through a link to /private/tmp, and git answers with the real path.
-    w.top = '/private/tmp/proj'
-    w.cwd = '/tmp/proj'
-    w.staged = ['package.json']
-    // No real path comes back for the file's directory, so git alone resolves the link.
-    w.statWithheld = true
-    await $.session.start({ surface: null, isInteractive: true, cwd: '/tmp/proj' })
-    w.file = '{"a": 1,}'
-    await $.tool.call({ tool: 'Edit', file_path: '/tmp/proj/package.json', old_string: 'a', new_string: 'b' } as never)
-    await $.command.run(run('mode deny'))
-    expect((await bash($, 'git commit -m fix')).deny).toContain('package.json')
-  })
-
-  test('a broken file whose name holds glob characters is not taken for a staged file its name matches', async ($, on) => {
-    const w = world(on)
-    await started($)
-    w.file = '{"a": 1,}'
-    await edit($, 'app/[id]/config.json')
-    await $.command.run(run('mode deny'))
-    // `app/[id]/config.json` read as a glob matches `app/i/config.json`; the index holds only that file.
-    w.staged = ['app/i/config.json']
-    expect((await bash($, 'git commit -m other')).result).toBe('ran')
-    w.staged = ['app/[id]/config.json']
-    expect((await bash($, 'git commit -m fix')).deny).toContain('app/[id]/config.json')
-  })
-
-  test('a commit stops on every open file when git cannot say what the index holds', async ($, on) => {
-    const w = world(on)
-    await started($)
-    w.file = '{"a": 1,}'
-    await edit($, 'package.json')
-    await $.command.run(run('mode deny'))
-    w.staged = ['src/main.ts']
-    // The session moved out of every repository: git answers no index (exit 129).
-    w.cwd = '/Users/u/scratch'
-    expect((await bash($, 'git commit -m other')).deny).toContain('package.json')
-    // The index file is damaged: exit 128 with another text than a path outside the repository.
-    w.cwd = ROOT
-    w.indexBroken = true
-    expect((await bash($, 'git commit -m other')).deny).toContain('package.json')
-    // git does not finish in time.
-    w.indexBroken = undefined
-    w.gitDown = true
-    expect((await bash($, 'git commit -m other')).deny).toContain('package.json')
-    w.gitDown = undefined
-    expect((await bash($, 'git commit -m other')).result).toBe('ran')
   })
 
   test('the turn end measures the open file again and the next prompt carries the note', async ($, on) => {

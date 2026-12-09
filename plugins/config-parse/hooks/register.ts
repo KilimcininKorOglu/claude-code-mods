@@ -1,6 +1,6 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, ProcessRunResult, Register, ToolCallResult } from 'claude-code'
-import { denyText, doneLines, doneLog, envError, goneLines, goneLog, isCommit, isGuarded, isJsonc, isMissingTool, isNarrowable, isSpawnMissing, jsoncText, jsonError, kindOf, logText, modeOf, noteText, openNote, pythonCode, pythonError, sectionKey, shownPath, sidebarLines, type Kind, type Line, type Mode } from './parse'
+import { denyText, doneLines, doneLog, envError, goneLines, goneLog, isGuarded, isJsonc, isMissingTool, isSpawnMissing, jsoncText, jsonError, kindOf, logText, modeOf, noteText, openNote, pythonCode, pythonError, sectionKey, shownPath, sidebarLines, type Kind, type Line, type Mode } from './parse'
 
 const ENABLED_KEY = 'enabled'
 const MODE_KEY = 'mode'
@@ -197,54 +197,6 @@ async function recheckOpen($: EngineInterface, state: State): Promise<void> {
   }
 }
 
-/** git's answer to a path outside the repository, with exit 128 as every fatal error; `LC_ALL=C` keeps it in English. */
-const OUTSIDE = " is outside repository at '"
-
-/**
- * Whether the index of the repository at `cwd` holds `path`, or undefined when git did not say. git resolves
- * the path itself, so a link such as `/tmp` to `/private/tmp` still matches; `--literal-pathspecs` keeps a
- * `[`, `*` or `?` in the name from matching another file. A path outside the repository is not in its index.
- */
-async function isStaged($: EngineInterface, cwd: string, path: string): Promise<boolean | undefined> {
-  const r = await $.process.run(['git', '--literal-pathspecs', 'diff', '--cached', '--name-only', '-z', '--', path], { cwd, env: { LC_ALL: 'C' } })
-  if (r.exitCode === 0) return r.stdout !== ''
-  return r.stderr.includes(OUTSIDE) ? false : undefined
-}
-
-/**
- * The open files this commit holds, by absolute path, or undefined when git did not answer. Read before the
- * command runs and where the session is now, because the commit records the index of the repository a Bash
- * `cd` moved it to.
- */
-async function stagedPaths($: EngineInterface, state: State): Promise<Set<string> | undefined> {
-  try {
-    const cwd = await $.session.cwd()
-    const staged = new Set<string>()
-    for (const { path } of state.open.values()) {
-      const held = await isStaged($, cwd, path)
-      if (held === undefined) return undefined
-      if (held) staged.add(path)
-    }
-    return staged
-  } catch {
-    // The directory is gone, or git did not run: the findings are not narrowed.
-    return undefined
-  }
-}
-
-/**
- * The findings this command answers for. A `git commit` answers for its own files alone, so a finding of
- * a file the commit does not hold lets it run. A `push` or a `merge` holds no index to read, so every
- * finding stands there.
- */
-async function scopeOf($: EngineInterface, state: State, command: string): Promise<string[]> {
-  const all = [...state.open]
-  if (!isCommit(command) || !isNarrowable(command)) return all.map(([shown]) => shown)
-  const staged = await stagedPaths($, state)
-  if (staged === undefined) return all.map(([shown]) => shown)
-  return all.filter(([, open]) => staged.has(open.path)).map(([shown]) => shown)
-}
-
 /**
  * Whether a guarded command waits when the gate itself failed: by the settings the last read left,
  * because the failure may be the store, and an unmeasured gate must not let the command run. The catch
@@ -342,9 +294,9 @@ export const register: Register = on => {
   })
 
   /*
-   * The gate: in deny mode a commit, push or merge waits until every open file parses again. A commit
-   * answers for its own files alone, so an unrelated file's finding does not stop it. The engine skips a
-   * failed hook and runs the command, so a failed gate answers in its `.catch`: closed in deny mode.
+   * The gate: in deny mode every commit, push and merge waits until every open file parses again; it has no
+   * exception. The engine skips a failed hook and runs the command, so a failed gate answers in its `.catch`:
+   * closed in deny mode.
    */
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     if (state.open.size === 0 || !isGuarded(e.command)) return next(e)
@@ -352,12 +304,7 @@ export const register: Register = on => {
     if (!state.enabled || state.mode !== 'deny') return next(e)
     await recheckOpen($, state)
     if (state.open.size === 0) return next(e)
-    const scoped = await scopeOf($, state, e.command)
-    if (scoped.length === 0) {
-      $.ui.log(`${state.open.size} file(s) still do not parse, and this command holds none of them`)
-      return next(e)
-    }
-    return { deny: denyText(scoped) }
+    return { deny: denyText([...state.open.keys()]) }
   }).catch((_, e, next) => {
     if (next.called || !failsClosed(state)) return next(e)
     return { deny: `stopped: the gate could not measure the open files (${failureText(next.error)}). Run the command again; there is no way around this gate.` }
