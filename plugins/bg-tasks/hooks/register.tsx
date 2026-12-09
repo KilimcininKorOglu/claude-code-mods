@@ -176,6 +176,18 @@ async function stopTask($: EngineInterface, state: State, task: Task): Promise<v
 }
 
 /**
+ * A pane press, which nothing awaits. A redraw that fails leaves the pane as it was, so the person reads
+ * the stop's result nowhere else: the line carries it and is written at every press, not once per step.
+ */
+async function pressStop($: EngineInterface, state: State, task: Task): Promise<void> {
+  try {
+    await stopTask($, state, task)
+  } catch (err) {
+    $.ui.log(`${state.message ?? task.label}; the redraw step failed, ${errorText(err)}`)
+  }
+}
+
+/**
  * Drops the tasks a notification reports as ended and writes each into the stream. A task already
  * dropped is not found again, so a notification read on two paths writes one entry. With `checked`, the
  * text comes from a channel anyone can write to (a queued message, a subagent's messages), so a block
@@ -320,8 +332,6 @@ export const register: Register = on => {
   on('ui.render', { component: 'Pane' }, async ($, e, next) => {
     if (e.requestId !== PANE_ID) return next(e)
     const now = await $.clock.now()
-    // Nothing awaits a press, so a failed redraw after the stop is written here rather than lost.
-    // stopTask catches the stop itself, so only the redraw can reach this line.
-    return paneTree($.ui.resolve(e), state, now, task => void stopTask($, state, task).catch(err => logOnce($, state, 'redraw', `the redraw step failed, ${errorText(err)}`)))
+    return paneTree($.ui.resolve(e), state, now, task => void pressStop($, state, task))
   })
 }
