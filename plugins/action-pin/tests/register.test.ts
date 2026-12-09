@@ -48,6 +48,13 @@ type World = {
   startFails: boolean
   /** The store refuses a write. */
   setFails: boolean
+  /** Bash fails beneath the mod. */
+  bashFails: boolean
+}
+
+function bashTool(w: World) {
+  if (w.bashFails) throw new Error('bash failed beneath')
+  return { result: 'ok' } as never
 }
 
 /** A store write as the world answers it: kept, or refused. */
@@ -87,7 +94,7 @@ async function githubAnswer(w: World, url: string) {
 }
 
 function world(on: On): World {
-  const w: World = { urls: [], logs: [], fails: false, holdUntil: 1, held: [], readFails: false, storeFails: false, files: new Map(), store: new Map(), toolFails: false, registerFails: false, commands: [], startFails: false, setFails: false }
+  const w: World = { urls: [], logs: [], fails: false, holdUntil: 1, held: [], readFails: false, storeFails: false, files: new Map(), store: new Map(), toolFails: false, registerFails: false, commands: [], startFails: false, setFails: false, bashFails: false }
   on('store.get', (_, e) => {
     if (w.storeFails) throw new Error('the store is not readable')
     return { value: w.store.get(e.key) }
@@ -104,7 +111,7 @@ function world(on: On): World {
     if (text === undefined) throw new Error('ENOENT')
     return { value: text } as never
   })
-  on('tool.call', { tool: 'Bash' }, () => ({ result: 'ok' }) as never)
+  on('tool.call', { tool: 'Bash' }, () => bashTool(w))
   on('tool.call', { tool: 'Edit' }, () => editTool(w))
   on('tool.call', { tool: 'Write' }, () => editTool(w))
   return w
@@ -254,6 +261,29 @@ describe('action-pin', () => {
     expect(w.store.has('enabled')).toBe(false)
     w.storeFails = true
     expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m wip' } as never)).deny).toMatch(/^stopped: the gate could not measure the open workflows/)
+  })
+
+  test('a gate that fails while the mod is off lets the command run', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await edit($, WORKFLOW, '', '  - uses: actions/checkout@v4')
+    w.files.set(`${ROOT}/${WORKFLOW}`, '  - uses: actions/checkout@v4\n')
+    await $.command.run(run('mode deny'))
+    await $.command.run(run('off'))
+    // The store cannot be read now: the copy says off, and an off mod stops nothing.
+    w.storeFails = true
+    expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m wip' } as never)).result).toBe('ok')
+  })
+
+  test('a command that Bash fails on its own reaches the caller as it came, with no deny from the gate', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await edit($, WORKFLOW, '', '  - uses: actions/checkout@v4')
+    w.files.set(`${ROOT}/${WORKFLOW}`, '  - uses: actions/checkout@v4\n')
+    await $.command.run(run('mode deny'))
+    // The gate lets a command it does not guard go to Bash, which fails beneath.
+    w.bashFails = true
+    await expect($.tool.call({ tool: 'Bash', command: 'git status' } as never)).rejects.toThrow(/^no implementation for tool\.call/)
   })
 
   test('a status the store cannot read fails, and changes nothing', async ($, on) => {

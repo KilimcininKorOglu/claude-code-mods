@@ -212,9 +212,10 @@ async function setMode($: EngineInterface, state: State, word: string): Promise<
 /**
  * Whether a guarded command waits when the gate itself failed: by the settings and findings the last
  * read left, because the failure may be the store, and an unmeasured gate must not let the command run.
+ * The gate fails before `next` only on a guarded command: one it does not guard goes on at once.
  */
-function failsClosed(state: State, command: string): boolean {
-  return state.enabled && state.mode === 'deny' && state.open.size > 0 && isGuarded(command)
+function failsClosed(state: State): boolean {
+  return state.enabled && state.mode === 'deny' && state.open.size > 0
 }
 
 function failureText(error: { message?: string }): string {
@@ -294,7 +295,7 @@ export const register: Register = on => {
     const stop = await gate($, state, e.command)
     return stop === undefined ? next(e) : { deny: stop }
   }).catch((_, e, next) => {
-    if (next.called || !failsClosed(state, e.command)) return next(e)
+    if (next.called || !failsClosed(state)) return next(e)
     return { deny: `stopped: the gate could not measure the open workflows (${failureText(next.error)}). Run the command again; there is no way around this gate.` }
   })
 
