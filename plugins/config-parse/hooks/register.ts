@@ -217,13 +217,14 @@ function failureText(error: { message?: string }): string {
 }
 
 /**
- * A failed Edit or Write hook's `.catch`: the edit stands and the person reads that it was not checked, once
- * until the check fails another way. Both hooks call `next` first, so a tool that failed on its own rejects
- * the replay again, and that rejection reaches the caller as it came, with no line from the mod.
+ * A failed hook's `.catch`: the event goes on as it would without the mod, and the person reads the line
+ * once until the step fails another way. Every hook here but the gate calls `next` before a step of its own,
+ * so an event that failed beneath the mod rejects the replay again, and that rejection reaches the caller as
+ * it came, with no line from the mod.
  */
-async function uncheckedEdit<R>($: EngineInterface, state: State, error: { message?: string }, replay: () => Promise<R>): Promise<R> {
+async function goOn<R>($: EngineInterface, state: State, step: string, line: string, replay: () => Promise<R>): Promise<R> {
   const r = await replay()
-  logOnce($, state, 'edit', `the edit was not checked: ${failureText(error)}`)
+  logOnce($, state, step, line)
   return r
 }
 
@@ -261,16 +262,16 @@ export const register: Register = on => {
     await readSettings($, state)
     state.root = await shownRootOf($, await $.session.cwd())
     return r
-  })
+  }).catch(($, e, next) => goOn($, state, 'session start', `the session start step failed, ${failureText(next.error)}`, () => next(e)))
 
   // The engine prints the plugin name in front of command text and log lines, so the texts do not repeat it.
   on('command.run', { command: 'config-parse' }, async ($, e) => ({ text: await runCommand($, state, String(e.args ?? '')) }))
 
   // An edit the tool made stands when its check fails; the person reads that it was not checked.
   on('tool.call', { tool: 'Edit' }, async ($, e, next) => afterEdit($, state, e.file_path, await next(e)))
-    .catch(($, e, next) => uncheckedEdit($, state, next.error, () => next(e)))
+    .catch(($, e, next) => goOn($, state, 'edit', `the edit was not checked: ${failureText(next.error)}`, () => next(e)))
   on('tool.call', { tool: 'Write' }, async ($, e, next) => afterEdit($, state, e.file_path, await next(e)))
-    .catch(($, e, next) => uncheckedEdit($, state, next.error, () => next(e)))
+    .catch(($, e, next) => goOn($, state, 'edit', `the edit was not checked: ${failureText(next.error)}`, () => next(e)))
 
   /*
    * The turn's end parses every open file again and owes the model a note for what is left, because a
@@ -284,14 +285,14 @@ export const register: Register = on => {
     await recheckOpen($, state)
     state.owed = state.open.size > 0
     return r
-  })
+  }).catch(($, e, next) => goOn($, state, 'turn end', `the turn end step failed, ${failureText(next.error)}`, () => next(e)))
 
   // The note goes to the model alone; the person reads the pane, which carries the same finding.
   on('prompt.submit', async (_, e, next) => {
     if (!state.owed || state.open.size === 0) return next(e)
     state.owed = false
     return next({ ...e, context: [...(e.context ?? []), openNote([...state.open.keys()])] })
-  })
+  }).catch(($, e, next) => goOn($, state, 'prompt', `the prompt step failed, ${failureText(next.error)}`, () => next(e)))
 
   /*
    * The gate: in deny mode every commit, push and merge waits until every open file parses again; it has no

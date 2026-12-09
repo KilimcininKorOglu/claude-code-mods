@@ -50,6 +50,8 @@ type World = {
   bashFails?: true
   statDown?: true
   statWithheld?: true
+  startFails?: true
+  commands: string[]
   links: Map<string, string>
   stats: string[]
   pythonCwd: (string | undefined)[]
@@ -105,7 +107,7 @@ function bashTool(w: World) {
 }
 
 function world(on: On): World {
-  const w: World = { file: '', python: { exitCode: 0, stderr: '' }, pythonCwd: [], argv: [], logs: [], top: ROOT, cwd: ROOT, links: new Map(), stats: [], store: new Map() }
+  const w: World = { file: '', python: { exitCode: 0, stderr: '' }, pythonCwd: [], argv: [], logs: [], top: ROOT, cwd: ROOT, commands: [], links: new Map(), stats: [], store: new Map() }
   on('store.get', (_, e) => {
     if (w.storeFails === true) throw new Error('the store file is locked')
     return { value: w.store.get(e.key) }
@@ -114,12 +116,18 @@ function world(on: On): World {
     w.store.set(e.key, e.value)
     return { value: undefined }
   })
-  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.start', (_, e) => {
+    if (w.startFails === true) throw new Error('the session start failed beneath')
+    return { cwd: e.cwd }
+  })
   on('session.cwd', () => {
     if (w.cwdFails === true) throw new Error('the session directory is gone')
     return { value: w.cwd }
   })
-  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('command.register', (_, e) => {
+    w.commands.push(e.name)
+    return { value: { command: e.name } }
+  })
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('fs.read', () => {
     if (w.unreadable === true) throw new Error('EACCES')
@@ -505,6 +513,70 @@ describe('config-parse', () => {
     const writing = $.tool.call({ tool: 'Write', file_path: `${ROOT}/package.json`, content: '{}' } as never)
     await expect(writing).rejects.toThrow(/^no implementation for tool\.call/)
     expect(w.logs).toEqual([])
+  })
+
+  // A step of the mod's own that failed lets the event go on as it would without the mod, with one line per
+  // step, said again only when the step fails another way.
+  test('a session start whose step fails goes on, with one line, and a failure of another kind is said at once', async ($, on) => {
+    const w = world(on)
+    w.storeFails = true
+    await started($)
+    // The command is in place although the store read after it failed.
+    expect(w.commands).toEqual(['config-parse'])
+    expect(w.logs).toEqual([expect.stringMatching(/^the session start step failed, no implementation for store\.get/)])
+    await started($)
+    expect(w.logs).toHaveLength(1)
+    w.storeFails = undefined
+    w.cwdFails = true
+    await started($)
+    expect(w.logs).toHaveLength(2)
+    expect(w.logs[1]).toMatch(/^the session start step failed, no implementation for session\.cwd/)
+  })
+
+  test('a turn end whose step fails keeps its answer, says so once, and measures again once the store answers', async ($, on) => {
+    const w = world(on)
+    const notes: string[][] = []
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    on('prompt.submit', (_, e) => {
+      notes.push([...(e.context ?? [])])
+      return { text: e.text }
+    })
+    const end = (turnId: string) => $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, turnId, reason: 'answer' })
+    await started($)
+    w.file = '{"a": 1,}'
+    await edit($, 'package.json')
+    w.storeFails = true
+    expect((await end('t1')).text).toBe('done')
+    await end('t2')
+    expect(w.logs.slice(1)).toEqual([expect.stringMatching(/^the turn end step failed, no implementation for store\.get/)])
+    w.storeFails = undefined
+    await end('t3')
+    await $.prompt.submit({ text: 'next', origin: { kind: 'composer' }, wait: false })
+    expect(notes.at(-1)).toEqual(['config-parse: 1 file(s) still do not parse: package.json. Fix them.'])
+  })
+
+  test('a session start, a turn end or a prompt that fails beneath the mod reaches the caller as it came, with no line', async ($, on) => {
+    const w = world(on)
+    let beneath = false
+    on('turn.complete', (_, e) => {
+      if (beneath) throw new Error('the turn end failed beneath')
+      return { text: e.answer ?? '' }
+    })
+    on('prompt.submit', (_, e) => {
+      if (beneath) throw new Error('the prompt failed beneath')
+      return { text: e.text }
+    })
+    await started($)
+    w.file = '{"a": 1,}'
+    await edit($, 'package.json')
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+    const said = w.logs.length
+    beneath = true
+    w.startFails = true
+    await expect(started($)).rejects.toThrow(/^no implementation for session\.start/)
+    await expect($.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't2', reason: 'answer' })).rejects.toThrow(/^no implementation for turn\.complete/)
+    await expect($.prompt.submit({ text: 'x', origin: { kind: 'composer' }, wait: false })).rejects.toThrow(/^no implementation for prompt\.submit/)
+    expect(w.logs).toHaveLength(said)
   })
 
   test('the turn end measures the open file again and the next prompt carries the note', async ($, on) => {
