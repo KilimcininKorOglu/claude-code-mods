@@ -11,9 +11,10 @@ const USAGE = 'expects nothing (the status), on, off or mode note | deny'
 
 /**
  * The on/off setting, the mode, the files whose finding still stands (by the path shown, each with the
- * path on disk and its kind), whether the model is owed a note for them, the kinds this machine cannot
- * parse, the last failure line of each step (`logOnce`), and the root read once at the session's start (`shownRootOf`). A path is shown against that root,
- * not against `$.session.cwd()`, because a Bash `cd` moves the session's directory.
+ * path it lands at (`landedPath`) and its kind), whether the model is owed a note for them, the kinds this
+ * machine cannot parse, the last failure line of each step (`logOnce`), and the root read once at the
+ * session's start (`shownRootOf`). A path is shown against that root, not against `$.session.cwd()`,
+ * because a Bash `cd` moves the session's directory.
  */
 type State = { enabled: boolean; mode: Mode; open: Map<string, { path: string; kind: Kind }>; owed: boolean; skipped: Set<Kind>; lastErrors: Map<string, string>; root?: string }
 
@@ -142,13 +143,32 @@ async function closeOne($: EngineInterface, state: State, kind: Kind, shown: str
   else await toPerson($, shown, 'config parses again', doneLines(shown), doneLog(kind, shown))
 }
 
+/**
+ * Where an edited file lands: its directory resolved, with the name the tool gave. `/tmp/x/a.json` and
+ * `/private/tmp/x/a.json` are then one file, shown against the root git answers with its real path, and a
+ * link named `tsconfig.json` keeps the name its kind is read from. The path as given when the directory
+ * cannot be resolved. The Edit and Write tools take absolute paths only, so the name follows a `/`, and
+ * the directory keeps it, so a file at `/` asks for `/`, whose real path is the one that ends in `/`.
+ */
+async function landedPath($: EngineInterface, path: string): Promise<string> {
+  const cut = path.lastIndexOf('/')
+  try {
+    const dir = await $.fs.stat(path.slice(0, cut + 1), { resolve: true })
+    return dir.realPath === undefined ? path : `${dir.realPath.replace(/\/+$/, '')}/${path.slice(cut + 1)}`
+  } catch {
+    // The directory was not resolved: the path is used as the tool gave it.
+    return path
+  }
+}
+
 /** Checks the file an edit touched, and adds the note when it no longer parses. */
-async function afterEdit($: EngineInterface, state: State, path: string, r: ToolCallResult): Promise<ToolCallResult> {
+async function afterEdit($: EngineInterface, state: State, given: string, r: ToolCallResult): Promise<ToolCallResult> {
   if (r.deny !== undefined || r.isError === true) return r
-  const kind = kindOf(path)
+  const kind = kindOf(given)
   if (kind === undefined) return r
   await readSettings($, state)
   if (!state.enabled) return r
+  const path = await landedPath($, given)
   const shown = shownPath(path, state.root ?? (await $.session.cwd()))
   const error = await checkFile($, state, kind, path)
   if (error === UNREAD) return r

@@ -355,9 +355,9 @@ export function modeOf(arg: string): Mode | undefined {
   return arg === 'note' || arg === 'deny' ? arg : undefined
 }
 
-/** `path` shown relative to the session directory when it is inside it. */
-export function shownPath(path: string, cwd: string): string {
-  const base = `${cwd.replace(/\/+$/, '')}/`
+/** `path` shown relative to `root` when it is inside it; both spelled the same way, so a link is resolved first. */
+export function shownPath(path: string, root: string): string {
+  const base = `${root.replace(/\/+$/, '')}/`
   return path.startsWith(base) ? path.slice(base.length) : path
 }
 

@@ -54,6 +54,10 @@ type World = {
   bashFails?: true
   gitDown?: true
   indexBroken?: true
+  statDown?: true
+  statWithheld?: true
+  links: Map<string, string>
+  stats: string[]
   pythonCwd: (string | undefined)[]
   staged: string[]
   argv: (readonly string[])[]
@@ -121,6 +125,18 @@ function pythonAnswer(w: World, cwd: string | undefined) {
   return { value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: w.python.exitCode, stdout: '', stderr: w.python.stderr } }
 }
 
+/**
+ * `$.fs.stat(path, { resolve: true })`: where the path lands, through `/tmp` and the file links the world
+ * holds; a look that fails, or one a rule withheld the real path from.
+ */
+function statAnswer(w: World, path: string, resolve: boolean) {
+  w.stats.push(path)
+  if (w.statDown === true) throw new Error('EIO: the volume did not answer')
+  // A real path ends in no `/`, but for the disk's root itself.
+  const real = w.links.get(path) ?? realPath(path).replace(/(.)\/+$/, '$1')
+  return { value: { kind: 'dir', size: 0, mtimeMs: 0, isLink: real !== path, ...(resolve && w.statWithheld !== true ? { realPath: real } : {}) } } as never
+}
+
 /** What the Edit or Write tool answers: it made the edit, or it failed on its own. */
 function editTool(w: World) {
   if (w.toolFails === true) throw new Error('the tool failed beneath')
@@ -134,7 +150,7 @@ function bashTool(w: World) {
 }
 
 function world(on: On): World {
-  const w: World = { file: '', python: { exitCode: 0, stderr: '' }, pythonCwd: [], staged: ['package.json', '.env'], argv: [], logs: [], top: ROOT, cwd: ROOT, store: new Map() }
+  const w: World = { file: '', python: { exitCode: 0, stderr: '' }, pythonCwd: [], staged: ['package.json', '.env'], argv: [], logs: [], top: ROOT, cwd: ROOT, links: new Map(), stats: [], store: new Map() }
   on('store.get', (_, e) => {
     if (w.storeFails === true) throw new Error('the store file is locked')
     return { value: w.store.get(e.key) }
@@ -155,6 +171,7 @@ function world(on: On): World {
     return { value: w.file } as never
   })
   on('fs.exists', () => ({ value: w.gone !== true }) as never)
+  on('fs.stat', (_, e) => statAnswer(w, e.path, e.resolve))
   on('process.run', (_, e) => {
     w.argv.push(e.argv)
     if (e.argv[0] === 'git') return gitAnswer(w, e.argv, e.init?.cwd ?? w.cwd, e.init?.env)
@@ -208,6 +225,68 @@ describe('config-parse', () => {
     w.file = '{"a": 1,}'
     await $.tool.call({ tool: 'Edit', file_path: '/Users/u/lib/a.json', old_string: 'a', new_string: 'b' } as never)
     expect(w.logs[0]).toMatch(/^lib\/a\.json does not parse as JSON: /)
+  })
+
+  test('a file reached through a link and by its real path is one finding, shown against the root', async ($, on) => {
+    const w = world(on)
+    // macOS reaches /tmp through a link to /private/tmp; the session's directory and git's root are the real path.
+    w.top = '/private/tmp/proj'
+    w.cwd = '/private/tmp/proj'
+    await $.session.start({ surface: null, isInteractive: true, cwd: '/private/tmp/proj' })
+    w.file = '{"a": 1,}'
+    const r = await $.tool.call({ tool: 'Write', file_path: '/tmp/proj/a.json', content: w.file } as never)
+    expect(r.context?.[0]).toMatch(/^config-parse: a\.json does not parse as JSON after this edit: /)
+    expect(w.logs[0]).toMatch(/^a\.json does not parse as JSON: /)
+    await $.tool.call({ tool: 'Edit', file_path: '/private/tmp/proj/a.json', old_string: 'a', new_string: 'b' } as never)
+    expect((await $.command.run(run(''))).text).toBe('on · mode note · a.json does not parse')
+    // Fixed through the link, the one finding closes.
+    w.file = '{"a": 1}'
+    await $.tool.call({ tool: 'Edit', file_path: '/tmp/proj/a.json', old_string: ',', new_string: '' } as never)
+    expect(w.logs.at(-1)).toBe('a.json parses as JSON again')
+    expect((await $.command.run(run(''))).text).toBe('on · mode note · no file is open')
+  })
+
+  test('a directory that cannot be resolved leaves the path as the tool gave it, and the finding still opens', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.file = '{"a": 1,}'
+    w.statDown = true
+    expect((await edit($, 'package.json')).context?.[0]).toMatch(/^config-parse: package\.json does not parse as JSON/)
+    // A rule withheld where the directory lands.
+    w.statDown = undefined
+    w.statWithheld = true
+    expect((await edit($, 'app.json')).context?.[0]).toMatch(/^config-parse: app\.json does not parse as JSON/)
+    expect(w.logs.filter(l => l.includes('was not checked'))).toEqual([])
+    expect((await $.command.run(run(''))).text).toBe('on · mode note · package.json · app.json does not parse')
+  })
+
+  test('a file at the root of the disk is shown with one slash', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.file = '{"a": 1,}'
+    await $.tool.call({ tool: 'Edit', file_path: '/settings.json', old_string: 'a', new_string: 'b' } as never)
+    expect(w.logs[0]).toMatch(/^\/settings\.json does not parse as JSON: /)
+  })
+
+  test('no directory is resolved for a file that is not configuration, or while the mod is off', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await edit($, 'src/main.ts')
+    await $.command.run(run('off'))
+    w.file = '{"a": 1,}'
+    await edit($, 'package.json')
+    expect(w.stats).toEqual([])
+  })
+
+  test('a config file that is itself a link keeps its own name, so its kind is read from that name', async ($, on) => {
+    const w = world(on)
+    w.links.set(`${ROOT}/tsconfig.json`, '/Users/u/shared/base.json')
+    await started($)
+    w.file = '{\n  // the build\n  "compilerOptions": { "strict": true, },\n}\n'
+    expect((await edit($, 'tsconfig.json')).context).toBe(undefined)
+    w.file = '{"a": '
+    await edit($, 'tsconfig.json')
+    expect(w.logs[0]).toMatch(/^tsconfig\.json does not parse as JSON: /)
   })
 
   test('a YAML file is parsed by python, and its error reaches both channels', async ($, on) => {
@@ -510,6 +589,8 @@ describe('config-parse', () => {
     w.top = '/private/tmp/proj'
     w.cwd = '/tmp/proj'
     w.staged = ['package.json']
+    // No real path comes back for the file's directory, so git alone resolves the link.
+    w.statWithheld = true
     await $.session.start({ surface: null, isInteractive: true, cwd: '/tmp/proj' })
     w.file = '{"a": 1,}'
     await $.tool.call({ tool: 'Edit', file_path: '/tmp/proj/package.json', old_string: 'a', new_string: 'b' } as never)
