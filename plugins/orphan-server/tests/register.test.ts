@@ -30,6 +30,12 @@ type World = {
   store: Map<string, unknown>
   /** Every host command fails, as a missing lsof would. */
   broken?: boolean
+  /** The directory the session started in, `/work` when unset. */
+  root?: string
+  /** The shell's directory, which a Bash `cd` moves; the start directory when unset. */
+  cwd?: string
+  /** The repository roots on the host, `/work` alone when unset. */
+  tops?: string[]
 }
 
 const PYTHON = '/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/Resources/Python.app/Contents/MacOS/Python'
@@ -56,7 +62,6 @@ const pidsIn = (argv: readonly string[]): number[] => (argv[argv.indexOf('-p') +
 /** The host commands the mod runs, answered from the world's processes. */
 function answer(w: World, argv: readonly string[], now: number): string {
   const live = w.procs.filter(p => p.alive)
-  if (argv[0] === 'git') return '/work\n'
   if (argv[0] === 'lsof' && argv.includes('-sTCP:LISTEN')) return live.map(p => `p${p.pid}\nf4\n${p.ports.map(n => `n*:${n}`).join('\n')}\n`).join('')
   if (argv[0] === 'lsof') return live.filter(p => pidsIn(argv).includes(p.pid)).map(p => `p${p.pid}\nfcwd\nn${p.cwd}\n`).join('')
   if (argv[0] === 'ps') return live.filter(p => pidsIn(argv).includes(p.pid)).map(p => `${p.pid} ${p.ppid} ${etime(now - p.startedAt)} ${p.args}\n`).join('')
@@ -74,6 +79,15 @@ function signal(w: World, argv: readonly string[]): void {
   if (p !== undefined && (argv[1] === '-KILL' || p.stubborn !== true)) p.alive = false
 }
 
+const ran = (exitCode: number, stdout: string) => ({ value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
+
+/** What `git rev-parse --show-toplevel` answers where it runs: the directory it is given, else the shell's. */
+function gitAnswer(w: World, e: { argv: readonly string[] }) {
+  const dir = (e as { init?: { cwd?: string } }).init?.cwd ?? w.cwd ?? w.root ?? '/work'
+  const top = (w.tops ?? ['/work']).filter(t => dir === t || dir.startsWith(`${t}/`)).sort((a, b) => b.length - a.length)[0]
+  return top === undefined ? ran(128, '') : ran(0, `${top}\n`)
+}
+
 function world(on: On): { w: World; clock: ReturnType<typeof mock.clock> } {
   const w: World = { procs: [], transcript: TRANSCRIPT, greps: [], signals: [], logs: [], bar: { open: false, sections: [], cleared: [] }, store: new Map() }
   on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
@@ -84,13 +98,15 @@ function world(on: On): { w: World; clock: ReturnType<typeof mock.clock> } {
   const clock = mock.clock(on, { now: NOW })
   on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/Users/u' : undefined }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.root', () => ({ value: w.root ?? '/work' }))
   on('session.id', () => ({ value: 'current-session' }))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
   on('process.run', (_, e) => {
     if (w.broken === true) throw new Error('lsof: command not found')
-    return { value: { exitCode: 0, stdout: answer(w, e.argv, clock.now()), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    if (e.argv[0] === 'git') return gitAnswer(w, e)
+    return ran(0, answer(w, e.argv, clock.now()))
   })
   return { w, clock }
 }
@@ -248,5 +264,30 @@ describe('orphan-server', () => {
     expect((await $.command.run(run(''))).text).toBe('no server the model started listens in this repository')
     expect((await $.command.run(run('off'))).text).toBe('off: the servers are read only when you run /orphan-server')
     expect((await $.command.run(run('x'))).text).toBe('expects nothing (the list), stop <pid>, on or off')
+  })
+
+  test('a reload after a cd into a nested repository keeps the repository the session started in', async ($, on) => {
+    const { w, clock } = world(on)
+    w.tops = ['/work', '/work/site']
+    // A Bash `cd` moved the shell into the nested repository, and a reload starts the session there.
+    w.cwd = '/work/site'
+    w.procs = [server({ cwd: '/work/api' })]
+    await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work/site' })
+    await clock.settle()
+    expect(w.logs).toEqual(['1 server(s) the model started still listen: 3214 :8787 Python -m http.server 8787 · 3h · session 450600b2; /orphan-server stop <pid> stops one'])
+    expect(w.greps[0]).toContain('/Users/u/.claude/projects/-work')
+    expect(w.greps[0]).not.toContain('/Users/u/.claude/projects/-work-site')
+  })
+
+  test('a session started outside any repository keeps its folder after a cd into one', async ($, on) => {
+    const { w, clock } = world(on)
+    w.root = '/Users/u/notes'
+    w.cwd = '/work/site'
+    w.procs = [server({ cwd: '/Users/u/notes/app' }), server({ pid: 10, cwd: '/work/site' })]
+    await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work/site' })
+    await clock.settle()
+    expect(w.logs).toEqual(['1 server(s) the model started still listen: 3214 :8787 Python -m http.server 8787 · 3h · session 450600b2; /orphan-server stop <pid> stops one'])
+    expect(w.greps[0]).toContain('/Users/u/.claude/projects/-Users-u-notes')
+    expect(w.greps[0]).not.toContain('/Users/u/.claude/projects/-work-site')
   })
 })

@@ -236,10 +236,13 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const r = await next(e)
     await readSettings($, state)
-    state.root = await rootOf($, e.cwd)
+    // The start directory, not `e.cwd`: after a Bash `cd` a reload starts the session in the shell's
+    // directory, which can sit in another repository or outside the one the session works in.
+    const start = await $.session.root()
+    state.root = await rootOf($, start)
     state.sid = await $.session.id()
     const config = configDirOf(await $.env.get('CLAUDE_CONFIG_DIR'), await $.env.get('HOME'))
-    state.dirs = config === '' ? [] : [...new Set([transcriptDir(config, state.root), transcriptDir(config, e.cwd)])]
+    state.dirs = config === '' ? [] : [...new Set([transcriptDir(config, state.root), transcriptDir(config, start)])]
     await $.command.register({ name: 'orphan-server', description: 'Servers the model started that still listen in this repository: list, stop <pid>, on, off (orphan-server)', argumentHint: '[stop <pid> | on | off]', immediate: true })
     if (state.enabled) later($, state)
     if (e.isInteractive) $.clock.every(SCAN_MS, () => void tick($, state))
