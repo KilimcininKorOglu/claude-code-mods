@@ -41,23 +41,34 @@ const run = (args: string): CommandRunInput => ({
 
 /**
  * Files by absolute path; `staged` is the index git answers with, `logs` the logged lines, `top` the
- * repository root git answers, `store` the store every window shares, which a test writes as another window.
+ * repository git answers for a directory inside it, `cwd` the shell's directory, which a Bash `cd` moves,
+ * `root` the directory the session started in, `store` the store every window shares, which a test writes
+ * as another window.
  */
-type World = { files: Map<string, string>; staged: string[]; reads: number; logs: string[]; top: string; store: Map<string, unknown> }
+type World = { files: Map<string, string>; staged: string[]; reads: number; logs: string[]; top: string; cwd: string; root?: string; store: Map<string, unknown> }
 
 function isDirPath(w: World, path: string): boolean {
   return [...w.files.keys()].some(f => f.startsWith(`${path}/`))
 }
 
+/** `git rev-parse --show-toplevel` as git answers it in `dir`: the repository holding it, else exit 128. */
+function topAnswer(w: World, dir: string) {
+  return `${dir}/`.startsWith(`${w.top}/`)
+    ? { exitCode: 0, stdout: `${w.top}\n`, stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+    : { exitCode: 128, stdout: '', stderr: 'fatal: not a git repository', isStdoutTruncated: false, isStderrTruncated: false }
+}
+
 function world(on: On, files: Record<string, string>): World {
-  const w: World = { files: new Map(Object.entries(files).map(([p, t]) => [`${ROOT}/${p}`, t])), staged: [], reads: 0, logs: [], top: ROOT, store: new Map() }
+  const w: World = { files: new Map(Object.entries(files).map(([p, t]) => [`${ROOT}/${p}`, t])), staged: [], reads: 0, logs: [], top: ROOT, cwd: ROOT, store: new Map() }
   on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
   on('store.set', (_, e) => {
     w.store.set(e.key, e.value)
     return { value: undefined }
   })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('session.cwd', () => ({ value: ROOT }))
+  on('session.root', () => ({ value: w.root ?? w.cwd }))
+  // The shell's directory, which a Bash `cd` moves; the mod must not take its roots from it.
+  on('session.cwd', () => ({ value: w.cwd }))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
@@ -75,9 +86,9 @@ function world(on: On, files: Record<string, string>): World {
     return { value: text } as never
   })
   on('process.run', (_, e) => {
-    const argv = (e as unknown as { argv: string[] }).argv
-    const stdout = argv.includes('--show-toplevel') ? `${w.top}\n` : w.staged.map(p => `${p}\0`).join('')
-    return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    const { argv, init } = e as unknown as { argv: string[]; init?: { cwd?: string } }
+    if (argv.includes('--show-toplevel')) return { value: topAnswer(w, init?.cwd ?? w.cwd) }
+    return { value: { exitCode: 0, stdout: w.staged.map(p => `${p}\0`).join(''), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('tool.call', { tool: 'Bash' }, () => ({ result: 'ok' }))
   on('tool.call', { tool: 'Edit' }, () => ({ result: 'ok' }))
@@ -139,6 +150,31 @@ describe('i18n-watch', () => {
     await started($)
     await edit(w, $, 'src/Cart.vue', "{{ $t('checkout.title') }}", "{{ $t('checkout.vat') }}")
     expect(w.logs).toEqual(['keys app/src/Cart.vue uses that the locale files lack: checkout.vat:1 (missing in de, tr)'])
+  })
+
+  test('a reload after a cd reads the locales and shows paths against the directory the session started in', async ($, on) => {
+    const w = world(on, LOCALES)
+    const nested = `${ROOT}/vendor/lib`
+    w.root = ROOT
+    w.cwd = nested
+    // A reload runs the session start again at the shell's directory: once a nested repository, once a
+    // folder outside any.
+    for (const [top, name] of [[nested, 'A'], ['/Users/other', 'B']] as const) {
+      w.top = top
+      await $.session.start({ surface: null, isInteractive: true, cwd: nested })
+      await $.turn.start({ text: 'go', turnId: `t-${name}` } as never)
+      await edit(w, $, `src/${name}.vue`, "{{ $t('checkout.title') }}", "{{ $t('checkout.vat') }}")
+      expect(w.logs.at(-1), top).toBe(`keys src/${name}.vue uses that the locale files lack: checkout.vat:1 (missing in de, tr)`)
+    }
+  })
+
+  test('an edit before any session start reads the locales under the directory the session started in', async ($, on) => {
+    const w = world(on, LOCALES)
+    w.root = ROOT
+    w.cwd = `${ROOT}/vendor/lib`
+    await $.turn.start({ text: 'go', turnId: 't1' } as never)
+    await edit(w, $, 'src/Cart.vue', "{{ $t('checkout.title') }}", "{{ $t('checkout.vat') }}")
+    expect(w.logs).toEqual(['keys src/Cart.vue uses that the locale files lack: checkout.vat:1 (missing in de, tr)'])
   })
 
   withSidebar('a key the next edit deletes closes the finding, and the commit runs', async ($, on) => {

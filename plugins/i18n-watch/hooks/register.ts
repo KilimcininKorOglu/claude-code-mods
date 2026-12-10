@@ -28,9 +28,10 @@ type Open = { path: string; keys: string[]; lines: Lines }
  * The catalog of the session directory's locale files, read at the first edit that uses a new key and
  * dropped at each turn and each edit of a locale file; `reported` makes a read error logged once.
  * `open` holds each reported file's claim, so an edit that adds the keys, and an edit that stops using
- * them, both close the finding. `root` is the directory the session started in, and locale files are
- * looked for under it. `shownRoot` is the git repository it lies in (`shownRootOf`), and a path is shown
- * against it. Both are read once, because a Bash `cd` moves `$.session.cwd()` away. `enabled` and `mode`
+ * them, both close the finding. `root` is the directory the session started in (`$.session.root()`), and
+ * locale files are looked for under it. `shownRoot` is the git repository it lies in (`shownRootOf`), and
+ * a path is shown against it. Neither comes from `$.session.cwd()`, because a Bash `cd` moves it and a
+ * reload runs the session start again there. `enabled` and `mode`
  * are the settings as the store held them at the last read.
  */
 type State = { enabled: boolean; mode: Mode; catalog?: Catalog; reported: boolean; open: Map<string, Open>; root?: string; shownRoot?: string; owed: boolean }
@@ -46,16 +47,16 @@ async function readSettings($: EngineInterface, state: State): Promise<void> {
 
 /**
  * The git repository the session started in, so a file in a sibling directory of a session opened in a
- * subdirectory still reads short; the session's own directory where git does not answer.
+ * subdirectory still reads short; the directory the session started in where git does not answer.
  */
-async function shownRootOf($: EngineInterface, cwd: string): Promise<string> {
+async function shownRootOf($: EngineInterface, start: string): Promise<string> {
   try {
-    const top = await $.process.run(['git', 'rev-parse', '--show-toplevel'], { cwd })
+    const top = await $.process.run(['git', 'rev-parse', '--show-toplevel'], { cwd: start })
     const root = top.stdout.trim()
-    return top.exitCode === 0 && root !== '' ? root : cwd
+    return top.exitCode === 0 && root !== '' ? root : start
   } catch {
     // No git here, or the command did not run: paths are shown against the session's directory.
-    return cwd
+    return start
   }
 }
 
@@ -103,9 +104,9 @@ async function loadCatalog($: EngineInterface, cwd: string): Promise<{ catalog: 
   return { catalog, errors }
 }
 
-/** The directory the session started in, or the current one until `session.start` has recorded it. */
+/** The directory the session started in, read from the engine until `session.start` has recorded it. */
 async function rootOf($: EngineInterface, state: State): Promise<string> {
-  return state.root ?? (await $.session.cwd())
+  return state.root ?? (await $.session.root())
 }
 
 async function catalogOf($: EngineInterface, state: State): Promise<Catalog> {
@@ -310,9 +311,11 @@ export const register: Register = on => {
     const r = await next(e)
     await $.command.register({ name: 'i18n-watch', description: 'Translation keys an edit uses that locale files lack: status, on, off, mode (i18n-watch)', argumentHint: '[on | off | mode note | deny]' })
     await readSettings($, state)
-    const cwd = await $.session.cwd()
-    state.root = cwd
-    state.shownRoot = await shownRootOf($, cwd)
+    // A reload runs this hook again at the shell's directory, which a Bash `cd` moved, so the roots come
+    // from the directory the session started in.
+    const start = await $.session.root()
+    state.root = start
+    state.shownRoot = await shownRootOf($, start)
     return r
   })
 
