@@ -68,9 +68,10 @@ type World = RepoState & {
   /**
    * The store every window shares, which a test writes as another window; `storeFails` makes it unreadable, as
    * when another window holds its file; `registerFails` makes the command table refuse the mod's command;
-   * `gitThrows` makes git fail to start.
+   * `gitThrows` makes git fail to start; `startFails` makes the session start beneath the mod fail, `bashFails`
+   * a Bash command.
    */
-  store: Map<string, unknown>; storeFails?: true; registerFails?: true; gitThrows?: true
+  store: Map<string, unknown>; storeFails?: true; registerFails?: true; gitThrows?: true; startFails?: true; bashFails?: true
   /**
    * The roots whose HEAD the next command moves, as the test says; unset, a command naming LIB commits there and
    * any other in the session's directory. `makes` are the directories the command creates, and `reflog` the
@@ -175,7 +176,10 @@ function world(on: On): World {
     if (w.storeFails === true) throw new Error('the store file is locked')
     return { value: w.store.get(e.key) }
   })
-  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.start', (_, e) => {
+    if (w.startFails === true) throw new Error('the session start failed beneath')
+    return { cwd: e.cwd }
+  })
   on('command.register', (_, e) => {
     if (w.registerFails === true) throw new Error('the command table is locked')
     return { value: { command: e.name } }
@@ -200,6 +204,7 @@ function world(on: On): World {
     return { value: w.tool }
   })
   on('tool.call', { tool: 'Bash' }, (_, e) => {
+    if (w.bashFails === true) throw new Error('the command failed beneath')
     if (w.commitFails) return { result: 'Error: Exit code 1', text: 'Exit code 1', isError: true } as never
     for (const dir of w.makes ?? []) w.dirs.add(dir)
     // A commit moves the HEAD of each repository the test names, else of the one the command names or the session's own.
@@ -474,6 +479,64 @@ describe('lockfile-sync', () => {
     w.storeFails = undefined
     await prompt('free')
     expect(notes[1]).toEqual(["lockfile-sync: 1 lockfile(s) are still behind their manifest: package-lock.json behind package.json. Run the package manager's install so the lockfile is written, or take the dependency change back."])
+  })
+
+  // A failure beneath the mod is the caller's to see; the mod adds no line of its own to it.
+  test('a session start, a turn end or a prompt that fails beneath the mod reaches the caller as it came, with no line', async ($, on) => {
+    const w = world(on)
+    let beneath = false
+    on('turn.complete', (_, e) => {
+      if (beneath) throw new Error('the turn end failed beneath')
+      return { text: e.answer ?? '' }
+    })
+    on('prompt.submit', (_, e) => {
+      if (beneath) throw new Error('the prompt failed beneath')
+      return { text: e.text }
+    })
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m bump' })
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+    const said = w.logs.length
+    beneath = true
+    w.startFails = true
+    await expect($.session.start({ surface: null, isInteractive: true, cwd: ROOT })).rejects.toThrow(/^no implementation for session\.start/)
+    await expect($.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't2', reason: 'answer' })).rejects.toThrow(/^no implementation for turn\.complete/)
+    await expect($.prompt.submit({ text: 'x', origin: { kind: 'composer' }, wait: false })).rejects.toThrow(/^no implementation for prompt\.submit/)
+    expect(w.logs).toHaveLength(said)
+  })
+
+  // The note is owed until a prompt carries it to the model; one that failed beneath never got there.
+  test('a prompt that fails beneath the mod leaves the note owed, so the next prompt carries it, and only that one', async ($, on) => {
+    const w = world(on)
+    let beneath = false
+    const notes: string[][] = []
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    on('prompt.submit', (_, e) => {
+      if (beneath) throw new Error('the prompt failed beneath')
+      notes.push([...(e.context ?? [])])
+      return { text: e.text }
+    })
+    const prompt = (text: string) => $.prompt.submit({ text, origin: { kind: 'composer' }, wait: false })
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m bump' })
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+    beneath = true
+    await expect(prompt('lost')).rejects.toThrow(/^no implementation for prompt\.submit/)
+    beneath = false
+    await prompt('again')
+    expect(notes).toEqual([["lockfile-sync: 1 lockfile(s) are still behind their manifest: package-lock.json behind package.json. Run the package manager's install so the lockfile is written, or take the dependency change back."]])
+    await prompt('after')
+    expect(notes.at(-1)).toEqual([])
+    expect(w.logs).toHaveLength(1)
+  })
+
+  // The gate let the command through, so a failure beneath it is the command's own, not a gate that could not measure.
+  test('a command the gate let through that fails beneath the mod reaches the caller as it came, in deny mode with a finding open', async ($, on) => {
+    const w = world(on)
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m bump' })
+    await $.command.run(run('mode deny'))
+    const said = w.logs.length
+    w.bashFails = true
+    await expect($.tool.call({ tool: 'Bash', command: 'ls' })).rejects.toThrow(/^no implementation for tool\.call/)
+    expect(w.logs).toHaveLength(said)
   })
 
   test('a turn end that cannot read the store still owes the note of an open lockfile', async ($, on) => {
