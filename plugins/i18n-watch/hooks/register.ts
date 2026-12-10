@@ -388,6 +388,9 @@ export const register: Register = on => {
     return r
   }).catch(($, e, next) => goOn($, state, 'prompt', `the prompt step failed, ${failureLine(next.error)}`, () => next(e)))
 
+  // A check that fails keeps the edit's own result: the edit ran, only its keys went unchecked.
   on('tool.call', { tool: 'Edit' }, async ($, e, next) => afterEdit($, state, e.file_path, e.old_string, e.new_string, await next(e)))
+    .catch(($, e, next) => goOn($, state, 'edit', `the edit was not checked: ${failureLine(next.error)}`, () => next(e)))
   on('tool.call', { tool: 'Write' }, async ($, e, next) => afterEdit($, state, e.file_path, '', e.content, await next(e)))
+    .catch(($, e, next) => goOn($, state, 'edit', `the edit was not checked: ${failureLine(next.error)}`, () => next(e)))
 }

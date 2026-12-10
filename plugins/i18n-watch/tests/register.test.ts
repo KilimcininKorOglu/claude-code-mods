@@ -495,6 +495,17 @@ describe('i18n-watch', () => {
     ])
   })
 
+  test('an edit whose step fails keeps its result and says so once', async ($, on) => {
+    const w = world(on, LOCALES)
+    await started($)
+    w.storeFails = true
+    const r = (await edit(w, $, 'src/Cart.vue', '', "{{ $t('checkout.fee') }}")) as { result?: unknown }
+    expect(r.result).toBe('ok')
+    const written = (await $.tool.call({ tool: 'Write', file_path: `${ROOT}/src/b.ts`, content: "t('checkout.fee')" } as never)) as { result?: unknown }
+    expect(written.result).toBe('ok')
+    expect(w.logs).toEqual(['the edit was not checked: no implementation for store.get'])
+  })
+
   test('only the word mode is the mode command, and the store keeps what it held', async ($, on) => {
     const w = world(on, LOCALES)
     expect((await $.command.run(run('modedeny'))).text).toBe('expects nothing (the status), on, off or mode note | deny')
