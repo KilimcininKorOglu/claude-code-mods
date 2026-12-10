@@ -24,10 +24,25 @@ export function fmtKb(chars: number): string {
   return kb < 10 ? `${kb.toFixed(1)} KB` : `${Math.round(kb)} KB`
 }
 
+const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+
+/**
+ * The first `count` characters of `text` as the screen draws them: a flag, a joined emoji or a letter
+ * with a separate accent is one, so a cut never splits one. It reads no further than it keeps.
+ */
+function headOf(text: string, count: number): string {
+  let seen = 0
+  for (const { index } of GRAPHEMES.segment(text)) {
+    if (seen === count) return text.slice(0, index)
+    seen++
+  }
+  return text
+}
+
 /** The command as the texts name it: one line, cut. */
 export function shownCommand(command: string): string {
   const one = command.replace(/\s+/g, ' ').trim()
-  return one.length <= MAX_COMMAND ? one : `${one.slice(0, MAX_COMMAND - 1)}…`
+  return headOf(one, MAX_COMMAND) === one ? one : `${headOf(one, MAX_COMMAND - 1)}…`
 }
 
 /** The limit a `/output-flood limit <word>` argument names, or undefined when it is not one. */

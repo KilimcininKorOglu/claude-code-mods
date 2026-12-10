@@ -1,7 +1,7 @@
 import { describe, expect, test, tier, type Engine, type Plugin, type TestBody } from 'claude-code/testing'
 import type { CommandRunInput, On } from 'claude-code'
 
-import { adviceFor, fmtKb, limitOf, logText, sidebarLines, sizeOf, statusText } from '../hooks/flood'
+import { adviceFor, fmtKb, limitOf, logText, shownCommand, sidebarLines, sizeOf, statusText } from '../hooks/flood'
 
 tier('user')
 
@@ -76,6 +76,15 @@ describe('output-flood', () => {
     expect(adviceFor('git log --oneline')).toContain('bound it')
     expect(adviceFor('./weird-tool')).toContain('> /tmp/run.log')
     expect(statusText(true, 20, 0, 0)).toBe('on · limit 20 KB · no result over it yet')
+  })
+
+  test('a long command counts what the screen draws as one character and never splits one', () => {
+    // The texts keep 60; a flag is two code points, a family emoji five joined ones.
+    const pad = 'a'.repeat(58)
+    expect(shownCommand(`${pad}🇹🇷xyz`)).toBe(`${pad}🇹🇷…`)
+    expect(shownCommand(`${pad}👨‍👩‍👧xyz`)).toBe(`${pad}👨‍👩‍👧…`)
+    expect(shownCommand(`${pad}éxyz`)).toBe(`${pad}é…`)
+    expect(shownCommand(`${pad}🇹🇷x`)).toBe(`${pad}🇹🇷x`)
   })
 
   test('the sidebar colours only the size, yellow under twice the limit and red from it, and the limit faint', () => {
