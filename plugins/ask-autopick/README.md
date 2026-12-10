@@ -53,7 +53,7 @@ Reach L2: it drives Claude, because a pick answers a question for you.
     2. Runs:     nothing
     3. Sends:    the recommended labels as the call's answer, with one note to the model, only after the wait ran out and only while on
     4. Persists: in $.store, the on/off setting and the wait
-    5. Hostile input: a label is picked only when it holds a recommended mark the model wrote; a call with no list of questions gets no pick and no entry; a question whose options are no list gets no pick and no entry, because the engine refuses it at once as outside the tool's schema; the mod adds no text of its own to the answer
+    5. Hostile input: a label is picked only when it holds a recommended mark the model wrote; a call with no list of questions gets no pick and no entry; a question whose options are no list gets no pick and no entry, because the engine refuses it at once as outside the tool's schema; a question with no text, or with an option that has no text label, gets no pick; the mod adds no text of its own to the answer
 
 ## Limits
 
