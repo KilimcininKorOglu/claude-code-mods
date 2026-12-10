@@ -7,8 +7,8 @@ Model koda `process.env.STRIPE_KEY` ekler ve commit eder. Ancak `.env.example` d
 ## Ne yapar
 
 1. Mod Bash tool'unu izler. `git commit` çalıştıran komutlar kontrol edilir. `git -C <dizin> commit` ve önünde git'in global flag'leri olan biçimler de kontrol edilir. `--dry-run`, `--help` ya da `-h` içeren komutlar kontrol edilmez.
-2. Komut çalışmadan önce mod repository kökünü bulur. Bunun için session'ın dizinini, commit'ten önceki son `cd` komutunu ve commit'in `git -C` değerini kullanır. Ardından `HEAD` değerini kaydeder.
-3. `HEAD` değerini ilerleten başarılı bir komuttan sonra mod, kök dizindeki ilk referans dosyasını okur: `.env.example`, bu dosya yoksa `.env.sample`, o da yoksa `.env.dist`. Böyle bir dosyası olmayan bir repository'de hiçbir şey yapılmaz.
+2. Komut çalışmadan önce mod commit'in dizinini bulur. Bunun için session'ın dizinini, commit'ten önceki son `cd` komutunu ve commit'in `git -C` değerini kullanır. Ardından bu dizinin repository'sini ve `HEAD` değerini kaydeder. Dizin henüz bir repository değilse ya da henüz yoksa bu bir hata sayılmaz, çünkü komut onu oluşturabilir.
+3. Başarılı bir komuttan sonra mod aynı dizini git'e tekrar sorar. Aynı repository'de `HEAD` ilerlediyse commit yapılmış sayılır. Komutun oluşturduğu ya da clone ettiği bir repository'de ise `HEAD`'in son hareketi bir commit olmalıdır. Sonra mod, kök dizindeki ilk referans dosyasını okur: `.env.example`, bu dosya yoksa `.env.sample`, o da yoksa `.env.dist`. Böyle bir dosyası olmayan bir repository'de hiçbir şey yapılmaz.
 4. Mod eklenen satırları `git show --format= --unified=0 HEAD` ile okur ve şu env okumalarını arar:
 
    | Dil | Okumalar |
@@ -44,14 +44,20 @@ Model koda `process.env.STRIPE_KEY` ekler ve commit eder. Ancak `.env.example` d
        env-sync: the code no longer reads: STRIPE_KEY
 
    Sidebar kapalıysa aynı metin transcript'e tek bir satır olarak yazılır. Model bunların hiçbirini okumaz, çünkü sorun modelin kendi yaptığı işle kapanmıştır. Bir not, modelin az önce yaptığı işi sadece tekrarlardı. Yerinde duran ancak okunamayan bir dosya, değişkeni açık tutar, çünkü okunamayan bir dosya hiçbir şeyi kanıtlamaz.
-9. Modelin kapatmadığı bir sorun, her ana loop turn'ünün sonunda yeniden ölçülür. Hâlâ açık olan sorunlar, bir sonraki prompt'unuzla birlikte modele tek bir not olarak gönderilir:
+
+   Her repository kendi sorununu tutar. Her sorun, shell sonradan nereye giderse gitsin, geldiği repository'de ölçülür. Başka bir repository'ye giden bir `cd` sorunu kapatmaz ve onu orada ölçmez. Her repository'nin sidebar'da ayrı bir bölümü vardır. Bu yüzden bir repository'nin sorunu kapanınca diğerinin kaydı yerinde kalır. Her metin, session'ın başladığı repository'nin referans dosyasını sadece adıyla yazar. Başka bir repository'nin referans dosyası tam yoluyla yazılır (`/Users/you/lib/.env.example`). Böylece ne siz ne de model değişkeni yanlış dosyaya eklersiniz.
+9. Modelin kapatmadığı bir sorun, her ana loop turn'ünün sonunda yeniden ölçülür. Hâlâ açık olan sorunlar, bir sonraki prompt'unuzla birlikte modele gönderilir. Her repository için bir not gider:
 
        env-sync: .env.example still lacks 1 env variable(s) the code reads: STRIPE_KEY (src/pay.ts). Add them to .env.example with a placeholder value, or take the reads out.
 
-   Bu not her prompt için değil, her turn için bir kez gönderilir. Bu not olmasaydı model sorunu sadece commit anında bir kez duyardı. Sonra onu unuturdu ve sorun pane'de kalırdı. Size yeni bir satır gösterilmez, çünkü pane aynı sorunu zaten gösterir.
-10. `deny` modunda bir sorun açık kaldığı sürece mod `git commit`, `git push` ve `git merge` komutlarını da durdurur. Mod bir komutu durdurmadan önce iki kaynağı da yeniden ölçer. Böylece değişkenleri ekleyen ya da okumaları kaldıran bir commit gate'i otomatik olarak açar. Bir `git commit` sadece kendi dosyalarından sorumludur. Mod index'i okur (`git diff --cached --name-only -z`). Commit, eksik değişkenleri okuyan dosyaların hiçbirini içermiyorsa çalışır. Kaç sorunun hâlâ açık olduğu tek bir satırla gösterilir. `push` ve `merge` için okunacak bir index yoktur. Bu yüzden bu komutlarda bütün sorunlar geçerlidir. Gate'i atlamanın bir yolu yoktur. Gate'i sadece siz `/env-sync mode note` ile kapatabilirsiniz. Varsayılan mod `note` modudur ve hiçbir işlemi durdurmaz.
+   Notlar her prompt için değil, her turn için bir kez gönderilir. Bu notlar olmasaydı model sorunu sadece commit anında bir kez duyardı. Sonra onu unuturdu ve sorun pane'de kalırdı. Size yeni bir satır gösterilmez, çünkü pane aynı sorunu zaten gösterir. Turn bittikten sonra mod kapatıldıysa hiçbir not gönderilmez.
+10. `deny` modunda herhangi bir repository'de bir sorun açık kaldığı sürece mod `git commit`, `git push` ve `git merge` komutlarını da durdurur. Mod bir komutu durdurmadan önce bütün sorunları yeniden ölçer. Böylece değişkenleri ekleyen ya da okumaları kaldıran bir commit gate'i otomatik olarak açar. Mod her commit'i, push'u ve merge'ü aynı şekilde durdurur. Şunlar da durdurulur: `git add x && git commit`, bir `--dry-run` ya da `--help`, tırnak içinde ya da ters eğik çizgiden sonra yazılan bir git çağrısı (`bash -c "git push"`, `\git commit`) ve dizinini modun okuyamadığı bir komut (`cd $D && git commit`). Bunları birbirinden ayırmak için komutu shell gibi okumak gerekir. Tırnaklar, backquote'lar ve ters eğik çizgiler böyle bir çağrıyı her seferinde gerçek bir commit'e çevirdi. Ölçüm yapamayan bir gate de komutu durdurur, örneğin store okunamadığında:
 
-Bir git hatası sarı bir kayıt olarak yazılır (sidebar kapalıysa transcript'e). Kayıt, farklı bir hata gelene kadar sadece bir kez yazılır. Commit'in sonucu değiştirilmez.
+        stopped: the gate could not measure the open variables (<neden>). Run the command again; there is no way around this gate.
+
+    Gate'i atlamanın bir yolu yoktur. Gate'i sadece siz `/env-sync mode note` ile kapatabilirsiniz. Varsayılan mod `note` modudur ve hiçbir işlemi durdurmaz.
+
+Bir git hatası sarı bir kayıt olarak yazılır (sidebar kapalıysa transcript'e). Kayıt, farklı bir hata gelene kadar sadece bir kez yazılır. Commit'in sonucu değiştirilmez. Modun bir adımı başarısız olursa (session başlangıcı, turn sonu, bir prompt) olay, mod hiç yokmuş gibi devam eder. Tek bir satır adımın adını yazar, örneğin `the turn end step failed, ...`. Bu satır, adım başka bir şekilde başarısız olana kadar bir kez yazılır.
 
 Canlı testte `.env.example` dosyası sadece `DB_URL` değişkenini listeleyen bir repository kullanıldı. Model bir dosyaya `process.env.STRIPE_KEY` ekledi, commit etti ve notu kelimesi kelimesine aktardı.
 
@@ -78,12 +84,12 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 `claude plugin validate` ile doğrulandı:
 
     ❯ ./register.ts hooks: session.start, command.run{command=env-sync}, turn.complete, prompt.submit, tool.call{tool=Bash}
-    ❯ ./register.ts calls: $.command.register, $.fs.exists (via referenceFile, stillRead), $.fs.read (via commitNote, gate, recheckNow, stillRead), $.process.run (via git, scopeOf), $.session.cwd (via beforeCommit, recheckNow), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via denyFor, toPerson)
+    ❯ ./register.ts calls: $.command.register (via startSteps), $.fs.exists (via referenceFile, stillRead), $.fs.read (via commitNote, listedNow, stillRead), $.process.run (via git, homeRootOf, repoAt), $.session.cwd (via beforeCommit), $.session.root (via labelOf, repoAt, startSteps), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via logOnce, toPerson)
 
 Reach L2: mod process çalıştırır.
 
-    1. Okur:         Bash komutunun metnini; repository kökündeki referans dosyasını; açık bir sorunun geldiği her dosyayı yeniden, turn sonunda da; git ile commit'in eklediği satırları
-    2. Çalıştırır:   argv ile salt okunur git rev-parse, git show ve git diff --cached --name-only -z, her commit için en fazla dört kez; sorun açık kaldığı sürece turn sonunda git rev-parse
+    1. Okur:         Bash komutunun metnini; repository kökündeki referans dosyasını; açık bir sorunun geldiği her dosyayı yeniden, kendi repository'sinde, turn sonunda da; git ile commit'in eklediği satırları
+    2. Çalıştırır:   argv ile salt okunur git rev-parse, git reflog ve git show, her commit için en fazla dört kez; session başında bir kez git rev-parse; turn sonunda ve gate'te hiçbir şey çalıştırmaz
     3. Gönderir:     commit'in sonucundan sonra modele bir not; sorun açık kaldığı sürece bir sonraki prompt'la bir not daha; transcript'e bir satır; makineden dışarı hiçbir şey çıkmaz
     4. Saklar:       açık/kapalı ayarını ve modu $.store içinde
     5. Düşman girdi: dizin komutun metninden gelir ve git'e hiçbir zaman bir shell üzerinden değil, sadece çalışma dizini olarak verilir; not sadece değişken adlarını yazar, .env.example içindeki hiçbir değeri yazmaz
@@ -92,11 +98,11 @@ Reach L2: mod process çalıştırır.
 
 - Bir config katmanı ile okunan bir değişken (Laravel `config('x')`, bir settings sınıfı, `dotenv` şema dosyaları) fark edilmez. Çalışma anında oluşturulan bir ad (`process.env[name]`) da fark edilmez.
 - Sadece repository kökündeki referans dosyası okunur. Kendi `.env.example` dosyası olan bir monorepo paketi, kök dizindeki dosyaya göre kontrol edilir.
-- Mod komutu metin olarak okur. Bu yüzden `git commit` komutunu gizleyen bir script ya da alias ile yapılan bir commit fark edilmez ve gate'ten geçer.
+- Mod komutu metin olarak okur. Gate metni üç şekilde okur: yazıldığı gibi, tırnaklar ve ters eğik çizgiler çıkarılmış olarak ve her tırnak içindeki parçayı ayrı bir komut olarak. Ancak shell'in çalışma anında oluşturduğu bir ad (`$g commit`, `$(...)`), bir script ve bir git alias'ı (`git ci`) fark edilmez ve gate'ten geçer. Commit'ten sonraki kontrol sadece düz bir `git commit` komutunu okur. Bu yüzden tırnak içinde yazılan bir commit kontrol edilmez, ancak bir sorun açıkken gate onu durdurur.
 - Dizinini shell'in genişlettiği bir `cd` ya da `git -C` (`cd $D`, `cd ~/x`, bir backquote) moda gerçek dizini vermez. Bu commit kontrol edilmez ve sarı satır bu kelimeyi gösterir, örneğin `the commit's directory is not known: cd $D`. Tek tırnak içindeki bir kelime olduğu gibi okunur.
 - Bir merge commit'inin birleşik diff'i okunmaz.
 - `deny` modunu atlamanın bir yolu yoktur. Bir sorun düzeltilemiyorsa gate'i `/env-sync mode note` ile siz kapatırsınız.
-- `git commit -a`, `-am` ve `--` işaretinden sonra pathspec verilen commit'ler index'e göre daraltılmaz, çünkü bu komutlar index'te henüz olmayan dosyaları da commit eder. Bu commit'lerde açık sorunların hepsi geçerlidir.
+- Sorunlar session'ın belleğinde durur. Yeniden başlatma ya da hook'ların yeniden yüklenmesi onları siler. Değişkenleri okuyan bir sonraki commit onları yeniden gösterir.
 - Sorun, commit'in değişkeni okuduğu dosyaya göre ölçülür. Başka bir dosyaya taşınan bir okuma, eski dosyada kaldırılmış sayılır. Okumayı başka bir dosyaya ekleyen commit de onu yeniden gösterir.
 
 ## Geliştirme
