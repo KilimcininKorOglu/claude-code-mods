@@ -440,4 +440,11 @@ describe('dep-sentinel', () => {
     await end('t2')
     expect(w.logs.at(-1)).toBe('the registry and OSV.dev answered for the packages that stayed unchecked: lodash · left-pad')
   })
+
+  test('only the word mode is the mode command, and the store keeps what it held', async ($, on) => {
+    const w = world(on)
+    expect((await $.command.run(run('modedeny'))).text).toBe('expects nothing (the status), on, off or mode note | deny')
+    expect((await $.command.run(run('mode deny now'))).text).toBe('mode expects note or deny')
+    expect(w.store.has('mode')).toBe(false)
+  })
 })
