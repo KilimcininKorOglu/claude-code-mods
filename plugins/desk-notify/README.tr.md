@@ -10,7 +10,7 @@ Bir session'ı bir pencerede çalışır hâlde bırakıp başka bir pencereye g
 2. Model `ExitPlanMode` çağırınca `Plan awaiting your approval` bildirimi gönderilir. Bildirim, plan onayınızı beklemeye başlamadan önce gelir.
 3. Bir ana loop turn'ü bitince (`Stop`) `Turn finished` bildirimi gönderilir. Bir subagent'ın bitişi `SubagentStop` olayıdır ve bildirim göndermez.
 4. Bir API hatası turn'ü bitirince (`StopFailure`) `Turn failed` bildirimi gönderilir. Bildirimde hatanın ilk satırı bulunur. Satır 60 karakterde kesilir ve markdown işaretleri temizlenir. Hata metni yoksa satırın yerine turn'ün son kelimeleri kullanılır.
-5. Her bildirim `Claude Code` alt başlığını ve proje adını taşır. Proje adı şu sırayla belirlenir: ana repository (git worktree içinde de), yoksa git kökü, o da yoksa session'ın dizini. Ad session başında bir kez okunur. Bu yüzden shell'de çalışan bir `cd` adı değiştirmez.
+5. Her bildirim `Claude Code` alt başlığını ve proje adını taşır. Proje adı şu sırayla belirlenir: ana repository (git worktree içinde de), yoksa git kökü, o da yoksa session'ın başladığı dizin. Git'e bu dizinden sorulur. Bu yüzden shell'de çalışan bir `cd` ve ondan sonraki bir yeniden yükleme adı değiştirmez.
 
 Bildirim komutu hemen döner ve 5 saniye sonra sonlandırılır. Böylece cevap vermeyen bir bildirim servisi hiçbir tool çağrısını bekletmez:
 

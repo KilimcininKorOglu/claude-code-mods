@@ -10,7 +10,7 @@ You leave a session working in one window and switch to another. Meanwhile the m
 2. When the model calls `ExitPlanMode`, it sends `Plan awaiting your approval`, before the approval starts waiting on you.
 3. When a main-loop turn ends (`Stop`), it sends `Turn finished`. A subagent's end is `SubagentStop` and sends nothing.
 4. When an API error ends a turn (`StopFailure`), it sends `Turn failed` with the first line of the error, cut at 60 characters and without its markdown marks; if there is no error text, the turn's last words stand in.
-5. Every notification carries the subtitle `Claude Code` and the project name: the primary repository (in a git worktree too), else the git root, else the session's directory. The name is read once at the session's start, so a shell `cd` does not rename it.
+5. Every notification carries the subtitle `Claude Code` and the project name: the primary repository (in a git worktree too), else the git root, else the directory the session started in. Git is asked from that directory, so neither a shell `cd` nor a hooks reload after it renames it.
 
 The notification command returns at once and is killed after 5 seconds, so a hung notification daemon holds up no tool call:
 
