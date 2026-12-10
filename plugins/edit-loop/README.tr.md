@@ -48,11 +48,11 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 `claude plugin validate` ile doğrulandı:
 
     ❯ ./register.ts hooks: session.start, command.run{command=edit-loop}, turn.start, tool.call{tool=Edit}, tool.call{tool=Write}, tool.call{tool=NotebookEdit}
-    ❯ ./register.ts calls: $.command.register, $.process.run (via shownRootOf), $.session.cwd (via afterEdit, shownRootOf), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand), $.ui.log (via toPerson)
+    ❯ ./register.ts calls: $.command.register, $.process.run (via shownRootOf), $.session.root (via afterEdit, shownRootOf), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand), $.ui.log (via toPerson)
 
 Reach L2: mod bir process çalıştırır.
 
-    1. Okur:         her Edit, Write ve NotebookEdit çağrısının dosya path'ini; session'ın dizinini ve git repository kökünü
+    1. Okur:         her Edit, Write ve NotebookEdit çağrısının dosya path'ini; session'ın başladığı dizini ve onun git repository kökünü
     2. Çalıştırır:   path'leri repository köküne göre göstermek için session başında bir kez `git rev-parse --show-toplevel`
     3. Gönderir:     bir turn'de aynı dosyanın beşinci düzenlemesinden sonra modele bir not; üçüncü ve beşinci düzenlemede transcript'e bir satır; makineden dışarı hiçbir şey çıkmaz
     4. Saklar:       açık/kapalı ayarını $.store içinde; sayılar bir turn boyunca bellekte durur

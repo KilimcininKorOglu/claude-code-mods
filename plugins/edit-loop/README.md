@@ -48,11 +48,11 @@ Function hooks are early access. Claude Code loads them by default, so there is 
 Validated with `claude plugin validate`:
 
     ❯ ./register.ts hooks: session.start, command.run{command=edit-loop}, turn.start, tool.call{tool=Edit}, tool.call{tool=Write}, tool.call{tool=NotebookEdit}
-    ❯ ./register.ts calls: $.command.register, $.process.run (via shownRootOf), $.session.cwd (via afterEdit, shownRootOf), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand), $.ui.log (via toPerson)
+    ❯ ./register.ts calls: $.command.register, $.process.run (via shownRootOf), $.session.root (via afterEdit, shownRootOf), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand), $.ui.log (via toPerson)
 
 Reach L2: it runs a process.
 
-    1. Reads:    the file path of each Edit, Write and NotebookEdit call; the session's directory and its git repository root
+    1. Reads:    the file path of each Edit, Write and NotebookEdit call; the directory the session started in and its git repository root
     2. Runs:     `git rev-parse --show-toplevel` once at the session's start, to show paths against the repository root
     3. Sends:    a note to the model after the fifth edit of one file in a turn, and one line to the transcript at the third and the fifth; nothing leaves the machine
     4. Persists: in $.store, the on/off setting; the counts live in memory for one turn
