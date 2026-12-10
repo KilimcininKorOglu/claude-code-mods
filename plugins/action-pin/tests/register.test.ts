@@ -859,6 +859,18 @@ describe('action-pin', () => {
     expect(notes.at(-1)).toEqual([])
   })
 
+  // The gate let the command through, so a failure beneath it is the command's own, not a gate that could not measure.
+  test('a command the gate let through that fails beneath the mod reaches the caller as it came, in deny mode with a finding open', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await edit($, WORKFLOW, '', '  - uses: actions/checkout@v4')
+    await $.command.run(run('mode deny'))
+    const said = w.logs.length
+    w.bashFails = true
+    await expect($.tool.call({ tool: 'Bash', command: 'ls' } as never)).rejects.toThrow(/^no implementation for tool\.call/)
+    expect(w.logs).toHaveLength(said)
+  })
+
   test('an edit that changes only the ref inside a uses line gets the note', async ($, on) => {
     const w = world(on)
     await started($)
