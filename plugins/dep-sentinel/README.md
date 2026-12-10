@@ -35,7 +35,7 @@ When the model installs a package, it types a name from memory. That name can be
        dep-sentinel: a later install checked the packages that stayed unchecked: lodash
        dep-sentinel: the registry and OSV.dev answered for the packages that stayed unchecked: lodash
 
-   Whatever the late answer has to say gets its own entry, because the install it belongs to already ran. There the pinned old version and `has N known vulnerability(ies)` are red, the latest version and `fixed in X` green, and `no fixed version is listed` and the age of a new package yellow:
+   A package the registry and OSV.dev answer for closes at once, also while another one stays open, and the closing line names every package of the finding once none is left. Whatever the late answer has to say gets its own entry as the package closes, because the install it belongs to already ran. There the pinned old version and `has N known vulnerability(ies)` are red, the latest version and `fixed in X` green, and `no fixed version is listed` and the age of a new package yellow:
 
        dep-sentinel: the check that was owed says: lodash@4.17.21 has 1 known vulnerability(ies) on OSV.dev: GHSA-29mw-wpgm-hmr9; fixed in 4.17.22
 
@@ -47,7 +47,7 @@ When the model installs a package, it types a name from memory. That name can be
 
    That is one note per turn, not one per prompt. Without it the finding would be said once, at the install, and then sit in the pane while the model forgot it. You read nothing new, because the pane already carries the same finding.
 
-10. In `deny` mode the mod also stops `git commit`, `git push` and `git merge` while a package stays unchecked. The gate runs the owed check first, so a package that failed only because the network was down opens the gate by itself. A package the registry still does not answer for stops the command. There is no bypass; only you turn the gate off, with `/dep-sentinel mode note`. `note` mode is the default and stops no git command, but it runs the same check at a git command, so a settled finding does not stay in the pane. An install is stopped in both modes, as above.
+10. In `deny` mode the mod also stops `git commit`, `git push` and `git merge` while a package stays unchecked. The gate runs the owed check first, so a package that failed only because the network was down opens the gate by itself. A package the registry still does not answer for stops the command. The gate has no exception: a call that only asks (`--dry-run`, `-h`, `--help`) stops too, and there is no bypass; only you turn the gate off, with `/dep-sentinel mode note`. A `git` after a quote, a backquote or a backslash stops too (`bash -c "git commit"`, `` `git push` ``, `\git merge`), and so does a command that only names `git commit` in its text, such as `echo "git commit"`. A word that bash runs as `git commit` once it removes quotes and backslashes stops too: `git "commit"`, `g"i"t push`, `git c\ommit`, and a `commit` on the next line after a trailing backslash. `note` mode is the default and stops no git command, but it runs the same check at a git command, so a settled finding does not stay in the pane. An install is stopped in both modes, as above.
 
 In the live check `npm install --dry-run lodash@4.17.15` was stopped with the latest version 4.18.1 and 6 OSV ids, `npm install --dry-run lodahs` was stopped as a look-alike of lodash with OSV id MAL-2025-25502, and `npm install --dry-run left-pad` ran.
 
@@ -74,7 +74,7 @@ Function hooks are early access. Claude Code loads them by default, so there is 
 Validated with `claude plugin validate`:
 
     ❯ ./register.ts hooks: session.start, command.run{command=dep-sentinel}, turn.complete, prompt.submit, tool.call{tool=Bash}
-    ❯ ./register.ts calls: $.clock.now, $.command.register, $.http.fetch (via fetchText, osvCheck), $.process.run (via npmView), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via isEnabled, readSettings), $.store.set (via runCommand, setMode), $.ui.log (via toPerson)
+    ❯ ./register.ts calls: $.clock.now, $.command.register (via startSteps), $.http.fetch (via fetchText, osvCheck), $.process.run (via npmView), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via logOnce, toPerson)
 
 Reach L3: it reaches the network.
 
@@ -92,7 +92,9 @@ Reach L3: it reaches the network.
 - An install that a script, an alias or a lockfile runs (`npm ci`, `pip install -r`) is not checked.
 - The `deny` mode has no bypass. When a registry stays unreachable, you turn the gate off with `/dep-sentinel mode note`.
 - A git command while a finding is open waits for that check, so the first commit after a failed install takes as long as the registry does.
-- The gate reads the command text. A commit through a script or an alias that hides `git commit` is not stopped.
+- The gate reads the command text only. A name the shell builds at run time (`$g commit`, `$(...)`, `eval` of built text), a script file or a git alias (`git ci`) is not stopped.
+- A gate that fails (an error, or its hook runs out of time) stops the command in `deny` mode with `stopped: the gate could not measure the open packages (<reason>)` while a package is open; running the command again measures again. An install whose check fails that way runs, and its packages are named unchecked with that reason, as when a registry cannot be reached.
+- A step of the mod that fails at a session start, a turn's end or a prompt lets the event go on, and you read one line such as `the turn end step failed, <reason>`; the same failure again writes no new line.
 
 ## Development
 

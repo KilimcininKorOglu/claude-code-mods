@@ -35,7 +35,7 @@ Model bir paket yüklerken paketin adını hafızasından yazar. Bu ad yanlış 
        dep-sentinel: a later install checked the packages that stayed unchecked: lodash
        dep-sentinel: the registry and OSV.dev answered for the packages that stayed unchecked: lodash
 
-   Geç gelen cevap bir sorun bulabilir. Bu sorun ayrı bir kayıt olarak yazılır, çünkü cevabın ait olduğu yükleme zaten çalışmıştır. Bu kayıtta sabitlenmiş eski sürüm ve `has N known vulnerability(ies)` kırmızıdır. En güncel sürüm ve `fixed in X` yeşildir. `no fixed version is listed` ve yeni bir paketin yaşı sarı renktedir:
+   Registry ve OSV.dev cevap verdiği anda paket kapanır. Başka bir paket açık kalsa da bu böyledir. Açık paket kalmayınca kapanış satırı bulgudaki bütün paketleri sayar. Geç gelen cevap bir sorun bulabilir. Bu sorun paket kapandığı anda ayrı bir kayıt olarak yazılır, çünkü cevabın ait olduğu yükleme zaten çalışmıştır. Bu kayıtta sabitlenmiş eski sürüm ve `has N known vulnerability(ies)` kırmızıdır. En güncel sürüm ve `fixed in X` yeşildir. `no fixed version is listed` ve yeni bir paketin yaşı sarı renktedir:
 
        dep-sentinel: the check that was owed says: lodash@4.17.21 has 1 known vulnerability(ies) on OSV.dev: GHSA-29mw-wpgm-hmr9; fixed in 4.17.22
 
@@ -47,7 +47,7 @@ Model bir paket yüklerken paketin adını hafızasından yazar. Bu ad yanlış 
 
    Bu not her prompt'ta değil, her turn'de bir kez gönderilir. Bu not olmasaydı model sorunu sadece yükleme anında bir kez duyardı. Sonra onu unuturdu ve sorun pane'de kalırdı. Size yeni bir satır gösterilmez, çünkü pane aynı sorunu zaten gösterir.
 
-10. `deny` modunda mod `git commit`, `git push` ve `git merge` komutlarını da durdurur. Bu, bir paket kontrol edilmeden kaldığı sürece geçerlidir. Gate önce eksik kalan paket kontrolünü çalıştırır. Paket sadece network bağlantısı kesildiği için kontrol edilememişse gate otomatik olarak açılır. Registry'nin hâlâ cevap vermediği bir paket komutu durdurur. Gate'i atlamanın bir yolu yoktur. Gate'i sadece siz `/dep-sentinel mode note` ile kapatabilirsiniz. Varsayılan mod `note` modudur ve hiçbir git komutunu durdurmaz. Ancak bu modda da git komutu sırasında aynı kontrol çalışır. Böylece çözülmüş bir sorun pane'de kalmaz. Yükleme ise yukarıda anlatıldığı gibi iki modda da durdurulur.
+10. `deny` modunda mod `git commit`, `git push` ve `git merge` komutlarını da durdurur. Bu, bir paket kontrol edilmeden kaldığı sürece geçerlidir. Gate önce eksik kalan paket kontrolünü çalıştırır. Paket sadece network bağlantısı kesildiği için kontrol edilememişse gate otomatik olarak açılır. Registry'nin hâlâ cevap vermediği bir paket komutu durdurur. Gate'in hiçbir istisnası yoktur. Sadece bilgi isteyen bir çağrı da (`--dry-run`, `-h`, `--help`) durdurulur. Gate'i atlamanın bir yolu yoktur. Gate'i sadece siz `/dep-sentinel mode note` ile kapatabilirsiniz. Tırnak, ters tırnak ya da ters bölü işaretinden sonra gelen `git` de durdurulur (`bash -c "git commit"`, `` `git push` ``, `\git merge`). Metninde sadece `git commit` geçen bir komut da durdurulur, örneğin `echo "git commit"`. Bash tırnakları ve ters bölüleri kaldırdıktan sonra `git commit` olarak çalışan bir yazım da durdurulur: `git "commit"`, `g"i"t push`, `git c\ommit` ve ters bölüyle biten satırın ardından gelen `commit`. Varsayılan mod `note` modudur ve hiçbir git komutunu durdurmaz. Ancak bu modda da git komutu sırasında aynı kontrol çalışır. Böylece çözülmüş bir sorun pane'de kalmaz. Yükleme ise yukarıda anlatıldığı gibi iki modda da durdurulur.
 
 Canlı testte `npm install --dry-run lodash@4.17.15` komutu durduruldu. Durdurma nedeni en güncel sürüm 4.18.1 ve 6 OSV id'siydi. `npm install --dry-run lodahs` komutu lodash taklidi olarak durduruldu. OSV id'si MAL-2025-25502 idi. `npm install --dry-run left-pad` komutu çalıştı.
 
@@ -74,7 +74,7 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 `claude plugin validate` ile doğrulandı:
 
     ❯ ./register.ts hooks: session.start, command.run{command=dep-sentinel}, turn.complete, prompt.submit, tool.call{tool=Bash}
-    ❯ ./register.ts calls: $.clock.now, $.command.register, $.http.fetch (via fetchText, osvCheck), $.process.run (via npmView), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via isEnabled, readSettings), $.store.set (via runCommand, setMode), $.ui.log (via toPerson)
+    ❯ ./register.ts calls: $.clock.now, $.command.register (via startSteps), $.http.fetch (via fetchText, osvCheck), $.process.run (via npmView), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via logOnce, toPerson)
 
 Reach L3: mod network'e erişir.
 
@@ -92,7 +92,9 @@ Reach L3: mod network'e erişir.
 - Bir script'in, alias'ın ya da lockfile'ın çalıştırdığı yükleme (`npm ci`, `pip install -r`) kontrol edilmez.
 - `deny` modunu atlamanın bir yolu yoktur. Registry'ye ulaşılamadığı sürece gate'i `/dep-sentinel mode note` ile siz kapatırsınız.
 - Bir sorun açıkken çalışan bir git komutu bu kontrolün bitmesini bekler. Bu yüzden başarısız bir yüklemeden sonraki ilk commit, registry'nin cevap süresi kadar uzar.
-- Gate komutun metnini okur. `git commit` komutunu gizleyen bir script ya da alias ile yapılan bir commit durdurulmaz.
+- Gate yalnızca komutun metnini okur. Shell'in çalışma anında kurduğu bir ad (`$g commit`, `$(...)`, kurulan metnin `eval` ile çalıştırılması), bir script dosyası ya da bir git alias'ı (`git ci`) durdurulmaz.
+- Gate hata verirse ya da hook'un süresi dolarsa, `deny` modunda açık bir paket varken komut `stopped: the gate could not measure the open packages (<reason>)` ile durdurulur. Komutu tekrar çalıştırdığınızda ölçüm yeniden yapılır. Kontrolü bu şekilde başarısız olan bir yükleme çalışır. Paketleri, registry'ye ulaşılamadığında olduğu gibi, bu nedenle birlikte kontrol edilmemiş olarak gösterilir.
+- Mod'un session başında, turn sonunda ya da bir prompt'ta çalışan bir adımı başarısız olursa işlem devam eder. Siz `the turn end step failed, <reason>` gibi tek bir satır görürsünüz. Aynı hata tekrar olursa yeni satır yazılmaz.
 
 ## Geliştirme
 
