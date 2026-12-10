@@ -1,7 +1,7 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 import type { SidebarSection } from '../types/index.d'
 
-import { appendLog, type LogFs, clearLineOf, cut, dayOf, DIVIDER_ID, dividerText, drawn, dropConsumers, dropTurn, headText, offConsumers, wrapped, MAX_WRAP_ROWS, isLogOf, logFileAt, logKept, logLineOf, logName, projectOf, readLive, readLog, tailText, MAX_BOARD_LINES, MAX_BUTTONS, MAX_SECTION_LINES, MAX_STREAM, MAX_STREAM_PER_CONSUMER, ordered, pushed, readSection, scrolledTo, snapshotText, SNAPSHOT_COLUMNS, EMPTY_TEXT, stamp, type Board, type Kept } from '../hooks/board'
+import { appendLog, isLiveInLog, liveIdsOf, type LiveCache, type LogDir, type LogFs, clearLineOf, cut, dayOf, DIVIDER_ID, dividerText, drawn, dropConsumers, dropTurn, headText, offConsumers, wrapped, MAX_WRAP_ROWS, isLogOf, logFileAt, logKept, logLineOf, logName, projectOf, readLive, readLog, tailText, MAX_BOARD_LINES, MAX_BUTTONS, MAX_SECTION_LINES, MAX_STREAM, MAX_STREAM_PER_CONSUMER, ordered, pushed, readSection, scrolledTo, snapshotText, SNAPSHOT_COLUMNS, EMPTY_TEXT, stamp, type Board, type Kept } from '../hooks/board'
 import { createSidebar, type State } from '../hooks/register'
 
 tier('user')
@@ -382,10 +382,12 @@ describe('the log', () => {
 
 describe('$.sidebar', () => {
   const stateOf = (open: boolean): State => ({ board: new Map(), stream: [], skip: 0, written: 0, open, dir: '', project: '' })
+  /** A log that holds nothing up, for a test whose clears are of entries this window holds or of none at all. */
+  const NOT_LIVE = async (): Promise<boolean> => false
 
   test('a new stream entry keeps a scrolled view on the entries the person reads, and the newest view takes it at the top', async () => {
     const state = stateOf(true)
-    const sidebar = createSidebar(() => {}, async () => AT, async () => {}, state)
+    const sidebar = createSidebar(() => {}, async () => AT, async () => {}, state, NOT_LIVE)
     const write = (title: string) => sidebar.set(section({ key: title, title, until: 'stream' }))
     await write('a')
     await write('b')
@@ -408,7 +410,7 @@ describe('$.sidebar', () => {
   test('keeps nothing while the sidebar is closed', async () => {
     const state = stateOf(false)
     let draws = 0
-    const bar = createSidebar(() => { draws += 1 }, NOW, LOG, state)
+    const bar = createSidebar(() => { draws += 1 }, NOW, LOG, state, NOT_LIVE)
     expect(await bar.set(section())).toBe(false)
     expect(await bar.isOpen()).toBe(false)
     expect(state.board.size).toBe(0)
@@ -418,7 +420,7 @@ describe('$.sidebar', () => {
   test('writes, replaces and clears a section while it is open', async () => {
     const state = stateOf(true)
     let draws = 0
-    const bar = createSidebar(() => { draws += 1 }, NOW, LOG, state)
+    const bar = createSidebar(() => { draws += 1 }, NOW, LOG, state, NOT_LIVE)
     expect(await bar.set(section())).toBe(true)
     expect(await bar.set(section({ title: 'again' }))).toBe(true)
     expect(state.board.size).toBe(1)
@@ -431,7 +433,7 @@ describe('$.sidebar', () => {
 
   test('a stream section adds an entry instead of replacing one, and clear drops every entry of that key', async () => {
     const state = stateOf(true)
-    const bar = createSidebar(() => {}, NOW, LOG, state)
+    const bar = createSidebar(() => {}, NOW, LOG, state, NOT_LIVE)
     await bar.set(section({ until: 'stream' }))
     await bar.set(section({ until: 'stream', title: 'again' }))
     await bar.set(section({ until: 'stream', key: 'other' }))
@@ -451,9 +453,178 @@ describe('$.sidebar', () => {
     logged.length = 0
   })
 
+  test('a clear of a key this window holds nothing of writes its cleared line only while the log still holds that key up', async () => {
+    const lines: string[] = []
+    const asked: string[] = []
+    let isLive = true
+    const ask = async (id: string): Promise<boolean> => { asked.push(id); return isLive }
+    const bar = createSidebar(() => {}, NOW, async line => { lines.push(line) }, stateOf(true), ask)
+    // Another window wrote the entry, or this pane was closed when it came: the log still holds it up.
+    await bar.clear({ consumer: 'commit-cadence', key: 'dirty-2' })
+    expect(lines).toEqual([clearLineOf('commit-cadence', 'dirty-2', AT)])
+    expect(asked).toEqual(['commit-cadence:dirty-2'])
+    // A key the log holds nothing of up writes no line, so a clear at every measure leaves the file alone.
+    isLive = false
+    await bar.clear({ consumer: 'orphan-server', key: 'servers' })
+    expect(lines).toHaveLength(1)
+    expect(asked).toEqual(['commit-cadence:dirty-2', 'orphan-server:servers'])
+  })
+
+  test('a clear that takes entries of this window down writes its line without asking the log', async () => {
+    const lines: string[] = []
+    const asked: string[] = []
+    const ask = async (id: string): Promise<boolean> => { asked.push(id); return false }
+    const bar = createSidebar(() => {}, NOW, async line => { lines.push(line) }, stateOf(true), ask)
+    await bar.set(section({ until: 'stream' }))
+    await bar.clear({ consumer: 'edit-loop', key: 'note' })
+    expect(lines.slice(1)).toEqual([clearLineOf('edit-loop', 'note', AT)])
+    expect(asked).toEqual([])
+  })
+
+  test('a clear takes the section down and redraws before it asks the log, and a log that cannot answer writes no line', async () => {
+    const lines: string[] = []
+    let draws = 0
+    const state = stateOf(true)
+    const seen: { size: number; draws: number }[] = []
+    const ask = async (): Promise<boolean> => {
+      seen.push({ size: state.board.size, draws })
+      throw new Error('EACCES')
+    }
+    const bar = createSidebar(() => { draws += 1 }, NOW, async line => { lines.push(line) }, state, ask)
+    await bar.set(section({ until: 'session' }))
+    const logged = lines.length
+    const before = draws
+    await bar.clear({ consumer: 'edit-loop', key: 'note' })
+    expect(seen).toEqual([{ size: 0, draws: before + 1 }])
+    expect(state.board.size).toBe(0)
+    expect(lines).toHaveLength(logged)
+  })
+
   test('refuses a section of another shape', async () => {
-    const bar = createSidebar(() => {}, NOW, LOG, stateOf(true))
+    const bar = createSidebar(() => {}, NOW, LOG, stateOf(true), NOT_LIVE)
     await expect(bar.set(section({ key: 'a key' }))).rejects.toThrow('key must be')
+  })
+})
+
+describe('the question to the log', () => {
+  const DIR = '/Users/u/.claude/sidebar'
+  const D0 = new Date(2026, 8, 20, 10, 0).getTime()
+  const D1 = new Date(2026, 8, 21, 10, 0).getTime()
+  const D2 = new Date(2026, 8, 22, 10, 0).getTime()
+  const ID = 'commit-cadence:dirty-2'
+  const entry = (at: number): string => logLineOf({ ...kept(section({ consumer: 'commit-cadence', key: 'dirty-2', until: 'stream' })), at })
+  const cleared = (at: number): string => clearLineOf('commit-cadence', 'dirty-2', at)
+
+  type Disk = { files: Map<string, string>; reads: string[]; lists: number; fs: LogDir & LogFs }
+
+  /** A log directory in memory that counts what the question reads. */
+  function diskOf(seed: Record<string, string>): Disk {
+    const files = new Map(Object.entries(seed).map(([name, text]) => [`${DIR}/${name}`, text]))
+    const disk: Disk = { files, reads: [], lists: 0, fs: undefined as never }
+    disk.fs = {
+      list: async path => {
+        disk.lists += 1
+        return [...files.keys()].filter(f => f.startsWith(`${path}/`)).map(f => ({ name: f.slice(path.length + 1), kind: 'file' }))
+      },
+      exists: async path => path === DIR || files.has(path),
+      read: async path => {
+        disk.reads.push(path.slice(DIR.length + 1))
+        const text = files.get(path)
+        if (text === undefined) throw new Error('ENOENT')
+        return text
+      },
+      write: async (path, text) => { files.set(path, text) },
+    }
+    return disk
+  }
+
+  const askOf = (disk: Disk, at: number, cache: { live?: LiveCache }, project = 'app') =>
+    (id: string): Promise<boolean> => isLiveInLog({ fs: disk.fs, dir: DIR, project, at, cache }, id)
+
+  test('an entry stays up until a later cleared line of its key, and an entry after that puts it up again', () => {
+    expect(liveIdsOf([entry(D0), cleared(D0)].join('\n'), new Set()).has(ID)).toBe(false)
+    expect(liveIdsOf([cleared(D0), entry(D0)].join('\n'), new Set()).has(ID)).toBe(true)
+    expect(liveIdsOf([entry(D0), cleared(D0), entry(D0)].join('\n'), new Set()).has(ID)).toBe(true)
+    // A cleared line takes down an entry the days before left up, and leaves the set it started from as it was.
+    const before = new Set([ID])
+    expect(liveIdsOf(cleared(D1), before).has(ID)).toBe(false)
+    expect(before.has(ID)).toBe(true)
+    expect(liveIdsOf('not json\n{"at":1}\n', new Set()).size).toBe(0)
+  })
+
+  test('an entry of a day before still holds its key up, and a cleared line of a later day takes it down', async () => {
+    const disk = diskOf({ [logName('app', D0)]: `${entry(D0)}\n` })
+    expect(await askOf(disk, D1, {})(ID)).toBe(true)
+    disk.files.set(`${DIR}/${logName('app', D1)}`, `${cleared(D1)}\n`)
+    expect(await askOf(disk, D2, {})(ID)).toBe(false)
+  })
+
+  test('the days before are read oldest first, whatever order the directory lists them in', async () => {
+    // The map keeps insertion order, so the list gives the later day first.
+    const disk = diskOf({ [logName('app', D1)]: `${cleared(D1)}\n`, [logName('app', D0)]: `${entry(D0)}\n` })
+    expect(await askOf(disk, D2, {})(ID)).toBe(false)
+  })
+
+  test('the log of another project whose name starts with this one holds nothing up here', async () => {
+    const disk = diskOf({ [logName('app-server', D0)]: `${entry(D0)}\n`, [logName('app-server', D1)]: `${entry(D1)}\n` })
+    expect(await askOf(disk, D1, {})(ID)).toBe(false)
+    expect(await askOf(disk, D1, {}, 'app-server')(ID)).toBe(true)
+  })
+
+  test('the days before are read once a day, and the file of the day at every question', async () => {
+    const day0 = logName('app', D0)
+    const day1 = logName('app', D1)
+    const disk = diskOf({ [day0]: `${entry(D0)}\n`, [day1]: '' })
+    const cache: { live?: LiveCache } = {}
+    expect(await askOf(disk, D1, cache)(ID)).toBe(true)
+    expect(await askOf(disk, D1 + 60_000, cache)(ID)).toBe(true)
+    expect(disk.lists).toBe(1)
+    expect(disk.reads).toEqual([day0, day1, day1])
+    // Another window clears the key today: the next question reads it.
+    disk.files.set(`${DIR}/${day1}`, `${cleared(D1)}\n`)
+    expect(await askOf(disk, D1 + 120_000, cache)(ID)).toBe(false)
+    // A new day reads the days before again, and finds the cleared line there.
+    expect(await askOf(disk, D2, cache)(ID)).toBe(false)
+    expect(disk.lists).toBe(2)
+  })
+
+  test('a day before that cannot be read keeps no cache, so the next question reads the days before again', async () => {
+    const disk = diskOf({ [logName('app', D0)]: `${entry(D0)}\n` })
+    const cache: { live?: LiveCache } = {}
+    const read = disk.fs.read
+    disk.fs.read = async () => { throw new Error('EACCES') }
+    await expect(askOf(disk, D1, cache)(ID)).rejects.toThrow('EACCES')
+    expect(cache.live).toBeUndefined()
+    disk.fs.read = read
+    expect(await askOf(disk, D1, cache)(ID)).toBe(true)
+  })
+
+  test('a window with no log directory, or a directory that is not there, holds nothing up and lists nothing', async () => {
+    const disk = diskOf({ [logName('app', D0)]: `${entry(D0)}\n` })
+    let calls = 0
+    const counted: LogDir = {
+      list: async path => { calls += 1; return disk.fs.list(path) },
+      exists: async path => { calls += 1; return disk.fs.exists(path) },
+      read: async path => { calls += 1; return disk.fs.read(path) },
+    }
+    expect(await isLiveInLog({ fs: counted, dir: '', project: 'app', at: D1, cache: {} }, ID)).toBe(false)
+    expect(calls).toBe(0)
+    const gone: LogDir = { ...disk.fs, exists: async () => false }
+    expect(await isLiveInLog({ fs: gone, dir: DIR, project: 'app', at: D1, cache: {} }, ID)).toBe(false)
+    expect(disk.lists).toBe(0)
+  })
+
+  test('a key cleared twice with the pane closed writes one cleared line, and the next pane open brings no entry of it back', async () => {
+    const day1 = logName('app', D1)
+    const disk = diskOf({ [day1]: `${entry(D1)}\n` })
+    const state: State = { board: new Map(), stream: [], skip: 0, written: 0, open: false, dir: DIR, project: 'app' }
+    const log = (line: string): Promise<void> => appendLog(disk.fs, `${DIR}/${day1}`, line)
+    const bar = createSidebar(() => {}, async () => D1, log, state, askOf(disk, D1, {}))
+    await bar.clear({ consumer: 'commit-cadence', key: 'dirty-2' })
+    await bar.clear({ consumer: 'commit-cadence', key: 'dirty-2' })
+    const text = disk.files.get(`${DIR}/${day1}`) ?? ''
+    expect(text.split('\n').filter(line => line.includes('"cleared"'))).toEqual([cleared(D1)])
+    expect(readLive(text)).toEqual([])
   })
 })
 

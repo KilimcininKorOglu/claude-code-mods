@@ -1,7 +1,7 @@
 import type {} from '../types/index'
 import type { EngineInterface, Register } from 'claude-code'
 import type { Sidebar, SidebarSection } from '../types/index.d'
-import { buttonPrefix, clearLineOf, drawn, snapshotText, SNAPSHOT_COLUMNS, dropConsumers, dropTurn, offConsumers, appendLog, isLogOf, logFileAt, logLineOf, projectOf, pushed, readLive, readLog, readSection, scrolledTo, sectionId, tailText, type Board, type Drawn, type Kept, type Logged, type Row, EMPTY_TEXT, LOG_RESTORE, MAX_BOARD_LINES } from './board'
+import { buttonPrefix, clearLineOf, drawn, snapshotText, SNAPSHOT_COLUMNS, dropConsumers, dropTurn, offConsumers, appendLog, isLiveInLog, isLogOf, logFileAt, logLineOf, projectOf, pushed, readLive, readLog, readSection, scrolledTo, sectionId, tailText, type Board, type Drawn, type Kept, type LiveCache, type Logged, type Row, EMPTY_TEXT, LOG_RESTORE, MAX_BOARD_LINES } from './board'
 
 type Elements = ReturnType<EngineInterface['ui']['resolve']>
 
@@ -251,7 +251,7 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
  * engine call the `engine.create` hook closes over, because the validator refuses that engine as an
  * argument.
  */
-export function createSidebar(redraw: () => void, now: () => Promise<number>, log: (line: string) => Promise<void>, state: State): Sidebar {
+export function createSidebar(redraw: () => void, now: () => Promise<number>, log: (line: string) => Promise<void>, state: State, isLive: (id: string) => Promise<boolean>): Sidebar {
   return {
     set: async (section: SidebarSection) => {
       if (!state.open) return false
@@ -275,9 +275,12 @@ export function createSidebar(redraw: () => void, now: () => Promise<number>, lo
       const kept = state.stream.filter(s => !s.id.startsWith(`${id}#`))
       const dropped = kept.length < state.stream.length
       state.stream = kept
-      // The log keeps the entries as history; this line keeps the next session from taking them back.
-      if (dropped) await log(clearLineOf(input.consumer, input.key, await now()))
       if (state.board.delete(id) || dropped) redraw()
+      // The log keeps the entries as history; this line keeps the next session from taking them back.
+      // An entry this window does not hold (another window wrote it, or this pane was closed then) gets
+      // the line too, but only while the log still holds it up, so a clear at every measure writes nothing.
+      // A log that cannot be read gets no line: the log is a convenience, and a clear must not fail on it.
+      if (dropped || (await isLive(id).catch(() => false))) await log(clearLineOf(input.consumer, input.key, await now()))
     },
     isOpen: async () => state.open,
   }
@@ -372,6 +375,7 @@ export function paneTree(els: Elements, state: State, columns: number, rows: num
 
 export const register: Register = on => {
   const state: State = emptyState()
+  const liveCache: { live?: LiveCache } = {}
 
   on('engine.create', async (_, e, next) => {
     const below = await next(e)
@@ -395,7 +399,16 @@ export const register: Register = on => {
         // The log is a convenience; a write that fails must not break the pane.
       }
     }
-    return { ...below, sidebar: createSidebar(() => below.ui.invalidate('ui.render'), () => below.clock.now(), log, state) }
+    /** Whether this project's log still holds up an entry of the section id; the days before today are read once a day. */
+    const isLive = async (id: string): Promise<boolean> => {
+      const fs = {
+        list: (path: string) => below.fs.list(path),
+        exists: (path: string) => below.fs.exists(path),
+        read: async (path: string) => String(await below.fs.read(path)),
+      }
+      return isLiveInLog({ fs, dir: state.dir, project: state.project, at: await below.clock.now(), cache: liveCache }, id)
+    }
+    return { ...below, sidebar: createSidebar(() => below.ui.invalidate('ui.render'), () => below.clock.now(), log, state, isLive) }
   })
 
   /*

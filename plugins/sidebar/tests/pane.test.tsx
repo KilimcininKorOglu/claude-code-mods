@@ -23,7 +23,7 @@ function buttonsOf(node: unknown): Node[] {
 /** The pane tree of an open sidebar holding the given sections, drawn with stand-in element names. */
 async function drawnWith(sections: SidebarSection[]): Promise<Node[]> {
   const state: State = { board: new Map(), stream: [], skip: 0, written: 0, open: true, dir: '', project: '' }
-  const bar = createSidebar(() => undefined, async () => AT, async () => undefined, state)
+  const bar = createSidebar(() => undefined, async () => AT, async () => undefined, state, async () => false)
   for (const one of sections) await bar.set(one)
   return buttonsOf(paneTree({ Box: 'Box', Button: 'Button', Text: 'Text' } as never, state, 60, 40, () => undefined))
 }

@@ -562,6 +562,59 @@ export function readLive(text: string): Logged[] {
   return out
 }
 
+/** The section ids a log text still holds up, starting from the ids the older text before it left up. */
+export function liveIdsOf(text: string, from: ReadonlySet<string>): Set<string> {
+  const ids = new Set(from)
+  for (const line of text.split('\n')) {
+    const gone = clearedOf(line)
+    if (gone !== undefined) {
+      ids.delete(gone)
+      continue
+    }
+    const one = line.trim() === '' ? undefined : loggedOf(line)
+    if (one !== undefined) ids.add(sectionId(one.section.consumer, one.section.key))
+  }
+  return ids
+}
+
+/** The part of the engine's file system a question to the log needs. */
+export type LogDir = {
+  list(path: string): Promise<readonly { name: string; kind: string }[]>
+  exists(path: string): Promise<boolean>
+  read(path: string): Promise<string>
+}
+
+/**
+ * What the days before today still hold up, kept under today's file name: those files no longer change,
+ * so they are read once a day, and a new day or another project reads them again.
+ */
+export type LiveCache = { file: string; ids: ReadonlySet<string> }
+
+/** One question to the log: where it is, when it is asked, and the cache of the days before. */
+export type LogQuestion = { fs: LogDir; dir: string; project: string; at: number; cache: { live?: LiveCache } }
+
+/** What the project's log files of the days before `file` still hold up, oldest day first. */
+async function olderLive(q: LogQuestion, file: string): Promise<Set<string>> {
+  const names = (await q.fs.list(q.dir)).filter(e => e.kind === 'file' && isLogOf(q.project, e.name) && e.name !== file).map(e => e.name)
+  let ids = new Set<string>()
+  for (const name of names.sort()) ids = liveIdsOf(String(await q.fs.read(`${q.dir}/${name}`)), ids)
+  return ids
+}
+
+/**
+ * Whether this project's log still holds up an entry of the section id: one that no later cleared line
+ * took down. Today's file is read at every question, because another window writes it; the days before
+ * are read once a day. A read that fails throws and keeps no cache, so the next question reads again.
+ */
+export async function isLiveInLog(q: LogQuestion, id: string): Promise<boolean> {
+  if (q.dir === '' || !(await q.fs.exists(q.dir))) return false
+  const file = logName(q.project, q.at)
+  if (q.cache.live?.file !== file) q.cache.live = { file, ids: await olderLive(q, file) }
+  const path = `${q.dir}/${file}`
+  const text = (await q.fs.exists(path)) ? String(await q.fs.read(path)) : ''
+  return liveIdsOf(text, q.cache.live.ids).has(id)
+}
+
 /** The log's own lines, newest last, cut to what one file keeps. */
 /** The part of the engine's file system a log write needs. */
 export type LogFs = {
