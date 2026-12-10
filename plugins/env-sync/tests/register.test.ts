@@ -63,6 +63,9 @@ type World = {
   moves: Set<string>
   /** Files that are there and cannot be read, as when another process holds them. */
   readFails: Set<string>
+  /** Directories where git cannot start once the commit ran: the `-C` directory, or the `cwd` of the call. */
+  gitFailsAfter: Set<string>
+  committed: boolean
 }
 
 function answer(exitCode: number, stdout: string) {
@@ -85,6 +88,11 @@ function exists(w: World, path: string): boolean {
   return w.files.has(path) || [...w.files.keys()].some(file => file.startsWith(`${path}/`))
 }
 
+/** The directory a git call runs in: the one `-C` names, else the call's `cwd`. */
+function gitDir(argv: readonly string[], cwd: string | undefined): string {
+  return argv[1] === '-C' ? argv[2] ?? '' : cwd ?? ''
+}
+
 /** A commit moves HEAD in the one repository, or in each repository of `moves`. */
 function commitMoves(w: World): void {
   if (w.repos === undefined) w.head = w.next
@@ -95,7 +103,7 @@ function world(on: On): World {
   const w: World = {
     head: 'aaa', next: 'bbb', files: new Map([[`${ROOT}/.env.example`, 'DB_URL=postgres://localhost/app\n'], [PAY, SOURCE]]),
     argv: [], ran: [], logs: [], commitFails: false, showFails: false, notRepo: false, reflog: 'commit: pay', store: new Map(), top: ROOT,
-    outside: new Set(), moves: new Set(), readFails: new Set(),
+    outside: new Set(), moves: new Set(), readFails: new Set(), gitFailsAfter: new Set(), committed: false,
   }
   on('store.get', (_, e) => {
     if (w.storeFails === true) throw new Error('the store file is locked')
@@ -122,6 +130,7 @@ function world(on: On): World {
   on('process.run', (_, e) => {
     const cmd = e.argv.join(' ')
     w.argv.push(cmd)
+    if (w.committed && w.gitFailsAfter.has(gitDir(e.argv, e.init?.cwd))) throw new Error('git could not start')
     if (cmd.endsWith(' rev-parse --show-toplevel --verify -q HEAD')) return repoAnswer(w, e.argv[2] ?? '')
     if (cmd === 'git reflog -1 --format=%gs') return answer(0, `${w.reflog}\n`)
     if (cmd === 'git rev-parse --show-toplevel') return { value: w.notRepo ? { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 128, stdout: '', stderr: 'not a git repository' } : { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: `${w.top}\n`, stderr: '' } }
@@ -132,7 +141,10 @@ function world(on: On): World {
     if (w.commitFails) return { result: 'Error: Exit code 1', text: 'Exit code 1', isError: true } as never
     if (/git (init|clone)/.test(e.command)) w.notRepo = false
     if (e.command.includes('mkdir')) w.outside.clear()
-    if (e.command.includes('commit')) commitMoves(w)
+    if (e.command.includes('commit')) {
+      commitMoves(w)
+      w.committed = true
+    }
     return { result: 'ok' } as never
   })
   return w
@@ -142,6 +154,9 @@ const NOTE = 'env-sync: this commit reads env variables .env.example lacks: STRI
 
 /** A second repository beside ROOT, with the same reference file and the same committed source. */
 const OTHER = '/Users/u/other'
+
+/** The commit note OTHER's commit gets: its reference file named by full path, as another repository's. */
+const OTHER_NOTE = `env-sync: this commit reads env variables ${OTHER}/.env.example lacks: STRIPE_KEY (src/pay.ts:1). Add them to ${OTHER}/.env.example with a placeholder value, never a real secret.`
 
 function twoRepos(w: World, moves: string[]): void {
   w.files.set(`${OTHER}/.env.example`, 'DB_URL=postgres://localhost/other\n')
@@ -269,7 +284,39 @@ describe('env-sync', () => {
     twoRepos(w, [ROOT, OTHER])
     w.readFails.add(`${ROOT}/.env.example`)
     const r = await $.tool.call({ tool: 'Bash', command: 'git commit -m a; cd ../../other && git commit -m b' })
-    expect(r.context).toEqual([`env-sync: this commit reads env variables ${OTHER}/.env.example lacks: STRIPE_KEY (src/pay.ts:1). Add them to ${OTHER}/.env.example with a placeholder value, never a real secret.`])
+    expect(r.context).toEqual([OTHER_NOTE])
+    expect(w.logs.filter(l => l.startsWith("the commit's env reads were not checked"))).toHaveLength(1)
+  })
+
+  // README: a repository whose git fails leaves the others their notes. One test per git call the commit check
+  // makes in a repository: the root lookup, the reflog of a repository the command made, and the diff.
+  test('git that cannot name one repository after the commit keeps the note of the other', async ($, on) => {
+    const w = world(on)
+    twoRepos(w, [ROOT, OTHER])
+    w.gitFailsAfter.add(`${ROOT}/src`)
+    const r = await $.tool.call({ tool: 'Bash', command: 'git commit -m a; cd ../../other && git commit -m b' })
+    expect(r.context).toEqual([OTHER_NOTE])
+    expect(w.logs.filter(l => l.startsWith("the commit's env reads were not checked"))).toHaveLength(1)
+  })
+
+  test('git that cannot read the reflog of a repository the command made keeps the note of the other', async ($, on) => {
+    const w = world(on)
+    twoRepos(w, [ROOT, OTHER])
+    // ROOT is no repository before the command, so its commit is read from the reflog.
+    w.outside = new Set([ROOT, `${ROOT}/src`])
+    w.gitFailsAfter.add(ROOT)
+    const r = await $.tool.call({ tool: 'Bash', command: 'mkdir -p x; git commit -m a; cd ../../other && git commit -m b' })
+    expect(w.argv).toContain('git reflog -1 --format=%gs')
+    expect(r.context).toEqual([OTHER_NOTE])
+    expect(w.logs.filter(l => l.startsWith("the commit's env reads were not checked"))).toHaveLength(1)
+  })
+
+  test('git that cannot read the diff in one repository keeps the note of the other', async ($, on) => {
+    const w = world(on)
+    twoRepos(w, [ROOT, OTHER])
+    w.gitFailsAfter.add(ROOT)
+    const r = await $.tool.call({ tool: 'Bash', command: 'git commit -m a; cd ../../other && git commit -m b' })
+    expect(r.context).toEqual([OTHER_NOTE])
     expect(w.logs.filter(l => l.startsWith("the commit's env reads were not checked"))).toHaveLength(1)
   })
 

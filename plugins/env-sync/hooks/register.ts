@@ -270,17 +270,26 @@ async function madeCommit($: EngineInterface, before: string | undefined, after:
   return last.ok && last.out.startsWith('commit')
 }
 
-/** Each repository among the command's directories that holds a commit the command made, once. */
-async function committedRoots($: EngineInterface, before: Before): Promise<string[]> {
+/**
+ * Each repository among the command's directories that holds a commit the command made, once. A directory
+ * git cannot read is reported and leaves the other directories read, so their repositories still get notes.
+ */
+async function committedRoots($: EngineInterface, state: State, before: Before): Promise<{ ok: boolean; roots: string[] }> {
   const seen = new Set<string>()
-  const made: string[] = []
+  const roots: string[] = []
+  let ok = true
   for (const dir of before.dirs) {
-    const repo = await repoAt($, dir)
-    if (repo === undefined || seen.has(repo.root)) continue
-    seen.add(repo.root)
-    if (await madeCommit($, before.heads.get(repo.root), repo)) made.push(repo.root)
+    try {
+      const repo = await repoAt($, dir)
+      if (repo === undefined || seen.has(repo.root)) continue
+      seen.add(repo.root)
+      if (await madeCommit($, before.heads.get(repo.root), repo)) roots.push(repo.root)
+    } catch (err) {
+      ok = false
+      await report($, state, err)
+    }
   }
-  return made
+  return { ok, roots }
 }
 
 /** The note for the commit the command made in this repository, or undefined when it reads no variable the reference file lacks. */
@@ -316,16 +325,12 @@ async function noteIn($: EngineInterface, state: State, root: string): Promise<{
 async function afterCommit($: EngineInterface, state: State, before: Before, r: ToolCallResult): Promise<ToolCallResult> {
   if (r.deny !== undefined || r.isError === true) return r
   const notes: string[] = []
-  let ok = true
-  try {
-    for (const root of await committedRoots($, before)) {
-      const done = await noteIn($, state, root)
-      ok &&= done.ok
-      if (done.note !== undefined) notes.push(done.note)
-    }
-  } catch (err) {
-    ok = false
-    await report($, state, err)
+  const committed = await committedRoots($, state, before)
+  let ok = committed.ok
+  for (const root of committed.roots) {
+    const done = await noteIn($, state, root)
+    ok &&= done.ok
+    if (done.note !== undefined) notes.push(done.note)
   }
   if (ok) state.lastError = undefined
   return notes.length === 0 ? r : { ...r, context: [...(r.context ?? []), ...notes] }
