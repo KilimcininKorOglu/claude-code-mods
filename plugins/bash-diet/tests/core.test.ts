@@ -66,7 +66,8 @@ describe('shell reading', () => {
       expect(words(cmd)?.[0], cmd).toBe(cmd.split(' ')[0])
     }
     const r = read('/usr/bin/sudo git log')
-    expect(r.kind === 'target' && r.target.canAddFlags).toBe(false)
+    if (r.kind !== 'target') throw new Error(`no target for /usr/bin/sudo git log: ${r.kind}`)
+    expect(r.target.canAddFlags).toBe(false)
   })
 
   test('a flag goes after the subcommand, and only where nothing else joins the command', () => {
