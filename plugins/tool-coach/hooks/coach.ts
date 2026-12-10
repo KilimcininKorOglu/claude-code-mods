@@ -35,11 +35,27 @@ export function callKey(call: Record<string, unknown>): string {
   return JSON.stringify([call.agentId ?? 'main', call.tool, sorted(input)])
 }
 
+const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+
+/**
+ * The first `count` characters of `text` as the screen draws them: a flag, a joined emoji or a letter
+ * with a separate accent is one, so a cut never splits one. It reads no further than it keeps.
+ */
+function headOf(text: string, count: number): string {
+  let seen = 0
+  for (const { index } of GRAPHEMES.segment(text)) {
+    if (seen === count) return text.slice(0, index)
+    seen++
+  }
+  return text
+}
+
 /** The error as the model read it, without the engine's tags, cut to a length a deny can carry. */
 export function errorOf(text: string | undefined): string {
   const bare = (text ?? '').replace(/<\/?tool_use_error>/g, '').trim()
   const one = bare === '' ? 'no error text' : bare
-  return one.length > MAX_ERROR_CHARS ? `${one.slice(0, MAX_ERROR_CHARS)}…` : one
+  const head = headOf(one, MAX_ERROR_CHARS)
+  return head === one ? one : `${head}…`
 }
 
 /** What the model reads instead of the repeated call's result. The engine names the mod in front of it. */

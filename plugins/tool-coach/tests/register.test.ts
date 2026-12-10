@@ -56,6 +56,12 @@ describe('coach', () => {
     expect(errorOf(MISSING)).toBe('File does not exist. Note: your current working directory is /w.')
     expect(errorOf(undefined)).toBe('no error text')
     expect(errorOf('x'.repeat(400))).toHaveLength(301)
+    // The deny keeps 300 characters as the screen draws them: a flag, a joined emoji or an accented letter is one.
+    const pad = 'x'.repeat(299)
+    expect(errorOf(`${pad}🇹🇷yz`)).toBe(`${pad}🇹🇷…`)
+    expect(errorOf(`${pad}👨‍👩‍👧yz`)).toBe(`${pad}👨‍👩‍👧…`)
+    expect(errorOf(`${pad}éyz`)).toBe(`${pad}é…`)
+    expect(errorOf(`${pad}🇹🇷`)).toBe(`${pad}🇹🇷`)
   })
 })
 
