@@ -379,7 +379,44 @@ export function doneLines(updated: readonly Stale[], settled: readonly Settled[]
   ]
 }
 
-/** A sidebar section key: the manifests of this commit, cut to what the sidebar takes. */
-export function sectionKey(stale: readonly Stale[]): string {
-  return stale.map(s => s.manifest).join('-').replace(/[^A-Za-z0-9._:-]+/g, '-').slice(0, 64) || 'note'
+/** FNV-1a over the text's code units: a short tag that stays the same for one root and differs between two. */
+function hashOf(text: string): string {
+  let hash = 0x811c9dc5
+  for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193)
+  return (hash >>> 0).toString(16).padStart(8, '0')
+}
+
+/**
+ * A sidebar section key: a tag of the repository's root and the manifests of this commit, cut to what the
+ * sidebar takes, so two repositories that leave the same lockfile out keep two entries.
+ */
+export function sectionKey(root: string, stale: readonly Stale[]): string {
+  return `${hashOf(root)}-${stale.map(s => s.manifest).join('-')}`.replace(/[^A-Za-z0-9._:-]+/g, '-').slice(0, 64)
+}
+
+/**
+ * Whether a repository is the one the session started in. `home` is git's answer at the session start; before
+ * it, a repository counts when the session's directory lies inside it.
+ */
+export function isHomeRoot(root: string, home: string | undefined, start: string): boolean {
+  if (home !== undefined) return root === home
+  return start === root || start.startsWith(`${root}/`)
+}
+
+/**
+ * The pairs as the texts name them: bare in the repository the session started in, by full path in any other,
+ * so a finding in another repository never sends the model to install in the session's own.
+ */
+export function labeled<T extends Stale>(pairs: readonly T[], root: string, isHome: boolean): T[] {
+  return isHome ? [...pairs] : pairs.map(s => ({ ...s, manifest: `${root}/${s.manifest}`, lock: `${root}/${s.lock}` }))
+}
+
+/** The transcript line of the findings a repository that is gone, or no repository any more, leaves behind. */
+export function goneLog(root: string, stale: readonly Stale[]): string {
+  return `${root} is no longer a repository, so its open lockfiles are dropped: ${stale.map(s => s.lock).join(' · ')}`
+}
+
+/** The sidebar line of the same closing: the repository green, the rest faint. */
+export function goneLines(root: string): Line[] {
+  return [partsLine([part(root, 'ok'), part(' is no longer a repository', 'dim')])]
 }

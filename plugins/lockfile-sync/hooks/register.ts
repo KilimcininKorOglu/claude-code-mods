@@ -1,15 +1,18 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
 import { checkFor, lockDir, type Verdict } from './checks'
-import { bareError, changedFiles, commitDir, denyText, doneLines, doneLog, doneTitle, errorText, failsClosed, isCommit, isGuarded, isManifest, lockCandidates, logText, modeOf, noteText, openNote, sectionKey, sidebarLines, touchesDependencies, type Line, type Mode, type Settled, type Stale } from './pairs'
+import { bareError, changedFiles, commitDir, denyText, doneLines, doneLog, doneTitle, errorText, failsClosed, goneLines, goneLog, isCommit, isGuarded, isHomeRoot, isManifest, labeled, lockCandidates, logText, modeOf, noteText, openNote, sectionKey, sidebarLines, touchesDependencies, type Line, type Mode, type Settled, type Stale } from './pairs'
 
 const ENABLED_KEY = 'enabled'
 const MODE_KEY = 'mode'
 
 const USAGE = 'expects nothing (the status), on, off or mode note | deny'
 
-/** A finding still open: the sidebar key it was written under, and the pairs it named. */
-type Open = { key: string; stale: Stale[] }
+/**
+ * A finding still open: the sidebar key it was written under, the root of the repository its commit was made
+ * in, where it is measured wherever the shell went since, and the pairs it named.
+ */
+type Open = { key: string; root: string; stale: Stale[] }
 
 /**
  * The on/off setting and the mode as the store held them at the last read, and the last error logged, so
@@ -18,8 +21,9 @@ type Open = { key: string; stale: Stale[] }
  * A later commit adds its own finding beside them and never writes over one. `owed` says the model is
  * owed a note for the findings that stood at the turn's end. `lastToolError` is the last package manager
  * failure logged, and `lastErrors` the last failure of each hook step, so the same one is logged once.
+ * `home` is the repository the session started in, the one whose files the texts name bare.
  */
-type State = { enabled: boolean; mode: Mode; lastError?: string; lastToolError?: string; lastErrors: Map<string, string>; open: Open[]; owed: boolean }
+type State = { enabled: boolean; mode: Mode; lastError?: string; lastToolError?: string; lastErrors: Map<string, string>; open: Open[]; owed: boolean; home?: string }
 
 /**
  * Reads the on/off setting and the mode from the store, which every window shares, so a change made in
@@ -32,6 +36,42 @@ async function readSettings($: EngineInterface, state: State): Promise<void> {
 
 /** Every pair the open findings name. */
 const pairsOf = (state: State): Stale[] => state.open.flatMap(o => o.stale)
+
+/** The pairs the open findings of one repository name. */
+const pairsIn = (state: State, root: string): Stale[] => state.open.filter(o => o.root === root).flatMap(o => o.stale)
+
+/** Whether the texts name this repository's files bare: only in the repository the session started in. */
+async function isHome($: EngineInterface, state: State, root: string): Promise<boolean> {
+  const start = state.home === undefined ? await $.session.root() : ''
+  return isHomeRoot(root, state.home, start)
+}
+
+/** One repository's pairs as the texts name them. */
+async function shown<T extends Stale>($: EngineInterface, state: State, root: string, pairs: readonly T[]): Promise<T[]> {
+  return labeled(pairs, root, await isHome($, state, root))
+}
+
+/** Every open pair as the texts name it, each by its own repository. */
+async function shownAll($: EngineInterface, state: State): Promise<Stale[]> {
+  const out: Stale[] = []
+  for (const o of state.open) out.push(...(await shown($, state, o.root, o.stale)))
+  return out
+}
+
+/**
+ * The repository the session started in, so a session opened in a subdirectory still names its own files
+ * bare; the session's own directory where git does not answer.
+ */
+async function homeRootOf($: EngineInterface, start: string): Promise<string> {
+  try {
+    const top = await $.process.run(['git', 'rev-parse', '--show-toplevel'], { cwd: start, timeoutMs: 10_000 })
+    const root = top.stdout.trim()
+    return top.exitCode === 0 && root !== '' ? root : start
+  } catch {
+    // No git here, or the command did not run: only the session's own directory counts as its repository.
+    return start
+  }
+}
 
 /** The repository and its HEAD before the commit; `head` is empty before the first commit. */
 type Before = { root: string; head: string }
@@ -210,53 +250,93 @@ async function settled($: EngineInterface, state: State, root: string, stale: re
   return out
 }
 
+/** Writes the closing of one finding: what closed each of its pairs, in place of its entry. */
+async function closeOne($: EngineInterface, state: State, open: Open, changed: ReadonlySet<string>, back: ReadonlyMap<string, string | undefined>): Promise<void> {
+  const updated = await shown($, state, open.root, open.stale.filter(s => changed.has(s.lock)))
+  const settledPairs: Settled[] = await shown($, state, open.root, open.stale.filter(s => !changed.has(s.lock)).map(s => ({ ...s, tool: back.get(s.lock) })))
+  await dropEntry($, open.key)
+  await toPerson($, open.key, doneTitle(updated, settledPairs), doneLines(updated, settledPairs), doneLog(updated, settledPairs))
+}
+
 /**
- * Closes each open finding when nothing it named stands: the lockfile was written, or the manifest no
- * longer asks for one. Both are measured from git, never remembered, so a change that was reverted
+ * Closes each open finding of one repository when nothing it named stands: the lockfile was written, or the
+ * manifest no longer asks for one. Both are measured from git, never remembered, so a change that was reverted
  * closes the finding as well as a lockfile that caught up. A finding that keeps some of its pairs stays
- * open with those alone.
+ * open with those alone, and another repository's findings are left as they are.
  */
-async function closeResolved($: EngineInterface, state: State, changed: ReadonlySet<string>, back: ReadonlyMap<string, string | undefined>): Promise<void> {
+async function closeResolved($: EngineInterface, state: State, root: string, changed: ReadonlySet<string>, back: ReadonlyMap<string, string | undefined>): Promise<void> {
   const kept: Open[] = []
   for (const open of state.open) {
-    const left = open.stale.filter(s => !changed.has(s.lock) && !back.has(s.lock))
-    if (left.length > 0) {
-      kept.push({ key: open.key, stale: left })
-      continue
-    }
-    const updated = open.stale.filter(s => changed.has(s.lock))
-    const settledPairs: Settled[] = open.stale.filter(s => !changed.has(s.lock)).map(s => ({ ...s, tool: back.get(s.lock) }))
-    await dropEntry($, open.key)
-    await toPerson($, open.key, doneTitle(updated, settledPairs), doneLines(updated, settledPairs), doneLog(updated, settledPairs))
+    const left = open.root === root ? open.stale.filter(s => !changed.has(s.lock) && !back.has(s.lock)) : open.stale
+    if (left.length > 0) kept.push({ ...open, stale: left })
+    else await closeOne($, state, open, changed, back)
   }
   state.open = kept
 }
 
+/**
+ * Whether the root is still the top of a repository. A directory that is gone cannot start git at all, and one
+ * git no longer names as a root holds no lockfile a finding could wait for.
+ */
+async function isRepo($: EngineInterface, root: string): Promise<boolean> {
+  if (!(await $.fs.exists(root))) return false
+  const top = await git($, root, ['rev-parse', '--show-toplevel'])
+  return top.ok && top.out.trim() === root
+}
+
+/** Closes every finding of a repository that is gone, and says which repository it was. */
+async function closeGone($: EngineInterface, state: State, root: string): Promise<void> {
+  const gone = state.open.filter(o => o.root === root)
+  state.open = state.open.filter(o => o.root !== root)
+  for (const open of gone) {
+    await dropEntry($, open.key)
+    await toPerson($, open.key, 'repository gone', goneLines(root), goneLog(root, open.stale))
+  }
+}
+
+/**
+ * Measures one repository's findings again in that repository, from its working tree and from git. A git error
+ * throws to the caller's `.catch`.
+ */
+async function measure($: EngineInterface, state: State, root: string): Promise<void> {
+  if (!(await isRepo($, root))) return closeGone($, state, root)
+  const stale = pairsIn(state, root)
+  await closeResolved($, state, root, await caughtUp($, root, stale), await settled($, state, root, stale))
+}
+
+/** Measures every open finding in the repository it came from, wherever the shell went since. */
+async function measureAll($: EngineInterface, state: State): Promise<void> {
+  for (const root of new Set(state.open.map(o => o.root))) await measure($, state, root)
+}
+
 /** The note for the commit that moved HEAD, or undefined when every changed manifest has its lockfile along. */
 async function commitNote($: EngineInterface, state: State, before: Before): Promise<string | undefined> {
-  const head = await git($, before.root, ['rev-parse', 'HEAD'])
+  const { root } = before
+  const head = await git($, root, ['rev-parse', 'HEAD'])
   if (!head.ok || head.out.trim() === before.head) return undefined
-  const names = await git($, before.root, ['show', '--format=', '--name-status', '--no-renames', 'HEAD'])
+  const names = await git($, root, ['show', '--format=', '--name-status', '--no-renames', 'HEAD'])
   if (!names.ok) throw new Error('git show --name-status HEAD failed')
   const files = changedFiles(names.out)
   const changed = new Set(files)
-  await closeResolved($, state, changed, await settled($, state, before.root, pairsOf(state)))
+  await closeResolved($, state, root, changed, await settled($, state, root, pairsIn(state, root)))
   const stale: Stale[] = []
   for (const manifest of files.filter(isManifest)) {
-    const s = await staleLock($, state, before.root, manifest, changed)
+    const s = await staleLock($, state, root, manifest, changed)
     if (s !== undefined) stale.push(s)
   }
   if (stale.length === 0) return undefined
-  // A pair an earlier finding still holds stays there, so the person reads it once; the model reads this commit whole.
+  // A pair an earlier finding of this repository still holds stays there, so the person reads it once; the model reads this commit whole.
   const pairKey = (s: Stale): string => `${s.manifest}\0${s.lock}`
-  const held = new Set(pairsOf(state).map(pairKey))
+  const held = new Set(pairsIn(state, root).map(pairKey))
   const fresh = stale.filter(s => !held.has(pairKey(s)))
   if (fresh.length > 0) {
-    state.open.push({ key: sectionKey(fresh), stale: fresh })
+    const key = sectionKey(root, fresh)
+    state.open.push({ key, root, stale: fresh })
+    const named = await shown($, state, root, fresh)
     // The note goes to the model, the finding to the person: neither reads the other's channel.
-    await toPerson($, sectionKey(fresh), 'lockfiles the commit left out', sidebarLines(fresh), logText(fresh))
+    await toPerson($, key, 'lockfiles the commit left out', sidebarLines(named), logText(named))
   }
-  return noteText(stale)
+  return noteText(await shown($, state, root, stale))
 }
 
 async function afterCommit($: EngineInterface, state: State, before: Before, r: ToolCallResult): Promise<ToolCallResult> {
@@ -282,33 +362,27 @@ async function caughtUp($: EngineInterface, root: string, stale: readonly Stale[
 }
 
 /**
- * Measures the open finding outside a commit, from the working tree and from git, and answers whether it
- * still stands. A directory no repository holds leaves the finding as it was; a git error throws to the
+ * Measures every open finding outside a commit and answers whether one still stands. A git error throws to the
  * turn end's `.catch`.
  */
 async function recheckNow($: EngineInterface, state: State): Promise<boolean> {
-  const stale = pairsOf(state)
-  if (stale.length === 0) return false
-  const before = await beforeCommit($, '')
-  if (before === undefined) return true
-  await closeResolved($, state, await caughtUp($, before.root, stale), await settled($, state, before.root, stale))
+  if (state.open.length === 0) return false
+  await measureAll($, state)
   return state.open.length > 0
 }
 
 /**
  * The gate: in deny mode a commit, push or merge waits while a lockfile is still behind its manifest.
- * The working tree is read again first, so a lockfile the model updated opens the gate itself. Every
- * command waits alike: which files a commit holds is read from a command the shell runs (`git add x &&
- * git commit`), which the index before the command does not show. A measure that fails throws to the hook's
- * `.catch`, which stops the command, because a gate that cannot measure does not open.
+ * Every finding is measured again first, in the repository it came from, so a lockfile the model updated
+ * opens the gate itself, and a command run from another directory waits all the same. Every command waits
+ * alike: which files a commit holds is read from a command the shell runs (`git add x && git commit`), which
+ * the index before the command does not show. A measure that fails throws to the hook's `.catch`, which
+ * stops the command, because a gate that cannot measure does not open.
  */
 async function gate($: EngineInterface, state: State, command: string): Promise<{ deny: string } | undefined> {
-  const stale = pairsOf(state)
-  if (!state.enabled || state.mode !== 'deny' || stale.length === 0 || !isGuarded(command)) return undefined
-  const before = await beforeCommit($, command)
-  if (before === undefined) return undefined
-  await closeResolved($, state, await caughtUp($, before.root, stale), await settled($, state, before.root, stale))
-  return state.open.length === 0 ? undefined : { deny: denyText(pairsOf(state)) }
+  if (!failsClosed(state.enabled, state.mode, pairsOf(state).length) || !isGuarded(command)) return undefined
+  await measureAll($, state)
+  return state.open.length === 0 ? undefined : { deny: denyText(await shownAll($, state)) }
 }
 
 /**
@@ -332,6 +406,9 @@ async function startSteps($: EngineInterface, state: State): Promise<void> {
   const settled = await Promise.allSettled([
     $.command.register({ name: 'lockfile-sync', description: 'Manifests a commit changes without their lockfile: status, on, off, mode note | deny (lockfile-sync)', argumentHint: '[on | off | mode note | mode deny]' }),
     readSettings($, state),
+    // The directory the session started in: a reload runs the start again at the shell's directory, which a Bash
+    // `cd` moved, in `e.cwd` and in `$.session.cwd()` alike.
+    $.session.root().then(async start => { state.home = await homeRootOf($, start) }),
   ])
   const failed = settled.filter((s): s is PromiseRejectedResult => s.status === 'rejected')
   if (failed.length > 0) throw new Error(failed.map(f => failureLine(f.reason as { message?: string })).join('; '))
@@ -359,7 +436,7 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
   }
   if (word !== '') return USAGE
   await readSettings($, state)
-  const stale = pairsOf(state)
+  const stale = await shownAll($, state)
   const open = stale.length === 0 ? 'no lockfile is open' : `${stale.map(s => s.lock).join(' · ')} still behind`
   return `${state.enabled ? 'on' : 'off'} · mode ${state.mode} · ${open}`
 }
@@ -398,7 +475,7 @@ export const register: Register = on => {
       state.owed = false
       return next(e)
     }
-    const r = await next({ ...e, context: [...(e.context ?? []), openNote(pairsOf(state))] })
+    const r = await next({ ...e, context: [...(e.context ?? []), openNote(await shownAll($, state))] })
     // Only a prompt that went through carried the note: one that failed beneath leaves it owed.
     state.owed = false
     return r

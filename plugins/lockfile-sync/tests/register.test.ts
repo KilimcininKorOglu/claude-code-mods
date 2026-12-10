@@ -34,6 +34,9 @@ function seatSidebar(on: On, bar: Bar): void {
 
 const ROOT = '/Users/u/app'
 
+/** A second repository whose files are named like the first one's. */
+const LIB = '/Users/u/lib'
+
 const run = (args: string): CommandRunInput => ({
   command: 'lockfile-sync', args, origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 },
 })
@@ -44,12 +47,19 @@ const DEP_DIFF = '@@ -1,5 +1,5 @@\n {\n   "dependencies": {\n-    "left-pad": "^
 const MANIFEST = '{\n  "dependencies": {\n    "left-pad": "^1.3.0"\n  }\n}\n'
 
 /**
- * `head` moves to `next` when a commit runs; `names` is the commit's name-status; `files` are the paths on disk;
- * `showFails` makes git show fail; `notRepo` makes the directory no repository.
+ * One repository: `head` moves to `next` when a commit runs in it; `names` is the commit's name-status;
+ * `lockDirty` says the working tree changed its lockfile.
  */
-type World = {
-  head: string; next: string; names: string; files: Set<string>; argv: string[]; logs: string[]
-  commitFails: boolean; showFails: boolean; notRepo: boolean; lockDirty: boolean; staged: string[]
+type RepoState = { head: string; next: string; names: string; lockDirty: boolean }
+
+/**
+ * The repository at ROOT is the world itself, and `lib` the one at LIB. `files` are the files on disk and `dirs`
+ * the directories, git runs nowhere else; `cwd` is the session's directory; `showFails` makes git show fail;
+ * `notRepo` makes every directory no repository.
+ */
+type World = RepoState & {
+  lib: RepoState; cwd: string; dirs: Set<string>; files: Set<string>; argv: string[]; logs: string[]
+  commitFails: boolean; showFails: boolean; notRepo: boolean; staged: string[]
   /** The commit that last wrote the lockfile, and the manifest's diff against it. */
   lockCommit: string; sinceLock: string
   /** What every package manager answers, or `throws` for one that cannot start; `treeMoved` puts the pair's files off HEAD. */
@@ -71,12 +81,24 @@ const CARGO_DIFF = '@@ -1,3 +1,3 @@\n [dependencies]\n-serde = "1.0.100"\n+serde
 
 const CARGO = '[dependencies]\nserde = "1.0.200"\n'
 
+/** The repository a directory lies in: LIB's for a path under it, ROOT's for any other. */
+const repoIn = (w: World, dir: string): RepoState => (dir === LIB || dir.startsWith(`${LIB}/`) ? w.lib : w)
+
+/** The root git names for a directory, or undefined outside both repositories. */
+function topOf(w: World, dir: string): string | undefined {
+  if (w.notRepo) return undefined
+  return [ROOT, LIB].find(root => dir === root || dir.startsWith(`${root}/`))
+}
+
+/** Whether a directory is on disk, as git needs it to start there. */
+const dirExists = (w: World, dir: string): boolean => [...w.dirs].some(d => dir === d || dir.startsWith(`${d}/`))
+
 /** What the world's git answers for one command; `git show` is the only one `showFails` breaks. */
-function gitShow(w: World, cmd: string): Ran {
+function gitShow(w: World, r: RepoState, cmd: string): Ran {
   if (w.showFails) return failed('bad')
   if (cmd.endsWith('Cargo.toml')) return ok(cmd.includes('HEAD:') ? CARGO : CARGO_DIFF)
   if (cmd.includes('HEAD:')) return ok(MANIFEST)
-  return ok(cmd.includes('--name-status') ? w.names : DEP_DIFF)
+  return ok(cmd.includes('--name-status') ? r.names : DEP_DIFF)
 }
 
 /** The index, whether the pair's files are off HEAD, or the manifest's diff since the lockfile's commit. */
@@ -86,18 +108,23 @@ function gitDiff(w: World, cmd: string): Ran {
   return ok(w.sinceLock)
 }
 
-function gitAnswer(w: World, cmd: string): Ran {
-  if (cmd === 'git rev-parse --show-toplevel') return w.notRepo ? failed('not a git repository') : ok(`${ROOT}\n`)
-  if (cmd === 'git rev-parse HEAD') return ok(`${w.head}\n`)
-  if (cmd.startsWith('git status')) return ok(w.lockDirty ? ' M package-lock.json\n' : '')
+function gitAnswer(w: World, cmd: string, cwd: string): Ran {
+  const r = repoIn(w, cwd)
+  if (cmd === 'git rev-parse --show-toplevel') {
+    const top = topOf(w, cwd)
+    return top === undefined ? failed('not a git repository') : ok(`${top}\n`)
+  }
+  if (cmd === 'git rev-parse HEAD') return ok(`${r.head}\n`)
+  if (cmd.startsWith('git status')) return ok(r.lockDirty ? ' M package-lock.json\n' : '')
   if (cmd.startsWith('git log')) return ok(w.lockCommit === '' ? '' : `${w.lockCommit}\n`)
   if (cmd.startsWith('git diff')) return gitDiff(w, cmd)
-  return gitShow(w, cmd)
+  return gitShow(w, r, cmd)
 }
 
 function world(on: On): World {
   const w: World = {
-    head: 'aaa', next: 'bbb', names: 'M\tpackage.json\n', files: new Set([`${ROOT}/package-lock.json`]),
+    head: 'aaa', next: 'bbb', names: 'M\tpackage.json\n', lib: { head: 'lll', next: 'mmm', names: 'M\tpackage.json\n', lockDirty: false },
+    cwd: ROOT, dirs: new Set([ROOT, LIB]), files: new Set([`${ROOT}/package-lock.json`]),
     argv: [], logs: [], commitFails: false, showFails: false, notRepo: false, lockDirty: false, staged: ['package.json'],
     lockCommit: 'a1b2c3', sinceLock: DEP_DIFF,
     // A failure no check reads, so the manifest's diff decides unless a test says otherwise.
@@ -117,20 +144,25 @@ function world(on: On): World {
     return { value: undefined }
   })
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
-  on('session.cwd', () => ({ value: ROOT }))
-  on('fs.exists', (_, e) => ({ value: w.files.has(e.path) }))
+  on('session.cwd', () => ({ value: w.cwd }))
+  on('session.root', () => ({ value: ROOT }))
+  on('fs.exists', (_, e) => ({ value: w.files.has(e.path) || w.dirs.has(e.path) }))
   on('fs.read', () => ({ value: MANIFEST }))
   on('process.run', (_, e) => {
     const cmd = e.argv.join(' ')
+    const cwd = e.init?.cwd ?? w.cwd
     w.argv.push(cmd)
+    if (!dirExists(w, cwd)) throw new Error(`cannot start in ${cwd}: no such directory`)
     if (e.argv[0] === 'git' && w.gitThrows === true) throw new Error('git: command not found')
-    if (e.argv[0] === 'git') return { value: gitAnswer(w, cmd) }
+    if (e.argv[0] === 'git') return { value: gitAnswer(w, cmd, cwd) }
     if (w.tool === 'throws') throw new Error(`${e.argv[0]}: command not found`)
     return { value: w.tool }
   })
   on('tool.call', { tool: 'Bash' }, (_, e) => {
     if (w.commitFails) return { result: 'Error: Exit code 1', text: 'Exit code 1', isError: true } as never
-    if (e.command.includes('commit')) w.head = w.next
+    // A commit moves the HEAD of the repository the command names, else of the session's own.
+    const r = repoIn(w, e.command.includes(LIB) ? LIB : w.cwd)
+    if (e.command.includes('commit')) r.head = r.next
     return { result: 'ok' } as never
   })
   return w
@@ -169,7 +201,7 @@ describe('lockfile-sync', () => {
     const bar: Bar = { open: true, sections: [], cleared: [] }
     seatSidebar(on, bar)
     await $.tool.call({ tool: 'Bash', command: 'git commit -m bump' })
-    expect(bar.sections).toEqual([{ key: 'package.json', title: 'lockfiles the commit left out', lines: ['package.json but not package-lock.json'] }])
+    expect(bar.sections.map(s => ({ title: s.title, lines: s.lines }))).toEqual([{ title: 'lockfiles the commit left out', lines: ['package.json but not package-lock.json'] }])
     expect(w.logs).toEqual([])
   })
 
@@ -178,11 +210,12 @@ describe('lockfile-sync', () => {
     const bar: Bar = { open: true, sections: [], cleared: [] }
     seatSidebar(on, bar)
     await $.tool.call({ tool: 'Bash', command: 'git commit -m bump' })
+    const key = bar.sections[0]?.key
     w.names = 'M\tpackage-lock.json\n'
     w.next = 'ccc'
     expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m lock' })).context).toBe(undefined)
-    expect(bar.cleared).toEqual(['package.json'])
-    expect(bar.sections).toEqual([{ key: 'package.json', title: 'lockfiles updated', lines: ['package-lock.json now matches package.json'] }])
+    expect(bar.cleared).toEqual([key])
+    expect(bar.sections).toEqual([{ key, title: 'lockfiles updated', lines: ['package-lock.json now matches package.json'] }])
   })
 
   withSidebar('a second commit adds its own finding, and the first keeps its entry, its note and its closing', async ($, on) => {
@@ -195,7 +228,9 @@ describe('lockfile-sync', () => {
     w.names = 'M\tCargo.toml\n'
     w.next = 'ccc'
     expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m serde' })).context?.[0]).toContain('Cargo.toml but not Cargo.lock')
-    expect(bar.sections.map(s => s.key)).toEqual(['package.json', 'Cargo.toml'])
+    const [first = '', second = ''] = bar.sections.map(s => s.key)
+    expect(bar.sections.map(s => s.lines)).toEqual([['package.json but not package-lock.json'], ['Cargo.toml but not Cargo.lock']])
+    expect(first).not.toBe(second)
     expect(bar.cleared).toEqual([])
     await $.command.run(run('mode deny'))
     const deny = (await $.tool.call({ tool: 'Bash', command: 'git push' })).deny ?? ''
@@ -207,8 +242,8 @@ describe('lockfile-sync', () => {
     w.names = 'M\tpackage-lock.json\n'
     w.next = 'ddd'
     await $.tool.call({ tool: 'Bash', command: 'git commit -m lock' })
-    expect(bar.cleared).toEqual(['package.json'])
-    expect(bar.sections.at(-1)).toEqual({ key: 'package.json', title: 'lockfiles updated', lines: ['package-lock.json now matches package.json'] })
+    expect(bar.cleared).toEqual([first])
+    expect(bar.sections.at(-1)).toEqual({ key: first, title: 'lockfiles updated', lines: ['package-lock.json now matches package.json'] })
     expect((await $.command.run(run(''))).text).toBe('on · mode note · Cargo.lock still behind')
   })
 
@@ -430,6 +465,64 @@ describe('lockfile-sync', () => {
     // No stopped commit ran, and the finding still stands.
     expect(w.head).toBe('bbb')
     expect((await $.command.run(run(''))).text).toBe('on · mode deny · package-lock.json still behind')
+  })
+
+  // README item 10: each finding is measured in the repository it came from, wherever the shell went since.
+  test('a push from outside every repository still stops while a lockfile is behind', async ($, on) => {
+    const w = world(on)
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m bump' })
+    await $.command.run(run('mode deny'))
+    w.cwd = '/Users/u'
+    w.dirs.add('/Users/u')
+    expect((await $.tool.call({ tool: 'Bash', command: 'git push' })).deny).toContain('package-lock.json behind package.json')
+    expect((await $.command.run(run(''))).text).toBe('on · mode deny · package-lock.json still behind')
+  })
+
+  // A finding closes from both sides: a repository that is gone holds no lockfile behind, and says so.
+  test('a finding whose repository is gone closes, and the gate opens', async ($, on) => {
+    const w = world(on)
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m bump' })
+    await $.command.run(run('mode deny'))
+    w.dirs.delete(ROOT)
+    w.files.delete(`${ROOT}/package-lock.json`)
+    w.cwd = LIB
+    expect((await $.tool.call({ tool: 'Bash', command: 'git push' })).result).toBe('ok')
+    expect(w.logs.at(-1)).toBe(`${ROOT} is no longer a repository, so its open lockfiles are dropped: package-lock.json`)
+    expect((await $.command.run(run(''))).text).toBe('on · mode deny · no lockfile is open')
+  })
+
+  test('a finding whose directory is no repository any more closes at the turn end', async ($, on) => {
+    const w = world(on)
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m bump' })
+    w.notRepo = true
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+    expect(w.logs.at(-1)).toBe(`${ROOT} is no longer a repository, so its open lockfiles are dropped: package-lock.json`)
+    expect((await $.command.run(run(''))).text).toBe('on · mode note · no lockfile is open')
+  })
+
+  // Each repository keeps its own finding: a second one that leaves the same lockfile out is named by its full
+  // path, holds its own entry and the gate, and closes only from its own working tree.
+  withSidebar('two repositories that leave the same lockfile out keep two findings, each closed in its own repository', async ($, on) => {
+    const w = world(on)
+    const bar: Bar = { open: true, sections: [], cleared: [] }
+    seatSidebar(on, bar)
+    w.files.add(`${LIB}/package-lock.json`)
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m bump' })
+    const r = await $.tool.call({ tool: 'Bash', command: `cd ${LIB} && git commit -m bump` })
+    expect(r.context).toEqual([`lockfile-sync: this commit changes ${LIB}/package.json but not ${LIB}/package-lock.json. Run the package manager's install so the lockfile matches, and commit it.`])
+    expect(bar.sections.map(s => s.lines)).toEqual([['package.json but not package-lock.json'], [`${LIB}/package.json but not ${LIB}/package-lock.json`]])
+    const [first = '', second = ''] = bar.sections.map(s => s.key)
+    expect(first).not.toBe(second)
+    await $.command.run(run('mode deny'))
+    const deny = (await $.tool.call({ tool: 'Bash', command: 'git push' })).deny ?? ''
+    expect(deny).toContain('2 lockfile(s)')
+    expect(deny).toContain(`${LIB}/package-lock.json behind ${LIB}/package.json`)
+    // The session's own repository wrote its lockfile: its finding closes, and the other one still stops the push.
+    w.lockDirty = true
+    expect((await $.tool.call({ tool: 'Bash', command: 'git push' })).deny).toBe(`stopped: 1 lockfile(s) are behind their manifest: ${LIB}/package-lock.json behind ${LIB}/package.json. Install the dependencies so the lockfile is written, then run the command again; there is no way around this gate.`)
+    expect(bar.cleared).toEqual([first])
+    expect((await $.command.run(run(''))).text).toBe(`on · mode deny · ${LIB}/package-lock.json still behind`)
   })
 
   test('the turn end measures the open pair again and the next prompt carries the note', async ($, on) => {
