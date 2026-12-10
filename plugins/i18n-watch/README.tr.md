@@ -10,7 +10,7 @@ Model bir component'e `t('checkout.total')` ekler. Ancak bu key hiçbir locale d
 2. Okunan çağrılar, ilk argümanı tırnak içinde olan `t`, `$t`, `i18n.t`, `__`, `trans`, `trans_choice`, `@lang`, `_`, `gettext` ve `ngettext` çağrılarıdır. `this.`, `vm.`, `i18n.`, `$i18n.`, `I18n.` ve `i18n.global.` ön ekinden sonra gelen çağrılar da okunur. Değişken bir argüman, bir template literal ve bir Rails lazy key'i (`t('.title')`) atlanır.
 3. Mod, session dizininin şu alt dizinlerindeki locale dosyalarını okur: `locales`, `lang`, `i18n`, `translations`, `locale`, `config/locales`, `resources/lang`, `src/locales`, `src/i18n`, `public/locales`. En fazla 4 seviye derine ve 200 dosyaya kadar iner. `node_modules` dizinini ve 2 MB'ı aşan dosyaları atlar.
 
-   Session dizini, session'ın başladığı dizindir. Bu dizin session başında bir kez okunur, çünkü Bash'te çalışan bir `cd` session'ın dizinini değiştirir. Düzenlenen dosyanın path'i, session'ın başladığı git repository'sinin köküne göre yazılır. Örneğin `apps/web` içinde açılan bir session, `apps/api` altındaki bir dosyayı `apps/api/x.ts` olarak yazar. Git repository'si dışında path, session dizinine göre yazılır. Bu kök dizin de session başında bir kez okunur.
+   Session dizini, session'ın başladığı dizindir. Bu yüzden Bash'te çalışan bir `cd` komutu ve ondan sonraki bir yeniden yükleme onu değiştirmez. Düzenlenen dosyanın path'i, session'ın başladığı git repository'sinin köküne göre yazılır. Örneğin `apps/web` içinde açılan bir session, `apps/api` altındaki bir dosyayı `apps/api/x.ts` olarak yazar. Git repository'si dışında path, session dizinine göre yazılır. Bu kök dizin de session'ın başladığı dizinden alınır.
 
    | Biçim | Örnek path | Key'ler |
    |---|---|---|
