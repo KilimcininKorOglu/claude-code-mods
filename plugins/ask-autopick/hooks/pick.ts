@@ -35,10 +35,16 @@ export function isRecommended(label: string): boolean {
  */
 function pickOf(q: Question): string | undefined {
   // The input is the model's: a question or its options outside the tool's schema get no pick.
-  if (typeof q !== 'object' || q === null || !Array.isArray(q.options)) return undefined
+  if (typeof q !== 'object' || q === null || typeof q.question !== 'string' || !Array.isArray(q.options)) return undefined
+  if (q.multiSelect === true || !q.options.every(isOption)) return undefined
   const [first, ...rest] = q.options
-  if (q.multiSelect === true || first === undefined || !isRecommended(first.label)) return undefined
+  if (first === undefined || !isRecommended(first.label)) return undefined
   return rest.some(o => isRecommended(o.label)) ? undefined : first.label
+}
+
+/** An option as the tool's schema has it: an object with a text label. */
+function isOption(o: unknown): o is { label: string } {
+  return typeof o === 'object' && o !== null && typeof (o as { label?: unknown }).label === 'string'
 }
 
 /** The call's questions when they are a list with at least one, as the tool's schema asks; else undefined. */

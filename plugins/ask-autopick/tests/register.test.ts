@@ -275,6 +275,27 @@ describe('ask-autopick', () => {
     expect(w.logs).toEqual([])
   })
 
+  // The model writes the call: an option or a question text outside the tool's schema gets no pick and no failure line.
+  test('a question whose options or text are outside the schema waits for the person, with no failure line', async ($, on) => {
+    const w = world(on, { enabled: true, minutes: 1 })
+    await started($)
+    const odd = [
+      { question: 'Renk?', options: [null, { label: 'Mavi (Recommended)' }] },
+      { question: 'Renk?', options: [{ label: 'Mavi (Recommended)' }, null] },
+      { question: 'Renk?', options: [{ label: 'Mavi (Recommended)' }, { label: 3 }] },
+      { question: 7, options: [{ label: 'Mavi (Recommended)' }, { label: 'Kırmızı' }] },
+    ]
+    for (const q of odd) {
+      w.logs.length = 0
+      const call = ask($, [q])
+      await w.clock.advance(60_000)
+      expect(w.logs, JSON.stringify(q)).toEqual([waitsLog(1)])
+      w.answer?.('Kırmızı')
+      expect(((await call) as Answered).context, JSON.stringify(q)).toBe(undefined)
+    }
+    expect(w.asked).toBe(4)
+  })
+
   test('a stored setting the mod never writes reads as off and as the 10-minute wait, and stays stored', async ($, on) => {
     const w = world(on)
     await started($)
@@ -674,6 +695,11 @@ describe('picks', () => {
     }
     // A question that is no object at all.
     expect(picksOf([null as never])).toBe(undefined)
+    // An option that is no object or has no text label, and a question text that is no string.
+    for (const options of [[null, { label: 'b' }], [{ label: 'a (Recommended)' }, null], [{ label: 'a (Recommended)' }, 'b'], [{ label: 'a (Recommended)' }, { label: 3 }]]) {
+      expect(picksOf([{ question: 'q', options } as never]), JSON.stringify(options)).toBe(undefined)
+    }
+    expect(picksOf([{ question: 7, options: [{ label: 'a (Recommended)' }, { label: 'b' }] } as never])).toBe(undefined)
   })
 
   test('the recommended option is the first one, marked at its end in any known language', () => {
