@@ -5,7 +5,7 @@ import { after, describe, test } from 'node:test'
 import { layoutOf } from '../../hooks/shared/layout.ts'
 import { PROTOCOL, type Hello, type Launch } from '../../hooks/shared/protocol.ts'
 import { probe } from '../http.ts'
-import { compareVersions, trimLog, verdictOf } from '../launcher.ts'
+import { compareVersions, logTail, trimLog, verdictOf } from '../launcher.ts'
 import { startServer } from '../server.ts'
 import { cleanUp, runLauncher, serverFileOf, stopDaemon, tempDir, waitGone } from './support.ts'
 
@@ -135,6 +135,27 @@ describe('launch rules', () => {
     assert.ok(text.length <= 256 * 1024, `${text.length} bytes kept`)
     assert.match(text, /^2026-09-27T00:00:00\.000Z line \d+ /)
     assert.ok(text.endsWith(`${lines.at(-1)}\n`))
+  })
+
+  test('the tail of a long log starts at a line start, never inside a line or a character', () => {
+    const file = join(tempDir(), 'daemon.log')
+    // Two-byte letters put the 4096-byte window's start inside one of them.
+    writeFileSync(file, `${'ç'.repeat(3000)}\nfirst whole line\nlast line\n`)
+    assert.equal(logTail(file), 'first whole line\nlast line')
+  })
+
+  test('the tail of a log that is one long line starts at a character start', () => {
+    const file = join(tempDir(), 'daemon.log')
+    // 5001 bytes: the 4096-byte window starts at byte 905, the second byte of a letter.
+    writeFileSync(file, `${'ç'.repeat(2500)}x`)
+    assert.equal(logTail(file), `${'ç'.repeat(2047)}x`)
+  })
+
+  test('the tail of a short log is the whole log', () => {
+    const file = join(tempDir(), 'daemon.log')
+    writeFileSync(file, 'çok kısa\nikinci satır\n')
+    assert.equal(logTail(file), 'çok kısa\nikinci satır')
+    assert.equal(logTail(join(tempDir(), 'missing.log')), undefined)
   })
 
   test('a log under 1 MB stays as it is', () => {

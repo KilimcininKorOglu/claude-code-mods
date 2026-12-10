@@ -58,23 +58,31 @@ function note(layout: Layout, text: string): void {
 export function trimLog(file: string): void {
   const size = sizeOf(file)
   if (size === undefined || size <= LOG_LIMIT) return
-  const text = readTail(file, size, LOG_KEEP)
-  writeAtomic(file, text.slice(text.indexOf('\n') + 1))
+  writeAtomic(file, readTail(file, size, LOG_KEEP))
 }
 
+/**
+ * The last `bytes` of a file from its first line start: a window that begins inside the file
+ * begins inside a line, and maybe inside a character, so that part is dropped.
+ */
 function readTail(file: string, size: number, bytes: number): string {
   const fd = openSync(file, 'r')
   try {
     const buffer = Buffer.alloc(Math.min(bytes, size))
     const read = readSync(fd, buffer, 0, buffer.length, size - buffer.length)
-    return buffer.subarray(0, read).toString('utf8')
+    const window = buffer.subarray(0, read)
+    if (buffer.length === size) return window.toString('utf8')
+    let start = window.indexOf(0x0a) + 1
+    // A window that is all one line starts at its first character instead.
+    if (start === 0) while (start < window.length && (window.readUInt8(start) & 0xc0) === 0x80) start++
+    return window.subarray(start).toString('utf8')
   } finally {
     closeSync(fd)
   }
 }
 
 /** The last lines of daemon.log, for a launch that failed. */
-function logTail(file: string): string | undefined {
+export function logTail(file: string): string | undefined {
   const size = sizeOf(file)
   if (size === undefined) return undefined
   return readTail(file, size, TAIL_BYTES).trimEnd().split('\n').slice(-TAIL_LINES).join('\n')
