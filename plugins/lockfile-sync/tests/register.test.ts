@@ -50,7 +50,7 @@ const MANIFEST = '{\n  "dependencies": {\n    "left-pad": "^1.3.0"\n  }\n}\n'
  * One repository: `head` moves to `next` when a commit runs in it; `names` is the commit's name-status;
  * `lockDirty` says the working tree changed its lockfile.
  */
-type RepoState = { head: string; next: string; names: string; lockDirty: boolean }
+type RepoState = { head: string; next: string; names: string; lockDirty: boolean; showFails?: boolean }
 
 /**
  * The repository at ROOT is the world itself, and `lib` the one at LIB. `files` are the files on disk and `dirs`
@@ -102,7 +102,7 @@ const dirExists = (w: World, dir: string): boolean => w.dirs.has(dir)
 
 /** What the world's git answers for one command; `git show` is the only one `showFails` breaks. */
 function gitShow(w: World, r: RepoState, cmd: string): Ran {
-  if (w.showFails) return failed('bad')
+  if (w.showFails || r.showFails === true) return failed('bad')
   if (cmd.endsWith('Cargo.toml')) return ok(cmd.includes('HEAD:') ? CARGO : CARGO_DIFF)
   if (cmd.includes('HEAD:')) return ok(MANIFEST)
   return ok(cmd.includes('--name-status') ? r.names : DEP_DIFF)
@@ -595,6 +595,21 @@ describe('lockfile-sync', () => {
     w.commits = [ROOT, LIB]
     const r = await $.tool.call({ tool: 'Bash', command: `git commit -m a && cd ${LIB} && git commit -m b` })
     expect(r.context).toEqual([NOTE, `lockfile-sync: this commit changes ${LIB}/package.json but not ${LIB}/package-lock.json. Run the package manager's install so the lockfile matches, and commit it.`])
+  })
+
+  // A git error in one repository leaves the other repository's note standing: its finding already reached the
+  // person, and the model would otherwise never hear of it.
+  test('a git error in one repository keeps the note of the other', async ($, on) => {
+    const w = world(on)
+    w.files.add(`${LIB}/package-lock.json`)
+    w.lib.showFails = true
+    w.commits = [ROOT, LIB]
+    const r = await $.tool.call({ tool: 'Bash', command: `git commit -m a && cd ${LIB} && git commit -m b` })
+    expect(r.context).toEqual([NOTE])
+    expect(w.logs).toEqual([
+      'this commit changes package.json but not package-lock.json',
+      "the commit's lockfiles were not checked: git show --name-status HEAD failed",
+    ])
   })
 
   // bash(1) runs the command's own mkdir before its cd: the directory is not there when the hook reads it, and
