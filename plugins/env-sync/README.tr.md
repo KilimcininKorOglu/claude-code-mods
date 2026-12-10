@@ -57,7 +57,7 @@ Model koda `process.env.STRIPE_KEY` ekler ve commit eder. Ancak `.env.example` d
 
     Gate'i atlamanın bir yolu yoktur. Gate'i sadece siz `/env-sync mode note` ile kapatabilirsiniz. Varsayılan mod `note` modudur ve hiçbir işlemi durdurmaz.
 
-Bir git hatası sarı bir kayıt olarak yazılır (sidebar kapalıysa transcript'e). Kayıt, farklı bir hata gelene kadar sadece bir kez yazılır. Commit'in sonucu değiştirilmez. Modun bir adımı başarısız olursa (session başlangıcı, turn sonu, bir prompt) olay, mod hiç yokmuş gibi devam eder. Tek bir satır adımın adını yazar, örneğin `the turn end step failed, ...`. Bu satır, adım başka bir şekilde başarısız olana kadar bir kez yazılır.
+Bir git hatası sarı bir kayıt olarak yazılır (sidebar kapalıysa transcript'e). Kayıt, farklı bir hata gelene kadar sadece bir kez yazılır. Commit'in sonucu değiştirilmez. Bir repository'de git veya referans dosyası hata verirse bu, diğer repository'leri etkilemez. Komut birkaç repository'de commit yaptıysa diğer her repository yine kendi notunu alır. Turn sonunda diğer repository'ler yine ölçülür ve kapanır. Ölçülemeyen bir sorun açık kalır ve notu bir sonraki prompt'la yine modele gider. Modun bir adımı başarısız olursa (session başlangıcı, turn sonu, bir prompt) olay, mod hiç yokmuş gibi devam eder. Tek bir satır adımın adını yazar, örneğin `the turn end step failed, ...`. Bu satır, adım başka bir şekilde başarısız olana kadar bir kez yazılır.
 
 Canlı testte `.env.example` dosyası sadece `DB_URL` değişkenini listeleyen bir repository kullanıldı. Model bir dosyaya `process.env.STRIPE_KEY` ekledi, commit etti ve notu kelimesi kelimesine aktardı.
 
