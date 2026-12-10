@@ -41,14 +41,14 @@ async function readSettings($: EngineInterface, state: State): Promise<void> {
  * The git repository the session started in, so a file in a sibling directory of a session opened in a
  * subdirectory still reads short; the session's own directory where git does not answer.
  */
-async function shownRootOf($: EngineInterface, cwd: string): Promise<string> {
+async function shownRootOf($: EngineInterface, start: string): Promise<string> {
   try {
-    const top = await $.process.run(['git', 'rev-parse', '--show-toplevel'], { cwd })
+    const top = await $.process.run(['git', 'rev-parse', '--show-toplevel'], { cwd: start })
     const root = top.stdout.trim()
-    return top.exitCode === 0 && root !== '' ? root : cwd
+    return top.exitCode === 0 && root !== '' ? root : start
   } catch {
     // No git here, or the command did not run: paths are shown against the session's directory.
-    return cwd
+    return start
   }
 }
 
@@ -270,8 +270,9 @@ export const register: Register = on => {
     const r = await next(e)
     await $.command.register({ name: 'action-pin', description: 'GitHub Actions steps an edit pins to a moving tag: status, on, off, mode (action-pin)', argumentHint: '[on | off | mode note | deny]' })
     await readSettings($, state)
-    // Read from the event, not from `$.session.cwd()`, which follows a Bash `cd`.
-    state.root = await shownRootOf($, e.cwd)
+    // The directory the session started in: a reload runs this hook again at the shell's directory, which a Bash
+    // `cd` moved, in `e.cwd` and in `$.session.cwd()` alike.
+    state.root = await shownRootOf($, await $.session.root())
     return r
   }).catch(($, e, next) => goOn($, state, 'session start', `the session start step failed, ${failureText(next.error)}`, () => next(e)))
 

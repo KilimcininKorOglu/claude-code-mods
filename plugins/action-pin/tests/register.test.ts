@@ -56,6 +56,8 @@ type World = {
   fetchRejects: boolean
   /** `$.fs.exists` fails, so whether a workflow is there is not measured. */
   existsFails: boolean
+  /** The directory the session started in, which `$.session.root()` answers; the last start's directory when unset. */
+  root?: string; startedIn?: string
 }
 
 /** macOS reaches /tmp through a link to /private/tmp. */
@@ -91,6 +93,7 @@ function setAnswer(w: World, key: string, value: unknown) {
 /** The session start as the world answers it: the directory, or a failure beneath the mod. */
 function startAnswer(w: World, cwd: string) {
   if (w.startFails) throw new Error('the session start failed beneath')
+  w.startedIn = cwd
   return { cwd }
 }
 
@@ -126,6 +129,7 @@ function world(on: On): World {
   })
   on('store.set', (_, e) => setAnswer(w, e.key, e.value))
   on('session.start', (_, e) => startAnswer(w, e.cwd))
+  on('session.root', () => ({ value: w.root ?? w.startedIn ?? ROOT }))
   on('command.register', (_, e) => registerAnswer(w, e.name))
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('http.fetch', (_, e) => githubAnswer(w, e.url))
@@ -275,6 +279,28 @@ describe('action-pin', () => {
     }
     // Each edit also reads the workflows left open, which the world does not hold, so they close as gone.
     expect(w.logs.filter(l => l.includes(' uses actions by a moving ref: '))).toEqual(['ci', 'release', 'lint'].map(n => `.github/workflows/${n}.yml uses actions by a moving ref: actions/checkout@v4 → ${SHA}`))
+  })
+
+  test('a reload after a cd keeps showing workflows against the directory the session started in', async ($, on) => {
+    const w = world(on)
+    // A reload runs the session start again at the shell's directory, here a repository nested in the one the session
+    // started in; git answers each directory with its own top, and none where `git` stands for a folder outside git.
+    const nested = `${ROOT}/vendor/lib`
+    const git = { repo: true }
+    on('process.run', (_, e) => {
+      const top = e.init?.cwd === ROOT ? ROOT : nested
+      return { value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: git.repo ? 0 : 128, stdout: git.repo ? `${top}\n` : '', stderr: '' } }
+    })
+    w.root = ROOT
+    for (const repo of [true, false]) {
+      git.repo = repo
+      await $.session.start({ surface: null, isInteractive: true, cwd: nested })
+      await edit($, WORKFLOW, '', '  - uses: actions/checkout@v4')
+    }
+    expect(w.logs.filter(l => l.includes(' uses actions by a moving ref: '))).toEqual([
+      `${WORKFLOW} uses actions by a moving ref: actions/checkout@v4 → ${SHA}`,
+      `${WORKFLOW} uses actions by a moving ref: actions/checkout@v4 → ${SHA}`,
+    ])
   })
 
   test('a lookup whose request fails is logged once, and the note still asks for a pin', async ($, on) => {
