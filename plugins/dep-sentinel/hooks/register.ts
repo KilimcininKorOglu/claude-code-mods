@@ -1,11 +1,13 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
-import { planOf, type Install } from './parse'
+import { planOf, type Install, type Plan } from './parse'
 import { cratesInfo, FETCH_BODY_LIMIT, goInfo, goOldestFirst, npmInfo, npmViewInfo, osvVulns, packagistInfo, pypiInfo, reachedFetchLimit, registryUrl, type Info } from './registry'
 import {
+  bareError,
   checkedLog,
   denyText,
   doneLines,
+  failsClosed,
   failureLines,
   failureText,
   gateCheckedLog,
@@ -44,21 +46,48 @@ const GO_PARENT_TRIES = 4
 type Outcome = { reasons: Reason[]; failure?: Failure }
 
 /**
- * The mode as the store held it at the last read, and the packages an earlier install could not check,
- * each with the install it came from, so the check can be run again: by a later install of the same
- * package, by the gate itself and at each turn's end. `owed` says the model is owed a note for the
- * packages that were still open at the turn's end. A package is keyed by its ecosystem and name
- * (`openKey`), because npm and PyPI can each hold a package of one name. `closed` names the packages of the
- * open finding that were checked since, so the line that closes it names them all.
+ * The on/off setting and the mode as the store held them at the last read, and the packages an earlier
+ * install could not check, each with the install it came from, so the check can be run again: by a later
+ * install of the same package, by the gate itself and at each turn's end. A package is keyed by its
+ * ecosystem and name (`openKey`), because npm and PyPI can each hold a package of one name. `closed` names
+ * the packages of the open finding that were checked since, so the line that closes it names them all.
+ * `owed` says the model is owed a note for the packages that were still open at the turn's end, and
+ * `lastErrors` holds the last failure line of each step (`logOnce`).
  */
-type State = { mode: Mode; open: Map<string, Install>; closed: Map<string, string>; owed: boolean }
+type State = { enabled: boolean; mode: Mode; open: Map<string, Install>; closed: Map<string, string>; owed: boolean; lastErrors: Map<string, string> }
 
 /**
- * Reads the mode from the store, which every window shares, so a change made in another window applies
- * here at the next hook that acts on it. The on/off setting is read fresh by `isEnabled`.
+ * Reads the settings from the store, which every window shares, so a change made in another window applies
+ * here at the next hook that acts on it. A failed `.catch` falls back on the copy this read left.
  */
 async function readSettings($: EngineInterface, state: State): Promise<void> {
+  state.enabled = (await $.store.get(ENABLED_KEY)) !== false
   state.mode = (await $.store.get(MODE_KEY)) === 'deny' ? 'deny' : 'note'
+}
+
+/**
+ * Writes a failure line only when it differs from the last one of the same step, so a failure that repeats
+ * at every turn's end is said once, and a new one is said at once.
+ */
+function logOnce($: EngineInterface, state: State, step: string, text: string): void {
+  if (text !== state.lastErrors.get(step)) $.ui.log(text)
+  state.lastErrors.set(step, text)
+}
+
+/** A failed hook's error as the person reads it; a hook cut at its time limit carries no message. */
+function failureLine(error: { message?: string }): string {
+  return bareError(error.message ?? 'it took too long')
+}
+
+/**
+ * A failed hook's `.catch`: the event goes on as it would without the mod, and the person reads the line
+ * once until the step fails another way. An event that failed beneath the mod rejects the replay again, and
+ * that rejection reaches the caller as it came, with no line from the mod.
+ */
+async function goOn<R>($: EngineInterface, state: State, step: string, line: string, replay: () => Promise<R>): Promise<R> {
+  const r = await replay()
+  logOnce($, state, step, line)
+  return r
 }
 
 /** The key of an open package: two ecosystems' packages of one name are two findings. */
@@ -73,10 +102,6 @@ function openNames(state: State): string[] {
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
-}
-
-async function isEnabled($: EngineInterface): Promise<boolean> {
-  return (await $.store.get(ENABLED_KEY)) !== false
 }
 
 /** GETs a URL and answers its status and body; a network failure throws. */
@@ -250,11 +275,57 @@ async function recheckOpen($: EngineInterface, state: State, now: number): Promi
  * A package they still do not answer for stops the command.
  */
 async function gate($: EngineInterface, state: State, command: string): Promise<string | undefined> {
-  if (state.open.size === 0 || !isGuarded(command) || !(await isEnabled($))) return undefined
+  if (state.open.size === 0 || !isGuarded(command)) return undefined
   await readSettings($, state)
+  if (!state.enabled) return undefined
   await recheckOpen($, state, await $.clock.now())
   if (state.mode !== 'deny' || state.open.size === 0) return undefined
   return gateText(openNames(state))
+}
+
+/** Opens the packages an install ran without a check, and tells the person and the model which and why. */
+async function ranUnchecked($: EngineInterface, state: State, installs: readonly Install[], failures: readonly Failure[], r: ToolCallResult): Promise<ToolCallResult> {
+  for (const p of installs) state.open.set(openKey(p), p)
+  // The note goes to the model, the finding to the person: neither reads the other's channel.
+  const texts = failures.map(failureText)
+  await toPerson($, 'unchecked', 'packages the install did not check', failureLines(failures), uncheckedLog(texts))
+  return withNote(r, uncheckedNote(texts))
+}
+
+/**
+ * Checks an install before it runs: a reason stops it, and a package the registry or OSV.dev did not answer
+ * for runs unchecked and stays open. A skip on request is logged and runs.
+ */
+async function checkInstall($: EngineInterface, state: State, plan: Plan, run: () => Promise<ToolCallResult>): Promise<ToolCallResult> {
+  if (plan.skipped) {
+    const names = plan.installs.map(p => p.name)
+    await toPerson($, 'skipped', 'installs skipped on request', skippedLines(names), `skipped on request: ${names.join(', ')}`)
+    return run()
+  }
+  const now = await $.clock.now()
+  const outcomes = await Promise.all(plan.installs.map(p => checkOne($, p, now)))
+  await closeChecked($, state, checkedOf(plan.installs, outcomes))
+  const reasons = outcomes.flatMap(o => o.reasons)
+  if (reasons.length > 0) return { deny: denyText(reasons.map(textOf)) }
+  const unchecked = plan.installs.filter((_, i) => outcomes[i]?.failure !== undefined)
+  const r = await run()
+  if (unchecked.length === 0) return r
+  return ranUnchecked($, state, unchecked, outcomes.map(o => o.failure).filter((f): f is Failure => f !== undefined), r)
+}
+
+/**
+ * A failed Bash hook. A guarded command in deny mode with a package open stops, because an unmeasured gate
+ * must not let it run. Any other command runs; an install among them ran unchecked, so its packages open as
+ * a finding with the failure as their reason, as a network failure would.
+ */
+async function bashFailed($: EngineInterface, state: State, command: string, why: string, run: () => Promise<ToolCallResult>): Promise<ToolCallResult> {
+  if (isGuarded(command) && failsClosed(state.enabled, state.mode, state.open.size)) {
+    return { deny: `stopped: the gate could not measure the open packages (${why}). Run the command again; there is no way around this gate.` }
+  }
+  const r = await run()
+  const plan = planOf(command)
+  if (plan.skipped || !state.enabled || plan.installs.length === 0) return r
+  return ranUnchecked($, state, plan.installs, plan.installs.map(p => ({ name: p.name, why })), r)
 }
 
 async function setMode($: EngineInterface, state: State, word: string): Promise<string> {
@@ -265,32 +336,33 @@ async function setMode($: EngineInterface, state: State, word: string): Promise<
   return mode === 'deny' ? 'mode deny: git commit, push and merge stop while a package stayed unchecked' : 'mode note: an unchecked package is only reported'
 }
 
-async function statusText($: EngineInterface, state: State): Promise<string> {
+function statusText(state: State): string {
   const open = state.open.size === 0 ? 'no package is open' : `${state.open.size} package(s) still unchecked`
-  return `${(await isEnabled($)) ? 'on' : 'off'} · mode ${state.mode} · ${open}; npm, PyPI, Go, crates.io and Packagist installs are checked`
+  return `${state.enabled ? 'on' : 'off'} · mode ${state.mode} · ${open}; npm, PyPI, Go, crates.io and Packagist installs are checked`
 }
 
 async function runCommand($: EngineInterface, state: State, args: string): Promise<string> {
   const word = args.trim()
   if (word === 'on' || word === 'off') {
     await $.store.set(ENABLED_KEY, word === 'on')
+    state.enabled = word === 'on'
     return word === 'on' ? 'on: each install is checked against its registry and OSV.dev' : 'off: installs run unchecked'
   }
   if (word.startsWith('mode')) return setMode($, state, word.slice(4).trim())
   if (word !== '') return USAGE
   await readSettings($, state)
-  return statusText($, state)
+  return statusText(state)
 }
 
 export const register: Register = on => {
-  const state: State = { mode: 'note', open: new Map(), closed: new Map(), owed: false }
+  const state: State = { enabled: true, mode: 'note', open: new Map(), closed: new Map(), owed: false, lastErrors: new Map() }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
     await $.command.register({ name: 'dep-sentinel', description: 'Package installs checked before they run: status, on, off, mode (dep-sentinel)', argumentHint: '[on | off | mode note | deny]' })
     await readSettings($, state)
     return r
-  })
+  }).catch(($, e, next) => goOn($, state, 'session start', `the session start step failed, ${failureLine(next.error)}`, () => next(e)))
 
   // The engine prints the plugin name in front of command text and log lines, so the texts do not repeat it.
   on('command.run', { command: 'dep-sentinel' }, async ($, e) => ({ text: await runCommand($, state, String(e.args ?? '')) }))
@@ -302,11 +374,13 @@ export const register: Register = on => {
    */
   on('turn.complete', async ($, e, next) => {
     const r = await next(e)
-    if (e.agentId !== undefined || state.open.size === 0 || !(await isEnabled($))) return r
+    if (e.agentId !== undefined || state.open.size === 0) return r
+    await readSettings($, state)
+    if (!state.enabled) return r
     await recheckOpen($, state, await $.clock.now())
     state.owed = state.open.size > 0
     return r
-  })
+  }).catch(($, e, next) => goOn($, state, 'turn end', `the turn end step failed, ${failureLine(next.error)}`, () => next(e)))
 
   // The note goes to the model alone; the person reads the pane, which carries the same finding.
   on('prompt.submit', async (_, e, next) => {
@@ -315,28 +389,21 @@ export const register: Register = on => {
     return next({ ...e, context: [...(e.context ?? []), openNote(openNames(state))] })
   })
 
+  /*
+   * The gate and the install check. The engine skips a failed hook and runs the command, so a failed hook
+   * answers in its `.catch`: closed for a guarded command in deny mode, unchecked for an install.
+   */
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     const stop = await gate($, state, e.command)
     if (stop !== undefined) return { deny: stop }
     const plan = planOf(e.command)
-    if (plan.installs.length === 0 || !(await isEnabled($))) return next(e)
-    if (plan.skipped) {
-      const names = plan.installs.map(p => p.name)
-      await toPerson($, 'skipped', 'installs skipped on request', skippedLines(names), `skipped on request: ${names.join(', ')}`)
-      return next(e)
-    }
-    const now = await $.clock.now()
-    const outcomes = await Promise.all(plan.installs.map(p => checkOne($, p, now)))
-    await closeChecked($, state, checkedOf(plan.installs, outcomes))
-    const reasons = outcomes.flatMap(o => o.reasons)
-    if (reasons.length > 0) return { deny: denyText(reasons.map(textOf)) }
-    const failures = outcomes.map(o => o.failure).filter((f): f is Failure => f !== undefined)
-    const r = await next(e)
-    if (failures.length === 0) return r
-    plan.installs.forEach((p, i) => { if (outcomes[i]?.failure !== undefined) state.open.set(openKey(p), p) })
-    // The note goes to the model, the finding to the person: neither reads the other's channel.
-    const texts = failures.map(failureText)
-    await toPerson($, 'unchecked', 'packages the install did not check', failureLines(failures), uncheckedLog(texts))
-    return withNote(r, uncheckedNote(texts))
+    if (plan.installs.length === 0) return next(e)
+    await readSettings($, state)
+    if (!state.enabled) return next(e)
+    return checkInstall($, state, plan, () => next(e))
+  }).catch(($, e, next) => {
+    // A failure after the command ran keeps its result.
+    if (next.called) return next(e)
+    return bashFailed($, state, e.command, failureLine(next.error), () => next(e))
   })
 }

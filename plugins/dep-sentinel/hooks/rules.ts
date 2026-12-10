@@ -153,6 +153,23 @@ export function isGuarded(command: string): boolean {
   return GUARDED.test(command) || GUARDED.test(shellWords(command)) || quotedRuns(command).some(isGuarded)
 }
 
+/**
+ * Whether a gate that failed before it could measure stops the command. It reads the settings and the open
+ * packages the last read left, because the failure may be the store, and an unmeasured gate must not let the
+ * command run. With no package open, nothing stands to stop the command for.
+ */
+export function failsClosed(enabled: boolean, mode: Mode, openCount: number): boolean {
+  return enabled && mode === 'deny' && openCount > 0
+}
+
+/**
+ * A failure as the person reads it: the engine words one failure apart in different hooks, with and without a
+ * `HooksError: ` prefix and the mod's name, and dropping both lets the mod say a repeated failure once.
+ */
+export function bareError(message: string): string {
+  return message.replace(/^HooksError: /, '').replace(/^dep-sentinel: /, '')
+}
+
 /** The mode of the mod: a note only after an unchecked install, or a note and a gate on git commit, push and merge. */
 export type Mode = 'note' | 'deny'
 

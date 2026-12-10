@@ -52,6 +52,8 @@ type World = {
   down: boolean
   downFor?: string
   store: Map<string, unknown>
+  /** The store cannot be read, as when another window holds its file. */
+  storeFails?: true
 }
 
 const LEFT_PAD = { 'dist-tags': { latest: '1.3.0' }, versions: Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`1.${i}.0`, {}])), time: { created: '2016-01-01T00:00:00Z' } }
@@ -69,7 +71,10 @@ function world(on: On): World {
     down: false,
     store: new Map(),
   }
-  on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
+  on('store.get', (_, e) => {
+    if (w.storeFails === true) throw new Error('the store file is locked')
+    return { value: w.store.get(e.key) }
+  })
   on('store.set', (_, e) => {
     w.store.set(e.key, e.value)
     return { value: undefined }
@@ -301,6 +306,56 @@ describe('dep-sentinel', () => {
     await end('t2')
     // The finding closes once both answered, and names both.
     expect(w.logs.at(-1)).toBe('the registry and OSV.dev answered for the packages that stayed unchecked: lodash · left-pad')
+  })
+
+  // README item 10: there is no bypass. A gate that cannot read its settings stops a guarded command in
+  // deny mode instead of letting it run, and an install it cannot check runs and is named unchecked.
+  test('a gate that cannot measure stops a guarded command in deny mode, and an install it cannot check runs unchecked', async ($, on) => {
+    const w = world(on)
+    w.down = true
+    await $.tool.call({ tool: 'Bash', command: 'npm i lodash' })
+    await $.command.run(run('mode deny'))
+    w.down = false
+    w.storeFails = true
+    const denied = await $.tool.call({ tool: 'Bash', command: 'git commit -m x' })
+    expect(denied.deny).toMatch(/^stopped: the gate could not measure the open packages \(.+\)\. Run the command again; there is no way around this gate\.$/)
+    expect(w.ran).toEqual(['npm i lodash'])
+    // A command the gate does not guard still runs.
+    expect((await $.tool.call({ tool: 'Bash', command: 'git status' })).result).toBe('ok')
+    const r = await $.tool.call({ tool: 'Bash', command: 'npm i left-pad' })
+    expect(r.result).toBe('ok')
+    expect(r.context?.[0]).toBe('dep-sentinel could not check every package, so the install ran unchecked for: left-pad (no implementation for store.get). Tell the user.')
+    w.storeFails = undefined
+    expect((await $.command.run(run(''))).text).toContain('2 package(s) still unchecked')
+  })
+
+  test('a gate that cannot measure stops nothing in note mode or once the mod is off', async ($, on) => {
+    const w = world(on)
+    w.down = true
+    await $.tool.call({ tool: 'Bash', command: 'npm i lodash' })
+    w.storeFails = true
+    expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m x' })).result).toBe('ok')
+    w.storeFails = undefined
+    await $.command.run(run('mode deny'))
+    await $.command.run(run('off'))
+    w.storeFails = true
+    expect((await $.tool.call({ tool: 'Bash', command: 'git push' })).result).toBe('ok')
+    // An off mod checks nothing, so an install it cannot read the settings for runs with no note.
+    expect((await $.tool.call({ tool: 'Bash', command: 'npm i left-pad' })).context).toBe(undefined)
+  })
+
+  // A step of the mod's own that failed lets the event go on as it would without the mod, with one line per
+  // step, said again only when the step fails another way.
+  test('a turn end whose step fails keeps its answer and says so once', async ($, on) => {
+    const w = world(on)
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    const end = (turnId: string) => $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, turnId, reason: 'answer' })
+    w.down = true
+    await $.tool.call({ tool: 'Bash', command: 'npm i lodash' })
+    w.storeFails = true
+    expect((await end('t1')).text).toBe('done')
+    await end('t2')
+    expect(w.logs.slice(1)).toEqual(['the turn end step failed, no implementation for store.get'])
   })
 
   // A package that closed, opened again with a later unchecked install and closed again is one package of
