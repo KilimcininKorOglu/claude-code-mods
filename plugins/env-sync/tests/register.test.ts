@@ -709,9 +709,10 @@ describe('env-sync', () => {
     w.readFails.add(`${ROOT}/.env.example`)
     await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
     await $.prompt.submit({ text: 'next', origin: { kind: 'composer' }, wait: false })
-    expect(notes[0]).toHaveLength(2)
-    expect(notes[0]?.[0]).toContain('.env.example still lacks 1 env variable(s) the code reads: STRIPE_KEY')
-    expect(notes[0]?.[1]).toContain(`${OTHER}/.env.example still lacks 1 env variable(s) the code reads: STRIPE_KEY`)
+    expect(notes).toEqual([[
+      'env-sync: .env.example still lacks 1 env variable(s) the code reads: STRIPE_KEY (src/pay.ts). Add them to .env.example with a placeholder value, or take the reads out.',
+      `env-sync: ${OTHER}/.env.example still lacks 1 env variable(s) the code reads: STRIPE_KEY (src/pay.ts). Add them to ${OTHER}/.env.example with a placeholder value, or take the reads out.`,
+    ]])
   })
 
   // A store that cannot be read at the turn's end leaves the finding standing, and the prompt reads it again.
