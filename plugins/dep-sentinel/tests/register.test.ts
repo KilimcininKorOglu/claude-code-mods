@@ -56,6 +56,10 @@ type World = {
   storeFails?: true
   /** The command table refuses the mod's command. */
   registerFails?: true
+  /** The session start beneath the mod fails. */
+  startFails?: true
+  /** A Bash command beneath the mod fails. */
+  bashFails?: true
 }
 
 const LEFT_PAD = { 'dist-tags': { latest: '1.3.0' }, versions: Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`1.${i}.0`, {}])), time: { created: '2016-01-01T00:00:00Z' } }
@@ -82,7 +86,10 @@ function world(on: On): World {
     return { value: undefined }
   })
   mock.clock(on, { now: NOW })
-  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.start', (_, e) => {
+    if (w.startFails === true) throw new Error('the session start failed beneath')
+    return { cwd: e.cwd }
+  })
   on('command.register', (_, e) => {
     if (w.registerFails === true) throw new Error('the command table is locked')
     return { value: { command: e.name } }
@@ -94,7 +101,11 @@ function world(on: On): World {
     const hit = e.url === 'https://api.osv.dev/v1/query' ? { status: 200, body: w.osv } : w.answers.get(e.url) ?? { status: 404, body: {} }
     return { value: { status: hit.status, ok: hit.status < 300, headers: {}, text: typeof hit.body === 'string' ? hit.body : JSON.stringify(hit.body) } }
   })
-  on('tool.call', { tool: 'Bash' }, (_, e) => { w.ran.push(e.command); return { result: 'ok' } as never })
+  on('tool.call', { tool: 'Bash' }, (_, e) => {
+    if (w.bashFails === true) throw new Error('the command failed beneath')
+    w.ran.push(e.command)
+    return { result: 'ok' } as never
+  })
   return w
 }
 
@@ -457,6 +468,67 @@ describe('dep-sentinel', () => {
     w.storeFails = undefined
     await prompt('free')
     expect(notes[1]?.[0]).toBe('dep-sentinel: 1 package(s) are still installed unchecked: lodash. Run the install again so the registry and OSV.dev answer, or take the package out.')
+  })
+
+  // A failure beneath the mod is the caller's to see; the mod adds no line of its own to it.
+  test('a session start, a turn end or a prompt that fails beneath the mod reaches the caller as it came, with no line', async ($, on) => {
+    const w = world(on)
+    let beneath = false
+    on('turn.complete', (_, e) => {
+      if (beneath) throw new Error('the turn end failed beneath')
+      return { text: e.answer ?? '' }
+    })
+    on('prompt.submit', (_, e) => {
+      if (beneath) throw new Error('the prompt failed beneath')
+      return { text: e.text }
+    })
+    w.down = true
+    await $.tool.call({ tool: 'Bash', command: 'npm i lodash' })
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+    const said = w.logs.length
+    beneath = true
+    w.startFails = true
+    await expect($.session.start({ surface: null, isInteractive: true, cwd: '/Users/u' })).rejects.toThrow(/^no implementation for session\.start/)
+    await expect($.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't2', reason: 'answer' })).rejects.toThrow(/^no implementation for turn\.complete/)
+    await expect($.prompt.submit({ text: 'x', origin: { kind: 'composer' }, wait: false })).rejects.toThrow(/^no implementation for prompt\.submit/)
+    expect(w.logs).toHaveLength(said)
+  })
+
+  // The note is owed until a prompt carries it to the model; one that failed beneath never got there.
+  test('a prompt that fails beneath the mod leaves the note owed, so the next prompt carries it, and only that one', async ($, on) => {
+    const w = world(on)
+    let beneath = false
+    const notes: string[][] = []
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    on('prompt.submit', (_, e) => {
+      if (beneath) throw new Error('the prompt failed beneath')
+      notes.push([...(e.context ?? [])])
+      return { text: e.text }
+    })
+    const prompt = (text: string) => $.prompt.submit({ text, origin: { kind: 'composer' }, wait: false })
+    w.down = true
+    await $.tool.call({ tool: 'Bash', command: 'npm i lodash' })
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+    beneath = true
+    await expect(prompt('lost')).rejects.toThrow(/^no implementation for prompt\.submit/)
+    beneath = false
+    await prompt('again')
+    expect(notes).toEqual([['dep-sentinel: 1 package(s) are still installed unchecked: lodash. Run the install again so the registry and OSV.dev answer, or take the package out.']])
+    await prompt('after')
+    expect(notes.at(-1)).toEqual([])
+  })
+
+  // The gate let the command through, so a failure beneath it is the command's own, not a gate that could not measure.
+  test('a command the gate let through that fails beneath the mod reaches the caller as it came, in deny mode with a package open', async ($, on) => {
+    const w = world(on)
+    w.down = true
+    await $.tool.call({ tool: 'Bash', command: 'npm i lodash' })
+    await $.command.run(run('mode deny'))
+    const said = w.logs.length
+    w.bashFails = true
+    await expect($.tool.call({ tool: 'Bash', command: 'ls' })).rejects.toThrow(/^no implementation for tool\.call/)
+    expect(w.logs).toHaveLength(said)
+    expect((await $.command.run(run(''))).text).toContain('1 package(s) still unchecked')
   })
 
   // A package that closed, opened again with a later unchecked install and closed again is one package of
