@@ -18,15 +18,19 @@ function isPersons(origin: PromptOrigin): boolean {
   return origin.kind === 'composer' || origin.kind === 'bridge'
 }
 
-/** The root of the project the session works in: its git top level, else its directory. */
+/**
+ * The root of the project the session started in: its git top level, else the directory it started in. A
+ * reload runs the session start again at the shell's directory, which a Bash `cd` moved, so git is asked
+ * from `$.session.root()`, never from `$.session.cwd()`.
+ */
 async function resolveRoot($: EngineInterface): Promise<string> {
-  const cwd = await $.session.cwd()
+  const start = await $.session.root()
   try {
-    const r = await $.process.run(['git', 'rev-parse', '--show-toplevel'], { cwd, timeoutMs: 10_000 })
-    return r.exitCode === 0 && r.stdout.trim() !== '' ? r.stdout.trim() : cwd
+    const r = await $.process.run(['git', 'rev-parse', '--show-toplevel'], { cwd: start, timeoutMs: 10_000 })
+    return r.exitCode === 0 && r.stdout.trim() !== '' ? r.stdout.trim() : start
   } catch {
     // git is missing, or the command did not run: the session's directory is the project.
-    return cwd
+    return start
   }
 }
 

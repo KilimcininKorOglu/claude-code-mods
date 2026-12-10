@@ -13,7 +13,9 @@ const BAND = { hasSurvey: false, isWorking: false, maxRows: 10, bodyColumns: 100
 
 /**
  * The prompts that reached the engine beneath the plugin, with their origin, the lines it logged, and
- * what it kept in the store. `drop` makes the engine drop a submitted prompt with that reason.
+ * what it kept in the store. `drop` makes the engine drop a submitted prompt with that reason. `root` is
+ * the directory the session started in, `cwd` the shell's directory, which a Bash `cd` moves; `top` makes
+ * git answer by the directory it is asked from, as git does.
  */
 type World = {
   entered: { text: string; origin?: PromptOrigin }[]
@@ -22,7 +24,16 @@ type World = {
   gitFails?: true
   drop?: string
   root: string
+  cwd?: string
+  top?: string
   clock: MockClock
+}
+
+/** `git rev-parse --show-toplevel` as git answers it in `dir`: `top` when `dir` lies in it, else exit 128. */
+function topAnswer(top: string, dir: string) {
+  return `${dir}/`.startsWith(`${top}/`)
+    ? { exitCode: 0, stdout: `${top}\n`, stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+    : { exitCode: 128, stdout: '', stderr: 'fatal: not a git repository', isStdoutTruncated: false, isStderrTruncated: false }
 }
 
 function world(on: On, store: Record<string, unknown> = {}): World {
@@ -31,11 +42,15 @@ function world(on: On, store: Record<string, unknown> = {}): World {
   on('store.get', (_, e) => ({ value: w.store[e.key] }))
   on('store.set', (_, e) => { w.store[e.key] = e.value; return { value: undefined } })
   on('store.delete', (_, e) => { delete w.store[e.key]; return { value: undefined } })
-  // git answers with the repository root, so the project is its last path part.
-  on('session.cwd', () => ({ value: w.root }))
-  on('process.run', () => {
+  on('session.root', () => ({ value: w.root }))
+  // The shell's directory, which a Bash `cd` moves; the mod must not take its project from it.
+  on('session.cwd', () => ({ value: w.cwd ?? w.root }))
+  on('process.run', (_, e) => {
     // A throwing world hook reaches the mod as a rejected call, as a missing git does.
     if (w.gitFails === true) throw new Error('git: command not found')
+    const dir = (e as unknown as { init?: { cwd?: string } }).init?.cwd ?? w.cwd ?? w.root
+    // Without `top`, git answers with the repository root, so the project is its last path part.
+    if (w.top !== undefined) return { value: topAnswer(w.top, dir) }
     return { value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: `${w.root}\n`, stderr: '' } }
   })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -130,6 +145,21 @@ describe('prompt-deck', () => {
     for (let i = 0; i < 3; i++) await $.prompt.submit(typed('devam et'))
     expect((await $.command.run(run('list'))).text).toBe('on · project app\n1. devam et (3)')
     expect(w.store['counts:/Users/u/app']).not.toBe(undefined)
+  })
+
+  test('a reload after a cd keeps the deck of the project the session started in', async ($, on) => {
+    const w = world(on, { 'counts:/Users/u/app': { 'devam et': { n: 4, last: 5 } } })
+    const nested = '/Users/u/app/vendor/lib'
+    w.cwd = nested
+    // A reload runs the session start again at the shell's directory: once a nested repository, once a
+    // folder outside any.
+    for (const top of [nested, '/Users/other']) {
+      w.top = top
+      await $.session.start({ surface: null, isInteractive: true, cwd: nested })
+      expect((await $.command.run(run('list'))).text, top).toBe('on · project app\n1. devam et (4)')
+    }
+    await $.prompt.submit(typed('başka'))
+    expect(Object.keys(w.store).filter(k => k.startsWith('counts:'))).toEqual(['counts:/Users/u/app'])
   })
 
   test('each checkout keeps its own deck by its full path, also two checkouts of the same name', async ($, on) => {
