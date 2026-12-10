@@ -715,6 +715,25 @@ describe('config-parse', () => {
     expect(notes).toEqual([['config-parse: 1 file(s) still do not parse: package.json. Fix them.'], []])
   })
 
+  test('a turn that ends while the mod is off owes nothing, also once it is on again', async ($, on) => {
+    const w = world(on)
+    const notes: string[][] = []
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    on('prompt.submit', (_, e) => {
+      notes.push([...(e.context ?? [])])
+      return { text: e.text }
+    })
+    await started($)
+    w.file = '{"a": 1,}'
+    await edit($, 'package.json')
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+    await $.command.run(run('off'))
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't2', reason: 'answer' })
+    await $.command.run(run('on'))
+    await $.prompt.submit({ text: 'next', origin: { kind: 'composer' }, wait: false })
+    expect(notes).toEqual([[]])
+  })
+
   test('a mode word with more after it is no mode, and the store keeps what it held', async ($, on) => {
     const w = world(on)
     await started($)
