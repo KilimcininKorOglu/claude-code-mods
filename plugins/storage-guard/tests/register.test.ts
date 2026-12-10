@@ -312,6 +312,50 @@ describe('storage-guard', () => {
     expect(w.logs.at(-1)).toBe('browser storage instead of a cookie: web/auth.ts:1')
   })
 
+  // A note is owed to the mod as it stands at the prompt: one turned off since the turn ended owes nothing.
+  test('a note owed at the turn end is not sent once another window turned the mod off', async ($, on) => {
+    const w = world(on)
+    const notes: string[][] = []
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    on('prompt.submit', (_, e) => {
+      notes.push([...(e.context ?? [])])
+      return { text: e.text }
+    })
+    const prompt = (text: string) => $.prompt.submit({ text, origin: { kind: 'composer' }, wait: false })
+    await started($)
+    w.file = `${SAVE}\n`
+    await edit($, 'src/auth.ts', 'save(token)', SAVE)
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+    w.store.set('enabled', false)
+    await prompt('off')
+    // Turned on again, the mod still owes nothing until a turn ends.
+    w.store.set('enabled', true)
+    await prompt('on')
+    expect(notes).toEqual([[], []])
+  })
+
+  test('a prompt whose step fails goes through, says so once, and keeps the note owed', async ($, on) => {
+    const w = world(on)
+    const notes: string[][] = []
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    on('prompt.submit', (_, e) => {
+      notes.push([...(e.context ?? [])])
+      return { text: e.text }
+    })
+    const prompt = (text: string) => $.prompt.submit({ text, origin: { kind: 'composer' }, wait: false })
+    await started($)
+    w.file = `${SAVE}\n`
+    await edit($, 'src/auth.ts', 'save(token)', SAVE)
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+    w.storeFails = true
+    await prompt('first')
+    await prompt('second')
+    expect(w.logs.filter(l => l.startsWith('the prompt step failed'))).toEqual([expect.stringMatching(/^the prompt step failed, no implementation for store\.get/)])
+    w.storeFails = undefined
+    await prompt('third')
+    expect(notes).toEqual([[], [], ['storage-guard: 1 place(s) still store data in localStorage or sessionStorage: src/auth.ts:1. Move the data to a cookie, or take the lines out.']])
+  })
+
   test('the turn end reads the open file again and the next prompt carries the note', async ($, on) => {
     const w = world(on)
     const notes: string[][] = []
