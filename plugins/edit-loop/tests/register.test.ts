@@ -16,10 +16,18 @@ const NOTE = 'edit-loop: this turn edited hooks/a.ts 5 times. Stop editing it, r
 /**
  * `fail` makes the next edit fail beneath the plugin; `logs` holds the lines the person sees; `cwd` is the
  * shell's directory, which a Bash `cd` moves; `root` is the directory the session started in, `cwd` when unset;
- * `top` is the repository git answers for a directory inside it, undefined outside any; `store` is the store
- * every window shares, which a test writes as another window.
+ * `top` is the repository git answers for a directory inside it, undefined outside any; `gitDown` makes git not
+ * run at all; `store` is the store every window shares, which a test writes as another window.
  */
-type World = { fail: boolean; logs: string[]; cwd: string; root?: string; top?: string; store: Map<string, unknown> }
+type World = {
+  fail: boolean
+  logs: string[]
+  cwd: string
+  root?: string
+  top?: string
+  gitDown?: true
+  store: Map<string, unknown>
+}
 
 /** `git rev-parse --show-toplevel` as git answers it in `dir`: the repository holding it, else exit 128. */
 function gitAnswer(w: World, dir: string) {
@@ -41,7 +49,10 @@ function world(on: On): World {
   on('session.root', () => ({ value: w.root ?? w.cwd }))
   // The shell's directory, which a Bash `cd` moves; the mod must not take its root from it.
   on('session.cwd', () => ({ value: w.cwd }))
-  on('process.run', (_, e) => ({ value: gitAnswer(w, e.init?.cwd ?? w.cwd) }))
+  on('process.run', (_, e) => {
+    if (w.gitDown === true) throw new Error('git did not run')
+    return { value: gitAnswer(w, e.init?.cwd ?? w.cwd) }
+  })
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   const answer = () => (w.fail ? { result: 'Error', text: 'String not found', isError: true } : { result: 'ok' }) as never
@@ -180,6 +191,12 @@ describe('edit-loop', () => {
       for (let i = 0; i < 3; i++) await edit($, `${nested}/${name}.ts`)
       expect(w.logs.at(-1)).toBe(`3rd edit of vendor/lib/${name}.ts in this turn`)
     }
+    // Once more where git does not run at all.
+    w.gitDown = true
+    await $.session.start({ surface: null, isInteractive: true, cwd: nested })
+    await $.turn.start({ text: 'go', turnId: 't-c' } as never)
+    for (let i = 0; i < 3; i++) await edit($, `${nested}/c.ts`)
+    expect(w.logs.at(-1)).toBe('3rd edit of vendor/lib/c.ts in this turn')
   })
 
   test('an edit before any session start shows its path against the directory the session started in', async ($, on) => {
