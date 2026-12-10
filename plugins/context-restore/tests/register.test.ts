@@ -58,6 +58,8 @@ type World = {
   drop: boolean
   /** Every path the mod read the text of. */
   read: string[]
+  /** Paths whose stat and read fail, while every other path answers. */
+  failPaths: Set<string>
   clock: ReturnType<typeof mock.clock>
 }
 
@@ -104,6 +106,7 @@ function world(on: On, env: Record<string, string> = { HOME: '/Users/u' }): Worl
     probed: [],
     drop: false,
     read: [],
+    failPaths: new Set(),
     clock: mock.clock(guarded(on, fail, unset), { now: T0 }),
   }
   on('store.get', (_, e) => {
@@ -138,10 +141,12 @@ function world(on: On, env: Record<string, string> = { HOME: '/Users/u' }): Worl
   })
   on('fs.stat', (_, e) => {
     failIf(fail, 'fs.stat')
+    if (w.failPaths.has(e.path)) throw new Error(`EACCES ${e.path}`)
     return { value: { kind: 'file' as const, size: 1, mtimeMs: w.files.get(e.path)?.mtimeMs ?? 0, isLink: false } }
   })
   on('fs.read', (_, e) => {
     failIf(fail, 'fs.read')
+    if (w.failPaths.has(e.path)) throw new Error(`EACCES ${e.path}`)
     w.read.push(e.path)
     const f = w.files.get(e.path)
     if (f === undefined) throw new Error(`ENOENT ${e.path}`)
@@ -302,11 +307,56 @@ describe('context-restore', () => {
     w.fail.add('fs.read')
     await prompt($)
     await prompt($)
-    expect(w.logs).toEqual(['a changed rules file was not read, so the model keeps its earlier text: no implementation for fs.read'])
+    expect(w.logs).toEqual([`${RULES_FILE} was not read, so the model keeps its earlier text of it: no implementation for fs.read`])
     expect(w.notes).toEqual([[], []])
     w.fail.delete('fs.read')
     await prompt($)
     expect(w.notes.at(-1)?.[0]?.endsWith('\n\nUse parameters, always.')).toBe(true)
+  })
+
+  test('a changed rules file that cannot be read leaves the other changed files to go, and goes itself once it reads', async ($, on) => {
+    const w = world(on)
+    const api = '/Users/u/.claude/rules/api.md'
+    w.files.set(api, { text: 'Version every route.', mtimeMs: T0 - 5 })
+    await started($)
+    // The unreadable file is recorded first, so the files after it are still read.
+    await $.prompt.attachment({ type: 'instructions', text: `Contents of ${api} (user's private global instructions for all projects):\n\nVersion every route.`, origin: { kind: 'engine' } })
+    await $.prompt.attachment({ type: 'instructions', text: `Contents of ${RULES_FILE} (user's private global instructions for all projects):\n\nUse parameters.`, origin: { kind: 'engine' } })
+    w.files.set(RULES_FILE, { text: 'Use parameters, always.', mtimeMs: T0 + 10 })
+    w.files.set(api, { text: 'Version every route, from v1.', mtimeMs: T0 + 10 })
+    w.failPaths.add(api)
+    await prompt($)
+    expect(w.notes.at(-1)?.map(n => n.split('\n\n').at(-1))).toEqual(['Use parameters, always.'])
+    await prompt($)
+    expect(w.notes.at(-1)).toEqual([])
+    w.failPaths.delete(api)
+    await prompt($)
+    expect(w.notes.at(-1)?.map(n => n.split('\n\n').at(-1))).toEqual(['Version every route, from v1.'])
+    expect(w.logs).toEqual([
+      `${api} was not read, so the model keeps its earlier text of it: no implementation for fs.stat`,
+      'changed on disk, the new text went to the model: db.md',
+      'changed on disk, the new text went to the model: api.md',
+    ])
+  })
+
+  test('two changed rules files that cannot be read say so once each across prompts', async ($, on) => {
+    const w = world(on)
+    const api = '/Users/u/.claude/rules/api.md'
+    w.files.set(api, { text: 'Version every route.', mtimeMs: T0 - 5 })
+    await started($)
+    await $.prompt.attachment({ type: 'instructions', text: `Contents of ${RULES_FILE} (user's private global instructions for all projects):\n\nUse parameters.`, origin: { kind: 'engine' } })
+    await $.prompt.attachment({ type: 'instructions', text: `Contents of ${api} (user's private global instructions for all projects):\n\nVersion every route.`, origin: { kind: 'engine' } })
+    w.files.set(RULES_FILE, { text: 'Use parameters, always.', mtimeMs: T0 + 10 })
+    w.files.set(api, { text: 'Version every route, from v1.', mtimeMs: T0 + 10 })
+    w.failPaths.add(RULES_FILE)
+    w.failPaths.add(api)
+    await prompt($)
+    await prompt($)
+    expect(w.notes).toEqual([[], []])
+    expect(w.logs).toEqual([
+      `${RULES_FILE} was not read, so the model keeps its earlier text of it: no implementation for fs.stat`,
+      `${api} was not read, so the model keeps its earlier text of it: no implementation for fs.stat`,
+    ])
   })
 
   test('a rules file the session read and that changed on disk reaches the model once', async ($, on) => {

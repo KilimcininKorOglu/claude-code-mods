@@ -242,32 +242,37 @@ async function recordRules($: EngineInterface, state: State, text: string): Prom
 type Change = { label: string; path: string; at: number; text: string }
 
 /**
- * The rules files whose text changed on disk since the session read them. Their records keep the old time
- * and text until the prompt that carries them entered (`recordChanges`), so a prompt that fails or is dropped
- * leaves them owed. A file written again with the same text (an editor's save, a checkout) takes its new time
- * at once and sends nothing, because its whole text would reach the model for no change (measured: a touched
- * CLAUDE.md sent 21 KB).
+ * One rules file's change since the session read it. Its record keeps the old time and text until the prompt
+ * that carries it entered (`recordChanges`), so a prompt that fails or is dropped leaves it owed. A file
+ * written again with the same text (an editor's save, a checkout) takes its new time at once and sends
+ * nothing, because its whole text would reach the model for no change (measured: a touched CLAUDE.md sent
+ * 21 KB).
+ */
+async function changedRule($: EngineInterface, state: State, path: string, seen: { at: number; text: string }): Promise<Change | undefined> {
+  const at = await mtimeOf($, path)
+  if (at === undefined || at === seen.at) return undefined
+  const text = String(await $.fs.read(path))
+  if (text !== seen.text) return { label: baseName(path), path, at, text }
+  state.rules.set(path, { at, text })
+  return undefined
+}
+
+/**
+ * The rules files whose text changed on disk. Each file is read on its own: one that cannot be read keeps
+ * its old record, so the next prompt tries it again, and the others still go. Each file's failure is said
+ * once.
  */
 async function changedRules($: EngineInterface, state: State): Promise<Change[]> {
   const out: Change[] = []
   for (const [path, seen] of state.rules) {
-    const at = await mtimeOf($, path)
-    if (at === undefined || at === seen.at) continue
-    const text = String(await $.fs.read(path))
-    if (text === seen.text) state.rules.set(path, { at, text })
-    else out.push({ label: baseName(path), path, at, text })
+    try {
+      const change = await changedRule($, state, path, seen)
+      if (change !== undefined) out.push(change)
+    } catch (err) {
+      logOnce($, state, `rules ${path}`, `${path} was not read, so the model keeps its earlier text of it: ${errorText(err)}`)
+    }
   }
   return out
-}
-
-/** The changed rules files, or none when one could not be read, said once. */
-async function readChanges($: EngineInterface, state: State): Promise<Change[]> {
-  try {
-    return await changedRules($, state)
-  } catch (err) {
-    logOnce($, state, 'rules', `a changed rules file was not read, so the model keeps its earlier text: ${errorText(err)}`)
-    return []
-  }
 }
 
 /** Records the new time and text of the rules files a prompt that entered carried. */
@@ -347,7 +352,7 @@ export const register: Register = on => {
     // No rules file was recorded, so there is nothing to compare.
     if (state.rules.size === 0) return next(e)
     if ((await settingOf($, state)) !== true) return next(e)
-    const changes = await readChanges($, state)
+    const changes = await changedRules($, state)
     if (changes.length === 0) return next(e)
     const r = await next({ ...e, context: [...(e.context ?? []), ...changes.map(c => changedNote(c.label, c.path, c.text))] })
     if (r.drop !== undefined) return r
