@@ -74,7 +74,7 @@ async function homeRootOf($: EngineInterface, start: string): Promise<string> {
 }
 
 /** The directories the command's commits may run in, and the HEAD each of their repositories had before it. */
-type Before = { dirs: string[]; heads: Map<string, string> }
+type Before = { dirs: string[]; heads: Map<string, string>; unread: Set<string> }
 
 /**
  * Writes a failure line only when it differs from the last one of the same step, so a failure that repeats
@@ -139,22 +139,30 @@ async function standingDir($: EngineInterface, dir: string): Promise<string> {
 
 /**
  * The directories this command's commits may run in and the HEAD of each of their repositories before the
- * command runs. A directory the text cannot tell, or a git that does not run, leaves the commit unchecked and
- * says so; the gate has already measured the roots its findings came from.
+ * command runs. A directory the text cannot tell leaves the commit unchecked and says so; the gate has already
+ * measured the roots its findings came from. A directory git cannot read is reported and kept in `unread`, and
+ * the other directories are still read.
  */
 async function beforeCommit($: EngineInterface, state: State, command: string): Promise<Before | undefined> {
+  let dirs: string[]
   try {
-    const dirs = commitDirs(command, await $.session.cwd())
-    const heads = new Map<string, string>()
-    for (const dir of dirs) {
-      const repo = await repoAt($, await standingDir($, dir))
-      if (repo !== undefined) heads.set(repo.root, repo.head)
-    }
-    return { dirs, heads }
+    dirs = commitDirs(command, await $.session.cwd())
   } catch (err) {
     await report($, state, err)
     return undefined
   }
+  const heads = new Map<string, string>()
+  const unread = new Set<string>()
+  for (const dir of dirs) {
+    try {
+      const repo = await repoAt($, await standingDir($, dir))
+      if (repo !== undefined) heads.set(repo.root, repo.head)
+    } catch (err) {
+      unread.add(dir)
+      await report($, state, err)
+    }
+  }
+  return { dirs, heads, unread }
 }
 
 /** A manifest or lockfile in the working tree; an empty answer leaves every changed line counted. */
@@ -362,13 +370,16 @@ async function madeCommit($: EngineInterface, before: string | undefined, after:
 
 /**
  * Each repository among the command's directories that holds a commit the command made, once. A directory git
- * cannot read is reported and leaves the other directories read, so their repositories still get notes.
+ * cannot read is reported and leaves the other directories read, so their repositories still get notes. A
+ * directory git could not read before the command is skipped: with no HEAD from before, the reflog would name an
+ * older commit as this command's.
  */
 async function committedRoots($: EngineInterface, state: State, before: Before): Promise<{ ok: boolean; roots: string[] }> {
   const seen = new Set<string>()
   const roots: string[] = []
-  let ok = true
+  let ok = before.unread.size === 0
   for (const dir of before.dirs) {
+    if (before.unread.has(dir)) continue
     try {
       const repo = await repoAt($, dir)
       if (repo === undefined || seen.has(repo.root)) continue
