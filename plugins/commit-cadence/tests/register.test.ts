@@ -448,6 +448,23 @@ describe('commit-cadence', () => {
     expect(w.contexts.at(-1)).toEqual([noteText(['src/app.ts', 'src/new.ts'])])
   })
 
+  test('an off the store refuses leaves the mod on here, so an off in another window still forgets the paths and an on reports the tree again', async ($, on) => {
+    const store: Record<string, unknown> = {}
+    const w = world(on, store)
+    await started($)
+    w.status = DIRTY
+    await $.turn.complete(turn())
+    w.unwritable = ['open:/work']
+    await expect($.command.run(run('off'))).rejects.toThrow(/^no implementation for command\.run/)
+    w.unwritable = undefined
+    store.enabled = false
+    await $.turn.complete(turn())
+    expect(store['open:/work']).toEqual({ paths: [], keys: ['dirty-2'] })
+    delete store.enabled
+    await $.turn.complete(turn())
+    expect(w.logs).toEqual(['2 uncommitted file(s): src/app.ts, src/new.ts', '2 uncommitted file(s): src/app.ts, src/new.ts'])
+  })
+
   test('an off whose setting the store refuses fails after the finding is forgotten, so the mod stays on and the next turn reports the tree again', async ($, on) => {
     const store: Record<string, unknown> = {}
     const w = world(on, store)
