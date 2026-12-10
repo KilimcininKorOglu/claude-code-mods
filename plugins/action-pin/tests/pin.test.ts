@@ -127,7 +127,7 @@ describe('pin', () => {
     // aliases skipped; the gate reads no shell words, so a search for the text stops too.
     for (const command of [
       'bash -c "git commit -m x"', "sh -c 'git push'", 'eval "git merge main"', '\\git commit -m x', '`git commit -m x`',
-      'rg "git commit" .',
+      'rg "git commit" .', '`git push`', '\\git merge', 'g"i"t push',
       // bash(1) removes quotes and backslashes from a word and joins a line a backslash ends, so each of
       // these runs `git commit`, `git push` or `git merge`.
       'git "commit" -m x', "git 'push'", 'git \\\ncommit -m x', 'g"i"t commit', 'git c\\ommit', "git me''rge main",
