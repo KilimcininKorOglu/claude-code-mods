@@ -47,16 +47,22 @@ const SOURCE = 'const k = process.env.STRIPE_KEY\nconst d = process.env.DB_URL\n
 /**
  * `head` moves to `next` when the commit runs; `files` are the files on disk; `showFails` makes git show fail;
  * `notRepo` makes the directory no repository; `store` is the store every window shares, which a test
- * writes as another window.
+ * writes as another window; `storeFails` makes it unreadable, as when another window holds its file.
  */
-type World = { head: string; next: string; files: Map<string, string>; argv: string[]; logs: string[]; commitFails: boolean; showFails: boolean; notRepo: boolean; store: Map<string, unknown> }
+type World = {
+  head: string; next: string; files: Map<string, string>; argv: string[]; logs: string[]; commitFails: boolean; showFails: boolean
+  notRepo: boolean; store: Map<string, unknown>; storeFails?: true
+}
 
 function world(on: On): World {
   const w: World = {
     head: 'aaa', next: 'bbb', files: new Map([[`${ROOT}/.env.example`, 'DB_URL=postgres://localhost/app\n'], [PAY, SOURCE]]),
     argv: [], logs: [], commitFails: false, showFails: false, notRepo: false, store: new Map(),
   }
-  on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
+  on('store.get', (_, e) => {
+    if (w.storeFails === true) throw new Error('the store file is locked')
+    return { value: w.store.get(e.key) }
+  })
   on('store.set', (_, e) => {
     w.store.set(e.key, e.value)
     return { value: undefined }
@@ -211,6 +217,20 @@ describe('env-sync', () => {
     expect(w.head).toBe('bbb')
   })
 
+  test('a gate that cannot read its settings stops a guarded command in deny mode and nothing in note mode', async ($, on) => {
+    const w = world(on)
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m pay' })
+    w.storeFails = true
+    // The last mode read is note: the push runs.
+    expect((await $.tool.call({ tool: 'Bash', command: 'git push' })).result).toBe('ok')
+    w.storeFails = undefined
+    await $.command.run(run('mode deny'))
+    w.storeFails = true
+    const denied = await $.tool.call({ tool: 'Bash', command: 'git push' })
+    expect(denied.deny).toMatch(/^stopped: the gate could not measure the open variables \(.+\)\. Run the command again; there is no way around this gate\.$/)
+    expect((await $.tool.call({ tool: 'Bash', command: 'git status' })).result).toBe('ok')
+  })
+
   test('the turn end measures the open variable again and the next prompt carries the note', async ($, on) => {
     const w = world(on)
     const notes: string[][] = []
@@ -271,5 +291,16 @@ describe('env-sync', () => {
     expect(bar.sections).toEqual([{ key: 'unchecked', title: 'not checked', lines: ["the commit's env reads were not checked: the commit's directory is not known: cd $D"] }])
     expect(bar.kinds).toEqual(['warn'])
     expect(w.logs).toEqual([])
+  })
+
+  test('a turn end whose step fails keeps its answer and says so once', async ($, on) => {
+    const w = world(on)
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    const end = (turnId: string) => $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, turnId, reason: 'answer' })
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m pay' })
+    w.storeFails = true
+    expect((await end('t1')).text).toBe('done')
+    await end('t2')
+    expect(w.logs.slice(1)).toEqual(['the turn end step failed, no implementation for store.get'])
   })
 })

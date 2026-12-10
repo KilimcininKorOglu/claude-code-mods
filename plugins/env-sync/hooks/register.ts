@@ -1,6 +1,6 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
-import { commitDir, denyText, diffReads, doneLines, doneLog, doneTitle, fileReads, isCommit, isGuarded, listedNames, logText, modeOf, noteText, openNote, openReads, REFERENCE_FILES, sectionKey, sidebarLines, type Line, type Mode, type Open } from './env'
+import { bareError, commitDir, denyText, diffReads, doneLines, doneLog, doneTitle, failsClosed, fileReads, isCommit, isGuarded, listedNames, logText, modeOf, noteText, openNote, openReads, REFERENCE_FILES, sectionKey, sidebarLines, type Line, type Mode, type Open } from './env'
 
 const ENABLED_KEY = 'enabled'
 const MODE_KEY = 'mode'
@@ -8,12 +8,12 @@ const MODE_KEY = 'mode'
 const USAGE = 'expects nothing (the status), on, off or mode note | deny'
 
 /**
- * The on/off setting and the mode as the store held them at the last read, and the last error logged,
- * so the same one is logged once. `open` holds the variables the last finding named, so a commit that
- * adds them all closes it, and in `deny` mode it also holds the gate shut. `owed` is the reference file
- * the model is owed a note against, set at the turn's end while the finding stands.
+ * The on/off setting and the mode as the store held them at the last read; the last commit error and the
+ * last failure of each hook step, so the same one is said once. `open` holds the variables the last finding
+ * named, so a commit that adds them all closes it, and in `deny` mode it also holds the gate shut. `owed` is
+ * the reference file the model is owed a note against, set at the turn's end while the finding stands.
  */
-type State = { enabled: boolean; mode: Mode; lastError?: string; open: Open[]; owed?: string }
+type State = { enabled: boolean; mode: Mode; lastError?: string; lastErrors: Map<string, string>; open: Open[]; owed?: string }
 
 /**
  * Reads the on/off setting and the mode from the store, which every window shares, so a change made in
@@ -29,6 +29,31 @@ type Before = { root: string; head: string }
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
+}
+
+/**
+ * Writes a failure line only when it differs from the last one of the same step, so a failure that repeats
+ * at every turn's end is said once, and a new one is said at once.
+ */
+function logOnce($: EngineInterface, state: State, step: string, text: string): void {
+  if (text !== state.lastErrors.get(step)) $.ui.log(text)
+  state.lastErrors.set(step, text)
+}
+
+/** A failed hook's error as the person reads it; a hook cut at its time limit carries no message. */
+function failureLine(error: { message?: string }): string {
+  return bareError(error.message ?? 'it took too long')
+}
+
+/**
+ * A failed hook's `.catch`: the event goes on as it would without the mod, and the person reads the line
+ * once until the step fails another way. An event that failed beneath the mod rejects the replay again, and
+ * that rejection reaches the caller as it came, with no line from the mod.
+ */
+async function goOn<R>($: EngineInterface, state: State, step: string, line: string, replay: () => Promise<R>): Promise<R> {
+  const r = await replay()
+  logOnce($, state, step, line)
+  return r
 }
 
 /**
@@ -179,19 +204,28 @@ async function afterCommit($: EngineInterface, state: State, before: Before, r: 
  * The gate: in deny mode a commit, push or merge waits while the reference file still lacks a variable.
  * The reference file is read again first, so a commit that added the variables opens the gate itself. Which
  * files a commit holds is read from what the shell runs (`git add x && git commit`), so every commit stops alike.
+ * A measure that fails throws, and the hook's `.catch` stops the command.
  */
 async function gate($: EngineInterface, state: State, command: string): Promise<{ deny: string } | undefined> {
-  if (!state.enabled || state.mode !== 'deny' || state.open.length === 0 || !isGuarded(command)) return undefined
-  try {
-    const before = await beforeCommit($, state, command)
-    const reference = before === undefined ? undefined : await referenceFile($, before.root)
-    if (before === undefined || reference === undefined) return undefined
-    await recheckOpen($, state, before.root, reference, listedNames(await $.fs.read(`${before.root}/${reference}`)))
-    return state.open.length === 0 ? undefined : { deny: denyText(state.open.map(o => o.name), reference) }
-  } catch (err) {
-    await report($, state, err)
-    return undefined
+  if (!failsClosed(state.enabled, state.mode, state.open.length) || !isGuarded(command)) return undefined
+  const before = await beforeCommit($, state, command)
+  const reference = before === undefined ? undefined : await referenceFile($, before.root)
+  if (before === undefined || reference === undefined) return undefined
+  await recheckOpen($, state, before.root, reference, listedNames(await $.fs.read(`${before.root}/${reference}`)))
+  return state.open.length === 0 ? undefined : { deny: denyText(state.open.map(o => o.name), reference) }
+}
+
+/**
+ * A Bash step that failed before the command ran. In deny mode a guarded command stops while a finding is
+ * open, because a gate that cannot measure does not open; anything else runs, and a commit is said unchecked.
+ */
+async function bashFailed($: EngineInterface, state: State, command: string, why: string, run: () => Promise<ToolCallResult>): Promise<ToolCallResult> {
+  if (isGuarded(command) && failsClosed(state.enabled, state.mode, state.open.length)) {
+    return { deny: `stopped: the gate could not measure the open variables (${why}). Run the command again; there is no way around this gate.` }
   }
+  if (isCommit(command)) await report($, state, new Error(why))
+  else logOnce($, state, 'bash', `the Bash step failed, ${why}`)
+  return run()
 }
 
 async function setMode($: EngineInterface, state: State, arg: string): Promise<string> {
@@ -220,7 +254,7 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
 }
 
 export const register: Register = on => {
-  const state: State = { enabled: true, mode: 'note', open: [] }
+  const state: State = { enabled: true, mode: 'note', lastErrors: new Map(), open: [] }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
@@ -243,7 +277,7 @@ export const register: Register = on => {
     if (!state.enabled) return r
     state.owed = await recheckNow($, state)
     return r
-  })
+  }).catch(($, e, next) => goOn($, state, 'turn end', `the turn end step failed, ${failureLine(next.error)}`, () => next(e)))
 
   // The note goes to the model alone; the person reads the pane, which carries the same finding.
   on('prompt.submit', async (_, e, next) => {
@@ -263,5 +297,9 @@ export const register: Register = on => {
     const before = await beforeCommit($, state, e.command)
     const r = await next(e)
     return before === undefined ? r : afterCommit($, state, before, r)
+  }).catch(($, e, next) => {
+    // A failure after the command ran keeps its result.
+    if (next.called) return next(e)
+    return bashFailed($, state, e.command, failureLine(next.error), () => next(e))
   })
 }
