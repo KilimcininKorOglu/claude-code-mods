@@ -812,6 +812,19 @@ describe('config-parse', () => {
     expect(notes.at(-1)).toEqual([])
   })
 
+  // The gate let the command through, so a failure beneath it is the command's own, not a gate that could not measure.
+  test('a command the gate let through that fails beneath the mod reaches the caller as it came, in deny mode with a finding open', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.file = '{"a": 1,}'
+    await edit($, 'package.json')
+    await $.command.run(run('mode deny'))
+    const said = w.logs.length
+    w.bashFails = true
+    await expect(bash($, 'ls')).rejects.toThrow(/^no implementation for tool\.call/)
+    expect(w.logs).toHaveLength(said)
+  })
+
   test('the turn end measures the open file again and the next prompt carries the note', async ($, on) => {
     const w = world(on)
     const notes: string[][] = []
