@@ -367,4 +367,11 @@ describe('env-sync', () => {
     await prompt('free')
     expect(notes[1]).toEqual(['env-sync: .env.example still lacks 1 env variable(s) the code reads: STRIPE_KEY (src/pay.ts). Add them to .env.example with a placeholder value, or take the reads out.'])
   })
+
+  test('only the word mode is the mode command, and the store keeps what it held', async ($, on) => {
+    const w = world(on)
+    expect((await $.command.run(run('modedeny'))).text).toBe('expects nothing (the status), on, off or mode note | deny')
+    expect((await $.command.run(run('mode deny now'))).text).toBe('mode expects note or deny')
+    expect(w.store.has('mode')).toBe(false)
+  })
 })
