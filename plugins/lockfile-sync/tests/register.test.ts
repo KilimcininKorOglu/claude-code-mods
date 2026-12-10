@@ -715,6 +715,21 @@ describe('lockfile-sync', () => {
     expect(unchecked(w)).toHaveLength(1)
   })
 
+  // A git failure after one command keeps the failure standing, so the same failure after the next command is not
+  // logged again.
+  test('git that cannot name one repository after two commands is logged once', async ($, on) => {
+    const w = world(on)
+    w.files.add(`${LIB}/package-lock.json`)
+    w.cwd = `${ROOT}/src`
+    w.commits = [LIB]
+    w.gitFailsAfter.add(`${ROOT}/src`)
+    await $.tool.call({ tool: 'Bash', command: `git commit -m a && cd ${LIB} && git commit -m b` })
+    w.committed = false
+    w.lib.next = 'nnn'
+    await $.tool.call({ tool: 'Bash', command: `git commit -m a && cd ${LIB} && git commit -m b` })
+    expect(unchecked(w)).toHaveLength(1)
+  })
+
   // The same before the command runs. ROOT's HEAD did not move here, and a reflog that names an older commit must
   // not read as this command's: a repository whose HEAD could not be read before the command gets no note.
   test('git that cannot name one repository before the commit keeps the note of the other', async ($, on) => {
