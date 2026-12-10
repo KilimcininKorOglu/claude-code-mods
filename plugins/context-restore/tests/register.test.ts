@@ -359,6 +359,98 @@ describe('context-restore', () => {
     ])
   })
 
+  test('a rules file that cannot be read as the session reads it leaves the others recorded, and is recorded once it reads', async ($, on) => {
+    const w = world(on)
+    const api = '/Users/u/.claude/rules/api.md'
+    w.files.set(api, { text: 'Version every route.', mtimeMs: T0 - 5 })
+    w.failPaths.add(api)
+    await started($)
+    // The unreadable file comes first, so the file after it is still recorded.
+    await $.prompt.attachment({ type: 'instructions', text: `Contents of ${api} (user's private global instructions for all projects):\n\nVersion every route.\n\nContents of ${RULES_FILE} (user's private global instructions for all projects):\n\nUse parameters.`, origin: { kind: 'engine' } })
+    w.files.set(RULES_FILE, { text: 'Use parameters, always.', mtimeMs: T0 + 10 })
+    await prompt($)
+    expect(w.notes.at(-1)?.map(n => n.split('\n\n').at(-1))).toEqual(['Use parameters, always.'])
+    // Read once it reads, with the text on disk then: that text is the one the next change is told against.
+    w.failPaths.delete(api)
+    w.files.set(api, { text: 'Version every route, from v1.', mtimeMs: T0 + 10 })
+    await prompt($)
+    expect(w.notes.at(-1)).toEqual([])
+    w.files.set(api, { text: 'Version every route, from v2.', mtimeMs: T0 + 20 })
+    await prompt($)
+    expect(w.notes.at(-1)?.map(n => n.split('\n\n').at(-1))).toEqual(['Version every route, from v2.'])
+    expect(w.logs).toEqual([
+      `${api} was not read, so a change to it is noticed only once it reads: no implementation for fs.stat`,
+      'changed on disk, the new text went to the model: db.md',
+      'changed on disk, the new text went to the model: api.md',
+    ])
+  })
+
+  test('the only rules file the session read, unreadable then, is tried again at each prompt until it reads', async ($, on) => {
+    const w = world(on)
+    w.failPaths.add(RULES_FILE)
+    await started($)
+    await $.prompt.attachment({ type: 'instructions', text: `Contents of ${RULES_FILE} (user's private global instructions for all projects):\n\nUse parameters.`, origin: { kind: 'engine' } })
+    await prompt($)
+    w.failPaths.delete(RULES_FILE)
+    await prompt($)
+    w.files.set(RULES_FILE, { text: 'Use parameters, always.', mtimeMs: T0 + 10 })
+    await prompt($)
+    expect(w.notes.at(-1)?.map(n => n.split('\n\n').at(-1))).toEqual(['Use parameters, always.'])
+    expect(w.logs).toEqual([
+      `${RULES_FILE} was not read, so a change to it is noticed only once it reads: no implementation for fs.stat`,
+      'changed on disk, the new text went to the model: db.md',
+    ])
+  })
+
+  test('two rules files that wait to be read and stay unreadable say so once each across prompts', async ($, on) => {
+    const w = world(on)
+    const api = '/Users/u/.claude/rules/api.md'
+    w.files.set(api, { text: 'Version every route.', mtimeMs: T0 - 5 })
+    w.failPaths.add(RULES_FILE)
+    w.failPaths.add(api)
+    await started($)
+    await $.prompt.attachment({ type: 'instructions', text: `Contents of ${RULES_FILE} (user's private global instructions for all projects):\n\nUse parameters.\n\nContents of ${api} (user's private global instructions for all projects):\n\nVersion every route.`, origin: { kind: 'engine' } })
+    await prompt($)
+    await prompt($)
+    expect(w.notes).toEqual([[], []])
+    expect(w.logs).toEqual([
+      `${RULES_FILE} was not read, so a change to it is noticed only once it reads: no implementation for fs.stat`,
+      `${api} was not read, so a change to it is noticed only once it reads: no implementation for fs.stat`,
+    ])
+  })
+
+  test('a rules file that waits to be read is not read while the mod is off, and is read with its text then once it is on', async ($, on) => {
+    const w = world(on)
+    w.failPaths.add(RULES_FILE)
+    await started($)
+    await $.prompt.attachment({ type: 'instructions', text: `Contents of ${RULES_FILE} (user's private global instructions for all projects):\n\nUse parameters.`, origin: { kind: 'engine' } })
+    w.failPaths.delete(RULES_FILE)
+    // Another window turned the mod off: the file is not read, so its text at the prompt after on is the baseline.
+    w.store.set('enabled', false)
+    await prompt($)
+    w.files.set(RULES_FILE, { text: 'Use parameters, always.', mtimeMs: T0 + 10 })
+    w.store.set('enabled', true)
+    await prompt($)
+    w.files.set(RULES_FILE, { text: 'Use parameters, never concatenation.', mtimeMs: T0 + 20 })
+    await prompt($)
+    expect(w.notes.map(n => n.map(t => t.split('\n\n').at(-1)))).toEqual([[], [], ['Use parameters, never concatenation.']])
+  })
+
+  test('a rules file that was unreadable and is gone at the next prompt is no longer watched', async ($, on) => {
+    const w = world(on)
+    w.failPaths.add(RULES_FILE)
+    await started($)
+    await $.prompt.attachment({ type: 'instructions', text: `Contents of ${RULES_FILE} (user's private global instructions for all projects):\n\nUse parameters.`, origin: { kind: 'engine' } })
+    w.failPaths.delete(RULES_FILE)
+    w.files.delete(RULES_FILE)
+    await prompt($)
+    w.files.set(RULES_FILE, { text: 'Use parameters.', mtimeMs: T0 + 10 })
+    await prompt($)
+    w.files.set(RULES_FILE, { text: 'Use parameters, always.', mtimeMs: T0 + 20 })
+    await prompt($)
+    expect(w.notes).toEqual([[], [], []])
+  })
+
   test('a rules file the session read and that changed on disk reaches the model once', async ($, on) => {
     const w = world(on)
     await started($)

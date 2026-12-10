@@ -9,10 +9,11 @@ const USAGE = 'expects nothing (the status), on or off'
 /**
  * The on/off setting, the directory the session started in, the host's config directory, when the session
  * started (each undefined until a hook could read it), every rules file it read with the time it was last
- * written and its text, every file the main loop's Read tool read with the time it was last written then,
- * the last thing the mod did, and the last failure line of each step.
+ * written and its text, the rules files the session read that could not be read then, every file the main
+ * loop's Read tool read with the time it was last written then, the last thing the mod did, and the last
+ * failure line of each step.
  */
-type State = { enabled: boolean; root?: string; config?: string; startedAt?: number; rules: Map<string, { at: number; text: string }>; reads: Map<string, number>; last?: string; lastErrors: Map<string, string> }
+type State = { enabled: boolean; root?: string; config?: string; startedAt?: number; rules: Map<string, { at: number; text: string }>; pending: Set<string>; reads: Map<string, number>; last?: string; lastErrors: Map<string, string> }
 
 const UNSEEN = 'a personal or plugin command and the global rules are not checked'
 
@@ -232,10 +233,27 @@ async function recordRead($: EngineInterface, state: State, path: string): Promi
  * time each was last written and its text.
  */
 async function recordRules($: EngineInterface, state: State, text: string): Promise<void> {
-  for (const path of rulePathsOf(text, (await configDir($, state)) ?? '')) {
+  for (const path of rulePathsOf(text, (await configDir($, state)) ?? '')) await recordRule($, state, path)
+}
+
+/**
+ * Records one rules file with its last write and its text. One that cannot be read waits and is read at the
+ * next prompt, with the text it has then; one that is gone is not watched. Each file's failure is said once.
+ */
+async function recordRule($: EngineInterface, state: State, path: string): Promise<void> {
+  try {
     const at = await mtimeOf($, path)
+    state.pending.delete(path)
     if (at !== undefined) state.rules.set(path, { at, text: String(await $.fs.read(path)) })
+  } catch (err) {
+    state.pending.add(path)
+    logOnce($, state, `rules ${path}`, `${path} was not read, so a change to it is noticed only once it reads: ${errorText(err)}`)
   }
+}
+
+/** Reads again the rules files the session read that could not be read then. */
+async function recordPending($: EngineInterface, state: State): Promise<void> {
+  for (const path of [...state.pending]) await recordRule($, state, path)
 }
 
 /** One rules file that changed on disk: its label, its path, the time it was last written and its new text. */
@@ -295,7 +313,7 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
 }
 
 export const register: Register = on => {
-  const state: State = { enabled: true, rules: new Map(), reads: new Map(), lastErrors: new Map() }
+  const state: State = { enabled: true, rules: new Map(), pending: new Set(), reads: new Map(), lastErrors: new Map() }
 
   // The command comes first, so a place read that fails or runs out of time leaves it registered; each place
   // is read here and again at the first hook that needs it, and the setting at each hook that acts on it.
@@ -349,9 +367,11 @@ export const register: Register = on => {
   // the prompt entered: a prompt that fails or is dropped beneath leaves them owed to the next one.
   on('prompt.submit', async ($, e, next) => {
     await startTime($, state)
-    // No rules file was recorded, so there is nothing to compare.
-    if (state.rules.size === 0) return next(e)
-    if ((await settingOf($, state)) !== true) return next(e)
+    // No rules file was recorded or waits to be, so there is nothing to compare.
+    if (state.rules.size === 0 && state.pending.size === 0) return next(e)
+    const setting = await settingOf($, state)
+    if (setting !== false) await recordPending($, state)
+    if (setting !== true) return next(e)
     const changes = await changedRules($, state)
     if (changes.length === 0) return next(e)
     const r = await next({ ...e, context: [...(e.context ?? []), ...changes.map(c => changedNote(c.label, c.path, c.text))] })
