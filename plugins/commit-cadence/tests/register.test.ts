@@ -43,10 +43,12 @@ const prompt = (): PromptSubmitInput => ({ text: 'devam', origin: { kind: 'compo
 
 /**
  * The logged lines, and what `git status` answers in this world. `storeFails` makes the store unreadable, a
- * step of the mod's own; `failsBeneath` makes the turn's end and the prompt fail beneath the mod.
+ * step of the mod's own; `failsBeneath` makes the session start, the turn's end and the prompt fail beneath
+ * the mod; `gitFails` makes `git status` throw, as a git that is missing or cut at its time limit does.
  */
 type World = {
   logs: string[]; status: string; exitCode: number; contexts: (readonly string[] | undefined)[]; commands: string[]; storeFails?: true; failsBeneath?: true
+  gitFails?: true
   /** The shell's directory, which a Bash `cd` moves; `/work`, the start directory, when unset. */
   cwd?: string
   /** The directory each `git status` ran in. */
@@ -83,7 +85,10 @@ function world(on: On, store: Record<string, unknown> = {}): World {
     delete store[e.key]
     return { value: undefined }
   })
-  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.start', (_, e) => {
+    if (w.failsBeneath) throw new Error('the session start failed')
+    return { cwd: e.cwd }
+  })
   on('session.cwd', () => ({ value: w.cwd ?? '/work' }))
   on('session.root', () => {
     w.roots++
@@ -103,6 +108,7 @@ function world(on: On, store: Record<string, unknown> = {}): World {
   })
   on('process.run', (_, e) => {
     w.dirs.push((e as { init?: { cwd?: string } }).init?.cwd)
+    if (w.gitFails) throw new Error('git did not finish')
     return { value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: w.exitCode, stdout: w.status, stderr: '' } }
   })
   return w
@@ -190,6 +196,82 @@ describe('commit-cadence', () => {
     expect(bareError('it took too long')).toBe('it took too long')
   })
 
+  // The store is one file every mod and window writes, so a stored finding can hold any value.
+  test('a stored finding of any other shape reads as none', () => {
+    expect(openOf(undefined)).toBe(undefined)
+    expect(openOf(null)).toBe(undefined)
+    expect(openOf({ paths: 'src/app.ts', keys: [] })).toBe(undefined)
+    expect(openOf({ paths: [1], keys: [] })).toBe(undefined)
+    expect(openOf({ paths: [], keys: 'dirty-2' })).toBe(undefined)
+    expect(openOf({ paths: [], keys: [null] })).toBe(undefined)
+    // Values of no record shape at all; each is refused by the paths check, not by a check of its own.
+    expect(openOf('src/app.ts')).toBe(undefined)
+    expect(openOf(7)).toBe(undefined)
+    expect(openOf(['src/app.ts'])).toBe(undefined)
+    expect(openOf({ paths: ['src/app.ts'], keys: ['dirty-1'] })).toEqual({ paths: ['src/app.ts'], keys: ['dirty-1'] })
+  })
+
+  test('a stored finding the mod never writes reads as none, so the tree is reported and stored in its own shape', async ($, on) => {
+    // Keys of one text: read as a list, its letters would stand as keys and the same paths would be taken as reported.
+    const store: Record<string, unknown> = { 'open:/work': { paths: ['src/app.ts', 'src/new.ts'], keys: 'dirty-2' } }
+    const w = world(on, store)
+    await started($)
+    w.status = DIRTY
+    await $.turn.complete(turn())
+    expect(w.logs).toEqual(['2 uncommitted file(s): src/app.ts, src/new.ts'])
+    expect(store['open:/work']).toEqual({ paths: ['src/app.ts', 'src/new.ts'], keys: ['dirty-2'] })
+  })
+
+  test('a session start that fails beneath the mod reaches the caller as it came, with no line from the mod', async ($, on) => {
+    const store: Record<string, unknown> = { 'open:/work': { paths: ['src/app.ts'], keys: ['dirty-1'] } }
+    const w = world(on, store)
+    w.failsBeneath = true
+    await expect(started($)).rejects.toThrow(/^no implementation for session\.start/)
+    expect(w.logs).toEqual([])
+    expect(w.commands).toEqual([])
+    expect(store).toEqual({ 'open:/work': { paths: ['src/app.ts'], keys: ['dirty-1'] } })
+  })
+
+  test('a git status that fails leaves the finding as it stands, and the status says no repository was read', async ($, on) => {
+    const store: Record<string, unknown> = {}
+    const w = world(on, store)
+    await started($)
+    w.status = DIRTY
+    await $.turn.complete(turn())
+    // A git that does not answer says nothing of the tree, so it is neither clean nor changed.
+    w.gitFails = true
+    w.status = ''
+    await $.turn.complete(turn())
+    expect(w.logs).toEqual(['2 uncommitted file(s): src/app.ts, src/new.ts'])
+    expect(store['open:/work']).toEqual({ paths: ['src/app.ts', 'src/new.ts'], keys: ['dirty-2'] })
+    expect((await $.command.run(run(''))).text).toBe('on · no git repository was read here')
+  })
+
+  test('a status whose setting cannot be read fails, and writes nothing', async ($, on) => {
+    const store: Record<string, unknown> = { enabled: false }
+    const w = world(on, store)
+    await started($)
+    w.status = DIRTY
+    w.unreadable = ['enabled']
+    await expect($.command.run(run(''))).rejects.toThrow(/^no implementation for command\.run/)
+    expect(store).toEqual({ enabled: false })
+    expect(w.logs).toEqual([])
+  })
+
+  test('an on the store refuses fails, and the mod stays off', async ($, on) => {
+    const store: Record<string, unknown> = { enabled: false }
+    const w = world(on, store)
+    await started($)
+    w.status = DIRTY
+    w.unwritable = ['enabled']
+    await expect($.command.run(run('on'))).rejects.toThrow(/^no implementation for command\.run/)
+    w.unwritable = undefined
+    expect(store).toEqual({ enabled: false })
+    await $.turn.complete(turn())
+    expect(w.logs).toEqual([])
+    expect(w.dirs).toEqual([])
+  })
+
   test('a dirty tree is reported once, and the next prompt carries the note', async ($, on) => {
     const w = world(on)
     await started($)
@@ -251,6 +333,19 @@ describe('commit-cadence', () => {
     expect(bar.cleared.sort()).toEqual(['dirty-1', 'dirty-2'])
     expect(bar.sections.at(-1)?.lines).toEqual([{ text: 'the working tree is clean again', kind: 'ok' }])
     expect(w.logs).toEqual([])
+  })
+
+  withSidebar('a closed sidebar leaves the finding and the clean tree to the transcript line', async ($, on) => {
+    const w = world(on)
+    const bar: Bar = { open: false, sections: [], cleared: [] }
+    seatSidebar(on, bar)
+    await started($)
+    w.status = DIRTY
+    await $.turn.complete(turn())
+    w.status = ''
+    await $.turn.complete(turn())
+    expect(w.logs).toEqual(['2 uncommitted file(s): src/app.ts, src/new.ts', 'the working tree is clean again'])
+    expect(bar.sections).toEqual([])
   })
 
   withSidebar('a module loaded again closes the finding the one before it reported, once the tree is clean', async ($, on) => {
