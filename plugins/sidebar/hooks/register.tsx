@@ -157,12 +157,15 @@ async function setOpen($: EngineInterface, state: State, open: boolean): Promise
   return 'off: the sidebar is closed and each mod shows its own lines again'
 }
 
-/** Where this project's logs live, and the project's name, read before a Bash `cd` can move the directory. */
+/**
+ * Where this project's logs live, and the project's name, taken from the directory the session started in: a reload
+ * after a Bash `cd` starts the session in the shell's directory, which the start directory does not follow.
+ */
 async function openLog($: EngineInterface, state: State): Promise<void> {
   const home = (await $.env.get('HOME')) ?? ''
   if (home === '') return
   state.dir = `${home}/${LOG_DIR}`
-  state.project = projectOf(await $.session.cwd())
+  state.project = projectOf(await $.session.root())
 }
 
 /** A file's text, or an empty string when it is missing or unreadable. */

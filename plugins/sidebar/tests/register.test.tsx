@@ -29,10 +29,10 @@ const LINE = (consumer: string, title: string, at: number) =>
   JSON.stringify({ at, consumer, key: 'note', title, lines: [{ text: 'a finding', kind: 'error' }] })
 
 /** The store as a record the test can read back, the panes the plugin opened, the open arguments, the commands the mod ran, and the log files. */
-type World = { store: Record<string, unknown>; panes: UiPane[]; opens: unknown[]; commands: string[]; files: Map<string, string>; now: number; tools: string[] }
+type World = { store: Record<string, unknown>; panes: UiPane[]; opens: unknown[]; commands: string[]; files: Map<string, string>; now: number; tools: string[]; cwd: string }
 
 function world(on: On, store: Record<string, unknown> = {}, files: Map<string, string> = new Map()): World {
-  const w: World = { store, panes: [], opens: [], commands: [], files, now: Date.parse('2026-09-20T10:00:00Z'), tools: [] }
+  const w: World = { store, panes: [], opens: [], commands: [], files, now: Date.parse('2026-09-20T10:00:00Z'), tools: [], cwd: ROOT }
   on('command.run', async (_, e, next) => {
     if (e.command !== 'tui') return next(e)
     w.commands.push(`${e.command}${e.args === undefined ? '' : ` ${e.args}`}`)
@@ -42,7 +42,9 @@ function world(on: On, store: Record<string, unknown> = {}, files: Map<string, s
   on('clock.now', () => ({ value: w.now }))
   mock.env(on, { HOME: '/Users/u' })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('session.cwd', () => ({ value: ROOT }))
+  on('session.cwd', () => ({ value: w.cwd }))
+  // The directory the session started in, which a Bash cd does not move.
+  on('session.root', () => ({ value: ROOT }))
   on('fs.read', (_, e) => {
     const text = w.files.get(e.path)
     if (text === undefined) throw new Error(`ENOENT ${e.path}`)
@@ -124,6 +126,14 @@ describe('sidebar', () => {
     expect((await $.command.run(run('log'))).text).toBe(`${LOG_DIR}/app-2026-09-20.log: no entry yet`)
     w.now = new Date(2026, 8, 21, 0, 30).getTime()
     expect((await $.command.run(run('log'))).text).toContain(`${LOG_DIR}/app-2026-09-21.log`)
+  })
+
+  test("a reload after a cd keeps writing the log named after the directory the session started in", async ($, on) => {
+    const w = world(on)
+    w.cwd = `${ROOT}/sub`
+    // A Bash cd moved the shell, then the module loaded again: the engine starts the session in the shell's directory.
+    await $.session.start({ surface: null, isInteractive: true, cwd: `${ROOT}/sub` })
+    expect((await $.command.run(run('log'))).text).toBe(`${LOG_DIR}/app-2026-09-20.log: no entry yet`)
   })
 
   test("an open pane takes this project's newest log entries back into the stream", async ($, on) => {
