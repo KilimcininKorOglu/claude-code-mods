@@ -643,7 +643,7 @@ describe('ask-autopick', () => {
     expect(w.logs).toEqual([])
   })
 
-  // AGENTS.md: the engine prints the mod's name in front of each line, so no line says it again.
+  // The engine prints the mod's name in front of each line, so no line says it again.
   test('an engine failure loses the prefixes the engine put in front of it, and keeps the rest', async () => {
     // A `$` call fails behind the mod's own name, in the form measured live on config-parse
     // (`config-parse: $.process.run(python3) failed to start: ENOENT: ...`); the call here is a stand-in.
@@ -656,7 +656,7 @@ describe('ask-autopick', () => {
     expect(bareError('the step ask-autopick: picked was not written')).toBe('the step ask-autopick: picked was not written')
   })
 
-  // AGENTS.md K2 (the goOn form): a failed step of the mod's own says why once, and the session goes on.
+  // A failed step of the mod's own says why once, and the session goes on.
   test('a session start whose command cannot be registered goes on, says so once, and questions are still picked', async ($, on) => {
     const w = world(on, { enabled: true, minutes: 1 })
     w.failRegister = true
@@ -669,7 +669,7 @@ describe('ask-autopick', () => {
     expect(r.result?.answers).toEqual({ 'Renk?': 'Mavi (Recommended)' })
   })
 
-  // AGENTS.md K2: a failure beneath the mod is the caller's as it came, and it is not the mod's to report.
+  // A failure beneath the mod is the caller's as it came, and it is not the mod's to report.
   test('a session start that fails beneath the mod reaches the caller as it came, with no line', async ($, on) => {
     const w = world(on)
     w.failStart = true
