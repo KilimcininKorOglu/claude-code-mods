@@ -39,10 +39,18 @@ export function unpinnedUse(line: string): Unpinned | undefined {
   return SHA.test(ref) ? undefined : { action: value.slice(0, cut), ref }
 }
 
-/** Every line of `after` the `before` text did not have. */
+/**
+ * Every line of `after` beyond the copies `before` had: a line written a second time is added, because it is
+ * another step, while a line moved within the file is not.
+ */
 function addedLines(before: string, after: string): string[] {
-  const had = new Set(before.split('\n').map(l => l.trim()))
-  return after.split('\n').filter(l => !had.has(l.trim()))
+  const had = new Map<string, number>()
+  for (const line of before.split('\n')) had.set(line.trim(), (had.get(line.trim()) ?? 0) + 1)
+  return after.split('\n').filter(line => {
+    const left = had.get(line.trim()) ?? 0
+    had.set(line.trim(), left - 1)
+    return left <= 0
+  })
 }
 
 /**

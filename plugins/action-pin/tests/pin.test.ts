@@ -46,6 +46,15 @@ describe('pin', () => {
     expect(unpinnedUses(after, after)).toEqual([])
   })
 
+  test('counts a line the file already held once as added when the edit writes it a second time', async () => {
+    // A new job that uses the same moving ref adds a step that runs that ref, like any other added step.
+    const before = 'jobs:\n  a:\n    - uses: actions/checkout@v4\n'
+    const after = `${before}  b:\n    - uses: actions/checkout@v4\n`
+    expect(unpinnedUses(before, after)).toEqual([{ action: 'actions/checkout', ref: 'v4' }])
+    // Moving the one line elsewhere in the file adds no step.
+    expect(unpinnedUses(before, 'jobs:\n    - uses: actions/checkout@v4\n  a:\n')).toEqual([])
+  })
+
   test('builds the commit URL from the repository, not the path inside it', async () => {
     expect(commitUrl('actions/checkout', 'v4')).toBe('https://api.github.com/repos/actions/checkout/commits/v4')
     expect(commitUrl('owner/repo/sub/action', 'v1.2.3')).toBe('https://api.github.com/repos/owner/repo/commits/v1.2.3')
