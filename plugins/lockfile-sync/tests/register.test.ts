@@ -54,8 +54,12 @@ type World = {
   lockCommit: string; sinceLock: string
   /** What every package manager answers, or `throws` for one that cannot start; `treeMoved` puts the pair's files off HEAD. */
   tool: Ran | 'throws'; treeMoved: boolean
-  /** The store every window shares, which a test writes as another window. */
-  store: Map<string, unknown>
+  /**
+   * The store every window shares, which a test writes as another window; `storeFails` makes it unreadable, as
+   * when another window holds its file; `registerFails` makes the command table refuse the mod's command;
+   * `gitThrows` makes git fail to start.
+   */
+  store: Map<string, unknown>; storeFails?: true; registerFails?: true; gitThrows?: true
 }
 
 type Ran = { exitCode: number; stdout: string; stderr: string; isStdoutTruncated: false; isStderrTruncated: false }
@@ -99,7 +103,15 @@ function world(on: On): World {
     // A failure no check reads, so the manifest's diff decides unless a test says otherwise.
     tool: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 2, stdout: '', stderr: 'unrelated' }, treeMoved: false, store: new Map(),
   }
-  on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
+  on('store.get', (_, e) => {
+    if (w.storeFails === true) throw new Error('the store file is locked')
+    return { value: w.store.get(e.key) }
+  })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('command.register', (_, e) => {
+    if (w.registerFails === true) throw new Error('the command table is locked')
+    return { value: { command: e.name } }
+  })
   on('store.set', (_, e) => {
     w.store.set(e.key, e.value)
     return { value: undefined }
@@ -111,6 +123,7 @@ function world(on: On): World {
   on('process.run', (_, e) => {
     const cmd = e.argv.join(' ')
     w.argv.push(cmd)
+    if (e.argv[0] === 'git' && w.gitThrows === true) throw new Error('git: command not found')
     if (e.argv[0] === 'git') return { value: gitAnswer(w, cmd) }
     if (w.tool === 'throws') throw new Error(`${e.argv[0]}: command not found`)
     return { value: w.tool }
@@ -271,6 +284,63 @@ describe('lockfile-sync', () => {
       expect((await $.tool.call({ tool: 'Bash', command })).deny, command).toContain('package-lock.json behind package.json')
     }
     expect(w.head).toBe('bbb')
+  })
+
+  // README item 10: there is no way around the gate, so a gate that cannot measure does not open.
+  test('a gate that cannot read its settings stops a guarded command in deny mode and nothing in note mode', async ($, on) => {
+    const w = world(on)
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m bump' })
+    w.storeFails = true
+    // The last mode read is note: the push runs.
+    expect((await $.tool.call({ tool: 'Bash', command: 'git push' })).result).toBe('ok')
+    w.storeFails = undefined
+    await $.command.run(run('mode deny'))
+    w.storeFails = true
+    w.next = 'ccc'
+    for (const command of ['git push', 'git commit -m more']) {
+      expect((await $.tool.call({ tool: 'Bash', command })).deny, command).toMatch(/^stopped: the gate could not measure the open lockfiles \(.+\)\. Run the command again; there is no way around this gate\.$/)
+    }
+    expect(w.head).toBe('bbb')
+    expect((await $.tool.call({ tool: 'Bash', command: 'git status' })).result).toBe('ok')
+  })
+
+  test('a gate whose git does not start stops a guarded command in deny mode, and the finding stands', async ($, on) => {
+    const w = world(on)
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m bump' })
+    await $.command.run(run('mode deny'))
+    w.gitThrows = true
+    w.next = 'ccc'
+    expect((await $.tool.call({ tool: 'Bash', command: 'git push' })).deny).toBe('stopped: the gate could not measure the open lockfiles (no implementation for process.run). Run the command again; there is no way around this gate.')
+    expect(w.head).toBe('bbb')
+    expect((await $.command.run(run(''))).text).toBe('on · mode deny · package-lock.json still behind')
+  })
+
+  // A step of the mod's own that failed lets the event go on as it would without the mod, with one line per
+  // step, said again only when the step fails another way.
+  test('a session start whose step fails goes on, names every failed step, and still reads the mode', async ($, on) => {
+    const w = world(on)
+    const start = () => $.session.start({ surface: null, isInteractive: true, cwd: '/Users/u' })
+    w.registerFails = true
+    w.store.set('mode', 'deny')
+    await start()
+    expect(w.logs).toEqual(['the session start step failed, no implementation for command.register'])
+    // The mode was read although the command was not registered: the gate's copy says deny.
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m bump' })
+    w.storeFails = true
+    expect((await $.tool.call({ tool: 'Bash', command: 'git push' })).deny).toMatch(/^stopped: the gate could not measure the open lockfiles/)
+    await start()
+    expect(w.logs.at(-1)).toBe('the session start step failed, no implementation for command.register; no implementation for store.get')
+  })
+
+  test('a turn end whose step fails keeps its answer and says so once', async ($, on) => {
+    const w = world(on)
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    const end = (turnId: string) => $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, turnId, reason: 'answer' })
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m bump' })
+    w.storeFails = true
+    expect((await end('t1')).text).toBe('done')
+    await end('t2')
+    expect(w.logs.slice(1)).toEqual(['the turn end step failed, no implementation for store.get'])
   })
 
   test('a setting another window stored applies here at the next hook that acts on it', async ($, on) => {
