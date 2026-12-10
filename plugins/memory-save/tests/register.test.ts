@@ -59,6 +59,23 @@ type World = {
   logs: string[]
   statuses: (string | undefined)[]
   clock: MockClock
+  /** The directory the session started in, `session.cwd` when unset. */
+  root?: string
+  /** The shell's directory, which a Bash `cd` moves. */
+  cwd?: string
+  /** When set, git answers by the directory it is asked from: the deepest of these top levels that holds it. */
+  tops?: string[]
+}
+
+const answer = (exitCode: number, stdout: string) => ({ value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode, stdout, stderr: '' } })
+
+/** What git answers in `dir`: the world's fixed repository, or the deepest of `tops` that holds `dir`. */
+function gitAnswer(w: World, argv: readonly string[], dir: string) {
+  const asked = argv.includes('--git-common-dir')
+  if (w.tops === undefined) return answer(0, asked ? '/src/app/.git\n' : '')
+  const top = w.tops.filter(t => `${dir}/`.startsWith(`${t}/`)).sort((a, b) => b.length - a.length)[0]
+  if (top === undefined) return answer(128, '')
+  return answer(0, `${asked ? `${top}/.git` : top}\n`)
 }
 
 function world(on: On, files: Record<string, string> = {}): World {
@@ -66,12 +83,13 @@ function world(on: On, files: Record<string, string> = {}): World {
   const w: World = { files: new Map(Object.entries(files)), replies: [], prompts: [], logs: [], statuses: [], clock }
   mock.env(on, { HOME: '/Users/u' })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.root', () => ({ value: w.root ?? session.cwd }))
+  // A Bash `cd` moves the shell's directory, where a process runs when no directory is given.
+  on('session.cwd', () => ({ value: w.cwd ?? w.root ?? session.cwd }))
   on('turn.complete', (_, e) => ({ text: e.answer }))
   on('prompt.submit', (_, e) => ({ text: e.text }))
   on('tool.call', () => ({ result: undefined, text: '' }))
-  on('process.run', (_, e) => ({
-    value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: e.argv.includes('--git-common-dir') ? '/src/app/.git\n' : '', stderr: '' },
-  }))
+  on('process.run', (_, e) => gitAnswer(w, e.argv, (e as unknown as { init?: { cwd?: string } }).init?.cwd ?? w.cwd ?? w.root ?? session.cwd))
   on('fs.exists', (_, e) => ({ value: w.files.has(e.path) }))
   on('fs.read', (_, e) => {
     const text = w.files.get(e.path)
@@ -145,6 +163,35 @@ describe('memory-save', () => {
     // The second line is the transcript line the same save wrote, without the section's own name.
     expect(bar.sections.at(-1)?.lines[1]).toBe('1 added')
     expect(w.statuses.every(s => s === undefined)).toBe(true)
+  })
+
+  test('a reload after a cd keeps saving to the memory of the project the session started in', async ($, on) => {
+    const w = world(on, { [FILE]: OLD })
+    const nested = '/src/app/pkg/vendor/lib'
+    w.tops = ['/src/app', nested]
+    // A reload runs the session start again at the shell's directory: once a nested repository, once a
+    // folder outside any.
+    for (const [i, cwd] of [nested, '/Users/other'].entries()) {
+      w.cwd = cwd
+      w.replies.push(`{"ops":[{"op":"add","section":"CRITICAL RULES","text":"- Rule ${i}."}]}`)
+      await $.session.start({ ...session, cwd })
+      await spoken($)
+      await settled(w, 2 * (i + 1))
+      expect(w.files.get(FILE), cwd).toContain(`- Rule ${i}.\n`)
+    }
+    expect([...w.files.keys()]).toEqual([FILE])
+  })
+
+  test('a session started outside any repository keeps its folder name after a cd into one', async ($, on) => {
+    const w = world(on)
+    w.root = '/Users/u/notes'
+    w.tops = ['/src/app']
+    w.cwd = '/src/app/pkg'
+    w.replies.push('{"ops":[{"op":"add","section":"CRITICAL RULES","text":"- Rule."}]}')
+    await $.session.start({ ...session, cwd: w.cwd })
+    await spoken($)
+    await settled(w, 1)
+    expect([...w.files.keys()]).toEqual(['/Users/u/.cli-tweaks/memory/notes/MEMORY.md'])
   })
 
   test('creates the file from the skeleton when the project has no memory', async ($, on) => {

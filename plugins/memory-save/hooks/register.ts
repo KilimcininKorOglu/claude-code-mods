@@ -68,10 +68,10 @@ function message(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
-/** Returns git's stdout, or "" when git fails, because a directory outside a repository is a normal case. */
-async function git($: EngineInterface, args: string[]): Promise<string> {
+/** Returns git's stdout in `cwd`, or "" when git fails, because a directory outside a repository is a normal case. */
+async function git($: EngineInterface, cwd: string, args: string[]): Promise<string> {
   try {
-    const r = await $.process.run(['git', ...args], { timeoutMs: 3000 })
+    const r = await $.process.run(['git', ...args], { cwd, timeoutMs: 3000 })
     return r.exitCode === 0 ? r.stdout : ''
   } catch (err) {
     $.ui.log(`git ${args.join(' ')} did not run: ${message(err)}`, { to: 'debug' })
@@ -79,16 +79,21 @@ async function git($: EngineInterface, args: string[]): Promise<string> {
   }
 }
 
-/** Resolves the project name and its memory directory once per session. */
-async function locate($: EngineInterface, state: State, cwd: string): Promise<void> {
+/**
+ * Resolves the project name and its memory directory once per session. Git is asked from
+ * `$.session.root()`, never from the shell's directory: a Bash `cd` moves the shell, and a reload
+ * runs the session start again there, which would name another project's memory.
+ */
+async function locate($: EngineInterface, state: State): Promise<void> {
   const home = await $.env.get('HOME')
   if (home === undefined || home === '') {
     state.error = 'HOME is not set'
     return
   }
-  const commonDir = await git($, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
-  const topLevel = commonDir === '' ? await git($, ['rev-parse', '--show-toplevel']) : ''
-  const project = projectNameFrom(commonDir, topLevel, cwd)
+  const root = await $.session.root()
+  const commonDir = await git($, root, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
+  const topLevel = commonDir === '' ? await git($, root, ['rev-parse', '--show-toplevel']) : ''
+  const project = projectNameFrom(commonDir, topLevel, root)
   if (!isProjectName(project)) {
     state.error = `project name ${JSON.stringify(project)} is not a safe directory name`
     return
@@ -101,8 +106,8 @@ async function locate($: EngineInterface, state: State, cwd: string): Promise<vo
  * Starts the project lookup once. `classic.SessionStart` runs inside the
  * `next(e)` of `session.start`, so both hooks share the one lookup.
  */
-function ensureLocated($: EngineInterface, state: State, cwd: string): Promise<void> {
-  state.located ??= locate($, state, cwd)
+function ensureLocated($: EngineInterface, state: State): Promise<void> {
+  state.located ??= locate($, state)
   return state.located
 }
 
@@ -279,7 +284,7 @@ export const register: Register = on => {
 
   on('session.start', async ($, e, next) => {
     // A new start (a reload, an enable) looks the project up again.
-    state.located = locate($, state, e.cwd)
+    state.located = locate($, state)
     const r = await next(e)
     await state.located
     return r
@@ -289,7 +294,7 @@ export const register: Register = on => {
   on('classic.SessionStart', async ($, e, next) => {
     const r = await next(e)
     if (e.agent_id !== undefined) return r
-    await ensureLocated($, state, e.cwd)
+    await ensureLocated($, state)
     return withMemory($, state, r)
   })
 
