@@ -98,13 +98,28 @@ export function argvFor(platform: Platform, n: Notice): string[] {
   return ['powershell.exe', '-NoProfile', '-NonInteractive', '-EncodedCommand', utf16Base64(windowsScript(n))]
 }
 
+const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+
+/**
+ * The first `count` characters of `text` as the screen draws them: a flag, a joined emoji or a letter
+ * with a separate accent is one, so a cut never splits one. It reads no further than it keeps.
+ */
+function headOf(text: string, count: number): string {
+  let seen = 0
+  for (const { index } of GRAPHEMES.segment(text)) {
+    if (seen === count) return text.slice(0, index)
+    seen++
+  }
+  return text
+}
+
 /** The first line of a text with its markdown marks taken off, cut to SUMMARY_MAX_CHARS; '' for none. */
 export function summarize(text: unknown): string {
   if (typeof text !== 'string') return ''
   for (const raw of text.split('\n')) {
     const line = raw.trim().replace(/^[#*\->| ]+/, '').trim().split(/\s+/).join(' ')
     if (line === '') continue
-    return line.length > SUMMARY_MAX_CHARS ? `${line.slice(0, SUMMARY_MAX_CHARS - 1)}…` : line
+    return headOf(line, SUMMARY_MAX_CHARS) === line ? line : `${headOf(line, SUMMARY_MAX_CHARS - 1)}…`
   }
   return ''
 }

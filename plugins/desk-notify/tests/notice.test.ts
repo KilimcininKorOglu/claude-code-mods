@@ -53,6 +53,11 @@ describe('notice', () => {
     expect(summarize('\n## - **API Error: overloaded**\nmore')).toBe('API Error: overloaded**')
     expect(summarize('a  b\tc')).toBe('a b c')
     expect(summarize('x'.repeat(70))).toBe(`${'x'.repeat(59)}…`)
+    // The 60 counts what the screen draws as one character: a flag, a joined emoji, a letter and its accent.
+    expect(summarize(`${'x'.repeat(58)}🇹🇷yz`)).toBe(`${'x'.repeat(58)}🇹🇷…`)
+    expect(summarize(`${'x'.repeat(58)}👨‍👩‍👧yz`)).toBe(`${'x'.repeat(58)}👨‍👩‍👧…`)
+    expect(summarize(`${'x'.repeat(58)}éyz`)).toBe(`${'x'.repeat(58)}é…`)
+    expect(summarize(`${'x'.repeat(59)}🇹🇷`)).toBe(`${'x'.repeat(59)}🇹🇷`)
     expect(summarize(undefined)).toBe('')
     expect(failNotice('app', undefined, 'last words').message).toBe('app: last words')
     expect(failNotice('app', '', '').message).toBe('app')
