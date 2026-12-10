@@ -1,6 +1,6 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 
-import { appendedNote, bodyOfFile, changedLog, currentLog, currentText, fitsArguments, rereadLog, rulePathsOf, skillFileOf } from '../hooks/restore'
+import { appendedNote, bareError, bodyOfFile, changedLog, currentLog, currentText, fitsArguments, rereadLog, rulePathsOf, skillFileOf } from '../hooks/restore'
 
 tier('user')
 
@@ -89,5 +89,14 @@ describe('restore', () => {
       text: 'changed on disk since the model read it, the call asks to read again: a.md, b.md (rules-skill)',
       parts: [{ text: 'changed on disk since the model read it, the call asks to read again: ', kind: 'dim' }, { text: 'a.md, b.md', kind: 'warn' }, { text: ' (rules-skill)', kind: 'dim' }],
     })
+  })
+
+  // The engine prints the mod's name in front of every line the mod logs, so a line repeats neither it nor the error class.
+  test('an engine failure loses the prefixes the engine puts in front of it, and keeps the rest as it came', () => {
+    expect(bareError('context-restore: $.fs.stat(/Users/u/.claude/rules/a.md) failed: EACCES')).toBe('$.fs.stat(/Users/u/.claude/rules/a.md) failed: EACCES')
+    expect(bareError('HooksError: no implementation for store.get')).toBe('no implementation for store.get')
+    expect(bareError('HooksError: context-restore: $.store.set(enabled) failed: EACCES')).toBe('$.store.set(enabled) failed: EACCES')
+    expect(bareError('$.fs.read(/Users/u/context-restore: x.md) failed')).toBe('$.fs.read(/Users/u/context-restore: x.md) failed')
+    expect(bareError('it took too long')).toBe('it took too long')
   })
 })

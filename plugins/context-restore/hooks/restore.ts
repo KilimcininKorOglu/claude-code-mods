@@ -1,5 +1,13 @@
 /** How the engine expands a skill or command file for the model, and the texts this mod writes. */
 
+/**
+ * An engine failure without the error class and the mod name the engine puts in front of it: the engine
+ * already names the mod in front of every line the mod logs.
+ */
+export function bareError(message: string): string {
+  return message.replace(/^HooksError: /, '').replace(/^context-restore: /, '')
+}
+
 const BASE_DIR = /^Base directory for this skill: ([^\n]+)/
 
 /** The directory a skill's text names in its first line, or undefined for a text that names none. */
