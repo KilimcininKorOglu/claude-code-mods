@@ -228,6 +228,19 @@ async function bashFailed($: EngineInterface, state: State, command: string, why
   return run()
 }
 
+/**
+ * The session start's steps, each run whatever another one does: a store that cannot be read leaves the
+ * command in place. Every failure is thrown afterwards in one error for the hook's `.catch` to report.
+ */
+async function startSteps($: EngineInterface, state: State): Promise<void> {
+  const settled = await Promise.allSettled([
+    $.command.register({ name: 'env-sync', description: 'Env variables a commit reads that .env.example lacks: status, on, off, mode note | deny (env-sync)', argumentHint: '[on | off | mode note | mode deny]' }),
+    readSettings($, state),
+  ])
+  const failed = settled.filter((s): s is PromiseRejectedResult => s.status === 'rejected')
+  if (failed.length > 0) throw new Error(failed.map(f => failureLine(f.reason as { message?: string })).join('; '))
+}
+
 async function setMode($: EngineInterface, state: State, arg: string): Promise<string> {
   const mode = modeOf(arg)
   if (mode === undefined) return 'mode expects note or deny'
@@ -258,10 +271,9 @@ export const register: Register = on => {
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
-    await $.command.register({ name: 'env-sync', description: 'Env variables a commit reads that .env.example lacks: status, on, off, mode note | deny (env-sync)', argumentHint: '[on | off | mode note | mode deny]' })
-    await readSettings($, state)
+    await startSteps($, state)
     return r
-  })
+  }).catch(($, e, next) => goOn($, state, 'session start', `the session start step failed, ${failureLine(next.error)}`, () => next(e)))
 
   // The engine prints the plugin name in front of command text and log lines, so the texts do not repeat it.
   on('command.run', { command: 'env-sync' }, async ($, e) => ({ text: await runCommand($, state, String(e.args ?? '')) }))

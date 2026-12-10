@@ -47,11 +47,12 @@ const SOURCE = 'const k = process.env.STRIPE_KEY\nconst d = process.env.DB_URL\n
 /**
  * `head` moves to `next` when the commit runs; `files` are the files on disk; `showFails` makes git show fail;
  * `notRepo` makes the directory no repository; `store` is the store every window shares, which a test
- * writes as another window; `storeFails` makes it unreadable, as when another window holds its file.
+ * writes as another window; `storeFails` makes it unreadable, as when another window holds its file;
+ * `registerFails` makes the command table refuse the mod's command.
  */
 type World = {
   head: string; next: string; files: Map<string, string>; argv: string[]; logs: string[]; commitFails: boolean; showFails: boolean
-  notRepo: boolean; store: Map<string, unknown>; storeFails?: true
+  notRepo: boolean; store: Map<string, unknown>; storeFails?: true; registerFails?: true
 }
 
 function world(on: On): World {
@@ -62,6 +63,11 @@ function world(on: On): World {
   on('store.get', (_, e) => {
     if (w.storeFails === true) throw new Error('the store file is locked')
     return { value: w.store.get(e.key) }
+  })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('command.register', (_, e) => {
+    if (w.registerFails === true) throw new Error('the command table is locked')
+    return { value: { command: e.name } }
   })
   on('store.set', (_, e) => {
     w.store.set(e.key, e.value)
@@ -291,6 +297,23 @@ describe('env-sync', () => {
     expect(bar.sections).toEqual([{ key: 'unchecked', title: 'not checked', lines: ["the commit's env reads were not checked: the commit's directory is not known: cd $D"] }])
     expect(bar.kinds).toEqual(['warn'])
     expect(w.logs).toEqual([])
+  })
+
+  // A step of the mod's own that failed lets the event go on as it would without the mod, with one line per
+  // step, said again only when the step fails another way.
+  test('a session start whose step fails goes on, names every failed step, and still reads the mode', async ($, on) => {
+    const w = world(on)
+    const start = () => $.session.start({ surface: null, isInteractive: true, cwd: '/Users/u' })
+    w.registerFails = true
+    w.store.set('mode', 'deny')
+    await start()
+    expect(w.logs).toEqual(['the session start step failed, no implementation for command.register'])
+    // The mode was read although the command was not registered: the gate's copy says deny.
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m pay' })
+    w.storeFails = true
+    expect((await $.tool.call({ tool: 'Bash', command: 'git push' })).deny).toMatch(/^stopped: the gate could not measure the open variables/)
+    await start()
+    expect(w.logs.at(-1)).toBe('the session start step failed, no implementation for command.register; no implementation for store.get')
   })
 
   test('a turn end whose step fails keeps its answer and says so once', async ($, on) => {
