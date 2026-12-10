@@ -35,9 +35,9 @@ const run = (args: string): CommandRunInput => ({
  * `file` is the edited file's text after the edit; `readFails` makes the read fail, `gone` deletes it;
  * `cwd` is the shell's directory, which a Bash `cd` moves, `root` the directory the session started in;
  * `store` is the store every window shares, which a test writes as another window; `storeFails` makes
- * every read of it fail.
+ * every read of it fail; `startFails` makes the session start beneath the mod fail.
  */
-type World = { file: string; readFails: boolean; gone: boolean; reads: number; logs: string[]; cwd: string; root?: string; store: Map<string, unknown>; storeFails?: true; commands: string[] }
+type World = { file: string; readFails: boolean; gone: boolean; reads: number; logs: string[]; cwd: string; root?: string; store: Map<string, unknown>; storeFails?: true; startFails?: true; commands: string[] }
 
 function world(on: On): World {
   const w: World = { file: '', readFails: false, gone: false, reads: 0, logs: [], cwd: ROOT, store: new Map(), commands: [] }
@@ -49,7 +49,10 @@ function world(on: On): World {
     w.store.set(e.key, e.value)
     return { value: undefined }
   })
-  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.start', (_, e) => {
+    if (w.startFails === true) throw new Error('the session start failed beneath')
+    return { cwd: e.cwd }
+  })
   on('session.root', () => ({ value: w.root ?? w.cwd }))
   // The shell's directory, which a Bash `cd` moves; the mod must not take its root from it.
   on('session.cwd', () => ({ value: w.cwd }))
@@ -417,6 +420,56 @@ describe('storage-guard', () => {
     await end('t3')
     await $.prompt.submit({ text: 'next', origin: { kind: 'composer' }, wait: false })
     expect(notes.at(-1)).toEqual(['storage-guard: 1 place(s) still store data in localStorage or sessionStorage: src/auth.ts:1. Move the data to a cookie, or take the lines out.'])
+  })
+
+  // A failure beneath the mod is the caller's to see; the mod adds no line of its own to it.
+  test('a session start, a turn end or a prompt that fails beneath the mod reaches the caller as it came, with no line', async ($, on) => {
+    const w = world(on)
+    let beneath = false
+    on('turn.complete', (_, e) => {
+      if (beneath) throw new Error('the turn end failed beneath')
+      return { text: e.answer ?? '' }
+    })
+    on('prompt.submit', (_, e) => {
+      if (beneath) throw new Error('the prompt failed beneath')
+      return { text: e.text }
+    })
+    await started($)
+    w.file = `${SAVE}\n`
+    await edit($, 'src/auth.ts', 'save(token)', SAVE)
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+    const said = w.logs.length
+    beneath = true
+    w.startFails = true
+    await expect(started($)).rejects.toThrow(/^no implementation for session\.start/)
+    await expect($.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't2', reason: 'answer' })).rejects.toThrow(/^no implementation for turn\.complete/)
+    await expect($.prompt.submit({ text: 'x', origin: { kind: 'composer' }, wait: false })).rejects.toThrow(/^no implementation for prompt\.submit/)
+    expect(w.logs).toHaveLength(said)
+  })
+
+  // The note is owed until a prompt carries it to the model; one that failed beneath never got there.
+  test('a prompt that fails beneath the mod leaves the note owed, so the next prompt carries it, and only that one', async ($, on) => {
+    const w = world(on)
+    let beneath = false
+    const notes: string[][] = []
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    on('prompt.submit', (_, e) => {
+      if (beneath) throw new Error('the prompt failed beneath')
+      notes.push([...(e.context ?? [])])
+      return { text: e.text }
+    })
+    const prompt = (text: string) => $.prompt.submit({ text, origin: { kind: 'composer' }, wait: false })
+    await started($)
+    w.file = `${SAVE}\n`
+    await edit($, 'src/auth.ts', 'save(token)', SAVE)
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+    beneath = true
+    await expect(prompt('lost')).rejects.toThrow(/^no implementation for prompt\.submit/)
+    beneath = false
+    await prompt('again')
+    expect(notes).toEqual([['storage-guard: 1 place(s) still store data in localStorage or sessionStorage: src/auth.ts:1. Move the data to a cookie, or take the lines out.']])
+    await prompt('after')
+    expect(notes.at(-1)).toEqual([])
   })
 
   // A check that fails must not take the edit with it: the edit already ran, so it stands and the person
