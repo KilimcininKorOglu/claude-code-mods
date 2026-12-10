@@ -155,9 +155,34 @@ describe('parse', () => {
     ]) {
       expect(isGuarded(command), command).toBe(true)
     }
-    for (const command of ['git log', 'git status', 'echo "git commit"', 'gitcommit']) {
+    for (const command of ['git log', 'git status', 'gitcommit']) {
       expect(isGuarded(command), command).toBe(false)
     }
+  })
+
+  test('takes git wherever it is not the tail of a longer name: after a quote, a backquote or a backslash', () => {
+    // bash(1): `bash -c`, `sh -c` and `eval` run their quoted argument as a command, and `\git` is git with
+    // aliases skipped; the gate reads no shell words, so a text that only names a commit stops too.
+    for (const command of [
+      'bash -c "git commit -m x"', "sh -c 'git push'", 'eval "git merge main"', '\\git commit -m x', '`git commit -m x`',
+      'echo "git commit"', 'echo "run git commit"', '`git push`', '\\git merge', 'g"i"t push',
+      // bash(1) removes quotes and backslashes from a word and joins a line a backslash ends, so each of
+      // these runs `git commit`, `git push` or `git merge`.
+      'git "commit" -m x', "git 'push'", 'git \\\ncommit -m x', 'g"i"t commit', 'git c\\ommit', "git me''rge main",
+    ]) {
+      expect(isGuarded(command), command).toBe(true)
+    }
+    // A longer name that ends in git is another program.
+    for (const command of ['mygit commit', 'repo.git commit', 'my-git push', 'legit merge']) expect(isGuarded(command), command).toBe(false)
+  })
+
+  test('stops a call each reading of the text finds alone', () => {
+    // bash(1): an apostrophe in a comment pairs with no quote, so the text as written shows the commit.
+    expect(isGuarded("# it's\ngit -C 'dir' commit"), 'as written').toBe(true)
+    // Quote removal joins `g"i"t` into git, while a quoted blank keeps `user.name="A B"` one option value.
+    expect(isGuarded('g"i"t -c user.name="A B" commit'), 'as bash builds its words').toBe(true)
+    // `bash -c` runs its quoted argument as a command, whose own quotes bash removes in turn.
+    expect(isGuarded(`bash -c "git 'commit'"`), 'each quoted run').toBe(true)
   })
 
   // git(1): any global option may stand before the subcommand; -c, -C, --git-dir, --work-tree, --namespace,
