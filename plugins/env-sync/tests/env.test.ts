@@ -132,6 +132,13 @@ describe('commits', () => {
     expect(commitDir('cd a && bash -c "cd b" && git commit -m x', '/r')).toBe('/r/a')
   })
 
+  // bash(1): a newline ends a command as `;` does, so a `cd` on its own line moves the commit on the next.
+  test('a cd on a line of its own moves the commit on a later line', () => {
+    expect(commitDir('git add a\ncd sub\ngit commit -m x', '/r')).toBe('/r/sub')
+    expect(commitDir('cd a\n  cd b && git commit -m x', '/r')).toBe('/r/a/b')
+    expect(() => commitDir('git add a\ncd "my dir"\ng"i"t commit -m x', '/r')).toThrow("the commit's directory is not known")
+  })
+
   test('a directory the shell expands first is named, never joined as text', () => {
     expect(() => commitDir('cd $D && git commit -m x', '/r')).toThrow("the commit's directory is not known: cd $D")
     expect(() => commitDir('git -C ~/app commit -m x', '/r')).toThrow("the commit's directory is not known: git -C ~/app")

@@ -97,13 +97,16 @@ function runsOf(line: string): Run[] {
   return [...quoted, ...backquoted].sort((a, b) => a.start - b.start)
 }
 
+/** Where bash(1) starts a command: the text's start, a newline, `;`, `&`, `|` or `(`, then blanks. */
+const COMMAND_START = String.raw`(?:^|[\n;&|(])[ \t]*`
+
 /**
  * The directory each `cd` in the text leaves the shell in, in turn (`cd -` back to the directory before it). A
  * `cd` inside a quoted run or a backquote runs in a child shell (`bash -c "cd sub"`) and moves nothing here.
  */
 function afterCds(text: string, cwd: string): string {
   const runs = runsOf(text)
-  const cds = [...text.matchAll(/(?<=(?:^|[;&|(])\s*)cd\s+("[^"]*"|'[^']*'|[^\s;&|)]+)/g)]
+  const cds = [...text.matchAll(new RegExp(String.raw`(?<=${COMMAND_START})cd\s+("[^"]*"|'[^']*'|[^\s;&|)]+)`, 'g'))]
     .filter(cd => !runs.some(r => r.start < cd.index && cd.index < r.end))
   return cds.reduce(
     (at, cd) => (cd[1] === '-' ? { dir: at.prev, prev: at.dir } : { dir: joinDir(at.dir, cd[1] ?? '.', 'cd'), prev: at.dir }),
@@ -119,7 +122,7 @@ function afterCds(text: string, cwd: string): string {
 function builtCommitDir(line: string, cwd: string): string {
   const words = shellWords(line)
   const commit = COMMIT_CALL.exec(words)
-  if (commit === null || /(?:^|[;&|(]\s*)cd\s|\s-C\s/.test(words.slice(0, commit.index + commit[0].length))) {
+  if (commit === null || new RegExp(String.raw`(?<=${COMMAND_START})cd\s|\s-C\s`).test(words.slice(0, commit.index + commit[0].length))) {
     throw new Error("the commit's directory is not known: git is named by quoted words")
   }
   return cwd
