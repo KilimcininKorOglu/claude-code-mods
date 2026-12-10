@@ -13,8 +13,8 @@ const USAGE = 'expects nothing (the status), on, off or mode note | deny'
  * The on/off setting, the mode, the files whose finding still stands (by the path shown, each with the
  * path it lands at (`landedPath`) and its kind), whether the model is owed a note for them, the kinds this
  * machine cannot parse, the last failure line of each step (`logOnce`), and the root read once at the
- * session's start (`shownRootOf`). A path is shown against that root, not against `$.session.cwd()`,
- * because a Bash `cd` moves the session's directory.
+ * session's start from the directory the session started in (`shownRootOf`). A path is shown against that root,
+ * not against `$.session.cwd()`, because a Bash `cd` moves the session's directory.
  */
 type State = { enabled: boolean; mode: Mode; open: Map<string, { path: string; kind: Kind }>; owed: boolean; skipped: Set<Kind>; lastErrors: Map<string, string>; root?: string }
 
@@ -30,16 +30,16 @@ function logOnce($: EngineInterface, state: State, step: string, text: string): 
 
 /**
  * The git repository the session started in, so a file in a sibling directory of a session opened in a
- * subdirectory still reads short; the session's own directory where git does not answer.
+ * subdirectory still reads short; the directory the session started in where git does not answer.
  */
-async function shownRootOf($: EngineInterface, cwd: string): Promise<string> {
+async function shownRootOf($: EngineInterface, start: string): Promise<string> {
   try {
-    const top = await $.process.run(['git', 'rev-parse', '--show-toplevel'], { cwd })
+    const top = await $.process.run(['git', 'rev-parse', '--show-toplevel'], { cwd: start })
     const root = top.stdout.trim()
-    return top.exitCode === 0 && root !== '' ? root : cwd
+    return top.exitCode === 0 && root !== '' ? root : start
   } catch {
     // No git here, or the command did not run: paths are shown against the session's directory.
-    return cwd
+    return start
   }
 }
 
@@ -169,7 +169,7 @@ async function afterEdit($: EngineInterface, state: State, given: string, r: Too
   await readSettings($, state)
   if (!state.enabled) return r
   const path = await landedPath($, given)
-  const shown = shownPath(path, state.root ?? (await $.session.cwd()))
+  const shown = shownPath(path, state.root ?? (await $.session.root()))
   const error = await checkFile($, state, kind, path)
   if (error === UNREAD) return r
   if (error === undefined) {
@@ -249,7 +249,9 @@ export const register: Register = on => {
     const r = await next(e)
     await $.command.register({ name: 'config-parse', description: 'JSON, YAML, TOML and .env files an edit broke: status, on, off, mode note | deny (config-parse)', argumentHint: '[on | off | mode note | mode deny]' })
     await readSettings($, state)
-    state.root = await shownRootOf($, await $.session.cwd())
+    // The directory the session started in: a reload runs this hook again at the shell's directory, which a Bash
+    // `cd` moved, in `e.cwd` and in `$.session.cwd()` alike.
+    state.root = await shownRootOf($, await $.session.root())
     return r
   }).catch(($, e, next) => goOn($, state, 'session start', `the session start step failed, ${failureText(next.error)}`, () => next(e)))
 

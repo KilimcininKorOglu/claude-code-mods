@@ -48,7 +48,7 @@ type World = {
   existsFails?: true
   storeFails?: true
   storeSetFails?: true
-  cwdFails?: true
+  rootFails?: true
   toolFails?: true
   bashFails?: true
   statDown?: true
@@ -61,6 +61,8 @@ type World = {
   argv: (readonly string[])[]
   logs: string[]
   top: string
+  /** The directory the session started in, which `$.session.root()` answers; `cwd` when unset. */
+  root?: string
   cwd: string
   store: Map<string, unknown>
 }
@@ -124,10 +126,12 @@ function world(on: On): World {
     if (w.startFails === true) throw new Error('the session start failed beneath')
     return { cwd: e.cwd }
   })
-  on('session.cwd', () => {
-    if (w.cwdFails === true) throw new Error('the session directory is gone')
-    return { value: w.cwd }
+  on('session.root', () => {
+    if (w.rootFails === true) throw new Error('the session directory is gone')
+    return { value: w.root ?? w.cwd }
   })
+  // The shell's directory, which a Bash `cd` moves; the mod must not take its root from it.
+  on('session.cwd', () => ({ value: w.cwd }))
   on('command.register', (_, e) => {
     w.commands.push(e.name)
     return { value: { command: e.name } }
@@ -359,6 +363,23 @@ describe('config-parse', () => {
     expect(w.logs.filter(l => l.includes('failed'))).toEqual([])
   })
 
+  // A reload runs the session start again at the shell's directory, which a Bash `cd` moved: into a repository
+  // of its own, or into a folder outside any.
+  test('a reload after a cd keeps showing paths against the directory the session started in', async ($, on) => {
+    const w = world(on)
+    const nested = `${ROOT}/vendor/lib`
+    w.root = ROOT
+    w.cwd = nested
+    w.file = '{"a": 1,}'
+    for (const [top, name] of [[nested, 'a'], ['/Users/other', 'b']] as const) {
+      w.top = top
+      await $.session.start({ surface: null, isInteractive: true, cwd: nested })
+      await $.tool.call({ tool: 'Edit', file_path: `${nested}/${name}.json`, old_string: 'a', new_string: 'b' } as never)
+      expect(w.logs.at(-1)).toMatch(new RegExp(`^vendor/lib/${name}\\.json does not parse as JSON: `))
+    }
+    expect(w.logs.filter(l => l.includes('failed'))).toEqual([])
+  })
+
   // AGENTS.md "sidebar": a pane that does not take the line leaves it to the transcript.
   withSidebar('a closed pane leaves the finding to the transcript line', async ($, on) => {
     const w = world(on)
@@ -579,12 +600,12 @@ describe('config-parse', () => {
     w.storeFails = true
     await edit($, 'package.json')
     w.storeFails = undefined
-    w.cwdFails = true
+    w.rootFails = true
     await edit($, 'package.json')
     await edit($, 'package.json')
     expect(w.logs).toEqual([
       'the edit was not checked: no implementation for store.get',
-      'the edit was not checked: no implementation for session.cwd',
+      'the edit was not checked: no implementation for session.root',
     ])
   })
 
@@ -621,10 +642,10 @@ describe('config-parse', () => {
     await started($)
     expect(w.logs).toHaveLength(1)
     w.storeFails = undefined
-    w.cwdFails = true
+    w.rootFails = true
     await started($)
     expect(w.logs).toHaveLength(2)
-    expect(w.logs[1]).toMatch(/^the session start step failed, no implementation for session\.cwd/)
+    expect(w.logs[1]).toMatch(/^the session start step failed, no implementation for session\.root/)
   })
 
   test('a turn end whose step fails keeps its answer, says so once, and measures again once the store answers', async ($, on) => {
