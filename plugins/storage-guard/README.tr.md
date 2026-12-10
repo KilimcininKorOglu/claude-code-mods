@@ -61,8 +61,7 @@ Model bir login token'ını en kısa yol olduğu için `localStorage`'a yazar. B
 8. `deny` modunda bir dosya storage'ı kullandığı sürece mod `git commit`, `git push` ve `git merge` komutlarını da durdurur.
    - `--dry-run`, `--help` ya da `-h` içeren bir komut durdurulmaz.
    - Mod bir komutu durdurmadan önce açık her dosyayı yeniden okur. Böylece modelin düzelttiği bir dosya gate'i otomatik olarak açar.
-   - Bir `git commit` sadece kendi dosyalarından sorumludur: mod index'i okur (`git diff --cached --name-only -z`). Commit açık dosyaların hiçbirini içermiyorsa çalışır. Kaç sorunun hâlâ açık olduğu size tek bir satırla söylenir.
-   - `push` ve `merge` için okunacak bir index yoktur. Bu yüzden bu komutlarda bütün sorunlar geçerlidir.
+   - Hangi dosyaları içerirse içersin her commit durdurulur. Bir komut, gate index'i okuduktan sonra bir dosyayı stage edebilir (`git add src/auth.ts && git commit`).
    - Gate'i atlamanın bir yolu yoktur. Gate'i sadece siz `/storage-guard mode note` ile kapatabilirsiniz. Varsayılan mod `note` modudur ve hiçbir işlemi durdurmaz.
 
 Canlı testin sonuçları:
@@ -96,10 +95,10 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
     ❯ ./register.ts hooks: session.start, command.run{command=storage-guard}, turn.complete, prompt.submit, tool.call{tool=Bash}, tool.call{tool=Edit}, tool.call{tool=Write}
     ❯ ./register.ts calls: $.command.register, $.fs.exists (via isGone), $.fs.read (via fileText), $.process.run (via shownRootOf, stagedPaths), $.session.cwd (via stagedPaths), $.session.root (via noteFor, shownRootOf), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via fileText, gate, toPerson)
 
-Reach L2: mod index'i okumak için git çalıştırır.
+Reach L2: mod repository kökünü bulmak için git çalıştırır.
 
     1. Okur:         her Edit ve Write çağrısının metnini; Bash komutunun metnini; storage ekleyen bir Edit çağrısından sonra satır numaraları için düzenlenen dosyayı; bir sorun açık kaldığı sürece açık her dosyayı yeniden
-    2. Çalıştırır:   path'leri repository köküne göre göstermek için session başında bir kez git rev-parse --show-toplevel; deny modunda bir commit sırasında, commit'in hangi dosyaları içerdiğini okumak için git rev-parse --show-toplevel ve git diff --cached --name-only -z
+    2. Çalıştırır:   path'leri repository köküne göre göstermek için session başında bir kez git rev-parse --show-toplevel
     3. Gönderir:     storage ekleyen bir düzenlemeden sonra modele bir not; sorun açık kaldığı sürece bir sonraki prompt'la bir not daha; transcript'e bir satır; makineden dışarı hiçbir şey çıkmaz
     4. Saklar:       açık/kapalı ayarını ve modu $.store içinde
     5. Düşman girdi: düzenlenen metin sadece regular expression'larla karşılaştırılır ve dosya:satır olarak yazılır, hiçbir zaman çalıştırılmaz
@@ -113,8 +112,7 @@ Reach L2: mod index'i okumak için git çalıştırır.
 - Gösterilen satırlar dosyadan silindiğinde ya da yorum satırına alındığında sorun kapanır. Başka bir dosyaya taşınan bir satır sorunu açık tutar.
 - `deny` modunu atlamanın bir yolu yoktur. Bir sorun düzeltilemiyorsa gate'i `/storage-guard mode note` ile siz kapatırsınız.
 - Gate komutun metnini okur. `git commit` komutunu gizleyen bir script ya da alias ile yapılan bir commit durdurulmaz.
-- `git commit -a`, `-am` ve `--` işaretinden sonra pathspec verilen commit'ler index'e göre daraltılmaz, çünkü bu komutlar index'te henüz olmayan dosyaları da commit eder. Bu commit'lerde açık sorunların hepsi geçerlidir.
-- Index, komut çalışmadan önce okunur. Dosyaları bu okuma ile komutun çalışması arasında değişen bir commit, okuma anındaki index'e göre ölçülür.
+- `deny` modunda bir dosya storage'ı kullandığı sürece her commit durdurulur. Bu, o dosyaları içermeyen bir commit için de geçerlidir.
 
 ## Geliştirme
 

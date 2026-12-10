@@ -41,7 +41,7 @@ The model keeps a login token in `localStorage` because it is the shortest way, 
 
    One note per turn, not one per prompt. Without this the finding would be said once, at the edit, and then stand in the pane while the model forgot it. You read nothing new: the pane already carries the same finding.
 
-8. In `deny` mode the mod also stops `git commit`, `git push` and `git merge` while a file still uses the storage; a command with `--dry-run`, `--help` or `-h` is not stopped. Before it stops one it reads each open file again, so a file the model fixed opens the gate itself. A `git commit` answers for its own files alone: the mod reads the index (`git diff --cached --name-only -z`) and lets the commit run when it holds none of the open files, with one line to you naming how many still stand. A `push` and a `merge` hold no index to read, so every finding stands there. There is no bypass; only you turn the gate off, with `/storage-guard mode note`. `note` mode is the default and stops nothing.
+8. In `deny` mode the mod also stops `git commit`, `git push` and `git merge` while a file still uses the storage; a command with `--dry-run`, `--help` or `-h` is not stopped. Before it stops one it reads each open file again, so a file the model fixed opens the gate itself. Every commit stops, whatever files it holds, because a command can stage a file after any read of the index (`git add src/auth.ts && git commit`). There is no bypass; only you turn the gate off, with `/storage-guard mode note`. `note` mode is the default and stops nothing.
 
 In the live check the model added `localStorage.setItem('token', token)` to a file with one Edit and quoted the note naming `app.ts:2` word for word. At the next prompt it quoted the turn-end note, rewrote the line with `document.cookie`, and the closing line `the browser storage is gone from app.ts: app.ts:2` followed that Edit.
 
@@ -70,10 +70,10 @@ Validated with `claude plugin validate`:
     ❯ ./register.ts hooks: session.start, command.run{command=storage-guard}, turn.complete, prompt.submit, tool.call{tool=Bash}, tool.call{tool=Edit}, tool.call{tool=Write}
     ❯ ./register.ts calls: $.command.register, $.fs.exists (via isGone), $.fs.read (via fileText), $.process.run (via shownRootOf, stagedPaths), $.session.cwd (via stagedPaths), $.session.root (via noteFor, shownRootOf), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via fileText, gate, toPerson)
 
-Reach L2, it runs git to read the index.
+Reach L2, it runs git to find the repository root.
 
     1. Reads:    the text of each Edit and Write call; the Bash command text; the edited file after an Edit that adds the storage, for the line numbers, and each open file again while a finding stands
-    2. Runs:     git rev-parse --show-toplevel once at the session's start, to show paths against the repository root; git rev-parse --show-toplevel and git diff --cached --name-only -z, at a commit in deny mode, to read which files the commit holds
+    2. Runs:     git rev-parse --show-toplevel once at the session's start, to show paths against the repository root
     3. Sends:    a note to the model after an edit that adds the storage, one more with the next prompt while a finding stands, and one line to the transcript; nothing leaves the machine
     4. Persists: in $.store, the on/off setting and the mode
     5. Hostile input: the edited text is only matched by regular expressions and printed as file:line, never run
@@ -87,8 +87,7 @@ Reach L2, it runs git to read the index.
 - A finding closes when the reported lines are gone from the file or commented out. A line moved to another file keeps it open.
 - The `deny` mode has no bypass. When a finding cannot be fixed, you turn the gate off with `/storage-guard mode note`.
 - The gate reads the command text. A commit through a script or an alias that hides `git commit` is not stopped.
-- A `git commit -a`, a `-am` and a commit with a pathspec after `--` are not narrowed to the index, because they commit files the index does not hold yet. Every open finding stands for those.
-- The index is read before the command runs. A commit whose files change between the read and the run is measured against what the index held at the read.
+- In `deny` mode a commit stops while any file still uses the storage, also one that holds none of those files.
 
 ## Development
 

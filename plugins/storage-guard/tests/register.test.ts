@@ -232,27 +232,21 @@ describe('storage-guard', () => {
     expect((await $.command.run(run('mode note'))).text).toBe('mode note: the places are only reported')
   })
 
-  test('a commit that holds none of the open files runs, and a push still stops', async ($, on) => {
+  // A commit's files are known only once it runs: `git add src/auth.ts && git commit` stages the file after
+  // any read of the index the gate could make, so the gate stops every commit while a finding stands.
+  test('every commit stops while a finding stands, also one whose index holds another file', async ($, on) => {
     const w = world(on)
-    const staged: string[] = ['src/other.ts']
     on('process.run', (_, e) => {
-      const out = e.argv.includes('--show-toplevel') ? `${ROOT}\n` : staged.join('\0')
+      const out = e.argv.includes('--show-toplevel') ? `${ROOT}\n` : 'src/other.ts\0'
       return { value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: out, stderr: '' } }
     })
     await started($)
     w.file = `${SAVE}\n`
     await edit($, 'src/auth.ts', 'save(token)', SAVE)
     await $.command.run(run('mode deny'))
-    // The index holds another file: the finding stands, and the commit runs.
-    expect((await bash($, 'git commit -m other')).result).toBe('ok')
-    expect(w.logs.at(-1)).toBe('1 file(s) still use localStorage or sessionStorage, and this command holds none of them')
-    // A push holds no index, so every finding stands there.
-    expect((await bash($, 'git push')).deny).toContain('src/auth.ts:1')
-    staged[0] = 'src/auth.ts'
-    expect((await bash($, 'git commit -m fix')).deny).toContain('src/auth.ts:1')
-    // A `git commit -a` stages as it runs, so nothing is narrowed.
-    staged[0] = 'src/other.ts'
-    expect((await bash($, 'git commit -am wip')).deny).toContain('src/auth.ts:1')
+    for (const command of ['git commit -m other', 'git add src/auth.ts && git commit -m x', 'git push']) {
+      expect((await bash($, command)).deny, command).toContain('src/auth.ts:1')
+    }
   })
 
   test('the turn end reads the open file again and the next prompt carries the note', async ($, on) => {
