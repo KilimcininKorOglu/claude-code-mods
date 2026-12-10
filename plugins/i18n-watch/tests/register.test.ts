@@ -516,6 +516,28 @@ describe('i18n-watch', () => {
     expect(notes).toEqual([[], [], []])
   })
 
+  test('a turn end that cannot read the store still owes the note of an open file', async ($, on) => {
+    const w = world(on, LOCALES)
+    const notes: string[][] = []
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    on('prompt.submit', (_, e) => {
+      notes.push([...(e.context ?? [])])
+      return { text: e.text }
+    })
+    const prompt = (text: string) => $.prompt.submit({ text, origin: { kind: 'composer' }, wait: false } as never)
+    await started($)
+    await edit(w, $, 'index.php', '', "__('Unauthorized Access')")
+    w.storeFails = true
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as never)
+    w.storeFails = undefined
+    await prompt('next')
+    await prompt('again')
+    expect(notes).toEqual([
+      ['i18n-watch: 1 file(s) still use translation keys the locale files lack: index.php (Unauthorized Access:1). Add the keys to every locale file, or take the calls out.'],
+      [],
+    ])
+  })
+
   // A prompt step that cannot read the settings lets the prompt go on, and the note stays owed.
   test('a prompt whose step fails goes on without the note and leaves it owed for the next prompt', async ($, on) => {
     const w = world(on, LOCALES)

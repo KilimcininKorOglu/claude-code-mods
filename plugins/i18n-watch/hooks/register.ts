@@ -219,6 +219,20 @@ async function recheckOpen($: EngineInterface, state: State, skip?: string): Pro
   }
 }
 
+/**
+ * Measures the open files at a turn's end and owes the model a note for what is left. A store that cannot be
+ * read leaves the files unmeasured, yet they stay open, so their note is still owed. A turn that ends while
+ * the mod is off owes nothing.
+ */
+async function recheckNow($: EngineInterface, state: State): Promise<void> {
+  try {
+    await readSettings($, state)
+    await recheckOpen($, state)
+  } finally {
+    state.owed = state.enabled && state.open.size > 0
+  }
+}
+
 /** A locale file changed: the catalog is read again, and every open finding is measured against it. */
 async function afterLocaleEdit($: EngineInterface, state: State, r: ToolCallResult): Promise<ToolCallResult> {
   await readSettings($, state)
@@ -374,14 +388,7 @@ export const register: Register = on => {
     if (e.agentId !== undefined) return r
     state.catalog = undefined
     if (state.open.size === 0) return r
-    await readSettings($, state)
-    // A turn that ends while the mod is off owes nothing.
-    if (!state.enabled) {
-      state.owed = false
-      return r
-    }
-    await recheckOpen($, state)
-    state.owed = state.open.size > 0
+    await recheckNow($, state)
     return r
   }).catch(($, e, next) => goOn($, state, 'turn end', `the turn end step failed, ${failureLine(next.error)}`, () => next(e)))
 
