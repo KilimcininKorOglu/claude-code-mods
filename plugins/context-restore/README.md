@@ -55,7 +55,7 @@ Function hooks are early access. Claude Code loads them by default, so there is 
 Validated with `claude plugin validate`:
 
     ❯ ./register.ts hooks: session.start, command.run{command=context-restore}, skill.prompt, tool.call{tool=Read}, prompt.attachment{type=instructions}, prompt.submit
-    ❯ ./register.ts calls: $.clock.now, $.command.register, $.env.get, $.fs.exists (via commandFileOf, mtimeOf, pluginDirs), $.fs.read (via changedRules, pluginDirs, readBody, recordRules), $.fs.stat (via mtimeOf), $.session.root, $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via setEnabled), $.ui.log
+    ❯ ./register.ts calls: $.clock.now (via startTime), $.command.register, $.env.get (via readConfig), $.fs.exists (via firstThere, mtimeOf, pluginDirs), $.fs.read (via changedRule, pluginDirs, readBody, recordRule), $.fs.stat (via mtimeOf), $.session.root (via rootDir), $.sidebar.set (via toPerson), $.store.get (via readSettings, settingOf), $.store.set (via setEnabled), $.ui.log (via logOnce, toPerson)
     ❯ ./register.ts env reads: CLAUDE_CONFIG_DIR, HOME
 
 Reach L1: it reads files.
