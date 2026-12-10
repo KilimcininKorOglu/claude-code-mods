@@ -1,6 +1,6 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 
-import { commitDir, denyText, diffReads, doneLines, errorText, repoOf, isCommit, isGuarded, isHomeRoot, lineReads, listedNames, modeOf, noteText, openReads, referenceLabel, rootKey, sidebarLines } from '../hooks/env'
+import { commitDirs, denyText, diffReads, doneLines, errorText, repoOf, isCommit, isGuarded, isHomeRoot, lineReads, listedNames, modeOf, noteText, openReads, referenceLabel, rootKey, sidebarLines } from '../hooks/env'
 
 tier('user')
 
@@ -88,12 +88,18 @@ describe('commits', () => {
   test('knows a commit and its directory', () => {
     expect(isCommit('git add a.ts && git commit -m x')).toBe(true)
     expect(isCommit('git -c user.email=k@x -c user.name=d commit -m x')).toBe(true)
-    expect(commitDir('cd sub && git -c user.name=d -C deep commit -m x', '/src/app')).toBe('/src/app/sub/deep')
+    expect(commitDirs('cd sub && git -c user.name=d -C deep commit -m x', '/src/app')).toContain('/src/app/sub/deep')
     expect(isCommit('git log')).toBe(false)
-    expect(commitDir('cd sub && git -C inner commit -m x', '/r')).toBe('/r/sub/inner')
+    expect(commitDirs('cd sub && git -C inner commit -m x', '/r')).toContain('/r/sub/inner')
     // `cd -` goes back to the directory before, and each `cd` starts where the one before it ended.
-    expect(commitDir('cd internal/web && git add a.go && cd - >/dev/null && git commit -m x', '/r')).toBe('/r')
-    expect(commitDir('cd a && cd b && git commit -m x', '/r')).toBe('/r/a/b')
+    expect(commitDirs('cd internal/web && git add a.go && cd - >/dev/null && git commit -m x', '/r')).toContain('/r')
+    expect(commitDirs('cd a && cd b && git commit -m x', '/r')).toContain('/r/a/b')
+    // `..` is resolved, so the directory the commit runs in is named as git names its repository.
+    const back = commitDirs('cd a && cd .. && git commit -m x', '/r')
+    expect(back).toContain('/r')
+    expect(back.filter(dir => dir.split('/').includes('..'))).toEqual([])
+    // A command that changes no directory is looked at in the session's directory alone.
+    expect(commitDirs('git add a.ts && git commit -m x', '/r')).toEqual(['/r'])
   })
 
   // README item 1: every commit the model runs is checked. The gate finds git three ways (as written, as bash
@@ -111,49 +117,65 @@ describe('commits', () => {
     }
   })
 
-  test('the directory of a commit inside a quoted run or a backquote comes from its own cd and -C', () => {
-    expect(commitDir('cd sub && bash -c "git commit -m x"', '/r')).toBe('/r/sub')
-    expect(commitDir('bash -c "cd sub && git commit -m x"', '/r')).toBe('/r/sub')
-    expect(commitDir("bash -c 'git -C sub commit -m x'", '/r')).toBe('/r/sub')
-    expect(commitDir('cd a; `cd b && git commit -m x`', '/r')).toBe('/r/a/b')
-    expect(commitDir('g"i"t commit -m x', '/r')).toBe('/r')
-    expect(commitDir('cd sub && bash -c "g\\"i\\"t commit -m x"', '/r')).toBe('/r/sub')
-    // A text that only names a commit before the real one does not take its place.
-    expect(commitDir('rg "git commit" . ; cd sub && git commit -m x', '/r')).toBe('/r/sub')
-    expect(commitDir('git -C "my dir" commit -m x', '/r')).toBe('/r/my dir')
-    // A blank inside a quoted word cannot be told from the word bash builds, so the directory is not guessed.
-    expect(() => commitDir('cd "my dir" && g"i"t commit -m x', '/r')).toThrow("the commit's directory is not known")
+  test('a commit inside a quoted run or a backquote is looked for where its own cd and -C lead', () => {
+    expect(commitDirs('cd sub && bash -c "git commit -m x"', '/r')).toContain('/r/sub')
+    expect(commitDirs('bash -c "cd sub && git commit -m x"', '/r')).toContain('/r/sub')
+    expect(commitDirs("bash -c 'git -C sub commit -m x'", '/r')).toContain('/r/sub')
+    expect(commitDirs('cd a; `cd b && git commit -m x`', '/r')).toContain('/r/a/b')
+    expect(commitDirs('g"i"t commit -m x', '/r')).toEqual(['/r'])
+    expect(commitDirs('cd sub && bash -c "g\\"i\\"t commit -m x"', '/r')).toContain('/r/sub')
+    expect(commitDirs('rg "git commit" . ; cd sub && bash -c "git commit -m x"', '/r')).toContain('/r/sub')
+    expect(commitDirs('git -C "my dir" commit -m x', '/r')).toContain('/r/my dir')
+    expect(commitDirs('cd "my dir" && g"i"t commit -m x', '/r')).toContain('/r/my dir')
   })
 
-  // bash(1): a `cd` inside `bash -c "..."` or a backquote runs in a child shell and leaves the commit's shell where it was.
-  test('a cd inside a quoted run or a backquote before the commit does not move the commit', () => {
-    expect(commitDir('bash -c "make && cd sub"; git commit -m x', '/r')).toBe('/r')
-    expect(commitDir('echo `cd sub && pwd` && git commit -m x', '/r')).toBe('/r')
-    expect(commitDir('cd a && bash -c "cd b" && git commit -m x', '/r')).toBe('/r/a')
+  // bash(1): a `cd` in a child shell (`bash -c`, a backquote, `(...)`, `$(...)`) leaves the commit's shell where it
+  // was; `pushd` and a `cd` in `{ ...; }` move it; a newline ends a command as `;` does; a heredoc's text runs nothing.
+  test('the directory the shell commits in is among those looked at, whatever cd the text holds', () => {
+    const cases: [string, string][] = [
+      ['bash -c "make && cd sub"; git commit -m x', '/r'],
+      ['echo `cd sub && pwd` && git commit -m x', '/r'],
+      ['cd a && bash -c "cd b" && git commit -m x', '/r/a'],
+      ['(cd a && make) && git commit -m x', '/r'],
+      ['V=$(cd a && cat VERSION) && git commit -m x', '/r'],
+      ['{ cd a; } && git commit -m x', '/r/a'],
+      ['pushd a && git commit -m x', '/r/a'],
+      ['pushd a && popd && git commit -m x', '/r'],
+      ['(cd a && git commit -m x)', '/r/a'],
+      ['git add a\ncd sub\ngit commit -m x', '/r/sub'],
+      ['cd a\n  cd b && git commit -m x', '/r/a/b'],
+      ["cat > s.sh <<'EOF'\ncd build\nEOF\ngit commit -m x", '/r'],
+      ['if [ -d a ]; then\ncd a\nfi\ngit commit -m x', '/r/a'],
+      ['if [ -d a ]; then\ncd a\nfi\ngit commit -m x', '/r'],
+      ['cd -P a && git commit -m x', '/r/a'],
+      ['cd -- a && git commit -m x', '/r/a'],
+    ]
+    for (const [command, dir] of cases) expect(commitDirs(command, '/r'), command).toContain(dir)
   })
 
-  // bash(1): a newline ends a command as `;` does, so a `cd` on its own line moves the commit on the next.
-  test('a cd on a line of its own moves the commit on a later line', () => {
-    expect(commitDir('git add a\ncd sub\ngit commit -m x', '/r')).toBe('/r/sub')
-    expect(commitDir('cd a\n  cd b && git commit -m x', '/r')).toBe('/r/a/b')
-    expect(() => commitDir('git add a\ncd "my dir"\ng"i"t commit -m x', '/r')).toThrow("the commit's directory is not known")
+  // Every commit of the command is looked for, so commits in two repositories are both checked.
+  test('commits in more than one directory are each looked for', () => {
+    expect(commitDirs('cd a && git commit -m x; cd ../b && git commit -m y', '/r')).toEqual(expect.arrayContaining(['/r/a', '/r/b']))
+    expect(commitDirs('bash -c "cd a && git commit -m x"; bash -c "cd b && git commit -m y"', '/r')).toEqual(expect.arrayContaining(['/r/a', '/r/b']))
   })
 
-  // The check reads one repository's HEAD, so a command whose commits run in two directories names no single one.
-  test('commits in more than one directory name no directory, and a plain commit outranks a quoted one', () => {
-    expect(commitDir('bash -c "git commit -m x" && cd sub && git commit -m y', '/r')).toBe('/r/sub')
-    expect(commitDir('git commit -m x && git commit --amend -m y', '/r')).toBe('/r')
-    expect(commitDir('rg "git commit" sub ; bash -c "git commit -m x"', '/r')).toBe('/r')
-    const known = "the commit's directory is not known: commits run in more than one directory"
-    expect(() => commitDir('rg "git commit" . ; cd sub && bash -c "git commit -m x"', '/r')).toThrow(known)
-    expect(() => commitDir('bash -c "cd a && git commit -m x"; bash -c "cd b && git commit -m y"', '/r')).toThrow(known)
-    expect(() => commitDir('cd a && git commit -m x; cd ../b && git commit -m y', '/r')).toThrow(known)
-    expect(() => commitDir('git status', '/r')).toThrow("the commit's directory is not known: no git commit is named")
+  test('a directory the shell expands first, or a bare cd home, leaves the commit unchecked', () => {
+    expect(() => commitDirs('cd $D && git commit -m x', '/r')).toThrow("the commit's directory is not known: cd $D")
+    expect(() => commitDirs('git -C ~/app commit -m x', '/r')).toThrow("the commit's directory is not known: git -C ~/app")
+    expect(() => commitDirs('bash -c "cd $D && git commit -m x"', '/r')).toThrow("the commit's directory is not known: cd $D")
+    expect(() => commitDirs('cd && git commit -m x', '/r')).toThrow("the commit's directory is not known: cd")
   })
 
-  test('a directory the shell expands first is named, never joined as text', () => {
-    expect(() => commitDir('cd $D && git commit -m x', '/r')).toThrow("the commit's directory is not known: cd $D")
-    expect(() => commitDir('git -C ~/app commit -m x', '/r')).toThrow("the commit's directory is not known: git -C ~/app")
+  // A commit message or an echo is text, not a command that moves the shell: it adds no error.
+  test('a cd named only in a text that runs no commit leaves the commit checked', () => {
+    expect(commitDirs('git commit -m "use cd $HOME"', '/r')).toEqual(['/r'])
+    expect(commitDirs('git commit -m "fix cd"', '/r')).toEqual(['/r'])
+    expect(commitDirs('echo "cd ~/x" && git commit -m x', '/r')).toEqual(['/r'])
+  })
+
+  test('a command that names too many directories is not checked', () => {
+    const many = Array.from({ length: 5 }, (_, i) => `cd d${i}`).join('; ')
+    expect(() => commitDirs(`${many}; git commit -m x`, '/r')).toThrow("the commit's directory is not known: the command names more than 16 directories")
   })
 
   // The gate has no exception (README: "There is no bypass"): a commit, push or merge that only asks git stops

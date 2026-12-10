@@ -1,6 +1,6 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
-import { bareError, commitDir, denyText, diffReads, doneLines, doneLog, doneTitle, errorText, failsClosed, fileReads, isCommit, isGuarded, isHomeRoot, listedNames, logText, modeOf, noteText, openNote, openReads, REFERENCE_FILES, referenceLabel, repoOf, rootKey, sidebarLines, type Line, type Mode, type Open, type Repo } from './env'
+import { bareError, commitDirs, denyText, diffReads, doneLines, doneLog, doneTitle, errorText, failsClosed, fileReads, isCommit, isGuarded, isHomeRoot, listedNames, logText, modeOf, noteText, openNote, openReads, REFERENCE_FILES, referenceLabel, repoOf, rootKey, sidebarLines, type Line, type Mode, type Open, type Repo } from './env'
 
 const ENABLED_KEY = 'enabled'
 const MODE_KEY = 'mode'
@@ -34,8 +34,8 @@ async function readSettings($: EngineInterface, state: State): Promise<void> {
   state.mode = modeOf(String(await $.store.get(MODE_KEY))) ?? 'note'
 }
 
-/** The directory the commit runs in, and its repository before the command, when it was one then. */
-type Before = { dir: string; repo: Repo | undefined }
+/** Every directory the command's commits may run in, and the HEAD of each repository among them before the command. */
+type Before = { dirs: string[]; heads: Map<string, string> }
 
 /**
  * Writes a failure line only when it differs from the last one of the same step, so a failure that repeats
@@ -89,13 +89,18 @@ async function repoAt($: EngineInterface, dir: string): Promise<Repo | undefined
 }
 
 /**
- * The directory of the commit this command makes and its repository before the command runs. Only the check
- * after the commit reads it; the gate measures the roots its findings came from.
+ * The directories this command's commits may run in and the HEAD of each of their repositories before the
+ * command runs. Only the check after the commit reads it; the gate measures the roots its findings came from.
  */
 async function beforeCommit($: EngineInterface, state: State, command: string): Promise<Before | undefined> {
   try {
-    const dir = commitDir(command, await $.session.cwd())
-    return { dir, repo: await repoAt($, dir) }
+    const dirs = commitDirs(command, await $.session.cwd())
+    const heads = new Map<string, string>()
+    for (const dir of dirs) {
+      const repo = await repoAt($, dir)
+      if (repo !== undefined) heads.set(repo.root, repo.head)
+    }
+    return { dirs, heads }
   } catch (err) {
     await report($, state, err)
     return undefined
@@ -220,18 +225,28 @@ async function measureAll($: EngineInterface, state: State): Promise<void> {
  * Whether the command left a new commit. In the repository it was in before, HEAD moved; in a repository it
  * reached anew (made, or cloned) HEAD says nothing, so the last move HEAD's reflog names must be a commit.
  */
-async function madeCommit($: EngineInterface, before: Repo | undefined, after: Repo): Promise<boolean> {
+async function madeCommit($: EngineInterface, before: string | undefined, after: Repo): Promise<boolean> {
   if (after.head === '') return false
-  if (before?.root === after.root) return before.head !== after.head
+  if (before !== undefined) return before !== after.head
   const last = await git($, after.root, ['reflog', '-1', '--format=%gs'])
   return last.ok && last.out.startsWith('commit')
 }
 
-/** The note for the commit the command made, or undefined when it reads no variable the reference file lacks. */
-async function commitNote($: EngineInterface, state: State, before: Before): Promise<string | undefined> {
-  const repo = await repoAt($, before.dir)
-  if (repo === undefined || !(await madeCommit($, before.repo, repo))) return undefined
-  const { root } = repo
+/** Each repository among the command's directories that holds a commit the command made, once. */
+async function committedRoots($: EngineInterface, before: Before): Promise<string[]> {
+  const seen = new Set<string>()
+  const made: string[] = []
+  for (const dir of before.dirs) {
+    const repo = await repoAt($, dir)
+    if (repo === undefined || seen.has(repo.root)) continue
+    seen.add(repo.root)
+    if (await madeCommit($, before.heads.get(repo.root), repo)) made.push(repo.root)
+  }
+  return made
+}
+
+/** The note for the commit the command made in this repository, or undefined when it reads no variable the reference file lacks. */
+async function commitNote($: EngineInterface, state: State, root: string): Promise<string | undefined> {
   const reference = await referenceFile($, root)
   if (reference === undefined) return undefined
   const diff = await git($, root, ['show', '--format=', '--unified=0', '--no-color', '--no-ext-diff', 'HEAD'])
@@ -250,9 +265,13 @@ async function commitNote($: EngineInterface, state: State, before: Before): Pro
 async function afterCommit($: EngineInterface, state: State, before: Before, r: ToolCallResult): Promise<ToolCallResult> {
   if (r.deny !== undefined || r.isError === true) return r
   try {
-    const note = await commitNote($, state, before)
+    const notes: string[] = []
+    for (const root of await committedRoots($, before)) {
+      const note = await commitNote($, state, root)
+      if (note !== undefined) notes.push(note)
+    }
     state.lastError = undefined
-    return note === undefined ? r : { ...r, context: [...(r.context ?? []), note] }
+    return notes.length === 0 ? r : { ...r, context: [...(r.context ?? []), ...notes] }
   } catch (err) {
     await report($, state, err)
     return r

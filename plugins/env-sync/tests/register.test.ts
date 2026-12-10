@@ -56,6 +56,8 @@ const SOURCE = 'const k = process.env.STRIPE_KEY\nconst d = process.env.DB_URL\n
 type World = {
   head: string; next: string; files: Map<string, string>; argv: string[]; ran: string[]; logs: string[]; commitFails: boolean; showFails: boolean
   notRepo: boolean; reflog: string; store: Map<string, unknown>; top: string; storeFails?: true; registerFails?: true
+  /** Directories that are in no repository; every other one is in the repository at `top`. */
+  outside: Set<string>
 }
 
 function answer(exitCode: number, stdout: string) {
@@ -63,8 +65,8 @@ function answer(exitCode: number, stdout: string) {
 }
 
 /** What `git rev-parse --show-toplevel --verify -q HEAD` answers: exit 1 names the root of a repository with no commit. */
-function repoAnswer(w: World) {
-  if (w.notRepo) return answer(128, '')
+function repoAnswer(w: World, dir: string) {
+  if (w.notRepo || w.outside.has(dir)) return answer(128, '')
   return w.head === '' ? answer(1, `${w.top}\n`) : answer(0, `${w.top}\n${w.head}\n`)
 }
 
@@ -72,6 +74,7 @@ function world(on: On): World {
   const w: World = {
     head: 'aaa', next: 'bbb', files: new Map([[`${ROOT}/.env.example`, 'DB_URL=postgres://localhost/app\n'], [PAY, SOURCE]]),
     argv: [], ran: [], logs: [], commitFails: false, showFails: false, notRepo: false, reflog: 'commit: pay', store: new Map(), top: ROOT,
+    outside: new Set(),
   }
   on('store.get', (_, e) => {
     if (w.storeFails === true) throw new Error('the store file is locked')
@@ -95,7 +98,7 @@ function world(on: On): World {
   on('process.run', (_, e) => {
     const cmd = e.argv.join(' ')
     w.argv.push(cmd)
-    if (cmd.endsWith(' rev-parse --show-toplevel --verify -q HEAD')) return repoAnswer(w)
+    if (cmd.endsWith(' rev-parse --show-toplevel --verify -q HEAD')) return repoAnswer(w, e.argv[2] ?? '')
     if (cmd === 'git reflog -1 --format=%gs') return answer(0, `${w.reflog}\n`)
     if (cmd === 'git rev-parse --show-toplevel') return { value: w.notRepo ? { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 128, stdout: '', stderr: 'not a git repository' } : { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: `${w.top}\n`, stderr: '' } }
     return { value: w.showFails ? { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 128, stdout: '', stderr: 'bad' } : { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: DIFF, stderr: '' } }
@@ -200,7 +203,26 @@ describe('env-sync', () => {
     }
     w.next = 'd0'
     await $.tool.call({ tool: 'Bash', command: 'cd sub && bash -c "git commit -m pay"' })
-    expect(w.argv.at(-3)).toBe(`git -C ${ROOT}/src/sub rev-parse --show-toplevel --verify -q HEAD`)
+    expect(w.argv).toContain(`git -C ${ROOT}/src/sub rev-parse --show-toplevel --verify -q HEAD`)
+  })
+
+  // bash(1): a `cd` in a subshell, `$(...)` or a heredoc's text moves nothing, and `pushd` moves the shell as
+  // `cd` does. Text alone cannot always tell which applies, so every directory the text names is looked at, and
+  // the commit is found where the shell made it.
+  test('a commit is found in the directory the shell ran it in, whichever cd the text holds', async ($, on) => {
+    const w = world(on)
+    const cases: [string, string][] = [
+      ['(cd a && make) && git commit -m pay', `${ROOT}/src/a`],
+      ['V=$(cd a && cat VERSION) && git commit -m pay', `${ROOT}/src/a`],
+      ["cat > s.sh <<'EOF'\ncd build\nEOF\ngit commit -m pay", `${ROOT}/src/build`],
+      ['pushd lib && git commit -m pay', `${ROOT}/src`],
+      ['{ cd lib; } && git commit -m pay', `${ROOT}/src`],
+    ]
+    for (const [i, [command, noRepo]] of cases.entries()) {
+      w.outside = new Set([noRepo])
+      w.next = `n${i}`
+      expect((await $.tool.call({ tool: 'Bash', command })).context, command).toEqual([NOTE])
+    }
   })
 
   // README item 10: in deny mode a finding stops the next push, also one a commit hidden in quotes opened.
