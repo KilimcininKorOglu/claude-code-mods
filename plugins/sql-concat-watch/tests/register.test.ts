@@ -115,7 +115,11 @@ describe('sql-concat-watch', () => {
     const w = world(on)
     const nested = `${ROOT}/vendor/lib`
     let top = ROOT
-    on('process.run', (_, e) => ({ value: topAnswer(top, (e as unknown as { init?: { cwd?: string } }).init?.cwd ?? w.cwd) }))
+    let gitDown = false
+    on('process.run', (_, e) => {
+      if (gitDown) throw new Error('git did not run')
+      return { value: topAnswer(top, (e as unknown as { init?: { cwd?: string } }).init?.cwd ?? w.cwd) }
+    })
     w.root = ROOT
     w.cwd = nested
     w.file = `${QUERY}\n`
@@ -127,6 +131,11 @@ describe('sql-concat-watch', () => {
       await edit($, `src/${name}.ts`, 'const q = ""', QUERY)
       expect(w.logs.at(-1), repo).toBe(`SQL built from strings: src/${name}.ts:1`)
     }
+    // Once more where git does not run at all.
+    gitDown = true
+    await $.session.start({ surface: null, isInteractive: true, cwd: nested })
+    await edit($, 'src/c.ts', 'const q = ""', QUERY)
+    expect(w.logs.at(-1), 'no git').toBe('SQL built from strings: src/c.ts:1')
   })
 
   test('an edit before any session start shows its path against the directory the session started in', async ($, on) => {
