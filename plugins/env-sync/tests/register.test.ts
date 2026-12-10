@@ -65,6 +65,8 @@ type World = {
   readFails: Set<string>
   /** Directories where git cannot start once the commit ran: the `-C` directory, or the `cwd` of the call. */
   gitFailsAfter: Set<string>
+  /** Directories where git cannot start until the commit ran, read as `gitFailsAfter` is. */
+  gitFailsBefore: Set<string>
   committed: boolean
 }
 
@@ -103,7 +105,7 @@ function world(on: On): World {
   const w: World = {
     head: 'aaa', next: 'bbb', files: new Map([[`${ROOT}/.env.example`, 'DB_URL=postgres://localhost/app\n'], [PAY, SOURCE]]),
     argv: [], ran: [], logs: [], commitFails: false, showFails: false, notRepo: false, reflog: 'commit: pay', store: new Map(), top: ROOT,
-    outside: new Set(), moves: new Set(), readFails: new Set(), gitFailsAfter: new Set(), committed: false,
+    outside: new Set(), moves: new Set(), readFails: new Set(), gitFailsAfter: new Set(), gitFailsBefore: new Set(), committed: false,
   }
   on('store.get', (_, e) => {
     if (w.storeFails === true) throw new Error('the store file is locked')
@@ -130,7 +132,8 @@ function world(on: On): World {
   on('process.run', (_, e) => {
     const cmd = e.argv.join(' ')
     w.argv.push(cmd)
-    if (w.committed && w.gitFailsAfter.has(gitDir(e.argv, e.init?.cwd))) throw new Error('git could not start')
+    const failing = w.committed ? w.gitFailsAfter : w.gitFailsBefore
+    if (failing.has(gitDir(e.argv, e.init?.cwd))) throw new Error('git could not start')
     if (cmd.endsWith(' rev-parse --show-toplevel --verify -q HEAD')) return repoAnswer(w, e.argv[2] ?? '')
     if (cmd === 'git reflog -1 --format=%gs') return answer(0, `${w.reflog}\n`)
     if (cmd === 'git rev-parse --show-toplevel') return { value: w.notRepo ? { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 128, stdout: '', stderr: 'not a git repository' } : { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: `${w.top}\n`, stderr: '' } }
@@ -296,6 +299,18 @@ describe('env-sync', () => {
     w.gitFailsAfter.add(`${ROOT}/src`)
     const r = await $.tool.call({ tool: 'Bash', command: 'git commit -m a; cd ../../other && git commit -m b' })
     expect(r.context).toEqual([OTHER_NOTE])
+    expect(w.logs.filter(l => l.startsWith("the commit's env reads were not checked"))).toHaveLength(1)
+  })
+
+  // The same before the command runs. A repository whose HEAD could not be read then gets no note: the reflog
+  // would name an older commit as this command's, so ROOT here must not read as a repository the command made.
+  test('git that cannot name one repository before the commit keeps the note of the other', async ($, on) => {
+    const w = world(on)
+    twoRepos(w, [ROOT, OTHER])
+    w.gitFailsBefore.add(`${ROOT}/src`)
+    const r = await $.tool.call({ tool: 'Bash', command: 'git commit -m a; cd ../../other && git commit -m b' })
+    expect(r.context).toEqual([OTHER_NOTE])
+    expect(w.argv).not.toContain('git reflog -1 --format=%gs')
     expect(w.logs.filter(l => l.startsWith("the commit's env reads were not checked"))).toHaveLength(1)
   })
 
