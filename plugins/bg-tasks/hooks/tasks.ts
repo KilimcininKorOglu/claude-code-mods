@@ -28,12 +28,14 @@ const MINUTE = 60_000
 /** The longest label shown. */
 const MAX_LABEL = 80
 
+const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+
 /**
- * The first line of the command, cut to `MAX_LABEL` characters. It counts code points, not UTF-16 units,
- * so a cut never leaves half of an emoji.
+ * The first line of the command, cut to `MAX_LABEL` characters. It counts what the screen draws as one
+ * character (a flag, a joined emoji, a letter with a separate accent), so a cut never splits one.
  */
 export function labelOf(command: string): string {
-  const chars = [...(command.trim().split('\n')[0] ?? '')]
+  const chars = Array.from(GRAPHEMES.segment(command.trim().split('\n')[0] ?? ''), s => s.segment)
   return chars.length > MAX_LABEL ? `${chars.slice(0, MAX_LABEL - 1).join('')}…` : chars.join('')
 }
 
