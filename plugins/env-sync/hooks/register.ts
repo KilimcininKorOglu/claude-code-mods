@@ -89,6 +89,16 @@ async function repoAt($: EngineInterface, dir: string): Promise<Repo | undefined
 }
 
 /**
+ * The directory, or its nearest parent that is there before the command: a directory the command makes inside a
+ * repository belongs to that repository, whose HEAD before the command is the one a commit there moves.
+ */
+async function standingDir($: EngineInterface, dir: string): Promise<string> {
+  let at = dir
+  while (at !== '/' && !(await $.fs.exists(at))) at = at.slice(0, at.lastIndexOf('/')) || '/'
+  return at
+}
+
+/**
  * The directories this command's commits may run in and the HEAD of each of their repositories before the
  * command runs. Only the check after the commit reads it; the gate measures the roots its findings came from.
  */
@@ -97,7 +107,7 @@ async function beforeCommit($: EngineInterface, state: State, command: string): 
     const dirs = commitDirs(command, await $.session.cwd())
     const heads = new Map<string, string>()
     for (const dir of dirs) {
-      const repo = await repoAt($, dir)
+      const repo = await repoAt($, await standingDir($, dir))
       if (repo !== undefined) heads.set(repo.root, repo.head)
     }
     return { dirs, heads }

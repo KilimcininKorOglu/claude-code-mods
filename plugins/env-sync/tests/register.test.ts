@@ -56,8 +56,11 @@ const SOURCE = 'const k = process.env.STRIPE_KEY\nconst d = process.env.DB_URL\n
 type World = {
   head: string; next: string; files: Map<string, string>; argv: string[]; ran: string[]; logs: string[]; commitFails: boolean; showFails: boolean
   notRepo: boolean; reflog: string; store: Map<string, unknown>; top: string; storeFails?: true; registerFails?: true
-  /** Directories that are in no repository; every other one is in the repository at `top`. */
+  /** Directories that are in no repository until a command runs `mkdir`; every other one is in the repository at `top`. */
   outside: Set<string>
+  /** When set, each directory belongs to the repository whose root holds it, and a commit moves the HEAD of those in `moves`. */
+  repos?: { root: string; head: string; next: string }[]
+  moves: Set<string>
 }
 
 function answer(exitCode: number, stdout: string) {
@@ -67,14 +70,30 @@ function answer(exitCode: number, stdout: string) {
 /** What `git rev-parse --show-toplevel --verify -q HEAD` answers: exit 1 names the root of a repository with no commit. */
 function repoAnswer(w: World, dir: string) {
   if (w.notRepo || w.outside.has(dir)) return answer(128, '')
+  if (w.repos !== undefined) {
+    const repo = w.repos.find(r => dir === r.root || dir.startsWith(`${r.root}/`))
+    return repo === undefined ? answer(128, '') : answer(0, `${repo.root}\n${repo.head}\n`)
+  }
   return w.head === '' ? answer(1, `${w.top}\n`) : answer(0, `${w.top}\n${w.head}\n`)
+}
+
+/** A path is there when it is a file of the world or holds one, unless it waits in `outside` for a `mkdir`. */
+function exists(w: World, path: string): boolean {
+  if (w.outside.has(path)) return false
+  return w.files.has(path) || [...w.files.keys()].some(file => file.startsWith(`${path}/`))
+}
+
+/** A commit moves HEAD in the one repository, or in each repository of `moves`. */
+function commitMoves(w: World): void {
+  if (w.repos === undefined) w.head = w.next
+  for (const repo of w.repos ?? []) if (w.moves.has(repo.root)) repo.head = repo.next
 }
 
 function world(on: On): World {
   const w: World = {
     head: 'aaa', next: 'bbb', files: new Map([[`${ROOT}/.env.example`, 'DB_URL=postgres://localhost/app\n'], [PAY, SOURCE]]),
     argv: [], ran: [], logs: [], commitFails: false, showFails: false, notRepo: false, reflog: 'commit: pay', store: new Map(), top: ROOT,
-    outside: new Set(),
+    outside: new Set(), moves: new Set(),
   }
   on('store.get', (_, e) => {
     if (w.storeFails === true) throw new Error('the store file is locked')
@@ -93,7 +112,7 @@ function world(on: On): World {
   on('session.cwd', () => ({ value: `${ROOT}/src` }))
   // The session started in the repository's subdirectory, so the repository it belongs to is ROOT.
   on('session.root', () => ({ value: `${ROOT}/src` }))
-  on('fs.exists', (_, e) => ({ value: w.files.has(e.path) }))
+  on('fs.exists', (_, e) => ({ value: exists(w, e.path) }))
   on('fs.read', (_, e) => ({ value: w.files.get(e.path) ?? '' }) as never)
   on('process.run', (_, e) => {
     const cmd = e.argv.join(' ')
@@ -107,13 +126,24 @@ function world(on: On): World {
     w.ran.push(e.command)
     if (w.commitFails) return { result: 'Error: Exit code 1', text: 'Exit code 1', isError: true } as never
     if (/git (init|clone)/.test(e.command)) w.notRepo = false
-    if (e.command.includes('commit')) w.head = w.next
+    if (e.command.includes('mkdir')) w.outside.clear()
+    if (e.command.includes('commit')) commitMoves(w)
     return { result: 'ok' } as never
   })
   return w
 }
 
 const NOTE = 'env-sync: this commit reads env variables .env.example lacks: STRIPE_KEY (src/pay.ts:1). Add them to .env.example with a placeholder value, never a real secret.'
+
+/** A second repository beside ROOT, with the same reference file and the same committed source. */
+const OTHER = '/Users/u/other'
+
+function twoRepos(w: World, moves: string[]): void {
+  w.files.set(`${OTHER}/.env.example`, 'DB_URL=postgres://localhost/other\n')
+  w.files.set(`${OTHER}/src/pay.ts`, SOURCE)
+  w.repos = [{ root: ROOT, head: 'aaa', next: 'bbb' }, { root: OTHER, head: 'ccc', next: 'ddd' }]
+  w.moves = new Set(moves)
+}
 
 describe('env-sync', () => {
   test('a commit that reads a variable .env.example lacks gets the note', async ($, on) => {
@@ -209,6 +239,39 @@ describe('env-sync', () => {
   // bash(1): a `cd` in a subshell, `$(...)` or a heredoc's text moves nothing, and `pushd` moves the shell as
   // `cd` does. Text alone cannot always tell which applies, so every directory the text names is looked at, and
   // the commit is found where the shell made it.
+  // README items 2 and 3: each repository whose HEAD moved is checked once, and only those.
+  test('only the repository whose HEAD moved gets a note', async ($, on) => {
+    const w = world(on)
+    twoRepos(w, [OTHER])
+    const r = await $.tool.call({ tool: 'Bash', command: 'cd ../../other && git commit -m pay' })
+    expect(r.context?.length).toBe(1)
+    expect(r.context?.[0]).toContain(`${OTHER}/.env.example`)
+  })
+
+  test('commits in two repositories each get their note', async ($, on) => {
+    const w = world(on)
+    twoRepos(w, [ROOT, OTHER])
+    const r = await $.tool.call({ tool: 'Bash', command: 'git commit -m a; cd ../../other && git commit -m b' })
+    expect(r.context?.length).toBe(2)
+    expect(r.context).toContain(NOTE)
+    expect(r.context?.some(note => note.includes(`${OTHER}/.env.example`))).toBe(true)
+  })
+
+  test('two directories of one repository give one note', async ($, on) => {
+    world(on)
+    const r = await $.tool.call({ tool: 'Bash', command: 'cd sub && git commit -m pay' })
+    expect(r.context).toEqual([NOTE])
+  })
+
+  // A directory the command makes inside a repository belongs to it, so an old commit there is not this one.
+  test('a directory the command makes inside a repository is read against that repository HEAD', async ($, on) => {
+    const w = world(on)
+    twoRepos(w, [])
+    w.outside = new Set([`${OTHER}/new`])
+    const r = await $.tool.call({ tool: 'Bash', command: 'mkdir ../../other/new && cd ../../other/new && git commit -m pay' })
+    expect(r.context).toBeUndefined()
+  })
+
   test('a commit is found in the directory the shell ran it in, whichever cd the text holds', async ($, on) => {
     const w = world(on)
     const cases: [string, string][] = [
