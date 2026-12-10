@@ -359,6 +359,23 @@ describe('context-restore', () => {
     ])
   })
 
+  test('a recorded rules file a later attachment names while it cannot be read says so once, and its change still reaches the model once it reads', async ($, on) => {
+    const w = world(on)
+    const attachment = `Contents of ${RULES_FILE} (user's private global instructions for all projects):\n\nUse parameters.`
+    await started($)
+    await $.prompt.attachment({ type: 'instructions', text: attachment, origin: { kind: 'engine' } })
+    w.failPaths.add(RULES_FILE)
+    await $.prompt.attachment({ type: 'instructions', text: attachment, origin: { kind: 'engine' } })
+    await prompt($)
+    await prompt($)
+    w.failPaths.delete(RULES_FILE)
+    w.files.set(RULES_FILE, { text: 'Use parameters, always.', mtimeMs: T0 + 10 })
+    await prompt($)
+    expect(w.logs.slice(0, -1)).toEqual([`${RULES_FILE} was not read, so the model keeps its earlier text of it: no implementation for fs.stat`])
+    expect(w.notes.slice(0, 2)).toEqual([[], []])
+    expect(w.notes[2]).toHaveLength(1)
+  })
+
   test('a rules file that cannot be read as the session reads it leaves the others recorded, and is recorded once it reads', async ($, on) => {
     const w = world(on)
     const api = '/Users/u/.claude/rules/api.md'

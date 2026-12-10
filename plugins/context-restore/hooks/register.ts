@@ -239,6 +239,8 @@ async function recordRules($: EngineInterface, state: State, text: string): Prom
 /**
  * Records one rules file with its last write and its text. One that cannot be read waits and is read at the
  * next prompt, with the text it has then; one that is gone is not watched. Each file's failure is said once.
+ * A file already recorded keeps its record: each prompt reads it again (`changedRules`), so its change since
+ * that record still reaches the model, and its failure is said there.
  */
 async function recordRule($: EngineInterface, state: State, path: string): Promise<void> {
   try {
@@ -246,6 +248,7 @@ async function recordRule($: EngineInterface, state: State, path: string): Promi
     state.pending.delete(path)
     if (at !== undefined) state.rules.set(path, { at, text: String(await $.fs.read(path)) })
   } catch (err) {
+    if (state.rules.has(path)) return
     state.pending.add(path)
     logOnce($, state, `rules ${path}`, `${path} was not read, so a change to it is noticed only once it reads: ${errorText(err)}`)
   }
