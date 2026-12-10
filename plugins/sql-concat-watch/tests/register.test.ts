@@ -33,13 +33,17 @@ const run = (args: string): CommandRunInput => ({
 /**
  * `file` is the edited file's text after the edit; `readFails` makes the read fail, `gone` deletes it;
  * `cwd` is the shell's directory, which a Bash `cd` moves, `root` the directory the session started in;
- * `store` is the store every window shares, which a test writes as another window.
+ * `store` is the store every window shares, which a test writes as another window; `storeFails` makes
+ * every read of it fail.
  */
-type World = { file: string; readFails: boolean; gone: boolean; reads: number; logs: string[]; cwd: string; root?: string; store: Map<string, unknown> }
+type World = { file: string; readFails: boolean; gone: boolean; reads: number; logs: string[]; cwd: string; root?: string; store: Map<string, unknown>; storeFails?: true }
 
 function world(on: On): World {
   const w: World = { file: '', readFails: false, gone: false, reads: 0, logs: [], cwd: ROOT, store: new Map() }
-  on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
+  on('store.get', (_, e) => {
+    if (w.storeFails === true) throw new Error('the store file is locked')
+    return { value: w.store.get(e.key) }
+  })
   on('store.set', (_, e) => {
     w.store.set(e.key, e.value)
     return { value: undefined }
@@ -244,6 +248,39 @@ describe('sql-concat-watch', () => {
     for (const command of ['git commit -m other', 'git add src/users.ts && git commit -m x', 'git push']) {
       expect((await $.tool.call({ tool: 'Bash', command } as never)).deny, command).toContain('src/users.ts:1')
     }
+  })
+
+  // The engine skips a hook that fails and runs the command, so a gate that cannot measure must stop it itself.
+  test('a gate that cannot measure stops a guarded command in deny mode, and lets the rest run', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.file = `${QUERY}\n`
+    await edit($, 'src/users.ts', 'const q = ""', QUERY)
+    await $.command.run(run('mode deny'))
+    w.storeFails = true
+    const denied = await $.tool.call({ tool: 'Bash', command: 'git commit -m x' } as never)
+    expect(denied.deny).toMatch(/^stopped: the gate could not measure the open files \(.+\)\. Run the command again; there is no way around this gate\.$/)
+    expect(denied.result).toBe(undefined)
+    // A command the gate does not guard still runs.
+    expect((await $.tool.call({ tool: 'Bash', command: 'git status' } as never)).result).toBe('ok')
+    // In note mode nothing is stopped, so a gate that cannot measure stops nothing either.
+    w.storeFails = undefined
+    await $.command.run(run('mode note'))
+    w.storeFails = true
+    expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m x' } as never)).result).toBe('ok')
+  })
+
+  test('a gate that cannot measure stops nothing once the person turned the mod off', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.file = `${QUERY}\n`
+    await edit($, 'src/users.ts', 'const q = ""', QUERY)
+    await $.command.run(run('mode deny'))
+    await $.command.run(run('off'))
+    w.storeFails = true
+    const r = await $.tool.call({ tool: 'Bash', command: 'git commit -m x' } as never)
+    expect(r.deny).toBe(undefined)
+    expect(r.result).toBe('ok')
   })
 
   test('the turn end reads the open file again and the next prompt carries the note', async ($, on) => {

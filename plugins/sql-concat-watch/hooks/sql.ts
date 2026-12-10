@@ -227,6 +227,25 @@ export function isGuarded(command: string): boolean {
 /** The mode of the mod: a note only, or a note and a gate on git commit, push and merge. */
 export type Mode = 'note' | 'deny'
 
+/**
+ * An engine failure without the prefixes the engine puts in front of it. A `$` call fails as
+ * `sql-concat-watch: $.<call> ...`, and a failure beneath a Write hook comes behind `HooksError: `; the engine
+ * already prints the mod's name in front of each line, so neither prefix is said again.
+ */
+export function bareError(message: string): string {
+  return message.replace(/^HooksError: /, '').replace(/^sql-concat-watch: /, '')
+}
+
+/**
+ * Whether a guarded command stops when the gate failed before it let the command go: by the settings and
+ * findings the last read left, because the failure may be the store, and an unmeasured gate must not let the
+ * command run. A gate that runs out of time fails at any step it waits on, also after it closed the last open
+ * finding; with none left, nothing stands to stop the command for.
+ */
+export function failsClosed(enabled: boolean, mode: Mode, openCount: number): boolean {
+  return enabled && mode === 'deny' && openCount > 0
+}
+
 /** The mode a `/sql-concat-watch mode <word>` argument names, or undefined when it is not one. */
 export function modeOf(arg: string): Mode | undefined {
   return arg === 'note' || arg === 'deny' ? arg : undefined

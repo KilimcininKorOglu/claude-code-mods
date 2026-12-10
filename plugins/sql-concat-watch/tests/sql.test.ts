@@ -1,6 +1,6 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 
-import { denyText, doneLines, isGuarded, lineOf, modeOf, noteText, placesOf, sidebarLines, sqlLines, stillBuilt } from '../hooks/sql'
+import { bareError, denyText, doneLines, failsClosed, isGuarded, lineOf, modeOf, noteText, placesOf, sidebarLines, sqlLines, stillBuilt } from '../hooks/sql'
 
 tier('user')
 
@@ -132,6 +132,22 @@ describe('sql', () => {
     ]) {
       expect(isGuarded(command), command).toBe(false)
     }
+  })
+
+  // A gate that failed stops only where a working gate would have stopped: on, in deny mode, a finding open.
+  test('a failed gate stops a command only on, in deny mode, with a finding open', () => {
+    expect(failsClosed(true, 'deny', 1)).toBe(true)
+    expect(failsClosed(true, 'deny', 0)).toBe(false)
+    expect(failsClosed(false, 'deny', 1)).toBe(false)
+    expect(failsClosed(true, 'note', 1)).toBe(false)
+  })
+
+  test('drops the prefixes the engine puts in front of a failure, and nothing else', () => {
+    expect(bareError('sql-concat-watch: $.store.get failed')).toBe('$.store.get failed')
+    // A failure beneath a Write hook comes behind `HooksError: `.
+    expect(bareError('HooksError: no implementation for store.get')).toBe('no implementation for store.get')
+    expect(bareError('the store file is locked')).toBe('the store file is locked')
+    expect(bareError('the file sql-concat-watch: a.ts was not read')).toBe('the file sql-concat-watch: a.ts was not read')
   })
 
   test('the gate says why', () => {
