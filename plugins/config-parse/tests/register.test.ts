@@ -695,6 +695,13 @@ describe('config-parse', () => {
     expect(notes).toEqual([[], []])
   })
 
+  test('a mode word with more after it is no mode, and the store keeps what it held', async ($, on) => {
+    const w = world(on)
+    await started($)
+    expect((await $.command.run(run('mode deny now'))).text).toBe('mode expects note or deny')
+    expect(w.store.has('mode')).toBe(false)
+  })
+
   test('a turn end whose step fails keeps its answer, says so once, and measures again once the store answers', async ($, on) => {
     const w = world(on)
     const notes: string[][] = []
