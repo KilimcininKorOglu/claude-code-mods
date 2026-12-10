@@ -7,6 +7,7 @@ import {
   changeText,
   contextText,
   errorParts,
+  eventShort,
   fit,
   LANGUAGE_NOTE,
   inspect,
@@ -16,6 +17,7 @@ import {
   projectNameFrom,
   repairSections,
   skeleton,
+  skippedText,
   topicFiles,
   validate,
   type Op,
@@ -187,6 +189,23 @@ describe('apply', () => {
       `replace: bullet of 702 characters, the limit is 600: ${long.slice(0, 60)}…`,
     ])
     expect(shortText(r.changes, [])).toBe('+1 2 refused')
+  })
+
+  test('a refused bullet is quoted up to its 60th character, never inside one', async () => {
+    // A two-part flag sits on the 60th character, so a cut in code units would split it.
+    const long = `- ${'z'.repeat(57)}🇹🇷${'z'.repeat(700)}`
+    const r = apply('demo', FILE, reply({ ops: [{ op: 'add', section: 'Active Warnings', text: long }] }))
+    // The only op is refused, so nothing is written and the refusal stands on the unchanged result.
+    if (!r.ok || r.changed) throw new Error(JSON.stringify(r))
+    expect(r.refused).toEqual([`add: bullet of ${long.length} characters, the limit is 600: - ${'z'.repeat(57)}🇹🇷…`])
+  })
+
+  test('a skipped line and the sidebar event line are cut between characters', () => {
+    const line = `- ${'a'.repeat(57)}🇹🇷${'b'.repeat(10)}`
+    expect(skippedText([line])).toBe(`1 skipped, not in the file: - ${'a'.repeat(57)}🇹🇷…`)
+    const event = `${'a'.repeat(118)}🇹🇷${'b'.repeat(10)}`
+    expect(eventShort(`MEMORY.md: ${event}`)).toBe(`${'a'.repeat(118)}🇹🇷…`)
+    expect(eventShort('MEMORY.md: a🇹🇷b')).toBe('a🇹🇷b')
   })
 
   test('skips a remove or replace whose line is not in the file, applies the rest, and names it', async () => {

@@ -12,6 +12,32 @@ export const SOFT_LINES = 160
 export const SOFT_CHARS = 42_000
 export const MAX_BULLET = 600
 
+const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+
+/**
+ * The first `count` characters of `text` as the screen draws them: a flag, a joined emoji or a letter
+ * with a separate accent is one, so a cut never splits one. It reads no further than it keeps.
+ */
+function headOf(text: string, count: number): string {
+  let seen = 0
+  for (const { index } of GRAPHEMES.segment(text)) {
+    if (seen === count) return text.slice(0, index)
+    seen++
+  }
+  return text
+}
+
+/** `text` cut to `max` characters with a closing ellipsis, or whole when it fits. */
+function cut(text: string, max: number): string {
+  return headOf(text, max) === text ? text : `${headOf(text, max - 1)}…`
+}
+
+/** The first `count` characters of `text` followed by an ellipsis, or `text` whole when it is no longer. */
+function quote(text: string, count: number): string {
+  const head = headOf(text, count)
+  return head === text ? text : `${head}…`
+}
+
 const PROJECT_NAME = /^[A-Za-z0-9._-]+$/
 const TOPIC_FILE = /^[a-z0-9][a-z0-9._-]*\.md$/
 
@@ -468,7 +494,7 @@ function indexOfLine(lines: string[], line: string): number {
 
 /** A bullet over the cap is refused as its own op, so the other ops of the same reply are still written. */
 function tooLong(kind: Op['op'], text: string): string | undefined {
-  return text.length > MAX_BULLET ? `${kind}: bullet of ${text.length} characters, the limit is ${MAX_BULLET}: ${text.slice(0, 60)}…` : undefined
+  return text.length > MAX_BULLET ? `${kind}: bullet of ${text.length} characters, the limit is ${MAX_BULLET}: ${quote(text, 60)}` : undefined
 }
 
 /** Whether line `at` sits under '## CRITICAL RULES': the last '## ' heading above it is that section. */
@@ -582,7 +608,7 @@ export function apply(project: string, current: string | undefined, reply: Reply
 
 /** `2 skipped, not in the file: - Walk a backfill…; - Old note…` */
 export function skippedText(skipped: readonly string[]): string {
-  return `${skipped.length} skipped, not in the file: ${skipped.map(l => (l.length > 60 ? `${l.slice(0, 60)}…` : l)).join('; ')}`
+  return `${skipped.length} skipped, not in the file: ${skipped.map(l => quote(l, 60)).join('; ')}`
 }
 
 /**
@@ -675,7 +701,7 @@ const MAX_EVENT = 120
  */
 export function eventShort(text: string): string {
   const body = text.replace(/^MEMORY\.md: /, '')
-  return body.length > MAX_EVENT ? `${body.slice(0, MAX_EVENT - 1)}…` : body
+  return cut(body, MAX_EVENT)
 }
 
 const SHORT_TOPICS = 3
