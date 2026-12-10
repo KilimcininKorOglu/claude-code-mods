@@ -695,6 +695,26 @@ describe('config-parse', () => {
     expect(notes).toEqual([[], []])
   })
 
+  test('a turn end that cannot read the store still owes the note of an open file', async ($, on) => {
+    const w = world(on)
+    const notes: string[][] = []
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    on('prompt.submit', (_, e) => {
+      notes.push([...(e.context ?? [])])
+      return { text: e.text }
+    })
+    const prompt = (text: string) => $.prompt.submit({ text, origin: { kind: 'composer' }, wait: false })
+    await started($)
+    w.file = '{"a": 1,}'
+    await edit($, 'package.json')
+    w.storeFails = true
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+    w.storeFails = undefined
+    await prompt('next')
+    await prompt('again')
+    expect(notes).toEqual([['config-parse: 1 file(s) still do not parse: package.json. Fix them.'], []])
+  })
+
   test('a mode word with more after it is no mode, and the store keeps what it held', async ($, on) => {
     const w = world(on)
     await started($)

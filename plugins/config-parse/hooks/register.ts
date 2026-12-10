@@ -196,6 +196,18 @@ async function recheckOpen($: EngineInterface, state: State): Promise<void> {
     if (error === undefined) await closeOne($, state, kind, shown)
   }
 }
+/**
+ * Measures the open files at a turn's end and owes the model a note for what is left. A store that cannot be
+ * read leaves the files unmeasured, yet they stay open, so their note is still owed.
+ */
+async function recheckNow($: EngineInterface, state: State): Promise<void> {
+  try {
+    await readSettings($, state)
+    if (state.enabled) await recheckOpen($, state)
+  } finally {
+    if (state.enabled) state.owed = state.open.size > 0
+  }
+}
 
 /**
  * The session start's steps, each run whatever another one does: a store that cannot be read leaves the
@@ -285,10 +297,7 @@ export const register: Register = on => {
   on('turn.complete', async ($, e, next) => {
     const r = await next(e)
     if (e.agentId !== undefined) return r
-    await readSettings($, state)
-    if (!state.enabled) return r
-    await recheckOpen($, state)
-    state.owed = state.open.size > 0
+    await recheckNow($, state)
     return r
   }).catch(($, e, next) => goOn($, state, 'turn end', `the turn end step failed, ${failureText(next.error)}`, () => next(e)))
 
