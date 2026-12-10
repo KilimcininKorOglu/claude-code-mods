@@ -1,6 +1,6 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register } from 'claude-code'
-import { bareError, baseName, bodyOfFile, changedLog, changedNote, currentLog, currentText, rereadLog, rereadNote, rulePathsOf, sectionKey, skillDirOf, skillFileOf, skillFilesIn, statusText, type Line } from './restore'
+import { bareError, baseName, bodyOfFile, changedLog, changedNote, currentLog, isStale, rereadLog, rereadNote, rulePathsOf, sectionKey, skillDirOf, skillFileOf, skillFilesIn, statusText, withCurrent, type Line } from './restore'
 
 const ENABLED_KEY = 'enabled'
 const CONSUMER = 'context-restore'
@@ -179,17 +179,18 @@ async function readBody($: EngineInterface, path: string): Promise<string> {
 }
 
 /**
- * The text one call of a skill or command should carry: the file's current text when the engine handed an
- * older copy it loaded at the start, else undefined. A skill names its directory, a command is looked up.
+ * The file of a skill or command and its current text, when the engine's own text of the call is an older
+ * copy it loaded at the start, else undefined. A skill names its directory, a command is looked up.
  */
-async function fresherText($: EngineInterface, state: State, name: string, text: string): Promise<string | undefined> {
-  const file = skillFileOf(text) ?? (await commandFileOf($, state, name))
-  if (file === undefined) return undefined
-  const at = await mtimeOf($, file)
+async function staleFile($: EngineInterface, state: State, name: string, engineText: string): Promise<{ path: string; body: string } | undefined> {
+  const path = skillFileOf(engineText) ?? (await commandFileOf($, state, name))
+  if (path === undefined) return undefined
+  const at = await mtimeOf($, path)
   if (at === undefined) return undefined
   // A file read back from a placeholder the engine filled counts as changed only after a known start.
   const startedAt = await startTime($, state)
-  return currentText(text, await readBody($, file), file, startedAt !== undefined && at > startedAt)
+  const body = await readBody($, path)
+  return isStale(engineText, body, startedAt !== undefined && at > startedAt) ? { path, body } : undefined
 }
 
 /**
@@ -214,11 +215,15 @@ async function withRereadNote($: EngineInterface, state: State, skill: string, t
   return `${text.trimEnd()}\n\n${rereadNote(files)}`
 }
 
-/** The text one skill or command call should carry: the file's current text, then the note on changed files the model read. */
-async function callText($: EngineInterface, state: State, skill: string, text: string): Promise<string> {
-  const fresher = await fresherText($, state, skill, text)
-  if (fresher !== undefined) await toPerson($, state, currentLog(skill))
-  return withRereadNote($, state, skill, fresher ?? text)
+/**
+ * The text one skill or command call should carry: the call's text as the hooks beneath left it, the file's
+ * current text after it when the engine's own text (`engineText`) is older, then the note on changed files
+ * the model read. The engine's text decides, because a plugin beneath adds to the call's text what no file holds.
+ */
+async function callText($: EngineInterface, state: State, skill: string, engineText: string, text: string): Promise<string> {
+  const stale = await staleFile($, state, skill, engineText)
+  if (stale !== undefined) await toPerson($, state, currentLog(skill))
+  return withRereadNote($, state, skill, stale === undefined ? text : withCurrent(text, stale.body, stale.path))
 }
 
 /** Records a file the main loop's Read tool read, with the time it was last written. */
@@ -359,7 +364,7 @@ export const register: Register = on => {
     await startTime($, state)
     if ((await settingOf($, state)) !== true) return r
     try {
-      const text = await callText($, state, e.skill, r.text)
+      const text = await callText($, state, e.skill, e.text, r.text)
       return text === r.text ? r : { ...r, text }
     } catch (err) {
       logOnce($, state, `skill ${e.skill}`, `the file of ${e.skill} was not read, so the call keeps the engine's text: ${errorText(err)}`)

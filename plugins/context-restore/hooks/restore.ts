@@ -36,15 +36,19 @@ export function bodyOfFile(fileText: string, dir?: string): string {
   return dir === undefined ? body : `Base directory for this skill: ${dir}\n\n${body}`
 }
 
-/** The note that follows the engine's text when the file changed and holds text the engine fills in. */
+/**
+ * The note that follows the call's text when the file changed. The call's text stays, because the arguments
+ * and what other plugins added to it (git-commit's repository state, slash-chain's note) are not in the file.
+ */
 export function appendedNote(path: string, body: string): string {
-  return `context-restore: ${path} changed on disk after this session loaded it. Its current text follows, with its placeholders not filled in. It replaces the instructions above; the arguments above still apply.\n\n${body}`
+  const unfilled = PLACEHOLDER.test(body) ? ', with its placeholders not filled in' : ''
+  return `context-restore: ${path} changed on disk after this session loaded it. Its current text follows${unfilled}. It replaces the instructions of this skill or command above; the arguments and anything else added above still apply.\n\n${body}`
 }
 
-/** The engine's text of a file with no placeholder, split before the `ARGUMENTS:` part it adds for a call with arguments. */
-function splitArguments(engineText: string): { head: string; tail: string } {
+/** The engine's text of a file with no placeholder, before the `ARGUMENTS:` part it adds for a call with arguments. */
+function withoutArguments(engineText: string): string {
   const at = engineText.lastIndexOf(ARGUMENTS_TAIL)
-  return at < 0 ? { head: engineText, tail: '' } : { head: engineText.slice(0, at), tail: engineText.slice(at) }
+  return at < 0 ? engineText : engineText.slice(0, at)
 }
 
 /**
@@ -56,33 +60,21 @@ export function fitsArguments(engineText: string, fileBody: string): boolean {
   return new RegExp(`^${parts.join('[\\s\\S]*')}$`).test(engineText.trimEnd())
 }
 
-/** The engine's filled text with the file's current text after it. */
-function withNote(engineText: string, fileBody: string, path: string): string {
-  return `${engineText.trimEnd()}\n\n${appendedNote(path, fileBody)}`
+/**
+ * Whether the engine's own text of a call (the hook's input, before any plugin beneath added to it) is older
+ * than the file. A file with no placeholder is compared as it is, the call's arguments left out. A file whose
+ * only placeholder is `$ARGUMENTS` is compared as a template. Any other placeholder cannot be read back, so
+ * the file counts as newer once it was written after the session started.
+ */
+export function isStale(engineText: string, fileBody: string, writtenSinceStart: boolean): boolean {
+  if (OPAQUE_PLACEHOLDER.test(fileBody)) return writtenSinceStart
+  if (PLACEHOLDER.test(fileBody)) return !fitsArguments(engineText, fileBody)
+  return fileBody.trimEnd() !== withoutArguments(engineText).trimEnd()
 }
 
-/**
- * The text the model reads for one call of a skill or command whose file holds placeholders. A file whose only
- * placeholder is `$ARGUMENTS` is compared as a template, so the note follows exactly when the engine's copy
- * differs. Any other placeholder cannot be read back, so the note follows once the file was written after
- * the session started.
- */
-function placeholderText(engineText: string, fileBody: string, path: string, writtenSinceStart: boolean): string | undefined {
-  if (!OPAQUE_PLACEHOLDER.test(fileBody)) return fitsArguments(engineText, fileBody) ? undefined : withNote(engineText, fileBody, path)
-  return writtenSinceStart ? withNote(engineText, fileBody, path) : undefined
-}
-
-/**
- * The text the model reads for one call of a skill or command, when the engine's copy is older than the file.
- * A file with no placeholder is compared as it is, and its text takes the place of a different engine text,
- * with the call's arguments kept. A file with placeholders keeps the engine's filled text, with the new file
- * text after it (`placeholderText`). Undefined: the engine's text is current.
- */
-export function currentText(engineText: string, fileBody: string, path: string, writtenSinceStart: boolean): string | undefined {
-  if (PLACEHOLDER.test(fileBody)) return placeholderText(engineText, fileBody, path, writtenSinceStart)
-  const { head, tail } = splitArguments(engineText)
-  if (fileBody.trimEnd() === head.trimEnd()) return undefined
-  return tail === '' ? fileBody : `${fileBody.trimEnd()}\n${tail}`
+/** The text the model reads for a call whose file changed: the call's text as it came, the file's current text after it. */
+export function withCurrent(callText: string, fileBody: string, path: string): string {
+  return `${callText.trimEnd()}\n\n${appendedNote(path, fileBody)}`
 }
 
 /**

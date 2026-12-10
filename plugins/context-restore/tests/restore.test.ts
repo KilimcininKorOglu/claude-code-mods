@@ -1,6 +1,6 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 
-import { appendedNote, bareError, bodyOfFile, changedLog, currentLog, currentText, fitsArguments, rereadLog, rulePathsOf, skillFileOf } from '../hooks/restore'
+import { appendedNote, bareError, bodyOfFile, changedLog, currentLog, fitsArguments, isStale, rereadLog, rulePathsOf, skillFileOf, withCurrent } from '../hooks/restore'
 
 tier('user')
 
@@ -20,39 +20,46 @@ describe('restore', () => {
     expect(bodyOfFile('---\ndescription: x\n---\n\n' + COMMAND)).toBe(COMMAND)
   })
 
-  test('a file with no placeholder that reads as the engine\'s text leaves the call alone, whatever its time', () => {
-    expect(currentText(SKILL, SKILL, PATH, true)).toBe(undefined)
+  test('a file with no placeholder that reads as the engine\'s text is current, whatever its time', () => {
+    expect(isStale(SKILL, SKILL, true)).toBe(false)
   })
 
-  test('a file with no placeholder that differs from the engine\'s text takes its place', () => {
-    const changed = SKILL.replace('skilled', 'CHANGED')
-    expect(currentText(SKILL, changed, PATH, false)).toBe(changed)
+  test('a file with no placeholder that differs from the engine\'s text is newer, whatever its time', () => {
+    expect(isStale(SKILL, SKILL.replace('skilled', 'CHANGED'), false)).toBe(true)
   })
 
-  test('a call with arguments of a file with no placeholder keeps its arguments, changed or not', () => {
+  test('the arguments of a call of a file with no placeholder are left out of the comparison', () => {
     // The engine adds the arguments after the file's text (measured on 2.1.280 with the no-ai skill).
     const called = `${SKILL}\n\nARGUMENTS: the README`
-    expect(currentText(called, SKILL, PATH, true)).toBe(undefined)
-    const changed = SKILL.replace('skilled', 'CHANGED')
-    expect(currentText(called, changed, PATH, false)).toBe(`${changed}\n\nARGUMENTS: the README`)
+    expect(isStale(called, SKILL, true)).toBe(false)
+    expect(isStale(called, SKILL.replace('skilled', 'CHANGED'), false)).toBe(true)
   })
 
-  test('a file with a positional or variable placeholder keeps the engine\'s filled text and adds its current text after it once written since the start', () => {
+  test('a file with a positional or variable placeholder is newer once written since the start', () => {
     const file = 'Review $1 in ${CLAUDE_PLUGIN_ROOT} and report.\n'
-    expect(currentText('Review src/a.ts in /p and report.\n', file, PATH, false)).toBe(undefined)
-    expect(currentText('Review src/a.ts in /p and report.\n', file, PATH, true)).toBe(`Review src/a.ts in /p and report.\n\n${appendedNote(PATH, file)}`)
+    expect(isStale('Review src/a.ts in /p and report.\n', file, false)).toBe(false)
+    expect(isStale('Review src/a.ts in /p and report.\n', file, true)).toBe(true)
   })
 
   test('a file whose only placeholder is $ARGUMENTS is read as a template, whatever its time', () => {
     const file = 'Review $ARGUMENTS and report.\n'
     // The engine loaded this very file after the session started (a plugin update, then a reload).
-    expect(currentText('Review src/a.ts and report.\n', file, PATH, true)).toBe(undefined)
-    expect(currentText('Review  and report.', file, PATH, true)).toBe(undefined)
-    expect(currentText('Şimdi bana yeni fikirler üret.\n', '$ARGUMENTS\n', PATH, true)).toBe(undefined)
-    // The file changed after the engine loaded it: the note follows, also with no write since the start.
-    expect(currentText('Check src/a.ts and report.\n', file, PATH, false)).toBe(`Check src/a.ts and report.\n\n${appendedNote(PATH, file)}`)
+    expect(isStale('Review src/a.ts and report.\n', file, true)).toBe(false)
+    expect(isStale('Review  and report.', file, true)).toBe(false)
+    expect(isStale('Şimdi bana yeni fikirler üret.\n', '$ARGUMENTS\n', true)).toBe(false)
+    // The file changed after the engine loaded it: newer, also with no write since the start.
+    expect(isStale('Check src/a.ts and report.\n', file, false)).toBe(true)
     expect(fitsArguments('a (b) c*', 'a (b) $ARGUMENTS')).toBe(true)
     expect(fitsArguments('a b c', 'a (b) $ARGUMENTS')).toBe(false)
+  })
+
+  test('a changed file\'s text follows the call\'s text, which stays whole', () => {
+    const call = `${SKILL}\n\nARGUMENTS: --push\n\n## Current repository state\n\nBranch: main\n`
+    const changed = SKILL.replace('skilled', 'CHANGED')
+    expect(withCurrent(call, changed, PATH)).toBe(`${call.trimEnd()}\n\n${appendedNote(PATH, changed)}`)
+    expect(appendedNote(PATH, changed)).toBe(`context-restore: ${PATH} changed on disk after this session loaded it. Its current text follows. It replaces the instructions of this skill or command above; the arguments and anything else added above still apply.\n\n${changed}`)
+    // Only a file with placeholders says they are not filled in.
+    expect(appendedNote(PATH, 'Review $ARGUMENTS.\n').includes('Its current text follows, with its placeholders not filled in.')).toBe(true)
   })
 
   test('the rules files and the global CLAUDE.md of an instructions attachment are read from their Contents lines', () => {

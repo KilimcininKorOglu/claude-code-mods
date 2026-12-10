@@ -1,6 +1,8 @@
 import { describe, expect, mock, test, tier, type Engine, type Plugin, type TestBody } from 'claude-code/testing'
 import type { CommandRunInput, On } from 'claude-code'
 
+import { appendedNote } from '../hooks/restore'
+
 tier('user')
 
 /** sidebar as an inline plugin: it adds `$.sidebar`, whose calls the world answers. */
@@ -19,6 +21,8 @@ const SKILL_DIR = '/Users/u/.claude/skills/rules-skill'
 const SKILL_FILE = `${SKILL_DIR}/SKILL.md`
 /** The skill as the engine loaded it at the start and hands it at every call. */
 const SKILL = `Base directory for this skill: ${SKILL_DIR}\n\n# Rules\n\nRule one.\n`
+/** A call of the skill after its file changed to "Rule two.": the engine's copy, then the file's current text. */
+const UPDATED = `${SKILL.trimEnd()}\n\n${appendedNote(SKILL_FILE, `Base directory for this skill: ${SKILL_DIR}\n\n# Rules\n\nRule two.\n`)}`
 const COMMAND_FILE = '/Users/u/.claude/commands/review.md'
 const RULES_FILE = '/Users/u/.claude/rules/db.md'
 const PROJECT_COMMAND = '/work/.claude/commands/deploy.md'
@@ -60,6 +64,8 @@ type World = {
   read: string[]
   /** Paths whose stat and read fail, while every other path answers. */
   failPaths: Set<string>
+  /** What a plugin beneath the mod adds after a skill's text, as git-commit adds the repository state. */
+  block?: string
   clock: ReturnType<typeof mock.clock>
 }
 
@@ -152,7 +158,7 @@ function world(on: On, env: Record<string, string> = { HOME: '/Users/u' }): Worl
     if (f === undefined) throw new Error(`ENOENT ${e.path}`)
     return { value: f.text }
   })
-  on('skill.prompt', (_, e) => ({ text: e.text }))
+  on('skill.prompt', (_, e) => ({ text: w.block === undefined ? e.text : `${e.text}\n\n${w.block}` }))
   on('tool.call', { tool: 'Read' }, (_, e) => {
     failIf(fail, 'tool.call')
     return (w.files.has(e.file_path) ? { result: 'text' } : { result: 'no file', isError: true }) as never
@@ -188,15 +194,35 @@ describe('context-restore', () => {
     expect(w.logs).toEqual([])
   })
 
-  test('a call of a skill whose file changed on disk gets the current text in place of the engine\'s copy', async ($, on) => {
+  test('a call of a skill whose file changed on disk gets the current text after the engine\'s copy', async ($, on) => {
     const w = world(on)
     await started($)
     w.files.set(SKILL_FILE, { text: '---\nname: rules-skill\n---\n\n# Rules\n\nRule two.\n', mtimeMs: T0 + 10 })
-    expect(await call($, 'rules-skill', SKILL)).toBe(`Base directory for this skill: ${SKILL_DIR}\n\n# Rules\n\nRule two.\n`)
+    expect(await call($, 'rules-skill', SKILL)).toBe(UPDATED)
     expect(w.logs).toEqual(['changed on disk, the call got the current text: rules-skill'])
     // Nothing reaches the model between calls: a changed skill waits for its next call.
     await prompt($)
     expect(w.notes.at(-1)).toEqual([])
+  })
+
+  test('what a plugin beneath adds to an unchanged skill reaches the model, with or without arguments, and no line says the file changed', async ($, on) => {
+    const w = world(on)
+    w.block = '## Current repository state\n\nBranch: main'
+    await started($)
+    expect(await call($, 'rules-skill', SKILL)).toBe(`${SKILL}\n\n${w.block}`)
+    const called = `${SKILL}\n\nARGUMENTS: --push`
+    expect(await call($, 'rules-skill', called)).toBe(`${called}\n\n${w.block}`)
+    expect(w.logs).toEqual([])
+  })
+
+  test('a changed skill keeps the text the model was handed, with what a plugin beneath added, and gets the current text after it', async ($, on) => {
+    const w = world(on)
+    w.block = '## Current repository state\n\nBranch: main'
+    await started($)
+    w.files.set(SKILL_FILE, { text: '---\nname: rules-skill\n---\n\n# Rules\n\nRule two.\n', mtimeMs: T0 + 10 })
+    const current = `Base directory for this skill: ${SKILL_DIR}\n\n# Rules\n\nRule two.\n`
+    expect(await call($, 'rules-skill', SKILL)).toBe(`${SKILL}\n\n${w.block}\n\n${appendedNote(SKILL_FILE, current)}`)
+    expect(w.logs).toEqual(['changed on disk, the call got the current text: rules-skill'])
   })
 
   test('a command with placeholders keeps its filled text and gets the current file text after it', async ($, on) => {
@@ -613,7 +639,7 @@ describe('context-restore', () => {
     expect(w.notes.at(-1)).toEqual([])
     expect((await $.command.run(run(''))).text?.startsWith('off')).toBe(true)
     w.store.set('enabled', true)
-    expect(await call($, 'rules-skill', SKILL)).toBe(`Base directory for this skill: ${SKILL_DIR}\n\n# Rules\n\nRule two.\n`)
+    expect(await call($, 'rules-skill', SKILL)).toBe(UPDATED)
     await prompt($)
     expect(w.notes.at(-1)?.[0]?.endsWith('\n\nUse parameters, always.')).toBe(true)
   })
@@ -643,7 +669,7 @@ describe('context-restore', () => {
     expect(w.logs).toEqual([])
     w.fail.delete('store.get')
     w.files.set(SKILL_FILE, { text: '---\nname: rules-skill\n---\n\n# Rules\n\nRule two.\n', mtimeMs: T0 + 10 })
-    expect(await call($, 'rules-skill', SKILL)).toBe(`Base directory for this skill: ${SKILL_DIR}\n\n# Rules\n\nRule two.\n`)
+    expect(await call($, 'rules-skill', SKILL)).toBe(UPDATED)
   })
 
   test('a start directory that cannot be read is said once, a skill still gets its current text, and a command call reads it again', async ($, on) => {
@@ -654,7 +680,7 @@ describe('context-restore', () => {
     w.files.set(PROJECT_COMMAND, { text: 'Deploy $ARGUMENTS and list every risk.\n', mtimeMs: T0 + 10 })
     expect(await call($, 'deploy', 'Deploy web and report.\n')).toBe('Deploy web and report.\n')
     w.files.set(SKILL_FILE, { text: '---\nname: rules-skill\n---\n\n# Rules\n\nRule two.\n', mtimeMs: T0 + 10 })
-    expect(await call($, 'rules-skill', SKILL)).toBe(`Base directory for this skill: ${SKILL_DIR}\n\n# Rules\n\nRule two.\n`)
+    expect(await call($, 'rules-skill', SKILL)).toBe(UPDATED)
     w.fail.delete('session.root')
     const text = await call($, 'deploy', 'Deploy web and report.\n')
     expect(text.startsWith(`Deploy web and report.\n\ncontext-restore: ${PROJECT_COMMAND} changed on disk after this session loaded it.`)).toBe(true)
@@ -790,7 +816,7 @@ describe('context-restore', () => {
     expect(await call($, 'rules-skill', SKILL)).toBe(SKILL)
     expect(w.logs).toEqual([SETTING_LINE])
     w.fail.delete('store.get')
-    expect(await call($, 'rules-skill', SKILL)).toBe(`Base directory for this skill: ${SKILL_DIR}\n\n# Rules\n\nRule two.\n`)
+    expect(await call($, 'rules-skill', SKILL)).toBe(UPDATED)
   })
 
   test('a prompt whose setting cannot be read sends no note, says so once, and the next prompt that reads it sends the note once', async ($, on) => {
