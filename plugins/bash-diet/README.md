@@ -7,7 +7,7 @@ Most of what a Bash command prints is noise to the model: progress bars, a hundr
 ## What it does
 
 1. It hooks the Bash tool, runs the command, and reads the output before the model does: `stdout` and `stderr` of a success, the error text of a failed exit. Subagent calls go through the same hook.
-2. It reads the command the way a shell does. Variables and wrappers in front (`FOO=1`, `timeout 60`, `nice`, `env`, `sudo`) are peeled off. In a chain like `cd app && cargo test`, the one command that prints is the one filtered. A pipeline is filtered when its last stage is `grep` or `rg`, or when only `cat`, `head` or a non-following `tail` come after the command that produces the output.
+2. It reads the command the way a shell does. Variables and wrappers in front (`FOO=1`, `timeout 60`, `nice`, `env`, `sudo`, `exec`, `time`, also by a full path such as `/usr/bin/env`) are peeled off. Each wrapper's options are read as the wrapper reads them, so the command of `sudo -u bob git status` or `env -u HOME git status` is `git status`. In a chain like `cd app && cargo test`, the one command that prints is the one filtered. A pipeline is filtered when its last stage is `grep` or `rg`, or when only `cat`, `head` or a non-following `tail` come after the command that produces the output.
 3. A filter keeps what you would read the output for and drops the rest:
    - A passing test run shrinks to its count line. A failing one keeps each failure with its message and the stack frames of your own code.
    - A build keeps its diagnostics, each once, errors first, and the verdict.

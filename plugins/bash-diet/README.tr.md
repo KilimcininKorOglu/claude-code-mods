@@ -7,7 +7,7 @@ Bir Bash komutunun çıktısının büyük kısmı model için gereksizdir: prog
 ## Ne yapar
 
 1. Mod Bash tool'unu izler. Komut çalıştıktan sonra çıktıyı modelden önce okur: başarılı bir komutta `stdout` ve `stderr`, başarısız bir çıkışta hata metni. Subagent çağrıları da aynı hook'tan geçer.
-2. Mod komutu bir shell gibi okur. Komutun önündeki değişkenleri ve wrapper'ları (`FOO=1`, `timeout 60`, `nice`, `env`, `sudo`) ayırır. `cd app && cargo test` gibi bir zincirde, çıktı yazdıran tek komut filtrelenir. Bir pipeline şu durumlarda filtrelenir: son aşaması `grep` ya da `rg` ise ya da çıktıyı üreten komuttan sonra sadece `cat`, `head` ya da `-f` olmadan bir `tail` geliyorsa.
+2. Mod komutu bir shell gibi okur. Komutun önündeki değişkenleri ve wrapper'ları (`FOO=1`, `timeout 60`, `nice`, `env`, `sudo`, `exec`, `time`, `/usr/bin/env` gibi tam bir path ile de) ayırır. Her wrapper'ın seçeneklerini wrapper'ın kendisi gibi okur. Bu yüzden `sudo -u bob git status` ve `env -u HOME git status` komutlarının komutu `git status` olur. `cd app && cargo test` gibi bir zincirde, çıktı yazdıran tek komut filtrelenir. Bir pipeline şu durumlarda filtrelenir: son aşaması `grep` ya da `rg` ise ya da çıktıyı üreten komuttan sonra sadece `cat`, `head` ya da `-f` olmadan bir `tail` geliyorsa.
 3. Filtre, çıktıda okumak istediğiniz kısmı tutar ve geri kalanını atar:
    - Başarılı bir test çalıştırması tek bir sayı satırına indirilir. Başarısız bir çalıştırma her hatayı, mesajıyla ve sizin kodunuzun stack frame'leriyle tutar.
    - Bir build her diagnostic'i bir kez tutar: önce error'lar, en sonda sonuç.
