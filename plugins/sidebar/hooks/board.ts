@@ -203,10 +203,25 @@ export function dropConsumers(board: Board, consumers: ReadonlySet<string>): boo
   return dropWhere(board, section => consumers.has(section.consumer))
 }
 
+const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+
+/**
+ * The first `count` characters of `text` as the screen draws them: a flag, a joined emoji or a letter
+ * with a separate accent is one, so a cut never splits one. It reads no further than it keeps.
+ */
+export function headOf(text: string, count: number): string {
+  let seen = 0
+  for (const { index } of GRAPHEMES.segment(text)) {
+    if (seen === count) return text.slice(0, index)
+    seen++
+  }
+  return text
+}
+
 /** `[ stop ] sleep 600` cut to the body's width, so a long line does not wrap the pane. */
 export function cut(text: string, columns: number): string {
   const width = Math.max(8, columns)
-  return text.length <= width ? text : `${text.slice(0, width - 1)}…`
+  return headOf(text, width) === text ? text : `${headOf(text, width - 1)}…`
 }
 
 /** What a wrapped line's second and further rows are written under, so a list reads as one finding. */
@@ -216,12 +231,12 @@ const INDENT = '  '
 export const MAX_WRAP_ROWS = 4
 
 /**
- * Where a row of at most `room` characters ends: after the last space that fits, so a word is not
- * broken, and at `room` itself when the space sits too far left to be a break worth taking.
+ * Where a row ends whose most text is `fit`: after the last space that fits, so a word is not broken,
+ * and at the end of `fit` itself, a character's end, when the space sits too far left to be worth it.
  */
-function breakAt(text: string, room: number): number {
-  const space = text.lastIndexOf(' ', room)
-  return space > Math.floor(room / 2) ? space : room
+function breakAt(text: string, fit: string): number {
+  const space = text.lastIndexOf(' ', fit.length)
+  return space > Math.floor(fit.length / 2) ? space : fit.length
 }
 
 /**
@@ -234,9 +249,9 @@ export function wrapped(text: string, columns: number): string[] {
   const out: string[] = []
   let rest = text.trimEnd()
   while (out.length + 1 < MAX_WRAP_ROWS) {
-    const room = width - INDENT.length
-    if (rest.length <= (out.length === 0 ? width : room)) break
-    const at = breakAt(rest, out.length === 0 ? width : room)
+    const fit = headOf(rest, out.length === 0 ? width : width - INDENT.length)
+    if (fit === rest) break
+    const at = breakAt(rest, fit)
     out.push(out.length === 0 ? rest.slice(0, at).trimEnd() : INDENT + rest.slice(0, at).trimEnd())
     rest = rest.slice(at).trimStart()
   }

@@ -133,6 +133,34 @@ describe('board', () => {
     expect(cut('abcdefghij', 9)).toBe('abcdefgh…')
   })
 
+  test('a cut counts what the screen draws as one character and never splits one', () => {
+    // A flag is two code points, a family emoji five joined ones, `é` here a letter and a separate accent.
+    expect(cut('abcdef🇹🇷xyz', 8)).toBe('abcdef🇹🇷…')
+    expect(cut('abcdef👨‍👩‍👧xyz', 8)).toBe('abcdef👨‍👩‍👧…')
+    expect(cut('abcdeféxyz', 8)).toBe('abcdefé…')
+    // Eight characters fit a width of eight, however many code units they take.
+    expect(cut('abcdef🇹🇷x', 8)).toBe('abcdef🇹🇷x')
+  })
+
+  test('a wrapped row breaks between characters, never inside one', () => {
+    const family = '👨‍👩‍👧'
+    expect(wrapped(`${'a'.repeat(19)}${family}${'b'.repeat(10)}`, 20)).toEqual([`${'a'.repeat(19)}${family}`, `  ${'b'.repeat(10)}`])
+    const rows = wrapped(`${'a'.repeat(19)}🇹🇷${'b'.repeat(80)}`, 20)
+    expect(rows[0]).toBe(`${'a'.repeat(19)}🇹🇷`)
+    // No row holds half of a surrogate pair.
+    for (const row of rows) expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(row)).toBe(false)
+  })
+
+  test('a coloured line wrapped on an emoji keeps the emoji whole in its own colour', () => {
+    const family = '👨‍👩‍👧'
+    const board = boardOf(section({ lines: [{ text: `${'a'.repeat(19)}${family}${'b'.repeat(10)}`, parts: [{ text: 'a'.repeat(19) }, { text: `${family}${'b'.repeat(10)}`, kind: 'error' }] }] }))
+    const [one] = drawn(board, [], 20, MAX_BOARD_LINES)
+    expect(one?.rows).toEqual([
+      { text: `${'a'.repeat(19)}${family}`, parts: [{ text: 'a'.repeat(19) }, { text: family, tone: 'error' }] },
+      { text: `  ${'b'.repeat(10)}`, parts: [{ text: '  ' }, { text: 'b'.repeat(10), tone: 'error' }] },
+    ])
+  })
+
   test('wraps a line at the width instead of cutting it', () => {
     expect(wrapped('short one', 40)).toEqual(['short one'])
     // The break takes the last space that fits, and every row after the first is indented.
