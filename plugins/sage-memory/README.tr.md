@@ -434,6 +434,7 @@ Eşik artık 0.45'tir. 300 kayıtlık sentetik bir bench'te, İngilizce, Türkç
 - Claude Code'un LSP tool'unda rename yoktur. Bu yüzden adı değiştirilen bir symbol, anchor'ını taşımaz.
 - `project.json` dosyası okunamayan ya da başka bir store'u anlatan bir proje store'u, dosya düzelene kadar dışarıda kalır. Kayıtları hatırlatılmaz, hiçbir birleştirme onu almaz. Nedeni her oturumda bir kez kırmızı bir satırla yazılır.
 - Başka bir pencerenin başlattığı daemon, bir penceredeki mod'dan daha yeni bir protokol kullanıyorsa o pencere daemon'u kullanamaz. Durum satırı `daemon failed: the daemon of pid ... is newer ...` gösterir ve daemon'a ihtiyaç duyan her komut bu nedeni yazar. `/reload-plugins` çalışana kadar o pencerede hiçbir kayıt hatırlatılmaz veya kaydedilmez. Aynı protokoldeki daha yeni bir daemon kullanılır.
+- Bir tool çağrısını Escape ile durdurmak o andaki bütün daemon isteklerini keser. Bu yüzden o çağrı için `tool_error` kuralları gösterilmez. Kesinti bir hata değildir: kırmızı satır yazmaz, daemon başlatmaz ve daemon bağlantısını olduğu gibi bırakır. Reddedilen bir soru da kırmızı satır yazmaz. Durdurmanın kestiği bir yeniden başlatmayı bekleyen istek daemon'u kendisi başlatır. Oturum başında kesilen bir bağlantı bir sonraki prompt'ta yeniden kurulur.
 
 ## Geliştirme
 
