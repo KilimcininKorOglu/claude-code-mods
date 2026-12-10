@@ -35,9 +35,9 @@ const run = (args: string): CommandRunInput => ({
  * `file` is the edited file's text after the edit; `readFails` makes the read fail, `gone` deletes it;
  * `cwd` is the shell's directory, which a Bash `cd` moves, `root` the directory the session started in;
  * `store` is the store every window shares, which a test writes as another window; `storeFails` makes
- * every read of it fail; `startFails` makes the session start beneath the mod fail.
+ * every read of it fail; `startFails` makes the session start beneath the mod fail, `bashFails` a Bash command.
  */
-type World = { file: string; readFails: boolean; gone: boolean; reads: number; logs: string[]; cwd: string; root?: string; store: Map<string, unknown>; storeFails?: true; startFails?: true; commands: string[] }
+type World = { file: string; readFails: boolean; gone: boolean; reads: number; logs: string[]; cwd: string; root?: string; store: Map<string, unknown>; storeFails?: true; startFails?: true; bashFails?: true; commands: string[] }
 
 function world(on: On): World {
   const w: World = { file: '', readFails: false, gone: false, reads: 0, logs: [], cwd: ROOT, store: new Map(), commands: [] }
@@ -67,7 +67,10 @@ function world(on: On): World {
     if (w.readFails) throw new Error('EACCES')
     return { value: w.file } as never
   })
-  on('tool.call', { tool: 'Bash' }, () => ({ result: 'ok' }) as never)
+  on('tool.call', { tool: 'Bash' }, () => {
+    if (w.bashFails === true) throw new Error('the command failed beneath')
+    return { result: 'ok' } as never
+  })
   on('tool.call', { tool: 'Edit' }, () => ({ result: 'ok' }) as never)
   on('tool.call', { tool: 'Write' }, () => ({ result: 'ok' }) as never)
   return w
@@ -277,6 +280,19 @@ describe('storage-guard', () => {
     await $.command.run(run('mode note'))
     w.storeFails = true
     expect((await bash($, 'git commit -m x')).result).toBe('ok')
+  })
+
+  // The gate let the command through, so a failure beneath it is the command's own, not a gate that could not measure.
+  test('a command the gate let through that fails beneath the mod reaches the caller as it came, in deny mode with a finding open', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.file = `${SAVE}\n`
+    await edit($, 'src/auth.ts', 'save(token)', SAVE)
+    await $.command.run(run('mode deny'))
+    const said = w.logs.length
+    w.bashFails = true
+    await expect(bash($, 'ls')).rejects.toThrow(/^no implementation for tool\.call/)
+    expect(w.logs).toHaveLength(said)
   })
 
   test('a gate that cannot measure stops nothing once the person turned the mod off', async ($, on) => {
