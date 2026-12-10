@@ -1,7 +1,7 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
 import { checkFor, lockDir, type Verdict } from './checks'
-import { bareError, changedFiles, commitDir, denyText, doneLines, doneLog, doneTitle, errorText, failsClosed, goneLines, goneLog, isCommit, isGuarded, isHomeRoot, isManifest, labeled, lockCandidates, logText, modeOf, noteText, openNote, sectionKey, sidebarLines, touchesDependencies, type Line, type Mode, type Settled, type Stale } from './pairs'
+import { bareError, changedFiles, commitDirs, denyText, doneLines, doneLog, doneTitle, errorText, failsClosed, goneLines, goneLog, isCommit, isGuarded, isHomeRoot, isManifest, labeled, lockCandidates, logText, modeOf, noteText, openNote, repoOf, sectionKey, sidebarLines, touchesDependencies, type Line, type Mode, type Repo, type Settled, type Stale } from './pairs'
 
 const ENABLED_KEY = 'enabled'
 const MODE_KEY = 'mode'
@@ -73,8 +73,8 @@ async function homeRootOf($: EngineInterface, start: string): Promise<string> {
   }
 }
 
-/** The repository and its HEAD before the commit; `head` is empty before the first commit. */
-type Before = { root: string; head: string }
+/** The directories the command's commits may run in, and the HEAD each of their repositories had before it. */
+type Before = { dirs: string[]; heads: Map<string, string> }
 
 /**
  * Writes a failure line only when it differs from the last one of the same step, so a failure that repeats
@@ -119,15 +119,42 @@ async function git($: EngineInterface, root: string, args: string[]): Promise<{ 
 }
 
 /**
- * The repository root and HEAD, or undefined outside a repository. A git that does not run throws: the commit
- * runs and is said unchecked, and the gate stops what it guards.
+ * The repository the directory is in, asked from the session's directory with `-C`: the command may make the
+ * directory or the repository itself, and git cannot start in a directory that is not there yet.
  */
-async function beforeCommit($: EngineInterface, command: string): Promise<Before | undefined> {
-  const top = await git($, commitDir(command, await $.session.cwd()), ['rev-parse', '--show-toplevel'])
-  if (!top.ok) return undefined
-  const root = top.out.trim()
-  const head = await git($, root, ['rev-parse', 'HEAD'])
-  return { root, head: head.ok ? head.out.trim() : '' }
+async function repoAt($: EngineInterface, dir: string): Promise<Repo | undefined> {
+  const r = await $.process.run(['git', '-C', dir, 'rev-parse', '--show-toplevel', '--verify', '-q', 'HEAD'], { cwd: await $.session.root(), timeoutMs: 10_000 })
+  return repoOf(r.exitCode, r.stdout)
+}
+
+/**
+ * The directory, or its nearest parent that is there before the command: a directory the command makes inside a
+ * repository belongs to that repository, whose HEAD before the command is the one a commit there moves.
+ */
+async function standingDir($: EngineInterface, dir: string): Promise<string> {
+  let at = dir
+  while (at !== '/' && !(await $.fs.exists(at))) at = at.slice(0, at.lastIndexOf('/')) || '/'
+  return at
+}
+
+/**
+ * The directories this command's commits may run in and the HEAD of each of their repositories before the
+ * command runs. A directory the text cannot tell, or a git that does not run, leaves the commit unchecked and
+ * says so; the gate has already measured the roots its findings came from.
+ */
+async function beforeCommit($: EngineInterface, state: State, command: string): Promise<Before | undefined> {
+  try {
+    const dirs = commitDirs(command, await $.session.cwd())
+    const heads = new Map<string, string>()
+    for (const dir of dirs) {
+      const repo = await repoAt($, await standingDir($, dir))
+      if (repo !== undefined) heads.set(repo.root, repo.head)
+    }
+    return { dirs, heads }
+  } catch (err) {
+    await report($, state, err)
+    return undefined
+  }
 }
 
 /** A manifest or lockfile in the working tree; an empty answer leaves every changed line counted. */
@@ -311,11 +338,32 @@ async function measureAll($: EngineInterface, state: State): Promise<void> {
   for (const root of new Set(state.open.map(o => o.root))) await measure($, state, root)
 }
 
-/** The note for the commit that moved HEAD, or undefined when every changed manifest has its lockfile along. */
-async function commitNote($: EngineInterface, state: State, before: Before): Promise<string | undefined> {
-  const { root } = before
-  const head = await git($, root, ['rev-parse', 'HEAD'])
-  if (!head.ok || head.out.trim() === before.head) return undefined
+/**
+ * Whether the command moved the repository's HEAD by a commit. A repository with no HEAD before the command was
+ * made by it (`git init`, `git clone`), and git's reflog says whether its last move was a commit.
+ */
+async function madeCommit($: EngineInterface, before: string | undefined, after: Repo): Promise<boolean> {
+  if (after.head === '') return false
+  if (before !== undefined) return before !== after.head
+  const last = await git($, after.root, ['reflog', '-1', '--format=%gs'])
+  return last.ok && last.out.startsWith('commit')
+}
+
+/** Each repository among the command's directories that holds a commit the command made, once. */
+async function committedRoots($: EngineInterface, before: Before): Promise<string[]> {
+  const seen = new Set<string>()
+  const made: string[] = []
+  for (const dir of before.dirs) {
+    const repo = await repoAt($, dir)
+    if (repo === undefined || seen.has(repo.root)) continue
+    seen.add(repo.root)
+    if (await madeCommit($, before.heads.get(repo.root), repo)) made.push(repo.root)
+  }
+  return made
+}
+
+/** The note for the commit the command made in this repository, or undefined when every changed manifest has its lockfile along. */
+async function commitNote($: EngineInterface, state: State, root: string): Promise<string | undefined> {
   const names = await git($, root, ['show', '--format=', '--name-status', '--no-renames', 'HEAD'])
   if (!names.ok) throw new Error('git show --name-status HEAD failed')
   const files = changedFiles(names.out)
@@ -344,9 +392,13 @@ async function commitNote($: EngineInterface, state: State, before: Before): Pro
 async function afterCommit($: EngineInterface, state: State, before: Before, r: ToolCallResult): Promise<ToolCallResult> {
   if (r.deny !== undefined || r.isError === true) return r
   try {
-    const note = await commitNote($, state, before)
+    const notes: string[] = []
+    for (const root of await committedRoots($, before)) {
+      const note = await commitNote($, state, root)
+      if (note !== undefined) notes.push(note)
+    }
     state.lastError = undefined
-    return note === undefined ? r : { ...r, context: [...(r.context ?? []), note] }
+    return notes.length === 0 ? r : { ...r, context: [...(r.context ?? []), ...notes] }
   } catch (err) {
     await report($, state, err)
     return r
@@ -490,7 +542,7 @@ export const register: Register = on => {
     const stopped = await gate($, state, e.command)
     if (stopped !== undefined) return stopped
     if (!state.enabled || !isCommit(e.command)) return next(e)
-    const before = await beforeCommit($, e.command)
+    const before = await beforeCommit($, state, e.command)
     const r = await next(e)
     return before === undefined ? r : afterCommit($, state, before, r)
   }).catch(($, e, next) => {

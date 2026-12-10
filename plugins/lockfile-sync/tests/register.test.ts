@@ -71,6 +71,12 @@ type World = RepoState & {
    * `gitThrows` makes git fail to start.
    */
   store: Map<string, unknown>; storeFails?: true; registerFails?: true; gitThrows?: true
+  /**
+   * The roots whose HEAD the next command moves, as the test says; unset, a command naming LIB commits there and
+   * any other in the session's directory. `makes` are the directories the command creates, and `reflog` the
+   * subject git's reflog gives for a repository's last move.
+   */
+  commits?: string[]; makes?: string[]; reflog: string
 }
 
 type Ran = { exitCode: number; stdout: string; stderr: string; isStdoutTruncated: false; isStderrTruncated: false }
@@ -91,8 +97,8 @@ function topOf(w: World, dir: string): string | undefined {
   return [ROOT, LIB].find(root => w.dirs.has(`${root}/.git`) && (dir === root || dir.startsWith(`${root}/`)))
 }
 
-/** Whether a directory is on disk, as git needs it to start there. */
-const dirExists = (w: World, dir: string): boolean => [...w.dirs].some(d => dir === d || dir.startsWith(`${d}/`))
+/** Whether a directory is on disk, as git needs it to start there: only the directories the world lists are. */
+const dirExists = (w: World, dir: string): boolean => w.dirs.has(dir)
 
 /** What the world's git answers for one command; `git show` is the only one `showFails` breaks. */
 function gitShow(w: World, r: RepoState, cmd: string): Ran {
@@ -109,7 +115,27 @@ function gitDiff(w: World, cmd: string): Ran {
   return ok(w.sinceLock)
 }
 
-function gitAnswer(w: World, cmd: string, cwd: string): Ran {
+/**
+ * `git -C <dir> rev-parse --show-toplevel --verify -q HEAD`: exit 0 with the root and HEAD, exit 1 with the root of a
+ * repository with no commit yet, and 128 with nothing outside every repository or for a directory not on disk
+ * (measured: `fatal: cannot change to '<dir>': No such file or directory`).
+ */
+function repoAnswer(w: World, dir: string): Ran {
+  if (!dirExists(w, dir)) return failed(`fatal: cannot change to '${dir}': No such file or directory`)
+  const top = topOf(w, dir)
+  if (top === undefined) return failed('not a git repository')
+  const { head } = repoIn(w, top)
+  return head === '' ? { ...ok(`${top}\n`), exitCode: 1 } : ok(`${top}\n${head}\n`)
+}
+
+/** A git call that names its repository with `-C`, the reflog, or any other one run in its directory. */
+function gitAnswer(w: World, argv: readonly string[], cwd: string): Ran {
+  if (argv[1] === '-C') return repoAnswer(w, argv[2] ?? '')
+  if (argv[1] === 'reflog') return ok(`${w.reflog}\n`)
+  return gitIn(w, argv.join(' '), cwd)
+}
+
+function gitIn(w: World, cmd: string, cwd: string): Ran {
   const r = repoIn(w, cwd)
   if (cmd === 'git rev-parse --show-toplevel') {
     const top = topOf(w, cwd)
@@ -129,7 +155,7 @@ function world(on: On): World {
     argv: [], logs: [], commitFails: false, showFails: false, notRepo: false, lockDirty: false, staged: ['package.json'],
     lockCommit: 'a1b2c3', sinceLock: DEP_DIFF,
     // A failure no check reads, so the manifest's diff decides unless a test says otherwise.
-    tool: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 2, stdout: '', stderr: 'unrelated' }, treeMoved: false, store: new Map(),
+    tool: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 2, stdout: '', stderr: 'unrelated' }, treeMoved: false, store: new Map(), reflog: '',
   }
   on('store.get', (_, e) => {
     if (w.storeFails === true) throw new Error('the store file is locked')
@@ -155,15 +181,16 @@ function world(on: On): World {
     w.argv.push(cmd)
     if (!dirExists(w, cwd)) throw new Error(`cannot start in ${cwd}: no such directory`)
     if (e.argv[0] === 'git' && w.gitThrows === true) throw new Error('git: command not found')
-    if (e.argv[0] === 'git') return { value: gitAnswer(w, cmd, cwd) }
+    if (e.argv[0] === 'git') return { value: gitAnswer(w, e.argv, cwd) }
     if (w.tool === 'throws') throw new Error(`${e.argv[0]}: command not found`)
     return { value: w.tool }
   })
   on('tool.call', { tool: 'Bash' }, (_, e) => {
     if (w.commitFails) return { result: 'Error: Exit code 1', text: 'Exit code 1', isError: true } as never
-    // A commit moves the HEAD of the repository the command names, else of the session's own.
-    const r = repoIn(w, e.command.includes(LIB) ? LIB : w.cwd)
-    if (e.command.includes('commit')) r.head = r.next
+    for (const dir of w.makes ?? []) w.dirs.add(dir)
+    // A commit moves the HEAD of each repository the test names, else of the one the command names or the session's own.
+    const roots = w.commits ?? [e.command.includes(LIB) ? LIB : w.cwd]
+    if (e.command.includes('commit')) for (const root of roots) repoIn(w, root).head = repoIn(w, root).next
     return { result: 'ok' } as never
   })
   return w
@@ -176,9 +203,8 @@ describe('lockfile-sync', () => {
     const w = world(on)
     expect((await $.tool.call({ tool: 'Bash', command: 'git add package.json && git commit -m bump' })).context).toEqual([NOTE])
     expect(w.argv).toEqual([
-      'git rev-parse --show-toplevel',
-      'git rev-parse HEAD',
-      'git rev-parse HEAD',
+      `git -C ${ROOT} rev-parse --show-toplevel --verify -q HEAD`,
+      `git -C ${ROOT} rev-parse --show-toplevel --verify -q HEAD`,
       'git show --format= --name-status --no-renames HEAD',
       'git diff --quiet HEAD -- package.json package-lock.json',
       'npm ci --dry-run --ignore-scripts',
@@ -559,6 +585,54 @@ describe('lockfile-sync', () => {
     expect((await $.tool.call({ tool: 'Bash', command: 'git push' })).result).toBe('ok')
     expect(bar.sections.at(-1)).toEqual({ key: second, title: 'lockfiles updated', lines: [`${LIB}/package-lock.json now matches ${LIB}/package.json`] })
     expect(bar.cleared).toEqual([first, second])
+  })
+
+  // README item 1: every commit the model runs is checked, so a command that commits in two repositories is
+  // checked in both, each from its own HEAD.
+  test('a command that commits in two repositories gets a note for each', async ($, on) => {
+    const w = world(on)
+    w.files.add(`${LIB}/package-lock.json`)
+    w.commits = [ROOT, LIB]
+    const r = await $.tool.call({ tool: 'Bash', command: `git commit -m a && cd ${LIB} && git commit -m b` })
+    expect(r.context).toEqual([NOTE, `lockfile-sync: this commit changes ${LIB}/package.json but not ${LIB}/package-lock.json. Run the package manager's install so the lockfile matches, and commit it.`])
+  })
+
+  // bash(1) runs the command's own mkdir before its cd: the directory is not there when the hook reads it, and
+  // belongs to the repository around it, whose HEAD the commit moves. The shell starts outside every repository,
+  // so only the made directory leads to the one the commit is in.
+  test('a commit in a directory the command makes is checked in the repository around it', async ($, on) => {
+    const w = world(on)
+    w.cwd = '/Users/u'
+    w.dirs.add(w.cwd)
+    w.makes = [`${ROOT}/pkg`]
+    w.commits = [ROOT]
+    const r = await $.tool.call({ tool: 'Bash', command: `mkdir -p ${ROOT}/pkg && cd ${ROOT}/pkg && git commit -m bump` })
+    expect(r.context).toEqual([NOTE])
+    expect(w.logs).toEqual(['this commit changes package.json but not package-lock.json'])
+  })
+
+  // A repository the command makes has no HEAD before it; git's reflog says whether its first move was a commit.
+  test('a repository the command makes is checked when its first move is a commit, and not when it is a clone', async ($, on) => {
+    const w = world(on)
+    w.files.add(`${LIB}/package-lock.json`)
+    w.dirs.delete(`${LIB}/.git`)
+    w.makes = [`${LIB}/.git`]
+    w.commits = [LIB]
+    w.reflog = 'commit (initial): bump'
+    const r = await $.tool.call({ tool: 'Bash', command: `cd ${LIB} && git init && git commit -m bump` })
+    expect(r.context).toEqual([`lockfile-sync: this commit changes ${LIB}/package.json but not ${LIB}/package-lock.json. Run the package manager's install so the lockfile matches, and commit it.`])
+  })
+
+  test('a repository the command clones gets no note when its last move is no commit', async ($, on) => {
+    const w = world(on)
+    w.files.add(`${LIB}/package-lock.json`)
+    w.dirs.delete(`${LIB}/.git`)
+    w.makes = [`${LIB}/.git`]
+    w.commits = [LIB]
+    w.reflog = 'clone: from https://example.com/lib.git'
+    const r = await $.tool.call({ tool: 'Bash', command: `git clone https://example.com/lib.git ${LIB} && cd ${LIB} && git commit -m bump` })
+    expect(r.context).toBe(undefined)
+    expect(w.logs).toEqual([])
   })
 
   test('the turn end measures the open pair again and the next prompt carries the note', async ($, on) => {
