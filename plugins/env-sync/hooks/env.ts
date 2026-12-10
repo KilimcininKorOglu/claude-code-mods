@@ -122,7 +122,8 @@ function afterCds(text: string, cwd: string): string {
 function builtCommitDir(line: string, cwd: string): string {
   const words = shellWords(line)
   const commit = COMMIT_CALL.exec(words)
-  if (commit === null || new RegExp(String.raw`(?<=${COMMAND_START})cd\s|\s-C\s`).test(words.slice(0, commit.index + commit[0].length))) {
+  if (commit === null) throw new Error("the commit's directory is not known: no git commit is named")
+  if (new RegExp(String.raw`(?<=${COMMAND_START})cd\s|\s-C\s`).test(words.slice(0, commit.index + commit[0].length))) {
     throw new Error("the commit's directory is not known: git is named by quoted words")
   }
   return cwd
@@ -131,22 +132,28 @@ function builtCommitDir(line: string, cwd: string): string {
 /** `git -C <dir>` in the commit's own call, each a quoted word or a plain one, joined in turn. */
 const DIR_OPTION = new RegExp(String.raw`-C\s+(${WORD})`, 'g')
 
+/** The one directory every commit of a reading runs in; the check reads a single repository's HEAD. */
+function oneDir(dirs: string[]): string | undefined {
+  if (dirs.some(dir => dir !== dirs[0])) throw new Error("the commit's directory is not known: commits run in more than one directory")
+  return dirs[0]
+}
+
 /**
  * The directory the commit runs in: the session's directory, moved by each `cd` before the commit in turn and by
- * its `git -C`, because the hook reads the repository before the command's own `cd` has run. The first commit
- * outside every quoted run counts, so a text that only names one before it does not take its place; with none
- * there, a commit inside a quoted run or a backquote starts where the text before it left the shell.
+ * its `git -C`, because the hook reads the repository before the command's own `cd` has run. A commit outside
+ * every quoted run outranks one inside, so a commit message or `rg "git commit"` does not take its place; with
+ * none outside, a commit inside a quoted run or a backquote starts where the text before it left the shell.
+ * Commits of one reading that run in two directories name none, because the check reads one repository's HEAD.
  */
 export function commitDir(command: string, cwd: string): string {
   const line = joinedLines(command)
   const runs = runsOf(line)
-  const commit = [...line.matchAll(new RegExp(COMMIT_CALL.source, 'g'))].find(m => !runs.some(r => r.start < m.index && m.index < r.end))
-  if (commit !== undefined) {
-    return [...commit[0].matchAll(DIR_OPTION)].reduce((dir, c) => joinDir(dir, c[1] ?? '.', 'git -C'), afterCds(line.slice(0, commit.index), cwd))
-  }
-  const run = runs.find(r => isCommit(r.text))
-  if (run !== undefined) return commitDir(run.text, afterCds(line.slice(0, run.start), cwd))
-  return builtCommitDir(line, cwd)
+  const plain = [...line.matchAll(new RegExp(COMMIT_CALL.source, 'g'))]
+    .filter(m => !runs.some(r => r.start < m.index && m.index < r.end))
+    .map(m => [...m[0].matchAll(DIR_OPTION)].reduce((dir, c) => joinDir(dir, c[1] ?? '.', 'git -C'), afterCds(line.slice(0, m.index), cwd)))
+  return oneDir(plain)
+    ?? oneDir(runs.filter(r => isCommit(r.text)).map(r => commitDir(r.text, afterCds(line.slice(0, r.start), cwd))))
+    ?? builtCommitDir(line, cwd)
 }
 
 /**

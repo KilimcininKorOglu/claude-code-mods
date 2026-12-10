@@ -139,6 +139,18 @@ describe('commits', () => {
     expect(() => commitDir('git add a\ncd "my dir"\ng"i"t commit -m x', '/r')).toThrow("the commit's directory is not known")
   })
 
+  // The check reads one repository's HEAD, so a command whose commits run in two directories names no single one.
+  test('commits in more than one directory name no directory, and a plain commit outranks a quoted one', () => {
+    expect(commitDir('bash -c "git commit -m x" && cd sub && git commit -m y', '/r')).toBe('/r/sub')
+    expect(commitDir('git commit -m x && git commit --amend -m y', '/r')).toBe('/r')
+    expect(commitDir('rg "git commit" sub ; bash -c "git commit -m x"', '/r')).toBe('/r')
+    const known = "the commit's directory is not known: commits run in more than one directory"
+    expect(() => commitDir('rg "git commit" . ; cd sub && bash -c "git commit -m x"', '/r')).toThrow(known)
+    expect(() => commitDir('bash -c "cd a && git commit -m x"; bash -c "cd b && git commit -m y"', '/r')).toThrow(known)
+    expect(() => commitDir('cd a && git commit -m x; cd ../b && git commit -m y', '/r')).toThrow(known)
+    expect(() => commitDir('git status', '/r')).toThrow("the commit's directory is not known: no git commit is named")
+  })
+
   test('a directory the shell expands first is named, never joined as text', () => {
     expect(() => commitDir('cd $D && git commit -m x', '/r')).toThrow("the commit's directory is not known: cd $D")
     expect(() => commitDir('git -C ~/app commit -m x', '/r')).toThrow("the commit's directory is not known: git -C ~/app")
