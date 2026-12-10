@@ -54,6 +54,10 @@ type World = {
   order: string[]
   /** Every path the mod asked whether it exists. */
   probed: string[]
+  /** A prompt beneath the mod answers with a drop while set: it does not enter. */
+  drop: boolean
+  /** Every path the mod read the text of. */
+  read: string[]
   clock: ReturnType<typeof mock.clock>
 }
 
@@ -98,6 +102,8 @@ function world(on: On, env: Record<string, string> = { HOME: '/Users/u' }): Worl
     registered: [],
     order: [],
     probed: [],
+    drop: false,
+    read: [],
     clock: mock.clock(guarded(on, fail, unset), { now: T0 }),
   }
   on('store.get', (_, e) => {
@@ -136,6 +142,7 @@ function world(on: On, env: Record<string, string> = { HOME: '/Users/u' }): Worl
   })
   on('fs.read', (_, e) => {
     failIf(fail, 'fs.read')
+    w.read.push(e.path)
     const f = w.files.get(e.path)
     if (f === undefined) throw new Error(`ENOENT ${e.path}`)
     return { value: f.text }
@@ -149,7 +156,7 @@ function world(on: On, env: Record<string, string> = { HOME: '/Users/u' }): Worl
   on('prompt.submit', (_, e) => {
     failIf(fail, 'prompt.submit')
     w.notes.push([...(e.context ?? [])])
-    return { text: e.text }
+    return w.drop ? { drop: 'held by a hook beneath' } : { text: e.text }
   })
   return w
 }
@@ -356,6 +363,10 @@ describe('context-restore', () => {
     await prompt($)
     expect(w.notes.at(-1)).toEqual([])
     expect(w.logs).toEqual([])
+    // The new write time is recorded at once, so the next prompt does not read the unchanged file again.
+    const reads = w.read.filter(p => p === RULES_FILE).length
+    await prompt($)
+    expect(w.read.filter(p => p === RULES_FILE).length).toBe(reads)
     w.files.set(RULES_FILE, { text: 'Use parameters, always.', mtimeMs: T0 + 20 })
     await prompt($)
     expect(w.notes.at(-1)?.[0]?.endsWith('\n\nUse parameters, always.')).toBe(true)
@@ -638,6 +649,37 @@ describe('context-restore', () => {
     await expect(read($, SKILL_FILE)).rejects.toThrow(/^no implementation for tool\.call/)
     await expect(prompt($)).rejects.toThrow(/^no implementation for prompt\.submit/)
     expect(w.logs).toEqual([])
+  })
+
+  test('a prompt that fails beneath the mod leaves the changed rules owed, so the next prompt carries them, and only that one', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await $.prompt.attachment({ type: 'instructions', text: RULES_ATTACHMENT, origin: { kind: 'engine' } })
+    w.files.set(RULES_FILE, { text: 'Use parameters, always.', mtimeMs: T0 + 10 })
+    w.fail.add('prompt.submit')
+    await expect(prompt($)).rejects.toThrow(/^no implementation for prompt\.submit/)
+    expect(w.logs).toEqual([])
+    w.fail.delete('prompt.submit')
+    await prompt($)
+    await prompt($)
+    expect(w.notes.map(n => n.length)).toEqual([1, 0])
+    expect(w.notes[0]?.[0]?.endsWith('\n\nUse parameters, always.')).toBe(true)
+    expect(w.logs).toEqual(['changed on disk, the new text went to the model: db.md'])
+  })
+
+  test('a prompt a hook beneath the mod drops leaves the changed rules owed, so the next prompt that enters carries them', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await $.prompt.attachment({ type: 'instructions', text: RULES_ATTACHMENT, origin: { kind: 'engine' } })
+    w.files.set(RULES_FILE, { text: 'Use parameters, always.', mtimeMs: T0 + 10 })
+    w.drop = true
+    expect(await prompt($)).toEqual({ drop: 'held by a hook beneath' })
+    expect(w.logs).toEqual([])
+    w.drop = false
+    await prompt($)
+    await prompt($)
+    expect(w.notes.map(n => n.length)).toEqual([1, 1, 0])
+    expect(w.logs).toEqual(['changed on disk, the new text went to the model: db.md'])
   })
 
   withSidebar('an open sidebar takes the line and the transcript stays clean', async ($, on) => {

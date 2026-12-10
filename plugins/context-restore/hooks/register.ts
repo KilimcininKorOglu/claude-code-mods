@@ -238,13 +238,15 @@ async function recordRules($: EngineInterface, state: State, text: string): Prom
   }
 }
 
-/** One rules file that changed on disk: its label, its path and its new text. */
-type Change = { label: string; path: string; text: string }
+/** One rules file that changed on disk: its label, its path, the time it was last written and its new text. */
+type Change = { label: string; path: string; at: number; text: string }
 
 /**
- * The rules files whose text changed on disk since the session read them; each record takes the new time
- * and text. A file written again with the same text (an editor's save, a checkout) sends nothing, because
- * its whole text would reach the model for no change (measured: a touched CLAUDE.md sent 21 KB).
+ * The rules files whose text changed on disk since the session read them. Their records keep the old time
+ * and text until the prompt that carries them entered (`recordChanges`), so a prompt that fails or is dropped
+ * leaves them owed. A file written again with the same text (an editor's save, a checkout) takes its new time
+ * at once and sends nothing, because its whole text would reach the model for no change (measured: a touched
+ * CLAUDE.md sent 21 KB).
  */
 async function changedRules($: EngineInterface, state: State): Promise<Change[]> {
   const out: Change[] = []
@@ -252,24 +254,25 @@ async function changedRules($: EngineInterface, state: State): Promise<Change[]>
     const at = await mtimeOf($, path)
     if (at === undefined || at === seen.at) continue
     const text = String(await $.fs.read(path))
-    state.rules.set(path, { at, text })
-    if (text !== seen.text) out.push({ label: baseName(path), path, text })
+    if (text === seen.text) state.rules.set(path, { at, text })
+    else out.push({ label: baseName(path), path, at, text })
   }
   return out
 }
 
-/** The notes for every rules file that changed on disk, and one line to the person naming them. */
-async function changeNotes($: EngineInterface, state: State): Promise<string[]> {
-  let changes: Change[]
+/** The changed rules files, or none when one could not be read, said once. */
+async function readChanges($: EngineInterface, state: State): Promise<Change[]> {
   try {
-    changes = await changedRules($, state)
+    return await changedRules($, state)
   } catch (err) {
     logOnce($, state, 'rules', `a changed rules file was not read, so the model keeps its earlier text: ${errorText(err)}`)
     return []
   }
-  if (changes.length === 0) return []
-  await toPerson($, state, changedLog(changes.map(c => c.label)))
-  return changes.map(c => changedNote(c.label, c.path, c.text))
+}
+
+/** Records the new time and text of the rules files a prompt that entered carried. */
+function recordChanges(state: State, changes: readonly Change[]): void {
+  for (const c of changes) state.rules.set(c.path, { at: c.at, text: c.text })
 }
 
 async function setEnabled($: EngineInterface, state: State, on: boolean): Promise<string> {
@@ -337,13 +340,19 @@ export const register: Register = on => {
     return next(e)
   })
 
-  // The notes go to the model alone; the person reads one line naming the files.
+  // The notes go to the model alone; the person reads one line naming the files. Both count as sent only once
+  // the prompt entered: a prompt that fails or is dropped beneath leaves them owed to the next one.
   on('prompt.submit', async ($, e, next) => {
     await startTime($, state)
     // No rules file was recorded, so there is nothing to compare.
     if (state.rules.size === 0) return next(e)
     if ((await settingOf($, state)) !== true) return next(e)
-    const notes = await changeNotes($, state)
-    return notes.length === 0 ? next(e) : next({ ...e, context: [...(e.context ?? []), ...notes] })
+    const changes = await readChanges($, state)
+    if (changes.length === 0) return next(e)
+    const r = await next({ ...e, context: [...(e.context ?? []), ...changes.map(c => changedNote(c.label, c.path, c.text))] })
+    if (r.drop !== undefined) return r
+    recordChanges(state, changes)
+    await toPerson($, state, changedLog(changes.map(c => c.label)))
+    return r
   }).catch(($, e, next) => goOn($, state, 'prompt', next, () => next(e)))
 }
