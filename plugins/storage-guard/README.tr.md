@@ -61,7 +61,7 @@ Model bir login token'ını en kısa yol olduğu için `localStorage`'a yazar. B
 8. `deny` modunda bir dosya storage'ı kullandığı sürece mod `git commit`, `git push` ve `git merge` komutlarını da durdurur.
    - Git'ten sadece bilgi isteyen bir komut da (`--dry-run`, `-h`, `--help`) durdurulur.
    - Mod bir komutu durdurmadan önce açık her dosyayı yeniden okur. Böylece modelin düzelttiği bir dosya gate'i otomatik olarak açar.
-   - Hangi dosyaları içerirse içersin her commit durdurulur. Bir komut, gate index'i okuduktan sonra bir dosyayı stage edebilir (`git add src/auth.ts && git commit`).
+   - Hangi dosyaları içerirse içersin her commit durdurulur. Çünkü bir komut, index ne zaman okunursa okunsun, ardından bir dosyayı stage edebilir (`git add src/auth.ts && git commit`).
    - Gate'i atlamanın bir yolu yoktur. Gate'i sadece siz `/storage-guard mode note` ile kapatabilirsiniz. Varsayılan mod `note` modudur ve hiçbir işlemi durdurmaz.
 
 Canlı testin sonuçları:
