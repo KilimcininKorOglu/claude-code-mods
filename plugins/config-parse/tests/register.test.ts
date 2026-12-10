@@ -377,6 +377,11 @@ describe('config-parse', () => {
       await $.tool.call({ tool: 'Edit', file_path: `${nested}/${name}.json`, old_string: 'a', new_string: 'b' } as never)
       expect(w.logs.at(-1)).toMatch(new RegExp(`^vendor/lib/${name}\\.json does not parse as JSON: `))
     }
+    // Once more where git does not run at all.
+    w.gitDown = true
+    await $.session.start({ surface: null, isInteractive: true, cwd: nested })
+    await $.tool.call({ tool: 'Edit', file_path: `${nested}/c.json`, old_string: 'a', new_string: 'b' } as never)
+    expect(w.logs.at(-1)).toMatch(/^vendor\/lib\/c\.json does not parse as JSON: /)
     expect(w.logs.filter(l => l.includes('failed'))).toEqual([])
   })
 
