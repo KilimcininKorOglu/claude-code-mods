@@ -145,6 +145,20 @@ export function commitDir(command: string, cwd: string): string {
   return [...commit[0].matchAll(/-C\s+(\S+)/g)].reduce((dir, c) => joinDir(dir, c[1] ?? '.', 'git -C'), afterCd)
 }
 
+/** A repository and its HEAD, empty before the first commit. */
+export type Repo = { root: string; head: string }
+
+/**
+ * What `git -C <dir> rev-parse --show-toplevel --verify -q HEAD` says: exit 0 names the root and HEAD, exit 1
+ * the root of a repository with no commit yet. Any other exit, as for a directory that is no repository or is
+ * not made yet, is no repository.
+ */
+export function repoOf(exitCode: number, stdout: string): Repo | undefined {
+  const [root = '', head = ''] = stdout.trim().split('\n')
+  if (root === '' || (exitCode !== 0 && exitCode !== 1)) return undefined
+  return { root, head: exitCode === 0 ? head : '' }
+}
+
 /** The reference files, in the order they are looked for at the repository root. */
 export const REFERENCE_FILES = ['.env.example', '.env.sample', '.env.dist']
 

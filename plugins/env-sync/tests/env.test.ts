@@ -1,6 +1,6 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 
-import { commitDir, denyText, diffReads, doneLines, errorText, isCommit, isGuarded, isHomeRoot, lineReads, listedNames, modeOf, noteText, referenceLabel, rootKey, sidebarLines } from '../hooks/env'
+import { commitDir, denyText, diffReads, doneLines, errorText, repoOf, isCommit, isGuarded, isHomeRoot, lineReads, listedNames, modeOf, noteText, referenceLabel, rootKey, sidebarLines } from '../hooks/env'
 
 tier('user')
 
@@ -176,6 +176,16 @@ describe('commits', () => {
     expect(long.length).toBeLessThanOrEqual(64)
     expect(long).toMatch(/^[A-Za-z0-9._:-]+$/)
     expect(long).not.toBe(rootKey(`/Users/u/${'x'.repeat(200)} z`))
+  })
+
+  // Measured with git: a repository with a commit exits 0 with its root and HEAD, one with no commit exits 1
+  // with its root alone, and a directory that is no repository, or is not there, exits 128 with nothing.
+  test('a repository is read from one rev-parse answer', () => {
+    expect(repoOf(0, '/Users/u/lib\n73c4f36814d7643053b9b9caa7d7577f4ab9e680\n')).toEqual({ root: '/Users/u/lib', head: '73c4f36814d7643053b9b9caa7d7577f4ab9e680' })
+    expect(repoOf(1, '/Users/u/lib\n')).toEqual({ root: '/Users/u/lib', head: '' })
+    expect(repoOf(128, '')).toBe(undefined)
+    expect(repoOf(128, '/Users/u/lib\n')).toBe(undefined)
+    expect(repoOf(0, '')).toBe(undefined)
   })
 
   // The engine prints the mod name in front of every line the mod logs, and an engine error already starts with

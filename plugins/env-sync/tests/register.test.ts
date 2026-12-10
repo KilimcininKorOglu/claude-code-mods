@@ -48,19 +48,30 @@ const SOURCE = 'const k = process.env.STRIPE_KEY\nconst d = process.env.DB_URL\n
 
 /**
  * `head` moves to `next` when the commit runs; `files` are the files on disk; `showFails` makes git show fail;
- * `notRepo` makes the directory no repository; `top` is the root git names for it; `store` is the store every
+ * `notRepo` makes the directory no repository until a command runs `git init` or `git clone` in it; `reflog` is
+ * the last move of HEAD git names; `top` is the root git names for it; `store` is the store every
  * window shares, which a test writes as another window; `storeFails` makes it unreadable, as when another
  * window holds its file; `registerFails` makes the command table refuse the mod's command.
  */
 type World = {
   head: string; next: string; files: Map<string, string>; argv: string[]; logs: string[]; commitFails: boolean; showFails: boolean
-  notRepo: boolean; store: Map<string, unknown>; top: string; storeFails?: true; registerFails?: true
+  notRepo: boolean; reflog: string; store: Map<string, unknown>; top: string; storeFails?: true; registerFails?: true
+}
+
+function answer(exitCode: number, stdout: string) {
+  return { value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode, stdout, stderr: '' } }
+}
+
+/** What `git rev-parse --show-toplevel --verify -q HEAD` answers: exit 1 names the root of a repository with no commit. */
+function repoAnswer(w: World) {
+  if (w.notRepo) return answer(128, '')
+  return w.head === '' ? answer(1, `${w.top}\n`) : answer(0, `${w.top}\n${w.head}\n`)
 }
 
 function world(on: On): World {
   const w: World = {
     head: 'aaa', next: 'bbb', files: new Map([[`${ROOT}/.env.example`, 'DB_URL=postgres://localhost/app\n'], [PAY, SOURCE]]),
-    argv: [], logs: [], commitFails: false, showFails: false, notRepo: false, store: new Map(), top: ROOT,
+    argv: [], logs: [], commitFails: false, showFails: false, notRepo: false, reflog: 'commit: pay', store: new Map(), top: ROOT,
   }
   on('store.get', (_, e) => {
     if (w.storeFails === true) throw new Error('the store file is locked')
@@ -84,12 +95,14 @@ function world(on: On): World {
   on('process.run', (_, e) => {
     const cmd = e.argv.join(' ')
     w.argv.push(cmd)
+    if (cmd.endsWith(' rev-parse --show-toplevel --verify -q HEAD')) return repoAnswer(w)
+    if (cmd === 'git reflog -1 --format=%gs') return answer(0, `${w.reflog}\n`)
     if (cmd === 'git rev-parse --show-toplevel') return { value: w.notRepo ? { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 128, stdout: '', stderr: 'not a git repository' } : { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: `${w.top}\n`, stderr: '' } }
-    if (cmd === 'git rev-parse HEAD') return { value: w.head === '' ? { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 128, stdout: '', stderr: 'unknown revision' } : { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: `${w.head}\n`, stderr: '' } }
     return { value: w.showFails ? { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 128, stdout: '', stderr: 'bad' } : { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: DIFF, stderr: '' } }
   })
   on('tool.call', { tool: 'Bash' }, (_, e) => {
     if (w.commitFails) return { result: 'Error: Exit code 1', text: 'Exit code 1', isError: true } as never
+    if (/git (init|clone)/.test(e.command)) w.notRepo = false
     if (e.command.includes('commit')) w.head = w.next
     return { result: 'ok' } as never
   })
@@ -103,10 +116,10 @@ describe('env-sync', () => {
     const w = world(on)
     const r = await $.tool.call({ tool: 'Bash', command: 'git add src/pay.ts && git commit -m pay' })
     expect(r.context).toEqual([NOTE])
+    // One git call names the repository and its HEAD before the commit, one after it, and one reads the diff.
     expect(w.argv).toEqual([
-      'git rev-parse --show-toplevel',
-      'git rev-parse HEAD',
-      'git rev-parse HEAD',
+      `git -C ${ROOT}/src rev-parse --show-toplevel --verify -q HEAD`,
+      `git -C ${ROOT}/src rev-parse --show-toplevel --verify -q HEAD`,
       'git show --format= --unified=0 --no-color --no-ext-diff HEAD',
     ])
     expect(w.logs).toEqual(['env variables .env.example lacks: STRIPE_KEY (src/pay.ts:1)'])
@@ -160,6 +173,30 @@ describe('env-sync', () => {
     w.files = new Map([[`${ROOT}/.env.dist`, ''], [PAY, SOURCE]])
     w.next = 'ccc'
     expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m second' })).context?.[0]).toContain('reads env variables .env.dist lacks: STRIPE_KEY (src/pay.ts:1) · DB_URL (src/pay.ts:2)')
+  })
+
+  // A live run: `mkdir lib && cd lib && git init && ... && git commit` wrote "the commit's env reads were not
+  // checked: ... posix_spawn 'git'", because git was started in a directory the command had not made yet.
+  // A directory that is no repository before the command is no failure, and the commit made in it is checked.
+  test('a commit in a repository the command itself makes is checked, and nothing reads as unchecked', async ($, on) => {
+    const w = world(on)
+    w.notRepo = true
+    w.head = ''
+    w.reflog = 'commit (initial): pay'
+    const r = await $.tool.call({ tool: 'Bash', command: 'mkdir app && cd app && git init -q && git add src/pay.ts && git commit -m pay' })
+    expect(r.context).toEqual([NOTE])
+    expect(w.logs).toEqual(['env variables .env.example lacks: STRIPE_KEY (src/pay.ts:1)'])
+  })
+
+  // HEAD of a repository that was not there before says nothing about a commit: a clone has one too.
+  test('a repository the command reaches anew holds no new commit unless its last move was one', async ($, on) => {
+    const w = world(on)
+    w.notRepo = true
+    w.reflog = 'clone: from https://example.com/app.git'
+    const r = await $.tool.call({ tool: 'Bash', command: 'git clone https://example.com/app.git; cd app; git commit -m pay; true' })
+    expect(r.context).toBe(undefined)
+    expect(w.argv.filter(a => a.startsWith('git show'))).toEqual([])
+    expect(w.logs).toEqual([])
   })
 
   // README item 10: a finding closes when the code stops reading the variable, and a repository that is gone
