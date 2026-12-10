@@ -8,11 +8,13 @@ const USAGE = 'expects nothing (the status), on or off'
 
 /**
  * The on/off setting, the directory the session started in, the host's config directory, when the session
- * started, every rules file it read with the time it was last written and its text, every file the main
- * loop's Read tool read with the time it was last written then, the last thing the mod did, and the last
- * failure line of each step.
+ * started (each undefined until a hook could read it), every rules file it read with the time it was last
+ * written and its text, every file the main loop's Read tool read with the time it was last written then,
+ * the last thing the mod did, and the last failure line of each step.
  */
-type State = { enabled: boolean; root: string; config: string; startedAt: number; rules: Map<string, { at: number; text: string }>; reads: Map<string, number>; last?: string; lastErrors: Map<string, string> }
+type State = { enabled: boolean; root?: string; config?: string; startedAt?: number; rules: Map<string, { at: number; text: string }>; reads: Map<string, number>; last?: string; lastErrors: Map<string, string> }
+
+const UNSEEN = 'a personal or plugin command and the global rules are not checked'
 
 /**
  * Reads the on/off setting from the store, which every window shares, so a change made in another
@@ -35,6 +37,72 @@ function logOnce($: EngineInterface, state: State, step: string, text: string): 
   state.lastErrors.set(step, text)
 }
 
+/** A hook failure as one line: what was thrown, or the time limit when nothing was. */
+function failureText(error: { message?: string }): string {
+  return error.message === undefined ? 'it took too long' : bareError(error.message)
+}
+
+/**
+ * The `.catch` of a hook: a step of the mod's own that failed lets the event go on as it would without the
+ * mod, with one line; a failure beneath the mod reaches the caller as it came, with none, because the
+ * replay rejects again before the line is written.
+ */
+async function goOn<R>($: EngineInterface, state: State, step: string, failure: { error: { message?: string }; called: boolean }, replay: () => Promise<R>): Promise<R> {
+  if (!failure.called) {
+    logOnce($, state, step, `the ${step} step failed, ${failureText(failure.error)}`)
+    return replay()
+  }
+  const r = await replay()
+  logOnce($, state, step, `the ${step} step failed, ${failureText(failure.error)}`)
+  return r
+}
+
+/**
+ * The directory the session started in, read at the first hook that needs it. A reload after a Bash cd
+ * starts the session in the shell's directory, which this does not follow.
+ */
+async function rootDir($: EngineInterface, state: State): Promise<string | undefined> {
+  if (state.root !== undefined) return state.root
+  try {
+    state.root = await $.session.root()
+  } catch (err) {
+    logOnce($, state, 'start directory', `the directory the session started in was not read, so a project or personal command is not checked: ${errorText(err)}`)
+  }
+  return state.root
+}
+
+/** The host's config directory: CLAUDE_CONFIG_DIR, else `$HOME/.claude`; an empty value counts as unset. */
+async function readConfig($: EngineInterface): Promise<string | undefined> {
+  const dir = await $.env.get('CLAUDE_CONFIG_DIR')
+  if (dir !== undefined && dir !== '') return dir
+  const home = await $.env.get('HOME')
+  return home !== undefined && home !== '' ? `${home}/.claude` : undefined
+}
+
+/** The host's config directory, read at the first hook that needs it; never guessed when neither variable is set. */
+async function configDir($: EngineInterface, state: State): Promise<string | undefined> {
+  if (state.config !== undefined) return state.config
+  try {
+    const config = await readConfig($)
+    if (config === undefined) logOnce($, state, 'config directory', `neither CLAUDE_CONFIG_DIR nor HOME is set, so ${UNSEEN}`)
+    else state.config = config
+  } catch (err) {
+    logOnce($, state, 'config directory', `the config directory was not read, so ${UNSEEN}: ${errorText(err)}`)
+  }
+  return state.config
+}
+
+/** When the session started: the first time a hook could read the clock. */
+async function startTime($: EngineInterface, state: State): Promise<number | undefined> {
+  if (state.startedAt !== undefined) return state.startedAt
+  try {
+    state.startedAt = await $.clock.now()
+  } catch (err) {
+    logOnce($, state, 'start time', `the session start time was not read, so the session counts as started when it first reads: ${errorText(err)}`)
+  }
+  return state.startedAt
+}
+
 /** What the mod did, told to the person: the sidebar while it is open, else one transcript line. */
 async function toPerson($: EngineInterface, state: State, line: Line): Promise<void> {
   state.last = line.text
@@ -53,8 +121,8 @@ async function mtimeOf($: EngineInterface, path: string): Promise<number | undef
 }
 
 /** The directories a plugin is installed in, from the host's install record. */
-async function pluginDirs($: EngineInterface, state: State, plugin: string): Promise<string[]> {
-  const record = `${state.config}/plugins/installed_plugins.json`
+async function pluginDirs($: EngineInterface, config: string, plugin: string): Promise<string[]> {
+  const record = `${config}/plugins/installed_plugins.json`
   if (!(await $.fs.exists(record))) return []
   const all = (JSON.parse(String(await $.fs.read(record))) as { plugins?: Record<string, { installPath?: unknown }[]> }).plugins ?? {}
   return Object.entries(all)
@@ -62,17 +130,31 @@ async function pluginDirs($: EngineInterface, state: State, plugin: string): Pro
     .flatMap(([, rows]) => rows.map(r => r.installPath).filter((p): p is string => typeof p === 'string'))
 }
 
+/** The first of the paths that is on disk. */
+async function firstThere($: EngineInterface, paths: string[]): Promise<string | undefined> {
+  for (const path of paths) if (await $.fs.exists(path)) return path
+  return undefined
+}
+
 /**
  * The file a command came from: a plugin's `commands/<name>.md` for `<plugin>:<name>`, else the project's
- * or the person's `commands/<name>.md`. A built-in command has none.
+ * or the person's `commands/<name>.md`. A built-in command has none, and so has a command whose place was
+ * not read: a project file wins over a personal one, so the personal one counts only once the project's
+ * is known to be absent.
  */
 async function commandFileOf($: EngineInterface, state: State, name: string): Promise<string | undefined> {
   const colon = name.indexOf(':')
-  const candidates = colon > 0
-    ? (await pluginDirs($, state, name.slice(0, colon))).map(dir => `${dir}/commands/${name.slice(colon + 1)}.md`)
-    : [`${state.root}/.claude/commands/${name}.md`, `${state.config}/commands/${name}.md`]
-  for (const path of candidates) if (await $.fs.exists(path)) return path
-  return undefined
+  if (colon > 0) {
+    const config = await configDir($, state)
+    if (config === undefined) return undefined
+    return firstThere($, (await pluginDirs($, config, name.slice(0, colon))).map(dir => `${dir}/commands/${name.slice(colon + 1)}.md`))
+  }
+  const root = await rootDir($, state)
+  if (root === undefined) return undefined
+  const project = await firstThere($, [`${root}/.claude/commands/${name}.md`])
+  if (project !== undefined) return project
+  const config = await configDir($, state)
+  return config === undefined ? undefined : firstThere($, [`${config}/commands/${name}.md`])
 }
 
 /** A file's text as the engine hands it to the model. */
@@ -90,7 +172,9 @@ async function fresherText($: EngineInterface, state: State, name: string, text:
   if (file === undefined) return undefined
   const at = await mtimeOf($, file)
   if (at === undefined) return undefined
-  return currentText(text, await readBody($, file), file, at > state.startedAt)
+  // A file read back from a placeholder the engine filled counts as changed only after a known start.
+  const startedAt = await startTime($, state)
+  return currentText(text, await readBody($, file), file, startedAt !== undefined && at > startedAt)
 }
 
 /**
@@ -134,7 +218,7 @@ async function recordRead($: EngineInterface, state: State, path: string): Promi
  * time each was last written and its text.
  */
 async function recordRules($: EngineInterface, state: State, text: string): Promise<void> {
-  for (const path of rulePathsOf(text, state.config)) {
+  for (const path of rulePathsOf(text, (await configDir($, state)) ?? '')) {
     const at = await mtimeOf($, path)
     if (at !== undefined) state.rules.set(path, { at, text: String(await $.fs.read(path)) })
   }
@@ -189,18 +273,18 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
 }
 
 export const register: Register = on => {
-  const state: State = { enabled: true, root: '', config: '', startedAt: 0, rules: new Map(), reads: new Map(), lastErrors: new Map() }
+  const state: State = { enabled: true, rules: new Map(), reads: new Map(), lastErrors: new Map() }
 
+  // The command comes first, so a place read that fails or runs out of time leaves it registered; each place
+  // is read here and again at the first hook that needs it, and the setting at each hook that acts on it.
   on('session.start', async ($, e, next) => {
     const r = await next(e)
-    state.startedAt = await $.clock.now()
-    await readSettings($, state)
-    // The start directory: a reload after a Bash cd starts the session in the shell's directory.
-    state.root = await $.session.root()
-    state.config = (await $.env.get('CLAUDE_CONFIG_DIR')) || `${(await $.env.get('HOME')) ?? ''}/.claude`
     await $.command.register({ name: 'context-restore', description: 'The current text of a changed skill, command or rules file: status, on, off (context-restore)', argumentHint: '[on | off]', immediate: true })
+    await startTime($, state)
+    await rootDir($, state)
+    await configDir($, state)
     return r
-  })
+  }).catch(($, e, next) => goOn($, state, 'session start', next, () => next(e)))
 
   // The engine prints the plugin name in front of command text and log lines, so the texts do not repeat it.
   on('command.run', { command: 'context-restore' }, async ($, e) => ({ text: await runCommand($, state, String(e.args ?? '')) }))
@@ -208,6 +292,7 @@ export const register: Register = on => {
   // The engine loads each skill and command once and hands that copy at every call, also after its file changed.
   on('skill.prompt', async ($, e, next) => {
     const r = await next(e)
+    await startTime($, state)
     await readSettings($, state)
     if (!state.enabled) return r
     try {
@@ -222,6 +307,7 @@ export const register: Register = on => {
   // A subagent's reads live in its own context, so only the main loop's count.
   on('tool.call', { tool: 'Read' }, async ($, e, next) => {
     const r = await next(e)
+    await startTime($, state)
     if (e.agentId !== undefined || r.deny !== undefined || r.isError === true) return r
     await readSettings($, state)
     if (!state.enabled) return r
@@ -234,6 +320,7 @@ export const register: Register = on => {
   })
 
   on('prompt.attachment', { type: 'instructions' }, async ($, e, next) => {
+    await startTime($, state)
     await readSettings($, state)
     if (state.enabled) await recordRules($, state, e.text)
     return next(e)
@@ -241,6 +328,7 @@ export const register: Register = on => {
 
   // The notes go to the model alone; the person reads one line naming the files.
   on('prompt.submit', async ($, e, next) => {
+    await startTime($, state)
     // No rules file was recorded, so there is nothing to compare.
     if (state.rules.size === 0) return next(e)
     await readSettings($, state)
