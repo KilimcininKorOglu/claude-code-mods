@@ -15,10 +15,19 @@ const NOTE = 'edit-loop: this turn edited hooks/a.ts 5 times. Stop editing it, r
 
 /**
  * `fail` makes the next edit fail beneath the plugin; `logs` holds the lines the person sees; `cwd` is the
- * session's directory; `top` is what `git rev-parse --show-toplevel` answers, undefined outside a repository;
- * `store` is the store every window shares, which a test writes as another window.
+ * shell's directory, which a Bash `cd` moves; `root` is the directory the session started in, `cwd` when unset;
+ * `top` is the repository git answers for a directory inside it, undefined outside any; `store` is the store
+ * every window shares, which a test writes as another window.
  */
-type World = { fail: boolean; logs: string[]; cwd: string; top?: string; store: Map<string, unknown> }
+type World = { fail: boolean; logs: string[]; cwd: string; root?: string; top?: string; store: Map<string, unknown> }
+
+/** `git rev-parse --show-toplevel` as git answers it in `dir`: the repository holding it, else exit 128. */
+function gitAnswer(w: World, dir: string) {
+  const inside = w.top !== undefined && `${dir}/`.startsWith(`${w.top}/`)
+  return inside
+    ? { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: `${w.top}\n`, stderr: '' }
+    : { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 128, stdout: '', stderr: 'fatal: not a git repository' }
+}
 
 function world(on: On): World {
   const w: World = { fail: false, logs: [], cwd: ROOT, store: new Map() }
@@ -29,10 +38,10 @@ function world(on: On): World {
   })
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.root', () => ({ value: w.root ?? w.cwd }))
+  // The shell's directory, which a Bash `cd` moves; the mod must not take its root from it.
   on('session.cwd', () => ({ value: w.cwd }))
-  on('process.run', () => ({
-    value: w.top === undefined ? { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 128, stdout: '', stderr: 'fatal: not a git repository' } : { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: `${w.top}\n`, stderr: '' },
-  }))
+  on('process.run', (_, e) => ({ value: gitAnswer(w, e.init?.cwd ?? w.cwd) }))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   const answer = () => (w.fail ? { result: 'Error', text: 'String not found', isError: true } : { result: 'ok' }) as never
@@ -155,6 +164,31 @@ describe('edit-loop', () => {
     for (let i = 0; i < 3; i++) await edit($, `${ROOT}/plugins/a/x.ts`)
     for (let i = 0; i < 3; i++) await edit($, `${ROOT}/plugins/b/x.ts`)
     expect(w.logs).toEqual(['3rd edit of x.ts in this turn', `3rd edit of ${ROOT}/plugins/b/x.ts in this turn`])
+  })
+
+  // A reload runs the session start again at the shell's directory, which a Bash `cd` moved: into a repository
+  // of its own, or into a folder outside any.
+  test('a reload after a cd keeps showing paths against the directory the session started in', async ($, on) => {
+    const w = world(on)
+    const nested = `${ROOT}/vendor/lib`
+    w.root = ROOT
+    w.cwd = nested
+    for (const [top, name] of [[nested, 'a'], ['/Users/other', 'b']] as const) {
+      w.top = top
+      await $.session.start({ surface: null, isInteractive: true, cwd: nested })
+      await $.turn.start({ text: 'go', turnId: `t-${name}` } as never)
+      for (let i = 0; i < 3; i++) await edit($, `${nested}/${name}.ts`)
+      expect(w.logs.at(-1)).toBe(`3rd edit of vendor/lib/${name}.ts in this turn`)
+    }
+  })
+
+  test('an edit before any session start shows its path against the directory the session started in', async ($, on) => {
+    const w = world(on)
+    w.root = ROOT
+    w.cwd = `${ROOT}/vendor/lib`
+    await $.turn.start({ text: 'go', turnId: 't1' } as never)
+    for (let i = 0; i < 3; i++) await edit($, `${ROOT}/vendor/lib/a.ts`)
+    expect(w.logs).toEqual(['3rd edit of vendor/lib/a.ts in this turn'])
   })
 
   test('a setting another window stored applies here at the next hook that acts on it', async ($, on) => {

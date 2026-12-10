@@ -8,8 +8,9 @@ const USAGE = 'expects nothing (the status), on or off'
 
 /**
  * The edit counts of the running turn, the on/off setting, and the directory paths are shown against,
- * read once at the session's start (`shownRootOf`), not from `$.session.cwd()` at each edit, because a
- * Bash `cd` moves the session's directory and would then leave every path outside it written in full.
+ * read once at the session's start from the directory it started in (`shownRootOf`), not from
+ * `$.session.cwd()`, because a Bash `cd` moves the session's directory and would then leave every path
+ * outside it written in full.
  */
 type State = { counts: Counts; enabled: boolean; root?: string }
 
@@ -23,17 +24,19 @@ async function readSettings($: EngineInterface, state: State): Promise<void> {
 
 /**
  * The git repository the session started in, so a file in a sibling directory of a session opened in a
- * subdirectory still reads short; the session's own directory where git does not answer.
+ * subdirectory still reads short; the directory the session started in where git does not answer. A reload runs
+ * the session start again at the shell's directory, which a Bash `cd` moved, so git is asked from
+ * `$.session.root()`, never from `$.session.cwd()`.
  */
 async function shownRootOf($: EngineInterface): Promise<string> {
-  const cwd = await $.session.cwd()
+  const start = await $.session.root()
   try {
-    const top = await $.process.run(['git', 'rev-parse', '--show-toplevel'], { cwd })
+    const top = await $.process.run(['git', 'rev-parse', '--show-toplevel'], { cwd: start })
     const root = top.stdout.trim()
-    return top.exitCode === 0 && root !== '' ? root : cwd
+    return top.exitCode === 0 && root !== '' ? root : start
   } catch {
     // No git here, or the command did not run: paths are shown against the session's directory.
-    return cwd
+    return start
   }
 }
 
@@ -67,7 +70,7 @@ async function afterEdit($: EngineInterface, state: State, agentId: string | und
   if (!state.enabled) return r
   const count = countEdit(state.counts, agentId, path)
   if (count !== WARN_THRESHOLD && count !== THRESHOLD) return r
-  const shown = shownPath(path, state.root ?? (await $.session.cwd()))
+  const shown = shownPath(path, state.root ?? (await $.session.root()))
   if (count === WARN_THRESHOLD) {
     await toPerson($, shown, 'edits piling up', sidebarLines(shown, count), logText(shown, count))
     return r
