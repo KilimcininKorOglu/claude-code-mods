@@ -6,8 +6,8 @@ Model koda `process.env.STRIPE_KEY` ekler ve commit eder. Ancak `.env.example` d
 
 ## Ne yapar
 
-1. Mod Bash tool'unu izler. `git commit` çalıştıran komutlar kontrol edilir. `git -C <dizin> commit` ve önünde git'in global flag'leri olan biçimler de kontrol edilir. `--dry-run`, `--help` ya da `-h` içeren komutlar kontrol edilmez.
-2. Komut çalışmadan önce mod commit'in dizinini bulur. Bunun için session'ın dizinini, commit'ten önceki son `cd` komutunu ve commit'in `git -C` değerini kullanır. Ardından bu dizinin repository'sini ve `HEAD` değerini kaydeder. Dizin henüz bir repository değilse ya da henüz yoksa bu bir hata sayılmaz, çünkü komut onu oluşturabilir.
+1. Mod Bash tool'unu izler. `git commit` çalıştıran komutlar kontrol edilir. `git -C <dizin> commit`, önünde git'in global seçenekleri olan biçimler ve tırnak, backquote ya da bash'in kurduğu bir kelime içindeki commit'ler de kontrol edilir (`bash -c "git commit"`, `g"i"t commit`). Kontrol git'i gate ile aynı üç şekilde okur. `--dry-run`, `--help` ya da commit'in yalnızca adını geçiren bir metin de okunur, ama bir şey söylemez, çünkü `HEAD` ilerlemez.
+2. Komut çalışmadan önce mod commit'in dizinini bulur. Bunun için session'ın dizinini, commit'ten önceki son `cd` komutunu ve commit'in `git -C` değerini kullanır. Ardından bu dizinin repository'sini ve `HEAD` değerini kaydeder. Tırnak ya da backquote içindeki bir commit, önündeki metnin shell'i bıraktığı dizinden başlar ve kendi `cd` ve `-C` değerleriyle ilerler. Dizin henüz bir repository değilse ya da henüz yoksa bu bir hata sayılmaz, çünkü komut onu oluşturabilir.
 3. Başarılı bir komuttan sonra mod aynı dizini git'e tekrar sorar. Aynı repository'de `HEAD` ilerlediyse commit yapılmış sayılır. Komutun oluşturduğu ya da clone ettiği bir repository'de ise `HEAD`'in son hareketi bir commit olmalıdır. Sonra mod, kök dizindeki ilk referans dosyasını okur: `.env.example`, bu dosya yoksa `.env.sample`, o da yoksa `.env.dist`. Böyle bir dosyası olmayan bir repository'de hiçbir şey yapılmaz.
 4. Mod eklenen satırları `git show --format= --unified=0 HEAD` ile okur ve şu env okumalarını arar:
 
@@ -89,7 +89,7 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 Reach L2: mod process çalıştırır.
 
     1. Okur:         Bash komutunun metnini; repository kökündeki referans dosyasını; açık bir sorunun geldiği her dosyayı yeniden, kendi repository'sinde, turn sonunda da; git ile commit'in eklediği satırları
-    2. Çalıştırır:   argv ile salt okunur git rev-parse, git reflog ve git show, her commit için en fazla dört kez; session başında bir kez git rev-parse; turn sonunda ve gate'te hiçbir şey çalıştırmaz
+    2. Çalıştırır:   argv ile salt okunur git rev-parse, git reflog ve git show, `git commit` geçen her komut için en fazla dört kez; session başında bir kez git rev-parse; turn sonunda ve gate'te hiçbir şey çalıştırmaz
     3. Gönderir:     commit'in sonucundan sonra modele bir not; sorunu açık kalan her repository için bir sonraki prompt'la bir not daha; transcript'e bir satır; makineden dışarı hiçbir şey çıkmaz
     4. Saklar:       açık/kapalı ayarını ve modu $.store içinde
     5. Düşman girdi: dizin komutun metninden gelir ve git'e hiçbir zaman bir shell üzerinden değil, sadece çalışma dizini olarak verilir; not sadece değişken adlarını yazar, .env.example içindeki hiçbir değeri yazmaz
@@ -98,8 +98,9 @@ Reach L2: mod process çalıştırır.
 
 - Bir config katmanı ile okunan bir değişken (Laravel `config('x')`, bir settings sınıfı, `dotenv` şema dosyaları) fark edilmez. Çalışma anında oluşturulan bir ad (`process.env[name]`) da fark edilmez.
 - Sadece repository kökündeki referans dosyası okunur. Kendi `.env.example` dosyası olan bir monorepo paketi, kök dizindeki dosyaya göre kontrol edilir.
-- Mod komutu metin olarak okur. Gate metni üç şekilde okur: yazıldığı gibi, tırnaklar ve ters eğik çizgiler çıkarılmış olarak ve her tırnak içindeki parçayı ayrı bir komut olarak. Ancak shell'in çalışma anında oluşturduğu bir ad (`$g commit`, `$(...)`), bir script ve bir git alias'ı (`git ci`) fark edilmez ve gate'ten geçer. Commit'ten sonraki kontrol sadece düz bir `git commit` komutunu okur. Bu yüzden tırnak içinde yazılan bir commit kontrol edilmez, ancak bir sorun açıkken gate onu durdurur.
-- Dizinini shell'in genişlettiği bir `cd` ya da `git -C` (`cd $D`, `cd ~/x`, bir backquote) moda gerçek dizini vermez. Bu commit kontrol edilmez ve sarı satır bu kelimeyi gösterir, örneğin `the commit's directory is not known: cd $D`. Tek tırnak içindeki bir kelime olduğu gibi okunur.
+- Mod komutu metin olarak okur. Gate metni üç şekilde okur: yazıldığı gibi, tırnaklar ve ters eğik çizgiler çıkarılmış olarak ve her tırnak içindeki parçayı ayrı bir komut olarak. Ancak shell'in çalışma anında oluşturduğu bir ad (`$g commit`, `$(...)`), bir script ve bir git alias'ı (`git ci`) fark edilmez ve gate'ten geçer. Commit'ten sonraki kontrol de bunları görmez.
+- Dizinini shell'in genişlettiği bir `cd` ya da `git -C` (`cd $D`, `cd ~/x`, bir backquote) moda gerçek dizini vermez. Bu commit kontrol edilmez ve sarı satır bu kelimeyi gösterir, örneğin `the commit's directory is not known: cd $D`. Tek tırnak içindeki bir kelime olduğu gibi okunur. Böyle bir `cd`'den sonra commit'in yalnızca adını geçiren bir metin (`cd $D && echo "git commit"`) de aynı sarı satırı yazar, çünkü bu metin bir commit'ten ayırt edilemez.
+- Git yalnızca tırnaklı kelimelerle yazıldığında (`g"i"t commit`), önündeki `cd` ya da `-C` okunmaz, çünkü tırnaklı bir kelimenin içindeki boşluk orada kaybolur. Bu commit kontrol edilmez ve sarı satır `git is named by quoted words` der.
 - Bir merge commit'inin birleşik diff'i okunmaz.
 - `deny` modunu atlamanın bir yolu yoktur. Bir sorun düzeltilemiyorsa gate'i `/env-sync mode note` ile siz kapatırsınız.
 - Sorunlar session'ın belleğinde durur. Yeniden başlatma ya da hook'ların yeniden yüklenmesi onları siler. Değişkenleri okuyan bir sonraki commit onları yeniden gösterir.

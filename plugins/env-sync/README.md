@@ -6,8 +6,8 @@ The model adds `process.env.STRIPE_KEY` to the code, commits, and `.env.example`
 
 ## What it does
 
-1. It watches the Bash tool. A command that runs `git commit` is checked, also `git -C <dir> commit` or with git's global flags in front, but not with `--dry-run`, `--help` or `-h`.
-2. Before the command runs, it finds the commit's directory from the session's directory, the last `cd` before the commit and the commit's `git -C`, and records that directory's repository and `HEAD`. A directory that is no repository yet, or is not there yet, is no failure: the command may make it.
+1. It watches the Bash tool. A command that runs `git commit` is checked, also `git -C <dir> commit`, with git's global options in front, or inside quotes, a backquote or a word bash builds (`bash -c "git commit"`, `g"i"t commit`): the check reads git the three ways the gate does. A `--dry-run`, a `--help` or a text that only names a commit is read too and says nothing, because `HEAD` does not move.
+2. Before the command runs, it finds the commit's directory from the session's directory, the last `cd` before the commit and the commit's `git -C`, and records that directory's repository and `HEAD`. A commit inside quotes or a backquote starts where the text before it left the shell, and moves by its own `cd` and `-C`. A directory that is no repository yet, or is not there yet, is no failure: the command may make it.
 3. After a successful command it asks git about that directory again. A commit counts when `HEAD` moved in the same repository, or, in a repository the command made or cloned, when the last move of `HEAD` was a commit. It then reads the first reference file at the root: `.env.example`, else `.env.sample`, else `.env.dist`. A repository without one gets nothing.
 4. It reads the added lines with `git show --format= --unified=0 HEAD` and looks for these env reads:
 
@@ -89,7 +89,7 @@ Validated with `claude plugin validate`:
 Reach L2: it runs processes.
 
     1. Reads:    the Bash command text; the reference file at the repository root; each file an open finding came from, again, in its own repository, also at the turn's end; through git, the commit's added lines
-    2. Runs:     git rev-parse, git reflog and git show, read-only, by argv, at most four times per commit, and git rev-parse once at the session start; nothing at the turn's end or at the gate
+    2. Runs:     git rev-parse, git reflog and git show, read-only, by argv, at most four times per command that names `git commit`, and git rev-parse once at the session start; nothing at the turn's end or at the gate
     3. Sends:    a note to the model after the commit's result, one more per repository with the next prompt while a finding stands there, and one line to the transcript; nothing leaves the machine
     4. Persists: in $.store, the on/off setting and the mode
     5. Hostile input: the directory comes from the command text and reaches git only as the working directory, never through a shell; the note names variables, never a value from .env.example
@@ -98,8 +98,9 @@ Reach L2: it runs processes.
 
 - A variable read through a config layer (Laravel `config('x')`, a settings class, `dotenv` schema files) is not seen, and neither is a name built at run time (`process.env[name]`).
 - Only the reference file at the repository root is read. A monorepo package with its own `.env.example` is checked against the root file.
-- The mod reads the command as text. The gate reads it three ways (as written, with quotes and backslashes removed, and each quoted run as a command of its own), but a name the shell builds at run time (`$g commit`, `$(...)`), a script and a git alias (`git ci`) are not seen and pass the gate. The check after a commit reads only a plain `git commit`, so a commit written in quotes is not checked, although the gate stops it while a finding is open.
-- A `cd` or `git -C` whose directory the shell expands first (`cd $D`, `cd ~/x`, a backquote) names no directory the mod can tell. That commit is not checked, and the yellow line names the word, for example `the commit's directory is not known: cd $D`. A single-quoted word stays literal.
+- The mod reads the command as text. The gate reads it three ways (as written, with quotes and backslashes removed, and each quoted run as a command of its own), but a name the shell builds at run time (`$g commit`, `$(...)`), a script and a git alias (`git ci`) are not seen and pass the gate. The check after a commit does not see them either.
+- A `cd` or `git -C` whose directory the shell expands first (`cd $D`, `cd ~/x`, a backquote) names no directory the mod can tell. That commit is not checked, and the yellow line names the word, for example `the commit's directory is not known: cd $D`. A single-quoted word stays literal. A text that only names a commit after such a `cd` (`cd $D && echo "git commit"`) writes the same yellow line, because the text cannot be told from a commit.
+- When git is named only by quoted words (`g"i"t commit`), a `cd` or `-C` before it is not read, because a blank inside a quoted word is lost there. That commit is not checked, and the yellow line says `git is named by quoted words`.
 - A merge commit's combined diff is not read.
 - The `deny` mode has no bypass. When a finding cannot be fixed, you turn the gate off with `/env-sync mode note`.
 - The findings live in the session's memory. A restart or a hooks reload drops them, and the next commit that reads the variables reports them again.
