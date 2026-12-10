@@ -188,6 +188,18 @@ describe('env-sync', () => {
     expect(w.logs).toEqual(['env variables .env.example lacks: STRIPE_KEY (src/pay.ts:1)'])
   })
 
+  // README item 1: a commit whose message names `--dry-run` or `-h` was left unchecked; HEAD tells a real dry run.
+  test('a commit with a flag in its message is checked, and a dry run that moves no HEAD says nothing', async ($, on) => {
+    const w = world(on)
+    for (const [i, command] of ['git commit -m "explain --dry-run mode"', 'git commit -m "fix -h" && git push --dry-run'].entries()) {
+      w.next = `c${i}`
+      expect((await $.tool.call({ tool: 'Bash', command })).context, command).toEqual([NOTE])
+    }
+    w.next = w.head
+    expect((await $.tool.call({ tool: 'Bash', command: 'git commit --dry-run' })).context).toBe(undefined)
+    expect(w.argv.filter(a => a.startsWith('git show'))).toHaveLength(2)
+  })
+
   // HEAD of a repository that was not there before says nothing about a commit: a clone has one too.
   test('a repository the command reaches anew holds no new commit unless its last move was one', async ($, on) => {
     const w = world(on)

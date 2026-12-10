@@ -89,8 +89,11 @@ describe('commits', () => {
     expect(isCommit('git add a.ts && git commit -m x')).toBe(true)
     expect(isCommit('git -c user.email=k@x -c user.name=d commit -m x')).toBe(true)
     expect(commitDir('cd sub && git -c user.name=d -C deep commit -m x', '/src/app')).toBe('/src/app/sub/deep')
-    expect(isCommit('git commit --dry-run')).toBe(false)
     expect(isCommit('git log')).toBe(false)
+    // README item 1: a flag in the message or in another command leaves the commit a commit; HEAD tells a dry run.
+    for (const command of ['git commit -m "explain --dry-run mode"', 'git commit -m "fix -h"', 'git commit -m x && git push --dry-run', 'git commit --dry-run']) {
+      expect(isCommit(command), command).toBe(true)
+    }
     expect(commitDir('cd sub && git -C inner commit -m x', '/r')).toBe('/r/sub/inner')
     // `cd -` goes back to the directory before, and each `cd` starts where the one before it ended.
     expect(commitDir('cd internal/web && git add a.go && cd - >/dev/null && git commit -m x', '/r')).toBe('/r')

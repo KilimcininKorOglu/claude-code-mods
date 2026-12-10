@@ -4,14 +4,13 @@
 const GIT_FLAG = String.raw`(?:\s+-[cC]\s+\S+|\s+--(?:git-dir|work-tree|namespace)=\S+|\s+--(?:no-pager|no-replace-objects|bare|literal-pathspecs|paginate))`
 
 /**
- * A `git commit` the model runs, not one it only asks about: the check after the commit reads the commit
- * this command made, so a `--dry-run`, which makes none, is not checked. The gate reads `isGuarded`, not this.
+ * A `git commit` the model runs. A flag is not read here, because the commit's message or another command can
+ * hold `--dry-run` or `-h`; whether a commit was made is HEAD's to say. The gate reads `isGuarded`, not this.
  */
 const COMMIT = new RegExp(String.raw`(^|[\s;&|(])git(?:${GIT_FLAG})*\s+commit\b`)
-const NOT_A_COMMIT = /\s(--dry-run|--help|-h)(\s|$)/
 
 export function isCommit(command: string): boolean {
-  return COMMIT.test(command) && !NOT_A_COMMIT.test(command)
+  return COMMIT.test(command)
 }
 
 /** One shell word, a quoted run counted with it, so `user.name="A B"` is one word. */
