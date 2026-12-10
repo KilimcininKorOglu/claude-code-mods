@@ -123,10 +123,7 @@ async function dropEntry($: EngineInterface, path: string): Promise<void> {
   }
 }
 
-/**
- * The refs of one open file that still move, or undefined when the file is there and cannot be read. A
- * workflow that is gone uses no action any more, so it answers an empty list and its finding closes.
- */
+/** Whether an open workflow is still there; a look that fails proves nothing, so it counts as there. */
 async function isThere($: EngineInterface, path: string): Promise<boolean> {
   try {
     return await $.fs.exists(path)
@@ -139,6 +136,10 @@ async function isThere($: EngineInterface, path: string): Promise<boolean> {
 /** One workflow whose finding still stands, and the refs of it that still move. */
 type Left = { path: string; refs: string[] }
 
+/**
+ * The refs of one open file that still move, or undefined when the file is there and cannot be read. A
+ * workflow that is gone uses no action any more, so it answers an empty list and its finding closes.
+ */
 async function stillMoving($: EngineInterface, path: string, refs: readonly string[]): Promise<string[] | undefined> {
   try {
     if (!(await isThere($, path))) return []
