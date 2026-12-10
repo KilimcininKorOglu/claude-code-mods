@@ -77,6 +77,8 @@ type World = {
    */
   dismiss?: () => void
   answerOnRead?: string
+  /** The person closes the dialog while the mod reads its settings once the wait ran out. */
+  dismissOnRead?: boolean
   /** The store cannot be read. */
   failStore?: boolean
   /** The store refuses every write. */
@@ -116,6 +118,7 @@ function world(on: On, store: Record<string, unknown> = {}): World {
     if (w.failStore === true) throw new Error('the store cannot be read')
     // The person answers while the mod reads its settings once the wait ran out.
     if (w.answerOnRead !== undefined) w.answer?.(w.answerOnRead)
+    if (w.dismissOnRead === true) w.dismiss?.()
     const hold = e.key === 'minutes' ? w.holdMinutes : undefined
     w.holdMinutes = e.key === 'minutes' ? undefined : w.holdMinutes
     await hold
@@ -237,6 +240,19 @@ describe('ask-autopick', () => {
     await w.clock.settle()
     expect(r.result?.answers).toEqual({ 'Renk?': 'Kırmızı' })
     expect(r.context).toBe(undefined)
+    expect(w.logs).toEqual([])
+  })
+
+  test('a dialog the person closes as the wait runs out reaches the caller as closed, with no pick and no line', async ($, on) => {
+    const w = world(on, { enabled: true, minutes: 2 })
+    await started($)
+    const call = ask($, [COLOR])
+    await w.clock.advance(60_000)
+    w.dismissOnRead = true
+    const settled = call.then(() => 'answered', () => 'rejected')
+    await w.clock.advance(60_000)
+    expect(await settled).toBe('rejected')
+    await w.clock.settle()
     expect(w.logs).toEqual([])
   })
 
