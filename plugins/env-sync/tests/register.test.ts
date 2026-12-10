@@ -54,7 +54,7 @@ const SOURCE = 'const k = process.env.STRIPE_KEY\nconst d = process.env.DB_URL\n
  * window holds its file; `registerFails` makes the command table refuse the mod's command.
  */
 type World = {
-  head: string; next: string; files: Map<string, string>; argv: string[]; logs: string[]; commitFails: boolean; showFails: boolean
+  head: string; next: string; files: Map<string, string>; argv: string[]; ran: string[]; logs: string[]; commitFails: boolean; showFails: boolean
   notRepo: boolean; reflog: string; store: Map<string, unknown>; top: string; storeFails?: true; registerFails?: true
 }
 
@@ -71,7 +71,7 @@ function repoAnswer(w: World) {
 function world(on: On): World {
   const w: World = {
     head: 'aaa', next: 'bbb', files: new Map([[`${ROOT}/.env.example`, 'DB_URL=postgres://localhost/app\n'], [PAY, SOURCE]]),
-    argv: [], logs: [], commitFails: false, showFails: false, notRepo: false, reflog: 'commit: pay', store: new Map(), top: ROOT,
+    argv: [], ran: [], logs: [], commitFails: false, showFails: false, notRepo: false, reflog: 'commit: pay', store: new Map(), top: ROOT,
   }
   on('store.get', (_, e) => {
     if (w.storeFails === true) throw new Error('the store file is locked')
@@ -101,6 +101,7 @@ function world(on: On): World {
     return { value: w.showFails ? { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 128, stdout: '', stderr: 'bad' } : { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: DIFF, stderr: '' } }
   })
   on('tool.call', { tool: 'Bash' }, (_, e) => {
+    w.ran.push(e.command)
     if (w.commitFails) return { result: 'Error: Exit code 1', text: 'Exit code 1', isError: true } as never
     if (/git (init|clone)/.test(e.command)) w.notRepo = false
     if (e.command.includes('commit')) w.head = w.next
@@ -210,6 +211,7 @@ describe('env-sync', () => {
     w.next = w.head
     const r = await $.tool.call({ tool: 'Bash', command: 'git push' })
     expect(r.deny).toBe('stopped: .env.example still lacks 1 variable(s): STRIPE_KEY. Add them with a placeholder value and run the command again; there is no way around this gate.')
+    expect(w.ran).toEqual(['bash -c "git commit -m pay"'])
   })
 
   // Whether a commit was made is HEAD's to say: a text that only names one, or a dry run, moves nothing.
