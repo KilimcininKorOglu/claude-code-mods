@@ -33,19 +33,22 @@ const run = (args: string): CommandRunInput => ({
 
 /**
  * `file` is the edited file's text after the edit; `readFails` makes the read fail, `gone` deletes it;
+ * `cwd` is the shell's directory, which a Bash `cd` moves, `root` the directory the session started in;
  * `store` is the store every window shares, which a test writes as another window.
  */
-type World = { file: string; readFails: boolean; gone: boolean; reads: number; logs: string[]; store: Map<string, unknown> }
+type World = { file: string; readFails: boolean; gone: boolean; reads: number; logs: string[]; cwd: string; root?: string; store: Map<string, unknown> }
 
 function world(on: On): World {
-  const w: World = { file: '', readFails: false, gone: false, reads: 0, logs: [], store: new Map() }
+  const w: World = { file: '', readFails: false, gone: false, reads: 0, logs: [], cwd: ROOT, store: new Map() }
   on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
   on('store.set', (_, e) => {
     w.store.set(e.key, e.value)
     return { value: undefined }
   })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('session.cwd', () => ({ value: ROOT }))
+  on('session.root', () => ({ value: w.root ?? w.cwd }))
+  // The shell's directory, which a Bash `cd` moves; the mod must not take its root from it.
+  on('session.cwd', () => ({ value: w.cwd }))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('fs.exists', () => ({ value: !w.gone }))
@@ -67,6 +70,13 @@ async function started($: Engine): Promise<void> {
 const SAVE = "localStorage.setItem('token', token)"
 const READ = "const theme = sessionStorage.getItem('theme')"
 const COOKIE = 'document.cookie = `token=${token}; Secure; SameSite=Lax`'
+
+/** `git rev-parse --show-toplevel` as git answers it in `dir`: `top` when `dir` lies in it, else exit 128. */
+function topAnswer(top: string, dir: string) {
+  return `${dir}/`.startsWith(`${top}/`)
+    ? { exitCode: 0, stdout: `${top}\n`, stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+    : { exitCode: 128, stdout: '', stderr: 'fatal: not a git repository', isStdoutTruncated: false, isStderrTruncated: false }
+}
 
 const edit = ($: Engine, file: string, before: string, after: string) =>
   $.tool.call({ tool: 'Edit', file_path: `${ROOT}/${file}`, old_string: before, new_string: after } as never)
@@ -91,6 +101,33 @@ describe('storage-guard', () => {
     w.file = `${SAVE}\n`
     await $.tool.call({ tool: 'Edit', file_path: '/Users/u/web/auth.ts', old_string: 'save(token)', new_string: SAVE } as never)
     expect(w.logs).toEqual(['browser storage instead of a cookie: web/auth.ts:1'])
+  })
+
+  test('a reload after a cd keeps showing paths against the directory the session started in', async ($, on) => {
+    const w = world(on)
+    const nested = `${ROOT}/vendor/lib`
+    let top = ROOT
+    on('process.run', (_, e) => ({ value: topAnswer(top, (e as unknown as { init?: { cwd?: string } }).init?.cwd ?? w.cwd) }))
+    w.root = ROOT
+    w.cwd = nested
+    w.file = `${SAVE}\n`
+    // A reload runs the session start again at the shell's directory: once a nested repository, once a
+    // folder outside any.
+    for (const [repo, name] of [[nested, 'a'], ['/Users/other', 'b']] as const) {
+      top = repo
+      await $.session.start({ surface: null, isInteractive: true, cwd: nested })
+      await edit($, `src/${name}.ts`, 'save(token)', SAVE)
+      expect(w.logs.at(-1), repo).toBe(`browser storage instead of a cookie: src/${name}.ts:1`)
+    }
+  })
+
+  test('an edit before any session start shows its path against the directory the session started in', async ($, on) => {
+    const w = world(on)
+    w.root = ROOT
+    w.cwd = `${ROOT}/vendor/lib`
+    w.file = `${SAVE}\n`
+    await edit($, 'src/auth.ts', 'save(token)', SAVE)
+    expect(w.logs).toEqual(['browser storage instead of a cookie: src/auth.ts:1'])
   })
 
   withSidebar('an open sidebar takes the places and the transcript stays clean', async ($, on) => {

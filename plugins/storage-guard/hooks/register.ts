@@ -13,9 +13,9 @@ type Finding = { path: string; lines: string[]; places: string[] }
 /**
  * The on/off setting and the mode as the store held them at the last read, whether a read error was
  * logged, the open findings by shown path, whether the model is owed a note for them, and the root read
- * once at the session's start (`shownRootOf`). A path is shown against that root, not against
- * `$.session.cwd()`, because a Bash `cd` moves the session's directory and would then leave every path
- * outside it written in full.
+ * once at the session's start from the directory it started in (`shownRootOf`). A path is shown against
+ * that root, not against `$.session.cwd()`, because a Bash `cd` moves the session's directory and would
+ * then leave every path outside it written in full.
  */
 type State = { enabled: boolean; mode: Mode; reported: boolean; open: Map<string, Finding>; owed: boolean; root?: string }
 
@@ -30,16 +30,19 @@ async function readSettings($: EngineInterface, state: State): Promise<void> {
 
 /**
  * The git repository the session started in, so a file in a sibling directory of a session opened in a
- * subdirectory still reads short; the session's own directory where git does not answer.
+ * subdirectory still reads short; the directory the session started in where git does not answer. A
+ * reload runs the session start again at the shell's directory, which a Bash `cd` moved, so git is asked
+ * from `$.session.root()`, never from `$.session.cwd()`.
  */
-async function shownRootOf($: EngineInterface, cwd: string): Promise<string> {
+async function shownRootOf($: EngineInterface): Promise<string> {
+  const start = await $.session.root()
   try {
-    const top = await $.process.run(['git', 'rev-parse', '--show-toplevel'], { cwd })
+    const top = await $.process.run(['git', 'rev-parse', '--show-toplevel'], { cwd: start })
     const root = top.stdout.trim()
-    return top.exitCode === 0 && root !== '' ? root : cwd
+    return top.exitCode === 0 && root !== '' ? root : start
   } catch {
     // No git here, or the command did not run: paths are shown against the session's directory.
-    return cwd
+    return start
   }
 }
 
@@ -113,7 +116,7 @@ async function closeResolved($: EngineInterface, state: State, skip?: string): P
 async function noteFor($: EngineInterface, state: State, path: string, before: string, after: string): Promise<{ note: string; shown: string } | undefined> {
   const lines = storageLines(before, after)
   if (lines.length === 0) return undefined
-  const shown = shownPath(path, state.root ?? (await $.session.cwd()))
+  const shown = shownPath(path, state.root ?? (await $.session.root()))
   const text = before === '' ? after : await fileText($, state, path)
   const held = state.open.get(shown)?.lines ?? []
   // The lines reported before are measured in the file as it is now, then this edit's lines join them.
@@ -218,7 +221,7 @@ export const register: Register = on => {
     const r = await next(e)
     await $.command.register({ name: 'storage-guard', description: 'localStorage and sessionStorage an edit adds: status, on, off, mode (storage-guard)', argumentHint: '[on | off | mode note | deny]' })
     await readSettings($, state)
-    state.root = await shownRootOf($, await $.session.cwd())
+    state.root = await shownRootOf($)
     return r
   })
 
