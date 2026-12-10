@@ -169,6 +169,19 @@ function failureText(error: { message?: string }): string {
 }
 
 /**
+ * The turn end's measure. Whatever it meets, an on mod with an open file owes the model a note and an off
+ * mod owes none: a measure that fails leaves the open files as they stood, and they are still owed.
+ */
+async function recheckNow($: EngineInterface, state: State): Promise<void> {
+  try {
+    await readSettings($, state)
+    if (state.enabled) await closeResolved($, state)
+  } finally {
+    state.owed = state.enabled && state.open.size > 0
+  }
+}
+
+/**
  * The session start's steps, each run whatever another one does: a store that cannot be read leaves the
  * command and the root in place. Every failure is thrown afterwards in one error for the hook's `.catch` to
  * report.
@@ -242,12 +255,9 @@ export const register: Register = on => {
   on('turn.complete', async ($, e, next) => {
     const r = await next(e)
     if (e.agentId !== undefined) return r
-    await readSettings($, state)
-    if (!state.enabled) return r
-    await closeResolved($, state)
-    state.owed = state.open.size > 0
+    await recheckNow($, state)
     return r
-  })
+  }).catch(($, e, next) => goOn($, state, 'turn end', `the turn end step failed, ${failureText(next.error)}`, () => next(e)))
 
   // The note goes to the model alone; the person reads the pane, which carries the same finding.
   on('prompt.submit', async ($, e, next) => {
