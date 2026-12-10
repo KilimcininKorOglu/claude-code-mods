@@ -27,7 +27,7 @@ Model `` db.query(`SELECT * FROM users WHERE id = ${id}`) `` yazar. Sorgu testte
    - En fazla 8 yer adıyla yazılır. Geri kalanı sayı olarak verilir.
    - Dosya okunamazsa path satır numarası olmadan yazılır ve hata bir kez log'a yazılır.
    - Dosya, session'ın başladığı git repository'sinin içindeyse path o repository'nin köküne göre yazılır. Örneğin `web/` içinde açılan bir session, `api/` altındaki bir dosyayı `api/db.ts` olarak yazar. Git repository'si dışında path, session'ın başladığı dizine göre yazılır.
-   - Bu kök dizin session başında bir kez okunur, çünkü Bash'te çalışan bir `cd` session'ın dizinini değiştirir.
+   - Bu kök dizin session'ın başladığı dizinden alınır. Bu yüzden Bash'te çalışan bir `cd` komutu ve ondan sonraki bir yeniden yükleme onu değiştirmez.
 4. Aynı anda transcript'e tek bir satır yazılır. Bu sayede modele ne söylendiğini görürsünüz. Satır talimat içermez, sadece yerleri içerir:
 
        sql-concat-watch: SQL built from strings: src/db.ts:14 · src/db.ts:22
