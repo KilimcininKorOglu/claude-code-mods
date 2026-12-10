@@ -54,6 +54,8 @@ type World = {
   store: Map<string, unknown>
   /** The store cannot be read, as when another window holds its file. */
   storeFails?: true
+  /** The command table refuses the mod's command. */
+  registerFails?: true
 }
 
 const LEFT_PAD = { 'dist-tags': { latest: '1.3.0' }, versions: Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`1.${i}.0`, {}])), time: { created: '2016-01-01T00:00:00Z' } }
@@ -81,7 +83,10 @@ function world(on: On): World {
   })
   mock.clock(on, { now: NOW })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('command.register', (_, e) => {
+    if (w.registerFails === true) throw new Error('the command table is locked')
+    return { value: { command: e.name } }
+  })
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('http.fetch', (_, e) => {
     w.asked.push(e.url)
@@ -346,6 +351,22 @@ describe('dep-sentinel', () => {
 
   // A step of the mod's own that failed lets the event go on as it would without the mod, with one line per
   // step, said again only when the step fails another way.
+  test('a session start whose step fails goes on, names every failed step, and still reads the mode', async ($, on) => {
+    const w = world(on)
+    const start = () => $.session.start({ surface: null, isInteractive: true, cwd: '/Users/u' })
+    w.registerFails = true
+    w.store.set('mode', 'deny')
+    await start()
+    expect(w.logs).toEqual(['the session start step failed, no implementation for command.register'])
+    // The mode was read although the command was not registered: the gate's copy says deny.
+    w.down = true
+    await $.tool.call({ tool: 'Bash', command: 'npm i lodash' })
+    w.storeFails = true
+    expect((await $.tool.call({ tool: 'Bash', command: 'git push' })).deny).toMatch(/^stopped: the gate could not measure the open packages/)
+    await start()
+    expect(w.logs.at(-1)).toBe('the session start step failed, no implementation for command.register; no implementation for store.get')
+  })
+
   test('a turn end whose step fails keeps its answer and says so once', async ($, on) => {
     const w = world(on)
     on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
