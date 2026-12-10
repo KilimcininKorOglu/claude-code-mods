@@ -200,9 +200,12 @@ describe('apply', () => {
     expect(r.refused).toEqual([`add: bullet of ${long.length} characters, the limit is 600: - ${'z'.repeat(57)}🇹🇷…`])
   })
 
-  test('a skipped line and the sidebar event line are cut between characters', () => {
+  test('a skipped line is quoted up to its 60th character, never inside one', () => {
     const line = `- ${'a'.repeat(57)}🇹🇷${'b'.repeat(10)}`
     expect(skippedText([line])).toBe(`1 skipped, not in the file: - ${'a'.repeat(57)}🇹🇷…`)
+  })
+
+  test('the sidebar event line is cut to 120 characters, never inside one', () => {
     const event = `${'a'.repeat(118)}🇹🇷${'b'.repeat(10)}`
     expect(eventShort(`MEMORY.md: ${event}`)).toBe(`${'a'.repeat(118)}🇹🇷…`)
     expect(eventShort('MEMORY.md: a🇹🇷b')).toBe('a🇹🇷b')
