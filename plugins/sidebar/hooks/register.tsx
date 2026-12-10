@@ -328,7 +328,7 @@ function sectionTree(els: Elements, one: Drawn, press: (command: string, args?: 
   const { Box, Button, Text } = els
   return (
     <Box key={one.id} flexDirection="column" marginBottom={1}>
-      <Text bold>{one.head}</Text>
+      <Text weight="semibold">{one.head}</Text>
       {one.rows.map((row, i) => rowTree(els, one, row, i, press))}
       {one.buttons.map((b, i) => (
         // The label turns red under the pointer, because a button's own colour cannot be set. No hotkey:

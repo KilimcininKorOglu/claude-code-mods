@@ -28,6 +28,29 @@ async function drawnWith(sections: SidebarSection[]): Promise<Node[]> {
   return buttonsOf(paneTree({ Box: 'Box', Button: 'Button', Text: 'Text' } as never, state, 60, 40, () => undefined))
 }
 
+/** Every Text element of a drawn tree whose first child is the given text. */
+function textsHolding(node: unknown, text: string): Node[] {
+  if (typeof node !== 'object' || node === null) return []
+  const one = node as Node
+  const own = one.type === 'Text' && one.children?.[0] === text ? [one] : []
+  return [...own, ...(one.children ?? []).flatMap(child => textsHolding(child, text))]
+}
+
+describe('pane headings', () => {
+  // The engine's types mark `bold` deprecated and read `bold: true` as `weight: 'semibold'`, so the
+  // heading asks for that weight itself and keeps the look it had.
+  test('a section heading is drawn semibold through weight, not through the deprecated bold', async () => {
+    const state: State = { board: new Map(), stream: [], skip: 0, written: 0, open: true, dir: '', project: '' }
+    const bar = createSidebar(() => undefined, async () => AT, async () => undefined, state, async () => false)
+    await bar.set(section({ title: 'tasks' }))
+    const tree = paneTree({ Box: 'Box', Button: 'Button', Text: 'Text' } as never, state, 60, 40, () => undefined)
+    const heads = textsHolding(tree, 'bg-tasks: tasks')
+    expect(heads.length).toBe(1)
+    expect(heads[0]?.props?.weight).toBe('semibold')
+    expect(heads[0]?.props?.bold).toBeUndefined()
+  })
+})
+
 describe('pane buttons', () => {
   // The pane draws buttons other mods send, and a number in front of each read as a list index, so
   // no button carries a hotkey, in the first section or in a later one.
