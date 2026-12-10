@@ -244,12 +244,15 @@ describe('i18n-watch', () => {
 
   // README item 9: there is no bypass. Which files a commit holds is read from a command the shell runs
   // (`git add x && git commit`), so the gate does not read the index and every commit stops alike.
-  test('every commit, push and merge stops while a finding stands, whatever the index holds', async ($, on) => {
+  test('every commit, push and merge stops while a finding stands, also one that only asks git', async ($, on) => {
     const w = world(on, LOCALES)
     await started($)
     await edit(w, $, 'index.php', '', "__('Unauthorized Access')")
     await $.command.run(run('mode deny'))
-    for (const command of ['git commit -m docs', 'git add index.php && git commit -m x', 'git commit -am wip', 'git push', 'git merge main']) {
+    for (const command of [
+      'git commit -m docs', 'git add index.php && git commit -m x', 'git commit -am wip', 'git push', 'git merge main',
+      'git commit --dry-run', 'git push --help', 'bash -c "git push"', 'g"i"t push',
+    ]) {
       expect((await bash($, command)).deny, command).toContain('index.php (Unauthorized Access:1)')
     }
     // The index holds only README.md, and the gate never asked git for it.
