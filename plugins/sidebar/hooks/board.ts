@@ -508,14 +508,17 @@ export function logName(project: string, at: number): string {
   return `${project}-${dayOf(at)}.log`
 }
 
-/** Whether a file name is the log of that project, so another project's log is left alone. */
 /** The log file of a project for the day of `at`, or empty when there is no log directory. */
 export function logFileAt(dir: string, project: string, at: number): string {
   return dir === '' ? '' : `${dir}/${logName(project, at)}`
 }
 
+/**
+ * Whether a file name is the log of that project. The day must follow the name at once, because a
+ * project name may itself start with another's and a dash (`app` beside `app-server`).
+ */
 export function isLogOf(project: string, name: string): boolean {
-  return name.startsWith(`${project}-`) && name.endsWith('.log')
+  return name.startsWith(`${project}-`) && /^\d{4}-\d{2}-\d{2}\.log$/.test(name.slice(project.length + 1))
 }
 
 /** One line of the log: the entry as data, on one line, so a log is read back line by line. */

@@ -155,6 +155,18 @@ describe('sidebar', () => {
     expect(await pane.find({ text: 'edit-loop: yesterday (19.09 13:00)' })).toBeDefined()
   })
 
+  test("a restore leaves alone the log of a project whose name starts with this one's", async ($, on) => {
+    const files = new Map([
+      [`${LOG_DIR}/app-2026-09-20.log`, `${LINE('env-sync', 'this project', NOW)}\n`],
+      [`${LOG_DIR}/app-server-2026-09-20.log`, `${LINE('edit-loop', 'the neighbour', NOW)}\n`],
+    ])
+    world(on, { open: true }, files)
+    await started($)
+    expect((await $.command.run(run('status'))).text).toBe('on, 0 section(s), 1 in the stream')
+    const pane = await $.ui.mount({ plugin: 'sidebar', surface: 'terminal', component: 'Pane', requestId: PANE_ID, props: PANE })
+    expect(await pane.find({ text: 'env-sync: this project (20.09 13:00)' })).toBeDefined()
+  })
+
   test('a restore leaves out an entry a later clear took down, also one a newer day cleared', async ($, on) => {
     // Yesterday's finding closed today: the clear line sits in the newer file, the finding in the older.
     const cleared = JSON.stringify({ at: NOW, cleared: { consumer: 'i18n-watch', key: 'note' } })

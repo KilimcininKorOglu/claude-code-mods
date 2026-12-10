@@ -324,6 +324,17 @@ describe('the log', () => {
     expect(isLogOf('mods', 'mods-2026-09-21.txt')).toBe(false)
   })
 
+  test("a log of a project whose name starts with this one's and a dash is not this project's", () => {
+    // Real neighbours on one machine: btk-sorgu beside btk-sorgu-go, magitrickle beside magitrickle-cli.
+    expect(isLogOf('btk-sorgu', 'btk-sorgu-go-2026-09-21.log')).toBe(false)
+    expect(isLogOf('mods', 'mods-2026-09-21-old.log')).toBe(false)
+    expect(isLogOf('mods', 'mods-26-09-21.log')).toBe(false)
+    expect(isLogOf('mods', 'mods-2026-09-21.log.bak')).toBe(false)
+    // A name of the same length as this one's, so only the name itself tells them apart.
+    expect(isLogOf('mods', 'mod2-2026-09-21.log')).toBe(false)
+    expect(isLogOf('btk-sorgu-go', 'btk-sorgu-go-2026-09-21.log')).toBe(true)
+  })
+
   test('reads back what it wrote and drops a line of another shape', () => {
     const one = { ...kept(section({ until: 'stream' })), at: AT }
     const text = [logLineOf(one), 'not json', '{"at":"soon"}', '{"at":1,"consumer":"a mod","key":"k","title":"t","lines":[]}'].join('\n')
