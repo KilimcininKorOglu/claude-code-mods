@@ -72,9 +72,12 @@ function readTail(file: string, size: number, bytes: number): string {
     const read = readSync(fd, buffer, 0, buffer.length, size - buffer.length)
     const window = buffer.subarray(0, read)
     if (buffer.length === size) return window.toString('utf8')
-    let start = window.indexOf(0x0a) + 1
-    // A window that is all one line starts at its first character instead.
-    if (start === 0) while (start < window.length && (window.readUInt8(start) & 0xc0) === 0x80) start++
+    const lineStart = window.indexOf(0x0a) + 1
+    const rest = window.subarray(lineStart).toString('utf8')
+    if (lineStart > 0 && rest.trim() !== '') return rest
+    // A window that holds no whole line keeps the end of its one line, from its first whole character.
+    let start = 0
+    while (start < window.length && (window.readUInt8(start) & 0xc0) === 0x80) start++
     return window.subarray(start).toString('utf8')
   } finally {
     closeSync(fd)

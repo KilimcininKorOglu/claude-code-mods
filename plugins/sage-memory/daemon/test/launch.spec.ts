@@ -151,6 +151,24 @@ describe('launch rules', () => {
     assert.equal(logTail(file), `${'ç'.repeat(2047)}x`)
   })
 
+  test('the tail of a log whose last line fills the window is that line, never an empty text', () => {
+    const file = join(tempDir(), 'daemon.log')
+    // 5003 bytes: the window starts at byte 907, inside a letter, and its only newline is its last byte.
+    writeFileSync(file, `${'ç'.repeat(2500)}xy\n`)
+    assert.equal(logTail(file), `${'ç'.repeat(2046)}xy`)
+    // Trailing blank lines hold no whole line either: 5004 bytes, the window starts at byte 908.
+    writeFileSync(file, `${'ç'.repeat(2500)}xy\n\n`)
+    assert.equal(logTail(file), `${'ç'.repeat(2046)}xy`)
+  })
+
+  test('a log over 1 MB that is one long line keeps the end of that line', () => {
+    const file = join(tempDir(), 'daemon.log')
+    // 1,200,005 bytes: the 262,144-byte window starts at byte 937,861, the second byte of a letter.
+    writeFileSync(file, `${'ç'.repeat(600_000)}ends\n`)
+    trimLog(file)
+    assert.equal(readFileSync(file, 'utf8'), `${'ç'.repeat(131_069)}ends\n`)
+  })
+
   test('the tail of a short log is the whole log', () => {
     const file = join(tempDir(), 'daemon.log')
     writeFileSync(file, 'çok kısa\nikinci satır\n')
