@@ -43,11 +43,25 @@ const OSV_BAD = { vulns: [{ id: 'GHSA-29mw-wpgm-hmr9', affected: [{ ranges: [{ e
  * Registry answers by URL, the URLs asked, and what reached the shell; `store` is the store every window
  * shares, which a test writes as another window.
  */
-type World = { answers: Map<string, { status: number; body: unknown }>; osv: unknown; asked: string[]; ran: string[]; logs: string[]; down: boolean; downFor?: string; store: Map<string, unknown> }
+type World = {
+  answers: Map<string, { status: number; body: unknown }>
+  osv: unknown
+  asked: string[]
+  ran: string[]
+  logs: string[]
+  down: boolean
+  downFor?: string
+  store: Map<string, unknown>
+}
+
+const LEFT_PAD = { 'dist-tags': { latest: '1.3.0' }, versions: Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`1.${i}.0`, {}])), time: { created: '2016-01-01T00:00:00Z' } }
 
 function world(on: On): World {
   const w: World = {
-    answers: new Map([['https://registry.npmjs.org/lodash', { status: 200, body: LODASH }]]),
+    answers: new Map([
+      ['https://registry.npmjs.org/lodash', { status: 200, body: LODASH }],
+      ['https://registry.npmjs.org/left-pad', { status: 200, body: LEFT_PAD }],
+    ]),
     osv: {},
     asked: [],
     ran: [],
@@ -204,9 +218,10 @@ describe('dep-sentinel', () => {
     w.down = false
     w.osv = OSV_BAD
     expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m x' })).result).toBe('ok')
+    // What the late answer says is written as the package closes, then the finding closes.
     expect(w.logs.slice(1)).toEqual([
-      'the registry and OSV.dev answered for the packages that stayed unchecked: lodash',
       'the check that was owed says: lodash@4.17.21 has 1 known vulnerability(ies) on OSV.dev: GHSA-29mw-wpgm-hmr9; no fixed version is listed',
+      'the registry and OSV.dev answered for the packages that stayed unchecked: lodash',
     ])
     expect((await $.command.run(run(''))).text).toContain('no package is open')
   })
@@ -265,5 +280,45 @@ describe('dep-sentinel', () => {
     await $.tool.call({ tool: 'Bash', command: 'npm i lodash' })
     expect((await $.tool.call({ tool: 'Bash', command: 'git push' })).result).toBe('ok')
     expect((await $.command.run(run('mode x'))).text).toBe('mode expects note or deny')
+  })
+
+  // README item 8: whatever the late answer has to say gets its own entry. A package that answers while
+  // another one stays open closes with what it found, not in silence.
+  test('a package the late check closes says what it found while another one stays open', async ($, on) => {
+    const w = world(on)
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    const end = (turnId: string) => $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId, reason: 'answer' })
+    w.down = true
+    await $.tool.call({ tool: 'Bash', command: 'npm i lodash left-pad' })
+    w.down = false
+    w.downFor = 'registry.npmjs.org/left-pad'
+    w.osv = OSV_BAD
+    await end('t1')
+    expect(w.logs.slice(1)).toEqual(['the check that was owed says: lodash@4.17.21 has 1 known vulnerability(ies) on OSV.dev: GHSA-29mw-wpgm-hmr9; no fixed version is listed'])
+    expect((await $.command.run(run(''))).text).toContain('1 package(s) still unchecked')
+    w.downFor = undefined
+    w.osv = {}
+    await end('t2')
+    // The finding closes once both answered, and names both.
+    expect(w.logs.at(-1)).toBe('the registry and OSV.dev answered for the packages that stayed unchecked: lodash · left-pad')
+  })
+
+  // A package that closed, opened again with a later unchecked install and closed again is one package of
+  // the finding, so the closing line names it once.
+  test('a package that closes twice is named once when the finding closes', async ($, on) => {
+    const w = world(on)
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    const end = (turnId: string) => $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId, reason: 'answer' })
+    w.down = true
+    await $.tool.call({ tool: 'Bash', command: 'npm i lodash left-pad' })
+    w.down = false
+    w.downFor = 'registry.npmjs.org/left-pad'
+    await end('t1')
+    w.down = true
+    await $.tool.call({ tool: 'Bash', command: 'npm i lodash' })
+    w.down = false
+    w.downFor = undefined
+    await end('t2')
+    expect(w.logs.at(-1)).toBe('the registry and OSV.dev answered for the packages that stayed unchecked: lodash · left-pad')
   })
 })

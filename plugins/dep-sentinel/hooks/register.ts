@@ -48,9 +48,10 @@ type Outcome = { reasons: Reason[]; failure?: Failure }
  * each with the install it came from, so the check can be run again: by a later install of the same
  * package, by the gate itself and at each turn's end. `owed` says the model is owed a note for the
  * packages that were still open at the turn's end. A package is keyed by its ecosystem and name
- * (`openKey`), because npm and PyPI can each hold a package of one name.
+ * (`openKey`), because npm and PyPI can each hold a package of one name. `closed` names the packages of the
+ * open finding that were checked since, so the line that closes it names them all.
  */
-type State = { mode: Mode; open: Map<string, Install>; owed: boolean }
+type State = { mode: Mode; open: Map<string, Install>; closed: Map<string, string>; owed: boolean }
 
 /**
  * Reads the mode from the store, which every window shares, so a change made in another window applies
@@ -194,14 +195,27 @@ function checkedOf(installs: readonly Install[], outcomes: readonly Outcome[]): 
   return installs.filter((_, i) => outcomes[i]?.failure === undefined)
 }
 
-/** Closes the unchecked finding once every package it named was checked, and reports it. */
-async function closeChecked($: EngineInterface, state: State, checked: readonly Install[]): Promise<void> {
-  if (state.open.size === 0) return
-  const named = openNames(state)
-  for (const p of checked) state.open.delete(openKey(p))
-  if (state.open.size > 0) return
+/** Closes the unchecked finding once no package of it is open, naming every package checked since it opened. */
+async function finishIfClosed($: EngineInterface, state: State, log: (names: readonly string[]) => string): Promise<void> {
+  if (state.open.size > 0 || state.closed.size === 0) return
+  const named = [...state.closed.values()]
+  state.closed.clear()
   await dropEntry($, 'unchecked')
-  await toPerson($, 'unchecked', 'packages checked after all', doneLines(named), checkedLog(named))
+  await toPerson($, 'unchecked', 'packages checked after all', doneLines(named), log(named))
+}
+
+/**
+ * Takes a package that was checked out of the open finding. It is kept by its key, so a package that opened
+ * again and closed again is named once.
+ */
+function closePackage(state: State, p: Install): void {
+  if (state.open.delete(openKey(p))) state.closed.set(openKey(p), p.name)
+}
+
+/** Closes the packages a later install checked, and the finding once none is left. */
+async function closeChecked($: EngineInterface, state: State, checked: readonly Install[]): Promise<void> {
+  for (const p of checked) closePackage(state, p)
+  await finishIfClosed($, state, checkedLog)
 }
 
 function withNote(r: ToolCallResult, note: string): ToolCallResult {
@@ -209,25 +223,25 @@ function withNote(r: ToolCallResult, note: string): ToolCallResult {
   return { ...r, context: [...(r.context ?? []), note] }
 }
 
+/** What a late answer has to say, written as its own finding, because the install it belongs to already ran. */
+async function reportLate($: EngineInterface, reasons: readonly Reason[]): Promise<void> {
+  if (reasons.length === 0) return
+  await toPerson($, 'late', 'the late check has something to say', reasonLines(reasons), lateReasonLog(reasons.map(textOf)))
+}
+
 /**
- * Runs the owed check again for every package still open, and closes the finding when the registry and
- * OSV.dev answer for all of them. A package they still do not answer for stays open. What a late answer
- * has to say is written as its own finding, because the install it belongs to already ran.
+ * Runs the owed check again for every package still open. A package the registry and OSV.dev answer for
+ * closes at once, with what the answer has to say, so neither a package still open nor a hook cut later
+ * keeps it unsaid. The finding closes once none is left; one they still do not answer for stays open.
  */
 async function recheckOpen($: EngineInterface, state: State, now: number): Promise<void> {
-  if (state.open.size === 0) return
-  const named = openNames(state)
-  const reasons: Reason[] = []
-  for (const [key, install] of [...state.open]) {
+  for (const install of [...state.open.values()]) {
     const outcome = await checkOne($, install, now)
     if (outcome.failure !== undefined) continue
-    state.open.delete(key)
-    reasons.push(...outcome.reasons)
+    closePackage(state, install)
+    await reportLate($, outcome.reasons)
   }
-  if (state.open.size > 0) return
-  await dropEntry($, 'unchecked')
-  await toPerson($, 'unchecked', 'packages checked after all', doneLines(named), gateCheckedLog(named))
-  if (reasons.length > 0) await toPerson($, 'late', 'the late check has something to say', reasonLines(reasons), lateReasonLog(reasons.map(textOf)))
+  await finishIfClosed($, state, gateCheckedLog)
 }
 
 /**
@@ -269,7 +283,7 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
 }
 
 export const register: Register = on => {
-  const state: State = { mode: 'note', open: new Map(), owed: false }
+  const state: State = { mode: 'note', open: new Map(), closed: new Map(), owed: false }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
