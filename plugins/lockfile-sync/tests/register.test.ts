@@ -77,6 +77,18 @@ type World = RepoState & {
    * subject git's reflog gives for a repository's last move.
    */
   commits?: string[]; makes?: string[]; reflog: string
+  /** Directories where git cannot start until the commit ran, and from then on: the `-C` directory, or the call's `cwd`. */
+  gitFailsBefore: Set<string>; gitFailsAfter: Set<string>; committed: boolean
+}
+
+/** The directory a git call runs in: the one `-C` names, else the call's `cwd`. */
+const gitDir = (argv: readonly string[], cwd: string): string => (argv[1] === '-C' ? argv[2] ?? '' : cwd)
+
+/** Whether git cannot start for this call: every call with `gitThrows`, or one in a directory the test breaks now. */
+function gitBroken(w: World, argv: readonly string[], cwd: string): boolean {
+  if (argv[0] !== 'git') return false
+  const failing = w.committed ? w.gitFailsAfter : w.gitFailsBefore
+  return w.gitThrows === true || failing.has(gitDir(argv, cwd))
 }
 
 type Ran = { exitCode: number; stdout: string; stderr: string; isStdoutTruncated: false; isStderrTruncated: false }
@@ -157,6 +169,7 @@ function world(on: On): World {
     lockCommit: 'a1b2c3', sinceLock: DEP_DIFF,
     // A failure no check reads, so the manifest's diff decides unless a test says otherwise.
     tool: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 2, stdout: '', stderr: 'unrelated' }, treeMoved: false, store: new Map(), reflog: '',
+    gitFailsBefore: new Set(), gitFailsAfter: new Set(), committed: false,
   }
   on('store.get', (_, e) => {
     if (w.storeFails === true) throw new Error('the store file is locked')
@@ -181,7 +194,7 @@ function world(on: On): World {
     const cwd = e.init?.cwd ?? w.cwd
     w.argv.push(cmd)
     if (!dirExists(w, cwd)) throw new Error(`cannot start in ${cwd}: no such directory`)
-    if (e.argv[0] === 'git' && w.gitThrows === true) throw new Error('git: command not found')
+    if (gitBroken(w, e.argv, cwd)) throw new Error('git: command not found')
     if (e.argv[0] === 'git') return { value: gitAnswer(w, e.argv, cwd) }
     if (w.tool === 'throws') throw new Error(`${e.argv[0]}: command not found`)
     return { value: w.tool }
@@ -192,12 +205,19 @@ function world(on: On): World {
     // A commit moves the HEAD of each repository the test names, else of the one the command names or the session's own.
     const roots = w.commits ?? [e.command.includes(LIB) ? LIB : w.cwd]
     if (e.command.includes('commit')) for (const root of roots) repoIn(w, root).head = repoIn(w, root).next
+    w.committed = true
     return { result: 'ok' } as never
   })
   return w
 }
 
 const NOTE = "lockfile-sync: this commit changes package.json but not package-lock.json. Run the package manager's install so the lockfile matches, and commit it."
+
+/** The commit note LIB's commit gets: its files named by full path, as another repository's. */
+const LIB_NOTE = `lockfile-sync: this commit changes ${LIB}/package.json but not ${LIB}/package-lock.json. Run the package manager's install so the lockfile matches, and commit it.`
+
+/** The log lines that say a commit's lockfiles went unchecked. */
+const unchecked = (w: World): string[] => w.logs.filter(l => l.startsWith("the commit's lockfiles were not checked"))
 
 describe('lockfile-sync', () => {
   test('a commit that changes a dependency without the lockfile gets the note', async ($, on) => {
@@ -664,6 +684,35 @@ describe('lockfile-sync', () => {
       "the commit's lockfiles were not checked: git show --name-status HEAD failed",
       'this commit changes package.json but not package-lock.json',
     ])
+  })
+
+  // README: a git error in one repository leaves the others' notes. Git that cannot start in one directory of the
+  // command, when the check after it asks which repository the directory is in, must not lose LIB's note.
+  test('git that cannot name one repository after the commit keeps the note of the other', async ($, on) => {
+    const w = world(on)
+    w.files.add(`${LIB}/package-lock.json`)
+    w.cwd = `${ROOT}/src`
+    w.commits = [ROOT, LIB]
+    w.gitFailsAfter.add(`${ROOT}/src`)
+    const r = await $.tool.call({ tool: 'Bash', command: `git commit -m a && cd ${LIB} && git commit -m b` })
+    expect(r.context).toEqual([LIB_NOTE])
+    expect(unchecked(w)).toHaveLength(1)
+  })
+
+  // The same for a repository the command made: its commit is read from the reflog, and git fails there.
+  test('git that cannot read the reflog of a repository the command made keeps the note of the other', async ($, on) => {
+    const w = world(on)
+    w.files.add(`${LIB}/package-lock.json`)
+    w.dirs.delete(`${ROOT}/.git`)
+    w.makes = [`${ROOT}/.git`]
+    w.reflog = 'commit (initial): a'
+    w.cwd = `${ROOT}/src`
+    w.commits = [ROOT, LIB]
+    w.gitFailsAfter.add(ROOT)
+    const r = await $.tool.call({ tool: 'Bash', command: `git commit -m a && cd ${LIB} && git commit -m b` })
+    expect(w.argv).toContain('git reflog -1 --format=%gs')
+    expect(r.context).toEqual([LIB_NOTE])
+    expect(unchecked(w)).toHaveLength(1)
   })
 
   // A turn end that cannot measure one repository still measures the others: a lockfile fixed there closes.
