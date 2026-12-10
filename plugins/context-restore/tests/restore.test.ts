@@ -35,6 +35,13 @@ describe('restore', () => {
     expect(isStale(called, SKILL.replace('skilled', 'CHANGED'), false)).toBe(true)
   })
 
+  test('a file with no placeholder whose own text holds an ARGUMENTS line is current when called without arguments', () => {
+    const file = `${SKILL}\n\nARGUMENTS: none here, this line belongs to the file\n`
+    expect(isStale(file, file, true)).toBe(false)
+    expect(isStale(`${file}\n\nARGUMENTS: the README`, file, true)).toBe(false)
+    expect(isStale(file, file.replace('belongs', 'CHANGED'), false)).toBe(true)
+  })
+
   test('a file with a positional or variable placeholder is newer once written since the start', () => {
     const file = 'Review $1 in ${CLAUDE_PLUGIN_ROOT} and report.\n'
     expect(isStale('Review src/a.ts in /p and report.\n', file, false)).toBe(false)

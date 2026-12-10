@@ -69,7 +69,9 @@ export function fitsArguments(engineText: string, fileBody: string): boolean {
 export function isStale(engineText: string, fileBody: string, writtenSinceStart: boolean): boolean {
   if (OPAQUE_PLACEHOLDER.test(fileBody)) return writtenSinceStart
   if (PLACEHOLDER.test(fileBody)) return !fitsArguments(engineText, fileBody)
-  return fileBody.trimEnd() !== withoutArguments(engineText).trimEnd()
+  // A file whose own text holds an `ARGUMENTS:` line, called without arguments, is the whole engine text.
+  const file = fileBody.trimEnd()
+  return file !== engineText.trimEnd() && file !== withoutArguments(engineText).trimEnd()
 }
 
 /** The text the model reads for a call whose file changed: the call's text as it came, the file's current text after it. */
