@@ -297,7 +297,8 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
     state.enabled = word === 'on'
     return word === 'on' ? 'on: a workflow edit that uses an action by a tag or a branch gets a note' : 'off: workflow edits are not checked'
   }
-  if (word.startsWith('mode')) return setMode($, state, word.slice(4).trim())
+  const [head = '', ...rest] = word.split(/\s+/)
+  if (head === 'mode') return setMode($, state, rest.join(' '))
   if (word !== '') return USAGE
   await readSettings($, state)
   return statusText(state)

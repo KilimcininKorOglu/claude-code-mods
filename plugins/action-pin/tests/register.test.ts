@@ -843,4 +843,10 @@ describe('action-pin', () => {
     expect(w.logs.at(-1)).toBe(`${WORKFLOW} uses actions by a moving ref: actions/checkout@v4 → ${SHA}`)
   })
 
+  test('a mode word glued to its value is no mode, and the store keeps what it held', async ($, on) => {
+    const w = world(on)
+    await started($)
+    expect((await $.command.run(run('modedeny'))).text).toBe('expects nothing (the status), on, off or mode note | deny')
+    expect(w.store.has('mode')).toBe(false)
+  })
 })
