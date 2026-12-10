@@ -175,6 +175,22 @@ async function closeResolved($: EngineInterface, state: State): Promise<Left[]> 
   return left
 }
 
+/**
+ * The turn end's measure: it owes the model a note for the refs that still move, also when the store could not
+ * be read, because the prompt reads the settings again and an unmeasured finding still stands with every ref
+ * it held. The failure throws to the turn end's `.catch` only after the note is owed.
+ */
+async function recheckNow($: EngineInterface, state: State): Promise<void> {
+  let left: Left[] | undefined
+  try {
+    await readSettings($, state)
+    if (state.enabled) left = await closeResolved($, state)
+  } finally {
+    const standing = left ?? [...state.open].map(([path, refs]) => ({ path, refs }))
+    state.owed = state.enabled ? standing.flatMap(l => l.refs) : []
+  }
+}
+
 /** A workflow's text as it stands, empty when the file is not there; a look or a read that fails throws. */
 async function workflowText($: EngineInterface, path: string): Promise<string> {
   return (await $.fs.exists(path)) ? $.fs.read(path) : ''
@@ -324,9 +340,7 @@ export const register: Register = on => {
   on('turn.complete', async ($, e, next) => {
     const r = await next(e)
     if (e.agentId !== undefined) return r
-    await readSettings($, state)
-    if (!state.enabled) return r
-    state.owed = (await closeResolved($, state)).flatMap(l => l.refs)
+    await recheckNow($, state)
     return r
   }).catch(($, e, next) => goOn($, state, 'turn end', `the turn end step failed, ${failureText(next.error)}`, () => next(e)))
 

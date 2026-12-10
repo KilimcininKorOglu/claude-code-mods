@@ -741,6 +741,30 @@ describe('action-pin', () => {
     expect(notes.at(-1)).toEqual(['action-pin: 1 action(s) are still used by a moving ref: actions/checkout@v4. Pin each to the commit SHA of that ref, or take the step out.'])
   })
 
+  // A finding the turn end could not measure still stands, so the model still reads it at the next prompt.
+  test('a turn end that cannot read the store still owes the note of an open workflow', async ($, on) => {
+    const w = world(on)
+    const notes: string[][] = []
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    on('prompt.submit', (_, e) => {
+      notes.push([...(e.context ?? [])])
+      return { text: e.text }
+    })
+    await started($)
+    await edit($, WORKFLOW, '', '  - uses: actions/checkout@v4')
+    w.files.set(`${ROOT}/${WORKFLOW}`, '  - uses: actions/checkout@v4\n')
+    w.storeFails = true
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+    w.storeFails = false
+    const prompt = (text: string) => $.prompt.submit({ text, origin: { kind: 'composer' }, wait: false })
+    await prompt('first')
+    await prompt('second')
+    expect(notes).toEqual([
+      ['action-pin: 1 action(s) are still used by a moving ref: actions/checkout@v4. Pin each to the commit SHA of that ref, or take the step out.'],
+      [],
+    ])
+  })
+
   test('two steps that fail in turn write one line each', async ($, on) => {
     const w = world(on)
     on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
