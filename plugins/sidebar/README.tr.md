@@ -40,7 +40,9 @@ Bir düzine mod sorunlarını transcript satırı ve status line olarak yazdığ
    - Pane açıldığında bu projenin log'larındaki en yeni 10 kayıt stream'e geri gelir. Her kayıt ilk yazıldığı gün ve saatle gösterilir. Böylece yarın başlayan bir session dün bulunanları da gösterir. Geri gelen bir kayıt log'a yeniden yazılmaz.
    - Gün, yazma işleminin günüdür. Bu yüzden gece yarısını geçen bir session yeni günün dosyasına yazar.
    - Her yazma işlemi dosyayı önce yeniden okur. Böylece aynı gün aynı projenin iki session'ı birbirinin satırlarını korur. Var olan ancak okunamayan bir dosyanın üzerine yazılmaz.
-   - Stream kayıtlarını kaldıran bir `clear`, log'a kendi satırını yazar (`{"at", "cleared": {consumer, key}}`). Kayıtlar geçmiş olarak dosyada kalır. Geri yükleme, bu key'in bu satırdan önce yazılmış her kaydını dışarıda bırakır, satır daha yeni bir günün dosyasında olsa da. Böylece kapanmış bir sorun, kendi kapanış satırının yanında geri gelmez.
+   - Stream kayıtlarını kaldıran bir `clear`, log'a kendi satırını yazar (`{"at", "cleared": {consumer, key}}`).
+   - Bu pencerenin stream'inde olmayan bir key'in `clear`'ı da bu satırı yazar, ama yalnızca projenin log'u o key'in kapanmamış bir kaydını hâlâ tutuyorsa. Böylece başka bir pencerenin yazdığı ya da bu pane kapalıyken yazılan bir kayıt da kapanır. Kapatacak bir şeyi olmayan `clear` hiçbir şey yazmaz. Okunamayan bir log'a satır yazılmaz.
+   - Kayıtlar geçmiş olarak dosyada kalır. Geri yükleme, bu key'in bu satırdan önce yazılmış her kaydını dışarıda bırakır, satır daha yeni bir günün dosyasında olsa da. Böylece kapanmış bir sorun, kendi kapanış satırının yanında geri gelmez.
    - `/sidebar log`, dosyanın path'ini ve temizlenenler de dahil en yeni 10 kaydını yazar.
 9. Model pane'i `mcp__sidebar__read` tool'u ile okur.
    - Tool, session başından itibaren ToolSearch ile yüklenmesi gerekmeden listelenir. Tool'un açıklaması, sidebar'da görünen bir şeyden söz ettiğinizde modelden tool'u çağırmasını ister. Böylece pane'in içeriğini prompt'a yapıştırmanız gerekmez.
@@ -145,7 +147,7 @@ Reach L2: mod bir dosya yazar.
     1. Okur:         diğer modların verdiği section'ları; bir stream kaydının saati için saati; HOME'u; session'ın başladığı dizini ve ~/.claude/sidebar altındaki bu projenin kendi log dosyalarını
     2. Çalıştırır:   bir button'ın adlandırdığı slash komutunu, $.command.run ile, sadece siz bastığınızda
     3. Gönderir:     makineden dışarı hiçbir şey çıkmaz; model mcp__sidebar__read çağırdığında ya da siz /sidebar snapshot çalıştırdığınızda pane'in metni modelin context'ine girer
-    4. Saklar:       sidebar'ın açık olup olmadığını $.store içinde; ~/.claude/sidebar içinde her proje ve gün için bir log dosyası; bu dosya diğer modların yazdığı stream kayıtlarını ve kayıt kaldıran her clear için bir satırı tutar
+    4. Saklar:       sidebar'ın açık olup olmadığını $.store içinde; ~/.claude/sidebar içinde her proje ve gün için bir log dosyası; bu dosya diğer modların yazdığı stream kayıtlarını ve kayıt kaldıran ya da log'daki açık bir kaydı kapatan her clear için bir satırı tutar
     5. Düşman girdi: bir section başka bir plugin'den gelir ve veri olarak okunur: consumer, key ve title kontrol edilir; başka biçimdeki her satır ve button çıkarılır; metin tek satıra indirilir ve genişliğe göre wrap edilir; sayılar sınırlanır. Bir log satırı da aynı şekilde okunur. Bu yüzden elle düzenlenmiş ya da kesilmiş bir dosya sadece o satırı kaybeder, başka hiçbir şeyi kaybetmez.
 
 ## Sınırlar
