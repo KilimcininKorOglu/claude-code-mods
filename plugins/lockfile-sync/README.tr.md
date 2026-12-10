@@ -109,7 +109,7 @@ Model `package.json` dosyasına bir dependency ekler ve sadece bu dosyayı commi
 
     Gate'i atlamanın bir yolu yoktur. Gate'i sadece siz `/lockfile-sync mode note` ile kapatabilirsiniz. Varsayılan mod `note` modudur ve hiçbir işlemi durdurmaz.
 
-Bir git hatası sarı bir kayıt olarak yazılır (sidebar kapalıysa transcript'e). Kayıt, farklı bir hata gelene kadar sadece bir kez yazılır ve commit'in sonucu değiştirilmez. Modun bir adımı başarısız olursa (session başlangıcı, turn sonu, bir prompt) olay, mod hiç yokmuş gibi devam eder. Tek bir satır adımın adını yazar, örneğin `the turn end step failed, ...`. Bu satır, adım başka bir şekilde başarısız olana kadar bir kez yazılır.
+Bir git hatası sarı bir kayıt olarak yazılır (sidebar kapalıysa transcript'e). Kayıt, farklı bir hata gelene kadar sadece bir kez yazılır ve commit'in sonucu değiştirilmez. Aynı komut birkaç repository'de commit yaptıysa, birindeki git hatası diğerlerinin notlarını silmez. Modun bir adımı başarısız olursa (session başlangıcı, turn sonu, bir prompt) olay, mod hiç yokmuş gibi devam eder. Tek bir satır adımın adını yazar, örneğin `the turn end step failed, ...`. Bu satır, adım başka bir şekilde başarısız olana kadar bir kez yazılır.
 
 Canlı testte model bir `package.json` dependency'sinin sürümünü yükseltti, sadece bu dosyayı commit etti ve notu kelimesi kelimesine aktardı.
 
@@ -140,7 +140,7 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 
 Reach L3: mod network'e erişen process'ler çalıştırır.
 
-    1. Okur:         Bash komutunun metnini; repository'de lockfile'ların olup olmadığını; açık her sorunun manifest'ini ve lockfile'ını kendi repository'sinin working tree'sinde; git ile commit'in dosya listesini, manifest diff'lerini ve HEAD'deki her manifest'i; TMPDIR'i
+    1. Okur:         Bash komutunun metnini; repository'de lockfile'ların olup olmadığını; komutun adını verdiği her dizinin ve `.git` dizini ile her repository kökünün var olup olmadığını; açık her sorunun manifest'ini ve lockfile'ını kendi repository'sinin working tree'sinde; git ile commit'in dosya listesini, manifest diff'lerini ve HEAD'deki her manifest'i; TMPDIR'i
     2. Çalıştırır:   argv ile salt okunur git rev-parse, git reflog, git show, git status, git log ve git diff; 4. adımdaki package manager kontrolünü, commit sırasında lockfile'ı dışarıda kalan her manifest için bir kez ve her ölçümde, turn sonunda da, açık her çift için bir kez
     3. Gönderir:     commit'in sonucundan sonra modele bir not; sorun açık kaldığı sürece bir sonraki prompt'la bir not daha; transcript'e bir satır; package manager, çözümlediği paketlerin metadata'sı için kendi registry'sine istek gönderebilir
     4. Saklar:       açık/kapalı ayarını ve modu $.store içinde; package manager'lar kendi cache'lerini tutar ve mix $TMPDIR/lockfile-sync/mix-deps altına indirir
@@ -162,7 +162,7 @@ Reach L3: mod network'e erişen process'ler çalıştırır.
 - Bir merge commit'inin birleşik diff'i okunmaz.
 - `deny` modunu atlamanın bir yolu yoktur. Bir sorun düzeltilemiyorsa gate'i `/lockfile-sync mode note` ile siz kapatırsınız.
 - Gate, lockfile'daki herhangi bir working tree değişikliğini düzeltme sayar. Değişikliğin içeriğini kontrol etmez.
-- Sorunlar session'ın belleğinde durur. Yeniden başlatma ya da hook'ların yeniden yüklenmesi onları siler. Lockfile'ı dışarıda bırakan bir sonraki commit onları yeniden gösterir.
+- Sorunlar session'ın belleğinde durur. Yeniden başlatma ya da hook'ların yeniden yüklenmesi onları siler. Bir sorun ancak sonraki bir commit o manifest'in dependency'lerini lockfile olmadan değiştirirse yeniden açılır.
 
 ## Geliştirme
 

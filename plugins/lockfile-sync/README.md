@@ -99,7 +99,7 @@ The model adds a dependency to `package.json`, commits that file alone, and the 
 
     There is no bypass; only you turn the gate off, with `/lockfile-sync mode note`. `note` mode is the default and stops nothing.
 
-A git error is written as a yellow entry (the transcript line with the sidebar closed), once until a different one comes, and the commit's result stays as it was. A step of the mod that fails (the session start, the turn end, a prompt) lets the event go on as if the mod were not there, and one line names the step, for example `the turn end step failed, ...`, once until the step fails another way.
+A git error is written as a yellow entry (the transcript line with the sidebar closed), once until a different one comes, and the commit's result stays as it was. A git error in one repository leaves the notes of the other repositories the same command committed in. A step of the mod that fails (the session start, the turn end, a prompt) lets the event go on as if the mod were not there, and one line names the step, for example `the turn end step failed, ...`, once until the step fails another way.
 
 In the live check the model raised a `package.json` dependency, committed only that file, and quoted the note word for word.
 
@@ -130,7 +130,7 @@ Validated with `claude plugin validate`:
 
 Reach L3, runs processes that reach the network.
 
-    1. Reads:    the Bash command text; whether lockfiles exist in the repository; each open finding's manifest and lockfile in the working tree of its own repository; through git, the commit's file list, manifest diffs and each manifest at HEAD; TMPDIR
+    1. Reads:    the Bash command text; whether lockfiles exist in the repository; whether each directory the command names, and each repository root with its `.git`, exists; each open finding's manifest and lockfile in the working tree of its own repository; through git, the commit's file list, manifest diffs and each manifest at HEAD; TMPDIR
     2. Runs:     git rev-parse, git reflog, git show, git status, git log and git diff, read-only, by argv; and the lockfile's package manager check of step 4, once per manifest without its lockfile at a commit and once per open pair at each measure, also at the turn's end
     3. Sends:    a note to the model after the commit's result, one more with the next prompt while a finding stands, and one line to the transcript; the package manager may ask its registry for the package metadata it resolves against
     4. Persists: in $.store, the on/off setting and the mode; the package managers keep their own caches, and mix fetches into $TMPDIR/lockfile-sync/mix-deps
@@ -152,7 +152,7 @@ Reach L3, runs processes that reach the network.
 - A merge commit's combined diff is not read.
 - The `deny` mode has no bypass. When a finding cannot be fixed, you turn the gate off with `/lockfile-sync mode note`.
 - The gate reads any change to the lockfile in the working tree as the fix; it does not check what that change holds.
-- Findings live in the session's memory. A restart or a hooks reload drops them; the next commit that leaves the lockfile out shows them again.
+- Findings live in the session's memory. A restart or a hooks reload drops them. A finding opens again only when a later commit changes that manifest's dependencies without its lockfile.
 
 ## Development
 
