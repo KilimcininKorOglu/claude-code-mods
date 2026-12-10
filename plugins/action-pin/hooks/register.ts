@@ -140,14 +140,15 @@ async function isThere($: EngineInterface, path: string): Promise<boolean> {
 type Left = { path: string; refs: string[] }
 
 /**
- * The refs of one open file that still move, or undefined when the file is there and cannot be read. A
- * workflow that is gone uses no action any more, so it answers an empty list and its finding closes.
+ * The refs of one open file that still move and whether the file is gone, or undefined when the file is there
+ * and cannot be read. A workflow that is gone uses no action any more, so its finding closes; the closing line
+ * says so from this one look, because a later look that fails would read as there.
  */
-async function stillMoving($: EngineInterface, path: string, refs: readonly string[]): Promise<string[] | undefined> {
+async function stillMoving($: EngineInterface, path: string, refs: readonly string[]): Promise<{ refs: string[]; gone: boolean } | undefined> {
   try {
-    if (!(await isThere($, path))) return []
+    if (!(await isThere($, path))) return { refs: [], gone: true }
     const held = new Set(unpinnedUses('', await $.fs.read(path)).map(refOf))
-    return refs.filter(ref => held.has(ref))
+    return { refs: refs.filter(ref => held.has(ref)), gone: false }
   } catch {
     // The file is there and was not read: the finding stays as it was.
     return undefined
@@ -161,16 +162,15 @@ async function stillMoving($: EngineInterface, path: string, refs: readonly stri
 async function closeResolved($: EngineInterface, state: State): Promise<Left[]> {
   const left: Left[] = []
   for (const [path, refs] of [...state.open]) {
-    const moving = await stillMoving($, path, refs)
-    if (moving === undefined || moving.length > 0) {
-      left.push({ path, refs: [...(moving ?? refs)] })
+    const seen = await stillMoving($, path, refs)
+    if (seen === undefined || seen.refs.length > 0) {
+      left.push({ path, refs: [...(seen?.refs ?? refs)] })
       continue
     }
     state.open.delete(path)
     const shown = shownPath(path, state.root)
     await dropEntry($, shown)
-    const gone = !(await isThere($, path))
-    await toPerson($, shown, doneTitle(gone), doneLines(shown, refs), doneLog(shown, refs, gone))
+    await toPerson($, shown, doneTitle(seen.gone), doneLines(shown, refs), doneLog(shown, refs, seen.gone))
   }
   return left
 }

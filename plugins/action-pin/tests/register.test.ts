@@ -56,6 +56,8 @@ type World = {
   fetchRejects: boolean
   /** `$.fs.exists` fails, so whether a workflow is there is not measured. */
   existsFails: boolean
+  /** How many `$.fs.exists` looks still answer before the volume stops answering; unset, every look answers. */
+  existsLeft?: number
   /** The directory the session started in, which `$.session.root()` answers; the last start's directory when unset. */
   root?: string; startedIn?: string
 }
@@ -74,7 +76,8 @@ function statAnswer(w: World, path: string, resolve: boolean) {
 
 /** `$.fs.exists` as the world answers it: whether the file is there, or a look that fails. */
 function existsAnswer(w: World, path: string) {
-  if (w.existsFails) throw new Error('EIO: the volume did not answer')
+  if (w.existsFails || w.existsLeft === 0) throw new Error('EIO: the volume did not answer')
+  if (w.existsLeft !== undefined) w.existsLeft -= 1
   return { value: w.files.has(realPath(path)) }
 }
 
@@ -342,6 +345,18 @@ describe('action-pin', () => {
     expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m x' } as never)).deny).toContain('actions/checkout@v4')
     w.existsFails = false
     expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m x' } as never)).result).toBe('ok')
+    expect(w.logs.at(-1)).toBe(`${WORKFLOW} is no longer there: actions/checkout@v4`)
+  })
+
+  // The closing line says what closed the finding: a workflow measured gone is named gone, whatever a later look answers.
+  test('a workflow measured gone is said gone when a later look at it fails', async ($, on) => {
+    const w = world(on)
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    await started($)
+    await edit($, WORKFLOW, '', '  - uses: actions/checkout@v4')
+    w.files.delete(`${ROOT}/${WORKFLOW}`)
+    w.existsLeft = 1
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
     expect(w.logs.at(-1)).toBe(`${WORKFLOW} is no longer there: actions/checkout@v4`)
   })
 
