@@ -78,6 +78,17 @@ function failureLine(error: { message?: string }): string {
   return bareError(error.message ?? 'it took too long')
 }
 
+/**
+ * A failed hook's `.catch`: the event goes on as it would without the mod, and the person reads the line
+ * once until the step fails another way. An event that failed beneath the mod rejects the replay again, and
+ * that rejection reaches the caller as it came, with no line from the mod.
+ */
+async function goOn<R>($: EngineInterface, state: State, step: string, line: string, replay: () => Promise<R>): Promise<R> {
+  const r = await replay()
+  logOnce($, state, step, line)
+  return r
+}
+
 async function walkLocales($: EngineInterface, root: string, dir: string, depth: number, out: Found[]): Promise<void> {
   for (const entry of await $.fs.list(dir)) {
     if (out.length >= MAX_FILES) return
@@ -267,6 +278,26 @@ async function bashFailed($: EngineInterface, state: State, command: string, why
   return run()
 }
 
+/**
+ * The session start's steps, each run whatever another one does: a store that cannot be read leaves the
+ * command and the repository in place. Every failure is thrown afterwards in one error for the hook's
+ * `.catch` to report.
+ */
+async function startSteps($: EngineInterface, state: State): Promise<void> {
+  const settled = await Promise.allSettled([
+    $.command.register({ name: 'i18n-watch', description: 'Translation keys an edit uses that locale files lack: status, on, off, mode (i18n-watch)', argumentHint: '[on | off | mode note | deny]' }),
+    readSettings($, state),
+    // A reload runs the start again at the shell's directory, which a Bash `cd` moved, so the roots come from
+    // the directory the session started in.
+    $.session.root().then(async start => {
+      state.root = start
+      state.shownRoot = await shownRootOf($, start)
+    }),
+  ])
+  const failed = settled.filter((s): s is PromiseRejectedResult => s.status === 'rejected')
+  if (failed.length > 0) throw new Error(failed.map(f => failureLine(f.reason as { message?: string })).join('; '))
+}
+
 async function setMode($: EngineInterface, state: State, word: string): Promise<string> {
   const mode = modeOf(word)
   if (mode === undefined) return 'mode expects note or deny'
@@ -298,15 +329,9 @@ export const register: Register = on => {
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
-    await $.command.register({ name: 'i18n-watch', description: 'Translation keys an edit uses that locale files lack: status, on, off, mode (i18n-watch)', argumentHint: '[on | off | mode note | deny]' })
-    await readSettings($, state)
-    // A reload runs this hook again at the shell's directory, which a Bash `cd` moved, so the roots come
-    // from the directory the session started in.
-    const start = await $.session.root()
-    state.root = start
-    state.shownRoot = await shownRootOf($, start)
+    await startSteps($, state)
     return r
-  })
+  }).catch(($, e, next) => goOn($, state, 'session start', `the session start step failed, ${failureLine(next.error)}`, () => next(e)))
 
   // The engine prints the plugin name in front of command text and log lines, so the texts do not repeat it.
   on('command.run', { command: 'i18n-watch' }, async ($, e) => ({ text: await runCommand($, state, String(e.args ?? '')) }))

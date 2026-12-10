@@ -414,4 +414,20 @@ describe('i18n-watch', () => {
     expect((await edit(w, $, 'src/a.ts', '', "t('x.y')")).context).toBe(undefined)
     expect(w.logs).toEqual([])
   })
+
+  test('a session start whose step fails goes on, names every failed step, and still finds the repository', async ($, on) => {
+    const w = world(on, LOCALES)
+    w.top = '/Users/u'
+    const start = () => $.session.start({ surface: null, isInteractive: true, cwd: ROOT })
+    w.registerFails = true
+    await start()
+    expect(w.logs).toEqual(['the session start step failed, no implementation for command.register'])
+    // The repository was read although the command was not registered: the path is shown against it.
+    await $.turn.start({ text: 'go', turnId: 't1' } as never)
+    await edit(w, $, 'src/Cart.vue', "{{ $t('checkout.title') }}", "{{ $t('checkout.vat') }}")
+    expect(w.logs.at(-1)).toBe('keys app/src/Cart.vue uses that the locale files lack: checkout.vat:1 (missing in de, tr)')
+    w.storeFails = true
+    await start()
+    expect(w.logs.at(-1)).toBe('the session start step failed, no implementation for command.register; no implementation for store.get')
+  })
 })
