@@ -90,20 +90,38 @@ export function isCommit(command: string): boolean {
 /** The most directories a command's commit is looked for in; a command that names more is not checked. */
 const MAX_DIRS = 16
 
-/** A directory word: a quoted run or plain characters up to a blank, an operator or a redirection. */
-const DIR_WORD = String.raw`(?:"[^"]*"|'[^']*'|[^\s;&|()<>"'])+`
+/** A directory word: quoted runs, escaped characters and plain characters up to a blank, an operator or a redirection. */
+const DIR_WORD = String.raw`(?:"(?:\\[\s\S]|[^"\\])*"|'[^']*'|\\[\s\S]|[^\s;&|()<>"'\\])+`
+
+/**
+ * Where bash(1) reads a command name: the text's start, after a newline, `;`, `&`, `|`, `(`, a backquote, `!`, a
+ * `{` that opens a group, or a word that runs the next one as a command. A `cd` anywhere else is an argument or
+ * part of a path (`git add ci/cd`, `echo cd`) and moves nothing.
+ */
+const COMMAND_AT = String.raw`(?<=(?:^|[\n;&|(\x60!]|(?<!\$)\{|(?<![\w.-])(?:then|do|else|elif|if|while|until|builtin|command|time|eval))[ \t]*)`
 
 /**
  * A `cd` or `pushd` and the directory it names, after its options (`-P`, `--`). With no word the shell goes
  * home, which this text cannot tell; `-` and a `+N` or `-N` stack place go back to a directory named before.
  */
-const DIR_CHANGE = new RegExp(String.raw`(?<![\w.-])(?:cd|pushd)(?![\w.-])((?:[ \t]+-(?:-|[A-Za-z@]+)(?=\s))*)(?:[ \t]+(${DIR_WORD}))?`, 'g')
+const DIR_CHANGE = new RegExp(String.raw`${COMMAND_AT}(?:cd|pushd)(?![\w.-])((?:[ \t]+-(?:-|[A-Za-z@]+)(?=\s))*)(?:[ \t]+(${DIR_WORD}))?`, 'g')
 
-/** `git -C <dir>` options, each a quoted word or a plain one. */
-const DIR_OPTION = new RegExp(String.raw`-C\s+(${WORD})`, 'g')
+/** A `git commit` call and its global options, each value read as a whole directory word. */
+const COMMIT_DIRS = new RegExp(
+  String.raw`(?<![\w.-])git((?:\s+${TAKES_VALUE}\s+${DIR_WORD}|\s+(?!${TAKES_VALUE}\s)-${DIR_WORD})*)\s+commit(?![\w-])`, 'g')
 
-/** Where the text names a directory change: a `cd` or `pushd` operand, in order, or the chain of a commit's `-C` options. */
-type Move = { how: string; words: string[] }
+/** Each `-C <dir>` among a commit's global options. */
+const DIR_OPTION = new RegExp(String.raw`(?:^|\s)-C\s+(${DIR_WORD})`, 'g')
+
+/** An option or a variable that sends the commit to a repository no directory names. */
+const OTHER_REPO = /(?:^|\s)--(?:git-dir|work-tree)(?=[\s=])/
+const REPO_ENV = /(?<![\w.-])GIT_(?:DIR|WORK_TREE)=/g
+
+/** A quoted run that `eval` runs in the commit's own shell. */
+const EVAL_BEFORE = new RegExp(String.raw`${COMMAND_AT}eval\s+$`)
+
+/** Where the text names a directory change, by its place in the text: a `cd` or `pushd` operand, or a commit's `-C` chain. */
+type Move = { at: number; how: string; words: string[] }
 
 /** Whether the match starts inside a quoted run of the line, which is read as a text of its own. */
 function quotedAt(line: string, index: number): boolean {
@@ -111,51 +129,72 @@ function quotedAt(line: string, index: number): boolean {
 }
 
 /**
- * The move one `cd` or `pushd` match names. A bare `cd` at a command's end goes home and a word the shell expands
- * names no directory this text can tell: in a text that runs a commit either one leaves the commit's directory
- * unknown, and elsewhere (a commit message, `echo`) it names no directory at all.
+ * The move one `cd` or `pushd` match names. A bare `cd` at a command's end goes home and a word the shell rewrites
+ * names no directory this text can tell: in a text the commit's shell runs either one leaves the commit's
+ * directory unknown, and elsewhere (a commit message, `echo`) it names no directory at all.
  */
-function cdMove(m: RegExpExecArray, line: string, strict: boolean): Move[] {
+function cdMove(m: RegExpExecArray, line: string, strict: boolean, base: number): Move[] {
   const word = m[2]
   if (word === undefined) {
     if (strict && /^\s*(?:$|[;&|)\n])/.test(line.slice(m.index + m[0].length))) throw new Error("the commit's directory is not known: cd")
     return []
   }
-  if (/^[-+]\d*$/.test(word) || (!strict && expands(word))) return []
-  return [{ how: 'cd', words: [word] }]
+  if (/^[-+]\d*$/.test(word) || (!strict && literalWord(word) === undefined)) return []
+  return [{ at: base + m.index, how: 'cd', words: [word] }]
 }
 
 /** The directory each `cd` or `pushd` outside quotes names. */
-function cdMoves(line: string, strict: boolean): Move[] {
-  return [...line.matchAll(DIR_CHANGE)].filter(m => !quotedAt(line, m.index)).flatMap(m => cdMove(m, line, strict))
+function cdMoves(line: string, strict: boolean, base: number): Move[] {
+  return [...line.matchAll(DIR_CHANGE)].filter(m => !quotedAt(line, m.index)).flatMap(m => cdMove(m, line, strict, base))
 }
 
-/** The `-C` chain of each commit call outside quotes. */
-function gitMoves(line: string): Move[] {
-  return [...line.matchAll(new RegExp(COMMIT_CALL.source, 'g'))].filter(m => !quotedAt(line, m.index))
-    .map(m => ({ how: 'git -C', words: [...m[0].matchAll(DIR_OPTION)].map(c => c[1] ?? '.') }))
-    .filter(move => move.words.length > 0)
+/** The `-C` chain of one commit call; `--git-dir` or `--work-tree` leave its repository unknown. */
+function gitMove(m: RegExpExecArray, strict: boolean, base: number): Move[] {
+  const options = m[1] ?? ''
+  if (strict && OTHER_REPO.test(options)) throw new Error("the commit's directory is not known: git --git-dir or --work-tree")
+  const words = [...options.matchAll(DIR_OPTION)].map(c => c[1] ?? '.')
+  return words.length === 0 ? [] : [{ at: base + m.index, how: 'git -C', words }]
+}
+
+/** How many commit calls of a reading carry a `-C`. */
+const dirCalls = (text: string): number => [...text.matchAll(COMMIT_DIRS)].filter(m => /(?:^|\s)-C\s/.test(m[1] ?? '')).length
+
+/**
+ * The `-C` chain of each commit call outside quotes. A `GIT_DIR` or `GIT_WORK_TREE` assignment leaves the commit's
+ * repository unknown, and so does a `-C` only bash's own words show (`g"i"t -C sub commit`), because a blank inside
+ * a quoted word is lost in them.
+ */
+function gitMoves(line: string, strict: boolean, base: number): Move[] {
+  if (strict && [...line.matchAll(REPO_ENV)].some(m => !quotedAt(line, m.index))) throw new Error("the commit's directory is not known: GIT_DIR")
+  if (strict && dirCalls(shellWords(line)) > dirCalls(line)) throw new Error("the commit's directory is not known: git -C in quoted words")
+  return [...line.matchAll(COMMIT_DIRS)].filter(m => !quotedAt(line, m.index)).flatMap(m => gitMove(m, strict, base))
 }
 
 /**
- * Every directory change the text names, also inside each quoted run, which `bash -c` and `eval` run as text.
- * The command itself and a quoted run that holds a commit are read strictly.
+ * Every directory change the text names, by its place in the text, also inside each quoted run, which `bash -c`
+ * and `eval` run as text. The command itself, a quoted run that holds a commit and one `eval` runs in the
+ * commit's shell are read strictly.
  */
-function movesOf(text: string, strict: boolean): Move[] {
+function movesOf(text: string, strict: boolean, base: number): Move[] {
   const line = joinedLines(text)
-  return [...cdMoves(line, strict), ...gitMoves(line), ...quotedRuns(line).flatMap(run => movesOf(run, isCommit(run)))]
+  const runs = [...line.matchAll(SHELL_PIECE)].filter(m => m[3] === undefined).flatMap(m => {
+    const run = quotedText(m[1], m[2])
+    return movesOf(run, isCommit(run) || EVAL_BEFORE.test(line.slice(0, m.index)), base + m.index)
+  })
+  return [...cdMoves(line, strict, base), ...gitMoves(line, strict, base), ...runs]
 }
 
 /**
  * Every directory the command's commits may run in: the session's directory, and each directory a `cd`,
- * `pushd` or `git -C` in the text joins to one already in the set. Text alone cannot tell which `cd` the shell
- * runs, or where (a subshell, `$(...)`, a heredoc, a branch not taken), so every one is followed, and the check
- * after the command finds the commit in the repository whose HEAD moved. A directory the shell expands first
- * (`cd $D`) is not known, because the commit may run outside every directory the set holds.
+ * `pushd` or `git -C` in the text leads to from one already in the set, taken in the order the text gives them.
+ * Text alone cannot tell which `cd` the shell runs, or where (a subshell, `$(...)`, a heredoc, a branch not
+ * taken), so every one is followed, and the check after the command finds the commit in the repository whose
+ * HEAD moved. A directory the shell rewrites first (`cd $D`, `cd pkg-*`) is not known, because the commit may
+ * run outside every directory the set holds.
  */
 export function commitDirs(command: string, cwd: string): string[] {
   const dirs = new Set([cwd])
-  for (const move of movesOf(command, true)) {
+  for (const move of movesOf(command, true, 0).sort((a, b) => a.at - b.at)) {
     for (const dir of [...dirs]) dirs.add(move.words.reduce((at, word) => joinDir(at, word, move.how), dir))
     if (dirs.size > MAX_DIRS) throw new Error(`the commit's directory is not known: the command names more than ${MAX_DIRS} directories`)
   }
@@ -188,11 +227,25 @@ export function denyText(open: readonly string[], reference: string): string {
   return `stopped: ${reference} still lacks ${open.length} variable(s): ${namedPlain(open)}. Add them with a placeholder value and run the command again; there is no way around this gate.`
 }
 
-const unquote = (word: string): string => word.replace(/^(["'])(.*)\1$/, '$2')
+/** One piece of a word: a double-quoted run, a single-quoted run, an escaped character or plain characters. */
+const WORD_PIECE = /"((?:\\[\s\S]|[^"\\])*)"|'([^']*)'|\\([\s\S])|([^"'\\]+)/g
 
-/** Whether the shell expands the word first (`$D`, `~`, a backquote, outside single quotes). */
-function expands(word: string): boolean {
-  return !word.startsWith("'") && (/[$`]/.test(word) || word.startsWith('~'))
+/**
+ * A piece as bash(1) leaves it after quote removal, or undefined when the shell rewrites it: a `$` or a backquote
+ * outside single quotes, and a glob or a brace outside quotes.
+ */
+function pieceText(m: RegExpExecArray): string | undefined {
+  const [, double, single, escaped, plain] = m
+  if (double !== undefined) return /[$`]/.test(double) ? undefined : double.replace(/\\([$`"\\])/g, '$1')
+  if (plain !== undefined) return /[$`*?[{]/.test(plain) ? undefined : plain
+  return single ?? escaped
+}
+
+/** The directory a word names, or undefined when the shell rewrites the word first (`$D`, `~`, `pkg-*`, `{a,b}`). */
+function literalWord(word: string): string | undefined {
+  if (word.startsWith('~')) return undefined
+  const pieces = [...word.matchAll(WORD_PIECE)].map(pieceText)
+  return pieces.includes(undefined) ? undefined : pieces.join('')
 }
 
 /** An absolute path with its `.` and `..` parts resolved, so `cd a && cd ..` names the directory it began in. */
@@ -210,8 +263,8 @@ function normalPath(path: string): string {
  * can tell, so it throws rather than run git in a directory that is not there.
  */
 function joinDir(base: string, word: string, how: string): string {
-  if (expands(word)) throw new Error(`the commit's directory is not known: ${how} ${word}`)
-  const dir = unquote(word)
+  const dir = literalWord(word)
+  if (dir === undefined) throw new Error(`the commit's directory is not known: ${how} ${word}`)
   return normalPath(dir.startsWith('/') ? dir : `${base}/${dir}`)
 }
 

@@ -153,6 +153,45 @@ describe('commits', () => {
     for (const [command, dir] of cases) expect(commitDirs(command, '/r'), command).toContain(dir)
   })
 
+  // bash(1): `eval` runs its text in the commit's shell, and each cd starts where the one before it in the text ended.
+  test('directory changes are followed in the order the text gives them, eval included', () => {
+    expect(commitDirs('eval "cd a"; cd b && git commit -m x', '/r')).toContain('/r/a/b')
+    expect(commitDirs('eval "cd a"; git -C b commit -m x', '/r')).toContain('/r/a/b')
+    expect(commitDirs('eval cd a; cd b && git commit -m x', '/r')).toContain('/r/a/b')
+    expect(() => commitDirs('eval "cd $D"; git commit -m x', '/r')).toThrow("the commit's directory is not known: cd $D")
+  })
+
+  // bash(1) quote removal: a word is the text its quotes and backslashes leave.
+  test('a directory word is read as bash reads it', () => {
+    expect(commitDirs('cd "my dir"/sub && git commit -m x', '/r')).toContain('/r/my dir/sub')
+    expect(commitDirs('cd my\\ dir && git commit -m x', '/r')).toContain('/r/my dir')
+    expect(commitDirs("cd 'a'\"b\" && git commit -m x", '/r')).toContain('/r/ab')
+    expect(commitDirs('git -C my\\ dir commit -m x', '/r')).toContain('/r/my dir')
+  })
+
+  // bash(1): pathname, brace and tilde expansion rewrite a word before cd sees it, and --git-dir, --work-tree and
+  // GIT_DIR send the commit to a repository no directory names.
+  test('a word the shell rewrites, or a commit sent to another repository, leaves the commit unchecked', () => {
+    const unknown = "the commit's directory is not known"
+    for (const command of [
+      'cd pkg-* && git commit -m x',
+      'cd {a,b} && git commit -m x',
+      'cd "$D"/sub && git commit -m x',
+      'git --git-dir=../o/.git commit -m x',
+      'git --work-tree ../o commit -m x',
+      'GIT_DIR=../o/.git git commit -m x',
+      'g"i"t -C sub commit -m x',
+    ]) expect(() => commitDirs(command, '/r'), command).toThrow(unknown)
+  })
+
+  // bash(1): cd is a command only where a command name stands, so an argument or a path naming it moves nothing.
+  test('a cd that is not a command adds no directory and no error', () => {
+    expect(commitDirs('git add ci/cd && git commit -m x', '/r')).toEqual(['/r'])
+    expect(commitDirs('echo cd; git commit -m x', '/r')).toEqual(['/r'])
+    expect(commitDirs('echo ${cd} && git commit -m x', '/r')).toEqual(['/r'])
+    expect(commitDirs('if cd a; then git commit -m x; fi', '/r')).toContain('/r/a')
+  })
+
   // Every commit of the command is looked for, so commits in two repositories are both checked.
   test('commits in more than one directory are each looked for', () => {
     expect(commitDirs('cd a && git commit -m x; cd ../b && git commit -m y', '/r')).toEqual(expect.arrayContaining(['/r/a', '/r/b']))
