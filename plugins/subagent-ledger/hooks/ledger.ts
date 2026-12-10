@@ -88,10 +88,25 @@ export function fmtDuration(ms: number): string {
 /** How wide a row's label may be, so one long description does not push the numbers off. */
 const MAX_LABEL = 40
 
+const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+
+/**
+ * The first `count` characters of `text` as the screen draws them: a flag, a joined emoji or a letter
+ * with a separate accent is one, so a cut never splits one. It reads no further than it keeps.
+ */
+function headOf(text: string, count: number): string {
+  let seen = 0
+  for (const { index } of GRAPHEMES.segment(text)) {
+    if (seen === count) return text.slice(0, index)
+    seen++
+  }
+  return text
+}
+
 /** The label of one run: the work it was given, or its agent type when the spawn named none. */
 export function labelOf(run: Run): string {
   const full = run.description === '' ? run.type : run.description
-  return full.length <= MAX_LABEL ? full : `${full.slice(0, MAX_LABEL - 1)}…`
+  return headOf(full, MAX_LABEL) === full ? full : `${headOf(full, MAX_LABEL - 1)}…`
 }
 
 /** One row of the pane: what the subagent is, what it runs on, its turns, its time and its tokens by kind. */

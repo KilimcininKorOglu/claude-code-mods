@@ -130,6 +130,16 @@ describe('subagent-ledger', () => {
     expect(limitOf('200')).toBe(200)
   })
 
+  test('a long task is cut by what the screen draws as one character, never inside one', () => {
+    // The label keeps 40; a flag is two code points, a family emoji five joined ones.
+    const pad = 'a'.repeat(38)
+    const labelOf = (description: string): string => rowText({ ...runAt(1000, 'done'), description }).split(' · ')[0] ?? ''
+    expect(labelOf(`${pad}🇹🇷xyz`)).toBe(`${pad}🇹🇷…`)
+    expect(labelOf(`${pad}👨‍👩‍👧xyz`)).toBe(`${pad}👨‍👩‍👧…`)
+    expect(labelOf(`${pad}éxyz`)).toBe(`${pad}é…`)
+    expect(labelOf(`${pad}🇹🇷x`)).toBe(`${pad}🇹🇷x`)
+  })
+
   test('the pane draws three rows and counts the rest, the total red at the limit and yellow from 80% of it', () => {
     const runs = Array.from({ length: 7 }, (_, i): Run => ({ type: 'Explore', description: `${i}`, model: '', turns: 1, ms: 1000, tokens: (i + 1) * 50_000, split: NO_SPLIT, status: 'done' }))
     const lines = sidebarLines(runs, 300)
