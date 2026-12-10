@@ -164,28 +164,6 @@
       ]
     },
     {
-      "name": "contract-watch",
-      "source": "./plugins/contract-watch",
-      "description": "After the model changes a function signature with Edit, adds the callers ripwire finds to the Edit's result, so the model fixes them before the build does.",
-      "category": "development",
-      "tags": [
-        "mods",
-        "function-hooks",
-        "hooks-module"
-      ]
-    },
-    {
-      "name": "doc-drift-watch",
-      "source": "./plugins/doc-drift-watch",
-      "description": "After each commit the model makes, adds the doc lines that commit made stale (file:line references, symbol names) to the commit's result, from ripwire doc-drift, and holds each finding open until the doc holds again.",
-      "category": "development",
-      "tags": [
-        "mods",
-        "function-hooks",
-        "hooks-module"
-      ]
-    },
-    {
       "name": "prompt-deck",
       "source": "./plugins/prompt-deck",
       "description": "Learns the short prompts you send often in this project and draws them, with the ones you pin by hand, above the prompt; with the prompt box empty, a digit key sends one at once.",
