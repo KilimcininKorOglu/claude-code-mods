@@ -7,8 +7,8 @@ A GitHub Actions step written as `actions/checkout@v4` runs whatever code that t
 ## What it does
 
 1. It watches the Edit and Write tools. A call is checked when its path is `.github/workflows/<name>.yml` or `.github/actions/<name>/action.yml` (`.yaml` too).
-2. Only the lines the edit adds are read. A `uses:` value whose ref is a 40 or 64 character hex commit is already pinned and passes. A local action (`./.github/actions/setup`) and a container (`docker://alpine:3.20`) have no commit to pin, so they pass too. Every other ref, a tag (`@v4`) or a branch (`@main`), is reported, `actions/*` and `github/*` included.
-3. For each reported action it asks `https://api.github.com/repos/<owner>/<repo>/commits/<ref>` with the `Accept: application/vnd.github.sha` header, and GitHub answers the commit as plain text. No token is sent, so the anonymous rate limit applies (60 requests an hour per address). Each action and ref is asked once per session.
+2. The workflow is read before and after the tool runs, and only the lines the edit added to the file count. A change to the ref alone (`@v3` to `@v4`) counts, and a Write over a workflow names only the refs it added. A `uses:` value whose ref is a 40 or 64 character hex commit is already pinned and passes. A local action (`./.github/actions/setup`) and a container (`docker://alpine:3.20`) have no commit to pin, so they pass too. Every other ref, a tag (`@v4`) or a branch (`@main`), is reported, `actions/*` and `github/*` included.
+3. For each reported action it asks `https://api.github.com/repos/<owner>/<repo>/commits/<ref>` with the `Accept: application/vnd.github.sha` header, and GitHub answers the commit as plain text. No token is sent, so the anonymous rate limit applies (60 requests an hour per address). A ref GitHub answered is asked once per session; one whose lookup failed is asked again at the next edit that adds it.
 4. Right after the tool's result, the model reads this note:
 
        action-pin: this edit uses actions by a moving ref: actions/checkout@v4 → 08c6903cd8c0fde910a37f88322edcfb5dd907a8. A tag or a branch can be moved to other code after a review, so a workflow with write access runs whatever it points at then. Write each as the SHA with the tag as a comment, for example: uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v4
@@ -31,7 +31,7 @@ A GitHub Actions step written as `actions/checkout@v4` runs whatever code that t
        action-pin: 1 action(s) are still used by a moving ref: actions/checkout@v4. Pin each to the commit SHA of that ref, or take the step out.
 
    One note per turn, not one per prompt. Without it the finding would be said once, at the edit, and then stand in the pane while the model forgot it. You read nothing new, because the pane already shows the same finding.
-9. In `deny` mode the mod also stops every `git commit`, `git push` and `git merge` while a workflow still uses an action by a moving ref. Before it stops one it reads each open workflow again, so a file the model pinned opens the gate by itself. The gate has no exception: a commit that holds none of the open workflows and a call that only asks (`--dry-run`, `-h`, `--help`) stop too, and there is no bypass; only you turn the gate off, with `/action-pin mode note`. `note` mode is the default and stops nothing.
+9. In `deny` mode the mod also stops every `git commit`, `git push` and `git merge` while a workflow still uses an action by a moving ref. Before it stops one it reads each open workflow again, so a file the model pinned opens the gate by itself. The gate has no exception: a commit that holds none of the open workflows and a call that only asks (`--dry-run`, `-h`, `--help`) stop too, and there is no bypass; only you turn the gate off, with `/action-pin mode note`. A `git` after a quote, a backquote or a backslash stops too (`bash -c "git commit"`, `` `git push` ``, `\git merge`), and so does a command that only names `git commit` in its text, such as `rg "git commit" .`. A word that bash runs as `git commit` once it removes quotes and backslashes stops too: `git "commit"`, `g"i"t push`, `git c\ommit`, and a `commit` on the next line after a trailing backslash. The gate reads text only, so it does not see a name the shell builds while it runs (`$g commit`, `$(...)`, `eval` of built text), a script file, or a git alias (`git ci`). `note` mode is the default and stops nothing.
 
 ## Command
 
@@ -61,11 +61,11 @@ Validated with `claude plugin validate`:
     ❯ ./register.ts gating hook with .catch: tool.call{tool=Bash}
     ❯ ./register.ts gating hook with .catch: tool.call{tool=Edit}
     ❯ ./register.ts gating hook with .catch: tool.call{tool=Write}
-    ❯ ./register.ts calls: $.command.register, $.fs.exists (via isThere), $.fs.read (via stillMoving), $.fs.stat (via landedPath), $.http.fetch (via resolveSha), $.process.run (via shownRootOf), $.session.root, $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via logOnce, report, toPerson)
+    ❯ ./register.ts calls: $.command.register (via startSteps), $.fs.exists (via isThere, workflowText), $.fs.read (via stillMoving, workflowText), $.fs.stat (via landedPath), $.http.fetch (via resolveSha), $.process.run (via shownRootOf), $.session.root (via startSteps), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via logOnce, report, toPerson)
 
 Reach L3: it reaches the network.
 
-    1. Reads:    the path and the new text of each Edit and Write; the real path of the directory of each workflow an edit gives a moving ref; the Bash command text; each open workflow again while a finding stands, also at the turn's end
+    1. Reads:    the path of each Edit and Write, and the workflow it names before and after the tool runs; the real path of the directory of each workflow an edit gives a moving ref; the Bash command text; each open workflow again while a finding stands, also at the turn's end
     2. Runs:     git rev-parse --show-toplevel once at the session's start, to show workflows against the repository root
     3. Sends:    the public action name and its ref (for example actions/checkout and v4) to api.github.com, at most 10 per edit, once each per session; no token, no repository content, no file path
     4. Persists: in $.store, the on/off setting and the mode; the resolved SHAs live in memory for one session
@@ -74,7 +74,7 @@ Reach L3: it reaches the network.
 ## Limits
 
 - The check is lexical: a `uses:` line inside a block comment or a YAML string still counts.
-- A workflow already in the repository is not checked; only the lines an edit adds are. A Write sends the whole new text and no earlier one, so every line of it counts as added: rewriting a workflow reports each moving ref it holds.
+- A workflow already in the repository is not checked; only the lines an edit adds to it are.
 - An action that the anonymous rate limit or a private repository hides gets the note without a SHA.
 - A SHA resolved once is kept for the session, so a tag moved during the session keeps its first answer.
 - A finding closes only when the workflow no longer uses those actions by a ref. A file that cannot be read keeps it open.

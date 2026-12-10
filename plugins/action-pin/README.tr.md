@@ -7,8 +7,8 @@ GitHub Actions'ta `actions/checkout@v4` olarak yazılan bir adım, workflow'un �
 ## Ne yapar
 
 1. Mod Edit ve Write tool'larını izler. Dosya path'i `.github/workflows/<ad>.yml` ya da `.github/actions/<ad>/action.yml` ise çağrı kontrol edilir. `.yaml` uzantısı da kabul edilir.
-2. Mod sadece düzenlemenin eklediği satırları okur. `uses:` değerindeki ref 40 ya da 64 karakterlik hex bir commit ise ref zaten sabittir ve kabul edilir. Yerel action'ların (`./.github/actions/setup`) ve container'ların (`docker://alpine:3.20`) sabitlenecek bir commit'i yoktur. Bu yüzden bunlar da kabul edilir. Mod diğer bütün ref'leri sorun olarak gösterir: `@v4` gibi bir tag ya da `@main` gibi bir branch. `actions/*` ve `github/*` de bu kapsamdadır.
-3. Mod, sorun olarak gösterilen her action için `https://api.github.com/repos/<owner>/<repo>/commits/<ref>` adresine istek gönderir. İstek `Accept: application/vnd.github.sha` header'ını taşır. GitHub commit'i düz metin olarak döndürür. Token gönderilmez. Bu yüzden anonim rate limit geçerlidir: her IP adresi için saatte 60 istek. Her action ve ref bir session'da sadece bir kez sorgulanır.
+2. Mod workflow'u tool çalışmadan önce ve çalıştıktan sonra okur. Sadece düzenlemenin dosyaya eklediği satırlar sayılır. Sadece ref'i değişen bir satır da (`@v3` yerine `@v4`) sayılır. Bir workflow'un üzerine yazan Write çağrısında sadece eklenen ref'ler gösterilir. `uses:` değerindeki ref 40 ya da 64 karakterlik hex bir commit ise ref zaten sabittir ve kabul edilir. Yerel action'ların (`./.github/actions/setup`) ve container'ların (`docker://alpine:3.20`) sabitlenecek bir commit'i yoktur. Bu yüzden bunlar da kabul edilir. Mod diğer bütün ref'leri sorun olarak gösterir: `@v4` gibi bir tag ya da `@main` gibi bir branch. `actions/*` ve `github/*` de bu kapsamdadır.
+3. Mod, sorun olarak gösterilen her action için `https://api.github.com/repos/<owner>/<repo>/commits/<ref>` adresine istek gönderir. İstek `Accept: application/vnd.github.sha` header'ını taşır. GitHub commit'i düz metin olarak döndürür. Token gönderilmez. Bu yüzden anonim rate limit geçerlidir: her IP adresi için saatte 60 istek. GitHub'ın cevap verdiği bir ref bir session'da sadece bir kez sorgulanır. Sorgusu hata veren bir ref, onu ekleyen bir sonraki düzenlemede yeniden sorgulanır.
 4. Tool sonucunun hemen ardından model şu notu okur:
 
        action-pin: this edit uses actions by a moving ref: actions/checkout@v4 → 08c6903cd8c0fde910a37f88322edcfb5dd907a8. A tag or a branch can be moved to other code after a review, so a workflow with write access runs whatever it points at then. Write each as the SHA with the tag as a comment, for example: uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v4
@@ -31,7 +31,7 @@ GitHub Actions'ta `actions/checkout@v4` olarak yazılan bir adım, workflow'un �
        action-pin: 1 action(s) are still used by a moving ref: actions/checkout@v4. Pin each to the commit SHA of that ref, or take the step out.
 
    Bu not her prompt'ta değil, her turn'de bir kez gönderilir. Bu not olmasaydı sorun sadece düzenleme anında bir kez söylenirdi. Sonra pane'de kalırdı ve model onu unuturdu. Size yeni bir satır gösterilmez, çünkü pane aynı sorunu zaten gösterir.
-9. `deny` modunda bir workflow değişken bir ref ile action kullandığı sürece her `git commit`, `git push` ve `git merge` komutu da durdurulur. Mod bir komutu durdurmadan önce açık bütün workflow'ları yeniden okur. Model dosyayı sabitlediyse gate otomatik olarak açılır. Gate'in hiçbir istisnası yoktur. Açık workflow'ların hiçbirini içermeyen bir commit de durdurulur. Sadece bilgi isteyen bir çağrı da (`--dry-run`, `-h`, `--help`) durdurulur. Gate'i atlamanın bir yolu yoktur. Gate'i sadece siz `/action-pin mode note` ile kapatabilirsiniz. Varsayılan mod `note` modudur ve hiçbir işlemi durdurmaz.
+9. `deny` modunda bir workflow değişken bir ref ile action kullandığı sürece her `git commit`, `git push` ve `git merge` komutu da durdurulur. Mod bir komutu durdurmadan önce açık bütün workflow'ları yeniden okur. Model dosyayı sabitlediyse gate otomatik olarak açılır. Gate'in hiçbir istisnası yoktur. Açık workflow'ların hiçbirini içermeyen bir commit de durdurulur. Sadece bilgi isteyen bir çağrı da (`--dry-run`, `-h`, `--help`) durdurulur. Gate'i atlamanın bir yolu yoktur. Gate'i sadece siz `/action-pin mode note` ile kapatabilirsiniz. Tırnak, ters tırnak ya da ters bölü işaretinden sonra gelen `git` de durdurulur (`bash -c "git commit"`, `` `git push` ``, `\git merge`). Metninde sadece `git commit` geçen bir komut da durdurulur, örneğin `rg "git commit" .`. Bash tırnakları ve ters bölüleri kaldırdıktan sonra `git commit` olarak çalışan bir yazım da durdurulur: `git "commit"`, `g"i"t push`, `git c\ommit` ve ters bölüyle biten satırın ardından gelen `commit`. Gate yalnızca metni okur. Bu yüzden shell'in çalışırken kurduğu bir adı (`$g commit`, `$(...)`, kurulmuş metni çalıştıran `eval`), bir script dosyasını ve bir git alias'ını (`git ci`) görmez. Varsayılan mod `note` modudur ve hiçbir işlemi durdurmaz.
 
 ## Komut
 
@@ -61,11 +61,11 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
     ❯ ./register.ts gating hook with .catch: tool.call{tool=Bash}
     ❯ ./register.ts gating hook with .catch: tool.call{tool=Edit}
     ❯ ./register.ts gating hook with .catch: tool.call{tool=Write}
-    ❯ ./register.ts calls: $.command.register, $.fs.exists (via isThere), $.fs.read (via stillMoving), $.fs.stat (via landedPath), $.http.fetch (via resolveSha), $.process.run (via shownRootOf), $.session.root, $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via logOnce, report, toPerson)
+    ❯ ./register.ts calls: $.command.register (via startSteps), $.fs.exists (via isThere, workflowText), $.fs.read (via stillMoving, workflowText), $.fs.stat (via landedPath), $.http.fetch (via resolveSha), $.process.run (via shownRootOf), $.session.root (via startSteps), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via logOnce, report, toPerson)
 
 Reach L3: network'e erişir.
 
-    1. Okur:         her Edit ve Write çağrısının path'ini ve eklediği metni; düzenlemenin değişken ref eklediği her workflow'un dizininin gerçek path'ini; Bash komutunun metnini; sorun açık kaldığı sürece ve turn sonunda açık her workflow'u yeniden
+    1. Okur:         her Edit ve Write çağrısının path'ini ve bu path'teki workflow'u tool çalışmadan önce ve sonra; düzenlemenin değişken ref eklediği her workflow'un dizininin gerçek path'ini; Bash komutunun metnini; sorun açık kaldığı sürece ve turn sonunda açık her workflow'u yeniden
     2. Çalıştırır:   session başında bir kez git rev-parse --show-toplevel (workflow'ları repository köküne göre göstermek için)
     3. Gönderir:     herkese açık action adını ve ref'ini (örneğin actions/checkout ve v4) api.github.com'a; her düzenleme için en fazla 10 tane, her biri session başına bir kez; token, repository içeriği ya da dosya path'i göndermez
     4. Saklar:       açık/kapalı ayarını ve modu $.store içinde; çözülen SHA'lar session boyunca bellekte kalır
@@ -74,7 +74,7 @@ Reach L3: network'e erişir.
 ## Sınırlar
 
 - Kontrol metin üzerinden yapılır. Bir block comment ya da bir YAML string içindeki `uses:` satırı da sayılır.
-- Repository'de zaten bulunan workflow'lar kontrol edilmez. Sadece bir düzenlemenin eklediği satırlar kontrol edilir. Write ise yeni metnin tamamını gönderir, eski metni göndermez. Bu yüzden Write'taki her satır eklenmiş sayılır: yeniden yazılan bir workflow'daki her değişken ref bildirilir.
+- Repository'de zaten bulunan workflow'lar kontrol edilmez. Sadece bir düzenlemenin workflow'a eklediği satırlar kontrol edilir.
 - Bir action anonim rate limit'e takılırsa ya da private bir repository'deyse not SHA olmadan gönderilir.
 - Bir kez çözülen SHA session boyunca saklanır. Bu yüzden session sırasında taşınan bir tag için ilk cevap kullanılır.
 - Sorun, workflow bu action'ları bir ref ile kullanmayı bıraktığında kapanır. Okunamayan bir dosya sorunu açık tutar.
