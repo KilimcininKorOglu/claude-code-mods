@@ -356,6 +356,69 @@ describe('storage-guard', () => {
     expect(notes).toEqual([[], [], ['storage-guard: 1 place(s) still store data in localStorage or sessionStorage: src/auth.ts:1. Move the data to a cookie, or take the lines out.']])
   })
 
+  // A turn end that cannot measure leaves an open file as it stood: open files are still owed a note.
+  test('a turn end that cannot read the store still owes the note of an open file', async ($, on) => {
+    const w = world(on)
+    const notes: string[][] = []
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    on('prompt.submit', (_, e) => {
+      notes.push([...(e.context ?? [])])
+      return { text: e.text }
+    })
+    const prompt = (text: string) => $.prompt.submit({ text, origin: { kind: 'composer' }, wait: false })
+    await started($)
+    w.file = `${SAVE}\n`
+    await edit($, 'src/auth.ts', 'save(token)', SAVE)
+    w.storeFails = true
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+    w.storeFails = undefined
+    await prompt('next')
+    await prompt('again')
+    expect(notes).toEqual([['storage-guard: 1 place(s) still store data in localStorage or sessionStorage: src/auth.ts:1. Move the data to a cookie, or take the lines out.'], []])
+  })
+
+  // An off mod owes nothing; turned on again, it owes a note only after a turn ends.
+  test('a turn that ends while the mod is off owes nothing, also once it is on again', async ($, on) => {
+    const w = world(on)
+    const notes: string[][] = []
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    on('prompt.submit', (_, e) => {
+      notes.push([...(e.context ?? [])])
+      return { text: e.text }
+    })
+    await started($)
+    w.file = `${SAVE}\n`
+    await edit($, 'src/auth.ts', 'save(token)', SAVE)
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+    await $.command.run(run('off'))
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't2', reason: 'answer' })
+    await $.command.run(run('on'))
+    await $.prompt.submit({ text: 'next', origin: { kind: 'composer' }, wait: false })
+    expect(notes).toEqual([[]])
+  })
+
+  test('a turn end whose step fails keeps its answer, says so once, and measures again once the store answers', async ($, on) => {
+    const w = world(on)
+    const notes: string[][] = []
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    on('prompt.submit', (_, e) => {
+      notes.push([...(e.context ?? [])])
+      return { text: e.text }
+    })
+    const end = (turnId: string) => $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, turnId, reason: 'answer' })
+    await started($)
+    w.file = `${SAVE}\n`
+    await edit($, 'src/auth.ts', 'save(token)', SAVE)
+    w.storeFails = true
+    expect((await end('t1')).text).toBe('done')
+    await end('t2')
+    expect(w.logs.slice(1)).toEqual([expect.stringMatching(/^the turn end step failed, no implementation for store\.get/)])
+    w.storeFails = undefined
+    await end('t3')
+    await $.prompt.submit({ text: 'next', origin: { kind: 'composer' }, wait: false })
+    expect(notes.at(-1)).toEqual(['storage-guard: 1 place(s) still store data in localStorage or sessionStorage: src/auth.ts:1. Move the data to a cookie, or take the lines out.'])
+  })
+
   // A check that fails must not take the edit with it: the edit already ran, so it stands and the person
   // reads once that it went unchecked.
   test('an edit whose check fails stands, and the person reads once that it was not checked', async ($, on) => {
