@@ -1,6 +1,6 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 
-import { commitDir, denyText, diffReads, doneLines, isCommit, isGuarded, lineReads, listedNames, modeOf, noteText, sidebarLines } from '../hooks/env'
+import { commitDir, denyText, diffReads, doneLines, errorText, isCommit, isGuarded, lineReads, listedNames, modeOf, noteText, sidebarLines } from '../hooks/env'
 
 tier('user')
 
@@ -163,5 +163,13 @@ describe('commits', () => {
     ]) {
       expect(isGuarded(command), command).toBe(false)
     }
+  })
+
+  // The engine prints the mod name in front of every line the mod logs, and an engine error already starts with
+  // it, as a live run showed: `env-sync: the commit's env reads were not checked: env-sync: $.process.run(git) ...`.
+  test('a failure line carries the engine error without a second mod name', () => {
+    expect(errorText(new Error("env-sync: $.process.run(git) failed to start: ENOENT: no such file or directory, posix_spawn 'git'"))).toBe("$.process.run(git) failed to start: ENOENT: no such file or directory, posix_spawn 'git'")
+    expect(errorText(new Error('HooksError: env-sync: no implementation for store.get'))).toBe('no implementation for store.get')
+    expect(errorText('git show HEAD failed')).toBe('git show HEAD failed')
   })
 })

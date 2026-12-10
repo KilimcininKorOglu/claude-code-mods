@@ -1,6 +1,6 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
-import { bareError, commitDir, denyText, diffReads, doneLines, doneLog, doneTitle, failsClosed, fileReads, isCommit, isGuarded, listedNames, logText, modeOf, noteText, openNote, openReads, REFERENCE_FILES, sectionKey, sidebarLines, type Line, type Mode, type Open } from './env'
+import { bareError, commitDir, denyText, diffReads, doneLines, doneLog, doneTitle, errorText, failsClosed, fileReads, isCommit, isGuarded, listedNames, logText, modeOf, noteText, openNote, openReads, REFERENCE_FILES, sectionKey, sidebarLines, type Line, type Mode, type Open } from './env'
 
 const ENABLED_KEY = 'enabled'
 const MODE_KEY = 'mode'
@@ -26,10 +26,6 @@ async function readSettings($: EngineInterface, state: State): Promise<void> {
 
 /** The repository and its HEAD before the commit; `head` is empty before the first commit. */
 type Before = { root: string; head: string }
-
-function errorText(err: unknown): string {
-  return err instanceof Error ? err.message : String(err)
-}
 
 /**
  * Writes a failure line only when it differs from the last one of the same step, so a failure that repeats
