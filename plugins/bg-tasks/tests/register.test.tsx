@@ -194,6 +194,10 @@ describe('tasks', () => {
   test('labels, durations, notifications and the status line', () => {
     expect(labelOf('  npm run dev\n  --port 3000')).toBe('npm run dev')
     expect(labelOf('x'.repeat(100))).toHaveLength(80)
+    // A label is cut between characters, never inside one: an emoji is two UTF-16 units, and half of one
+    // draws as a broken glyph on the status line and in the pane.
+    expect(labelOf(`${'x'.repeat(78)}😀yy`)).toBe(`${'x'.repeat(78)}😀…`)
+    expect(labelOf(`${'x'.repeat(78)}😀y`)).toBe(`${'x'.repeat(78)}😀y`)
     expect([durationText(30_000), durationText(12 * MINUTE), durationText(65 * MINUTE), durationText(49 * 60 * MINUTE)]).toEqual(['<1m', '12m', '1h 5m', '2d 1h'])
     expect(endedTasks(`${notification('a1', 'completed')}\n${notification('a2', 'running')}\n${notification('a3', 'killed')}`)).toEqual([{ id: 'a1', status: 'completed', toolUseId: 'toolu_1' }, { id: 'a3', status: 'killed', toolUseId: 'toolu_1' }])
     expect(statusText([], 0)).toBe(undefined)

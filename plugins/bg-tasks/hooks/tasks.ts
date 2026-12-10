@@ -28,10 +28,13 @@ const MINUTE = 60_000
 /** The longest label shown. */
 const MAX_LABEL = 80
 
-/** The first line of the command, cut to `MAX_LABEL` characters. */
+/**
+ * The first line of the command, cut to `MAX_LABEL` characters. It counts code points, not UTF-16 units,
+ * so a cut never leaves half of an emoji.
+ */
 export function labelOf(command: string): string {
-  const line = command.trim().split('\n')[0] ?? ''
-  return line.length > MAX_LABEL ? `${line.slice(0, MAX_LABEL - 1)}…` : line
+  const chars = [...(command.trim().split('\n')[0] ?? '')]
+  return chars.length > MAX_LABEL ? `${chars.slice(0, MAX_LABEL - 1).join('')}…` : chars.join('')
 }
 
 /** Durations as limit-watch and cache-warm write them: `<1m`, `45m`, `2h 36m`, `3h`, `5d 11h`. */
