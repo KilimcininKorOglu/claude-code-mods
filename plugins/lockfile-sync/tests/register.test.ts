@@ -642,6 +642,25 @@ describe('lockfile-sync', () => {
     expect(w.logs.filter(l => l.startsWith('the turn end step failed'))).toHaveLength(1)
   })
 
+  // What still stands after a turn end that failed in one repository reaches the model all the same.
+  test('a git error at the turn end still owes the model the note of what stands', async ($, on) => {
+    const w = world(on)
+    const notes: string[][] = []
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    on('prompt.submit', (_, e) => {
+      notes.push([...(e.context ?? [])])
+      return { text: e.text }
+    })
+    w.files.add(`${LIB}/package-lock.json`)
+    w.commits = [ROOT, LIB]
+    await $.tool.call({ tool: 'Bash', command: `git commit -m a && cd ${LIB} && git commit -m b` })
+    w.topFails = true
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+    await $.prompt.submit({ text: 'next', origin: { kind: 'composer' }, wait: false })
+    expect(notes[0]?.[0]).toContain('2 lockfile(s) are still behind their manifest')
+    expect(notes[0]?.[0]).toContain(`${LIB}/package-lock.json behind ${LIB}/package.json`)
+  })
+
   test('a commit in a directory the command makes from the shell\'s own directory is checked there', async ($, on) => {
     const w = world(on)
     w.makes = [`${ROOT}/pkg`]
