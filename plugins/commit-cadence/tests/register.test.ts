@@ -1,7 +1,7 @@
 import { describe, expect, test, tier, type Engine, type Plugin, type TestBody } from 'claude-code/testing'
 import type { CommandRunInput, On, PromptSubmitInput, TurnCompleteInput } from 'claude-code'
 
-import { logText, noteText, openOf, pathsOf, statusText } from '../hooks/cadence'
+import { bareError, logText, noteText, openOf, pathsOf, statusText } from '../hooks/cadence'
 
 tier('user')
 
@@ -116,6 +116,14 @@ describe('commit-cadence', () => {
     expect(logText(['a"b\\c'])).toBe('1 uncommitted file(s): "a\\"b\\\\c"')
     // A plain path, Turkish letters included, is shown as it is.
     expect(logText(['src/ğüşıöç.ts', 'a b.ts'])).toBe('2 uncommitted file(s): src/ğüşıöç.ts, a b.ts')
+  })
+
+  test('an engine failure loses the prefixes the engine puts in front of it, and keeps the rest as it came', () => {
+    expect(bareError('commit-cadence: $.store.get(enabled) failed: EACCES')).toBe('$.store.get(enabled) failed: EACCES')
+    expect(bareError('HooksError: no implementation for store.get')).toBe('no implementation for store.get')
+    expect(bareError('HooksError: commit-cadence: $.store.set(enabled) failed: EACCES')).toBe('$.store.set(enabled) failed: EACCES')
+    expect(bareError('$.fs.stat(/Users/u/commit-cadence: x) failed')).toBe('$.fs.stat(/Users/u/commit-cadence: x) failed')
+    expect(bareError('it took too long')).toBe('it took too long')
   })
 
   test('a dirty tree is reported once, and the next prompt carries the note', async ($, on) => {
@@ -311,7 +319,7 @@ describe('commit-cadence', () => {
     expect((await $.prompt.submit(prompt())).text).toBe('devam')
     expect(w.contexts.at(-1)).toBe(undefined)
     await $.prompt.submit(prompt())
-    expect(w.logs).toEqual(['2 uncommitted file(s): src/app.ts, src/new.ts', expect.stringMatching(/^the prompt step failed, no implementation for store\.get/)])
+    expect(w.logs).toEqual(['2 uncommitted file(s): src/app.ts, src/new.ts', 'the prompt step failed, no implementation for store.get'])
     w.storeFails = undefined
     await $.prompt.submit(prompt())
     expect(w.contexts.at(-1)?.[0]).toContain('the working tree holds 2 uncommitted file(s)')
@@ -326,8 +334,8 @@ describe('commit-cadence', () => {
     // The command is in place although the session start's store read failed.
     expect(w.commands).toEqual(['commit-cadence'])
     expect(w.logs).toEqual([
-      expect.stringMatching(/^the session start step failed, no implementation for store\.get/),
-      expect.stringMatching(/^the turn end step failed, no implementation for store\.get/),
+      'the session start step failed, no implementation for store.get',
+      'the turn end step failed, no implementation for store.get',
     ])
     w.storeFails = undefined
     await $.turn.complete(turn())
@@ -370,8 +378,8 @@ describe('commit-cadence', () => {
     await $.prompt.submit(prompt())
     await $.turn.complete(turn())
     expect(w.logs.slice(1)).toEqual([
-      expect.stringMatching(/^the prompt step failed, no implementation for store\.get/),
-      expect.stringMatching(/^the turn end step failed, no implementation for store\.get/),
+      'the prompt step failed, no implementation for store.get',
+      'the turn end step failed, no implementation for store.get',
     ])
   })
 

@@ -1,5 +1,13 @@
 /** What the working tree holds at the end of a turn, and how the two texts read. */
 
+/**
+ * An engine failure's text without the error class and the mod's name the engine puts in front of it,
+ * which the engine already prints in front of every line the mod logs.
+ */
+export function bareError(message: string): string {
+  return message.replace(/^HooksError: /, '').replace(/^commit-cadence: /, '')
+}
+
 /** Paths the texts name; the rest are counted. */
 export const NAMED = 6
 

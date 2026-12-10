@@ -1,6 +1,6 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register } from 'claude-code'
-import { doneLines, doneText, logText, noteText, openKey, openOf, pathsOf, sectionKey, sidebarLines, statusText } from './cadence'
+import { bareError, doneLines, doneText, logText, noteText, openKey, openOf, pathsOf, sectionKey, sidebarLines, statusText } from './cadence'
 
 const ENABLED_KEY = 'enabled'
 
@@ -27,7 +27,7 @@ function logOnce($: EngineInterface, state: State, step: string, text: string): 
 
 /** A hook failure as one line: what was thrown, or the time limit when nothing was. */
 function failureText(error: { message?: string }): string {
-  return error.message ?? 'it took too long'
+  return error.message === undefined ? 'it took too long' : bareError(error.message)
 }
 
 /**
