@@ -9,9 +9,10 @@ const USAGE = 'expects nothing (the status), on or off'
 /**
  * The on/off setting, the directory the session started in, the host's config directory, when the session
  * started, every rules file it read with the time it was last written and its text, every file the main
- * loop's Read tool read with the time it was last written then, and the last thing the mod did.
+ * loop's Read tool read with the time it was last written then, the last thing the mod did, and the last
+ * failure line of each step.
  */
-type State = { enabled: boolean; root: string; config: string; startedAt: number; rules: Map<string, { at: number; text: string }>; reads: Map<string, number>; last?: string }
+type State = { enabled: boolean; root: string; config: string; startedAt: number; rules: Map<string, { at: number; text: string }>; reads: Map<string, number>; last?: string; lastErrors: Map<string, string> }
 
 /**
  * Reads the on/off setting from the store, which every window shares, so a change made in another
@@ -23,6 +24,15 @@ async function readSettings($: EngineInterface, state: State): Promise<void> {
 
 function errorText(err: unknown): string {
   return bareError(err instanceof Error ? err.message : String(err))
+}
+
+/**
+ * Logs a step's line once until that step writes a different one, so a failure at every call writes one
+ * line per step, also while two steps fail in turn.
+ */
+function logOnce($: EngineInterface, state: State, step: string, text: string): void {
+  if (text !== state.lastErrors.get(step)) $.ui.log(text)
+  state.lastErrors.set(step, text)
 }
 
 /** What the mod did, told to the person: the sidebar while it is open, else one transcript line. */
@@ -156,7 +166,7 @@ async function changeNotes($: EngineInterface, state: State): Promise<string[]> 
   try {
     changes = await changedRules($, state)
   } catch (err) {
-    $.ui.log(`a changed rules file was not read, so the model keeps its earlier text: ${errorText(err)}`)
+    logOnce($, state, 'rules', `a changed rules file was not read, so the model keeps its earlier text: ${errorText(err)}`)
     return []
   }
   if (changes.length === 0) return []
@@ -179,7 +189,7 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
 }
 
 export const register: Register = on => {
-  const state: State = { enabled: true, root: '', config: '', startedAt: 0, rules: new Map(), reads: new Map() }
+  const state: State = { enabled: true, root: '', config: '', startedAt: 0, rules: new Map(), reads: new Map(), lastErrors: new Map() }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
@@ -204,7 +214,7 @@ export const register: Register = on => {
       const text = await callText($, state, e.skill, r.text)
       return text === r.text ? r : { ...r, text }
     } catch (err) {
-      $.ui.log(`the file of ${e.skill} was not read, so the call keeps the engine's text: ${errorText(err)}`)
+      logOnce($, state, `skill ${e.skill}`, `the file of ${e.skill} was not read, so the call keeps the engine's text: ${errorText(err)}`)
       return r
     }
   })
@@ -218,7 +228,7 @@ export const register: Register = on => {
     try {
       await recordRead($, state, e.file_path)
     } catch (err) {
-      $.ui.log(`the write time of ${e.file_path} was not read, so a change to it is not noticed: ${errorText(err)}`)
+      logOnce($, state, `read ${e.file_path}`, `the write time of ${e.file_path} was not read, so a change to it is not noticed: ${errorText(err)}`)
     }
     return r
   })

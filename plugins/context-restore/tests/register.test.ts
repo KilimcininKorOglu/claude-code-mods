@@ -26,9 +26,15 @@ const run = (args: string): CommandRunInput => ({ command: 'context-restore', ar
 
 /**
  * Files on disk with their last write, what the model was last handed, and what the person read; `store`
- * is the store every window shares, which a test writes as another window.
+ * is the store every window shares, which a test writes as another window; `fail` names the engine calls that
+ * throw.
  */
-type World = { files: Map<string, { text: string; mtimeMs: number }>; calls: string[]; notes: string[][]; logs: string[]; bar: { open: boolean; lines: string[] }; store: Map<string, unknown> }
+type World = { files: Map<string, { text: string; mtimeMs: number }>; calls: string[]; notes: string[][]; logs: string[]; bar: { open: boolean; lines: string[] }; store: Map<string, unknown>; fail: Set<string> }
+
+/** Throws for an engine call the test made fail; the kit hands the mod `no implementation for <event>`. */
+function failIf(w: World, event: string): void {
+  if (w.fail.has(event)) throw new Error(`${event} failed`)
+}
 
 function world(on: On): World {
   const w: World = {
@@ -42,6 +48,7 @@ function world(on: On): World {
     logs: [],
     bar: { open: false, lines: [] },
     store: new Map(),
+    fail: new Set(),
   }
   on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
   on('store.set', (_, e) => {
@@ -56,8 +63,12 @@ function world(on: On): World {
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('fs.exists', (_, e) => ({ value: w.files.has(e.path) }))
-  on('fs.stat', (_, e) => ({ value: { kind: 'file' as const, size: 1, mtimeMs: w.files.get(e.path)?.mtimeMs ?? 0, isLink: false } }))
+  on('fs.stat', (_, e) => {
+    failIf(w, 'fs.stat')
+    return { value: { kind: 'file' as const, size: 1, mtimeMs: w.files.get(e.path)?.mtimeMs ?? 0, isLink: false } }
+  })
   on('fs.read', (_, e) => {
+    failIf(w, 'fs.read')
     const f = w.files.get(e.path)
     if (f === undefined) throw new Error(`ENOENT ${e.path}`)
     return { value: f.text }
@@ -163,6 +174,58 @@ describe('context-restore', () => {
     world(on)
     await started($)
     expect(await call($, 'init', 'Please analyze this codebase.\n')).toBe('Please analyze this codebase.\n')
+  })
+
+  test('a call whose file cannot be read says so once, a new failure at once, and each skill on its own line', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.fail.add('fs.stat')
+    expect(await call($, 'review', 'Review a and report.\n')).toBe('Review a and report.\n')
+    expect(await call($, 'review', 'Review a and report.\n')).toBe('Review a and report.\n')
+    w.fail.delete('fs.stat')
+    w.fail.add('fs.read')
+    expect(await call($, 'review', 'Review a and report.\n')).toBe('Review a and report.\n')
+    w.fail.delete('fs.read')
+    w.fail.add('fs.stat')
+    expect(await call($, 'rules-skill', SKILL)).toBe(SKILL)
+    w.fail.delete('fs.stat')
+    w.fail.add('fs.read')
+    expect(await call($, 'review', 'Review a and report.\n')).toBe('Review a and report.\n')
+    expect(w.logs).toEqual([
+      'the file of review was not read, so the call keeps the engine\'s text: no implementation for fs.stat',
+      'the file of review was not read, so the call keeps the engine\'s text: no implementation for fs.read',
+      'the file of rules-skill was not read, so the call keeps the engine\'s text: no implementation for fs.stat',
+    ])
+  })
+
+  test('a read whose write time cannot be read says so once for each file, also while two files fail in turn', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.fail.add('fs.stat')
+    await read($, SKILL_FILE)
+    await read($, SKILL_FILE)
+    await read($, RULES_FILE)
+    await read($, SKILL_FILE)
+    await read($, RULES_FILE)
+    expect(w.logs).toEqual([
+      `the write time of ${SKILL_FILE} was not read, so a change to it is not noticed: no implementation for fs.stat`,
+      `the write time of ${RULES_FILE} was not read, so a change to it is not noticed: no implementation for fs.stat`,
+    ])
+  })
+
+  test('a changed rules file that cannot be read says so once across prompts, and its note goes once it reads', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await $.prompt.attachment({ type: 'instructions', text: `Contents of ${RULES_FILE} (user's private global instructions for all projects):\n\nUse parameters.`, origin: { kind: 'engine' } })
+    w.files.set(RULES_FILE, { text: 'Use parameters, always.', mtimeMs: T0 + 10 })
+    w.fail.add('fs.read')
+    await prompt($)
+    await prompt($)
+    expect(w.logs).toEqual(['a changed rules file was not read, so the model keeps its earlier text: no implementation for fs.read'])
+    expect(w.notes).toEqual([[], []])
+    w.fail.delete('fs.read')
+    await prompt($)
+    expect(w.notes.at(-1)?.[0]?.endsWith('\n\nUse parameters, always.')).toBe(true)
   })
 
   test('a rules file the session read and that changed on disk reaches the model once', async ($, on) => {
