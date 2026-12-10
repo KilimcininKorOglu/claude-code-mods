@@ -190,7 +190,8 @@ export const register: Register = on => {
     const r = await next(e)
     await $.command.register({ name: 'shot-inline', description: 'Pictures under their tool row: status, on, off, glyphs (shot-inline)', argumentHint: '[on | off | glyphs half|quadrant]' })
     await readSettings($, state)
-    state.root = await $.session.cwd()
+    // The start directory: a reload after a Bash cd starts the session in the shell's directory.
+    state.root = await $.session.root()
     state.graphics = hasGraphics((await $.env.get('TERM')) ?? '', (await $.env.get('TERM_PROGRAM')) ?? '', (await $.env.get('KITTY_WINDOW_ID')) ?? '')
     return r
   })

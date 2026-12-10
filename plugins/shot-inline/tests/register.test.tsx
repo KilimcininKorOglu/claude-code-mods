@@ -58,6 +58,8 @@ function world(on: On, graphics = true): World {
   })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.cwd', () => ({ value: w.cwd }))
+  // The directory the session started in, which a Bash cd does not move.
+  on('session.root', () => ({ value: ROOT }))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('env.get', (_, e) => ({ value: e.name === 'TMPDIR' ? '/tmp/t/' : (e.name === 'KITTY_WINDOW_ID' && graphics ? '3' : '') }))
   on('fs.exists', (_, e) => ({ value: w.files.has(e.path) }))
@@ -208,5 +210,14 @@ describe('shot-inline', () => {
     w.cwd = `${ROOT}/sub`
     await $.tool.call({ tool: 'mcp__plugin_playwright_playwright__browser_take_screenshot', tool_use_id: 't10' } as never)
     expect((await (await row($, 't10')).find({ type: 'Image' }))?.props.source).toEqual({ file: `${ROOT}/.playwright-mcp/shot.png`, format: 'png' })
+  })
+
+  test('a screenshot after a reload that followed a cd is still read against the directory the session started in', async ($, on) => {
+    const w = world(on)
+    w.cwd = `${ROOT}/sub`
+    // A Bash cd moved the shell, then the module loaded again: the engine starts the session in the shell's directory.
+    await $.session.start({ surface: null, isInteractive: true, cwd: `${ROOT}/sub` })
+    await $.tool.call({ tool: 'mcp__plugin_playwright_playwright__browser_take_screenshot', tool_use_id: 't11' } as never)
+    expect((await (await row($, 't11')).find({ type: 'Image' }))?.props.source).toEqual({ file: `${ROOT}/.playwright-mcp/shot.png`, format: 'png' })
   })
 })
