@@ -395,11 +395,19 @@ export const register: Register = on => {
   }).catch(($, e, next) => goOn($, state, 'turn end', `the turn end step failed, ${failureLine(next.error)}`, () => next(e)))
 
   // The note goes to the model alone; the person reads the pane, which carries the same finding.
-  on('prompt.submit', async (_, e, next) => {
+  on('prompt.submit', async ($, e, next) => {
     if (!state.owed || state.open.size === 0) return next(e)
+    // Another window may have turned the mod off since the turn ended: an off mod owes nothing.
+    await readSettings($, state)
+    if (!state.enabled) {
+      state.owed = false
+      return next(e)
+    }
+    const r = await next({ ...e, context: [...(e.context ?? []), openNote(openNames(state))] })
+    // Only a prompt that went through carried the note: one that failed beneath leaves it owed.
     state.owed = false
-    return next({ ...e, context: [...(e.context ?? []), openNote(openNames(state))] })
-  })
+    return r
+  }).catch(($, e, next) => goOn($, state, 'prompt', `the prompt step failed, ${failureLine(next.error)}`, () => next(e)))
 
   /*
    * The gate and the install check. The engine skips a failed hook and runs the command, so a failed hook
