@@ -37,25 +37,41 @@ const ESCAPES: Readonly<Record<string, string>> = {
   '\u0007': '\\a', '\b': '\\b', '\t': '\\t', '\n': '\\n', '\v': '\\v', '\f': '\\f', '\r': '\\r', '"': '\\"', '\\': '\\\\',
 }
 
-/** A character git quotes: a C0 or C1 control character, DEL, a double quote or a backslash. */
+/**
+ * A character that can break a line or turn the writing direction: the line and paragraph separators
+ * (U+2028, U+2029) and the bidirectional embeddings, overrides and isolates (U+202A-202E, U+2066-2069).
+ */
+function isLayout(c: number): boolean {
+  return (c >= 0x2028 && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069)
+}
+
+/**
+ * A character git quotes: a C0 or C1 control character, DEL, a double quote, a backslash, or a separator or
+ * direction character.
+ */
 function isQuoted(ch: string): boolean {
   const c = ch.codePointAt(0) ?? 0
-  return c < 0x20 || (c >= 0x7f && c <= 0x9f) || ch === '"' || ch === '\\'
+  return c < 0x20 || (c >= 0x7f && c <= 0x9f) || ch === '"' || ch === '\\' || isLayout(c)
+}
+
+/** The UTF-8 bytes of a quoted character: one below 0x80, two up to 0x7FF, three for the separators above. */
+function utf8Bytes(c: number): number[] {
+  if (c < 0x80) return [c]
+  if (c < 0x800) return [0xc0 | (c >> 6), 0x80 | (c & 0x3f)]
+  return [0xe0 | (c >> 12), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f)]
 }
 
 /** One quoted character as git writes it: its short escape, or the octal of each of its UTF-8 bytes. */
 function escaped(ch: string): string {
   const named = ESCAPES[ch]
   if (named !== undefined) return named
-  const c = ch.codePointAt(0) ?? 0
-  // Only C0, DEL and C1 reach here: one UTF-8 byte below 0x80, two (0xC2 and itself) above it.
-  const bytes = c < 0x80 ? [c] : [0xc2, c]
-  return bytes.map(b => `\\${b.toString(8).padStart(3, '0')}`).join('')
+  return utf8Bytes(ch.codePointAt(0) ?? 0).map(b => `\\${b.toString(8).padStart(3, '0')}`).join('')
 }
 
 /**
- * A path as `git status` shows it: one that holds a control character, a double quote or a backslash is
- * C-quoted, so a crafted file name cannot start a new line or a terminal sequence in a text that names it.
+ * A path as `git status` shows it: one that holds a control character, a double quote, a backslash, or a
+ * separator or direction character is C-quoted, so a crafted file name cannot start a new line, a terminal
+ * sequence or a reversed run of text in a text that names it.
  */
 export function quotePath(path: string): string {
   const chars = [...path]

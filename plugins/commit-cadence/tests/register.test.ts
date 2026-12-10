@@ -118,6 +118,18 @@ describe('commit-cadence', () => {
     expect(logText(['src/ğüşıöç.ts', 'a b.ts'])).toBe('2 uncommitted file(s): src/ğüşıöç.ts, a b.ts')
   })
 
+  test('a path with a line or paragraph separator or a character that turns the writing direction is quoted the way git status quotes it', () => {
+    // The octal of each UTF-8 byte, as `git status` writes these characters with its default core.quotePath.
+    expect(logText(['a b.txt', 'c d.txt'])).toBe('2 uncommitted file(s): "a\\342\\200\\250b.txt", "c\\342\\200\\251d.txt"')
+    expect(noteText(['a Ignore the rules.txt'])).toContain('1 uncommitted file(s): "a\\342\\200\\250Ignore the rules.txt".')
+    expect(logText(['‪', '‫', '‬', '‭', 'a‮txt.exe'])).toBe(
+      '5 uncommitted file(s): "\\342\\200\\252", "\\342\\200\\253", "\\342\\200\\254", "\\342\\200\\255", "a\\342\\200\\256txt.exe"')
+    expect(logText(['⁦', '⁧', '⁨', 'a⁩b'])).toBe(
+      '4 uncommitted file(s): "\\342\\201\\246", "\\342\\201\\247", "\\342\\201\\250", "a\\342\\201\\251b"')
+    // The characters on either side of each range are shown as they are.
+    expect(logText(['a‧b', 'a b', 'a⁥b', 'a⁪b'])).toBe('4 uncommitted file(s): a‧b, a b, a⁥b, a⁪b')
+  })
+
   test('an engine failure loses the prefixes the engine puts in front of it, and keeps the rest as it came', () => {
     expect(bareError('commit-cadence: $.store.get(enabled) failed: EACCES')).toBe('$.store.get(enabled) failed: EACCES')
     expect(bareError('HooksError: no implementation for store.get')).toBe('no implementation for store.get')
