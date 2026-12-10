@@ -15,11 +15,36 @@ function outputs(messages: readonly SessionMessage[]): Map<string, Output> {
   return out
 }
 
-/** Cuts a text to about `max` characters: its head and its tail around one note. */
+const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+
+/** The last character boundary at or before `at`, so a cut there splits no character. */
+function boundaryBefore(text: string, at: number): number {
+  let last = 0
+  for (const { index } of GRAPHEMES.segment(text)) {
+    if (index > at) return last
+    last = index
+  }
+  return at >= text.length ? text.length : last
+}
+
+/** The first character boundary at or after `at`. */
+function boundaryAfter(text: string, at: number): number {
+  for (const { index } of GRAPHEMES.segment(text)) {
+    if (index >= at) return index
+  }
+  return text.length
+}
+
+/**
+ * Cuts a text to about `max` characters: its head and its tail around one note. Each side ends on a
+ * character boundary, so neither holds half of an emoji or a flag.
+ */
 export function clip(text: string, max: number): string {
   if (text.length <= max) return text
   const half = Math.max(0, Math.floor(max / 2))
-  return `${text.slice(0, half)}\n[… ${text.length - 2 * half} chars omitted …]\n${text.slice(text.length - half)}`
+  const head = text.slice(0, boundaryBefore(text, half))
+  const tail = text.slice(boundaryAfter(text, text.length - half))
+  return `${head}\n[… ${text.length - head.length - tail.length} chars omitted …]\n${tail}`
 }
 
 function callLines(use: ToolUseSummary, output: Output | undefined, cap: number): string[] {
