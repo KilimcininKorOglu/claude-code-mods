@@ -259,6 +259,19 @@ describe('lockfile-sync', () => {
     expect((await $.command.run(run('mode x'))).text).toBe('mode expects note or deny')
   })
 
+  // README item 10: the gate reads git three ways, so a call run through bash -c, a backquote, or one that only
+  // asks git stops like any other, and none of them runs.
+  test('in deny mode a push run through bash -c or a backquote stops, and so does one that only asks git', async ($, on) => {
+    const w = world(on)
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m bump' })
+    await $.command.run(run('mode deny'))
+    w.next = 'ccc'
+    for (const command of ['bash -c "git push"', '`git push`', 'git push --dry-run', 'git commit -m "add -h flag"']) {
+      expect((await $.tool.call({ tool: 'Bash', command })).deny, command).toContain('package-lock.json behind package.json')
+    }
+    expect(w.head).toBe('bbb')
+  })
+
   test('a setting another window stored applies here at the next hook that acts on it', async ($, on) => {
     const w = world(on)
     await $.tool.call({ tool: 'Bash', command: 'git commit -m bump' })
