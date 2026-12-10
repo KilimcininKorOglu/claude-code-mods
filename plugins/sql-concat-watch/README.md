@@ -43,7 +43,7 @@ The model writes `` db.query(`SELECT * FROM users WHERE id = ${id}`) ``, the que
 
    One note per turn, not one per prompt. Without this the finding would be said once, at the edit, and then stand in the pane while the model forgot it. You read nothing new: the pane already carries the same finding.
 
-8. In `deny` mode the mod also stops `git commit`, `git push` and `git merge` while a file still builds SQL from strings; a command with `--dry-run`, `--help` or `-h` is not stopped. Before it stops one it reads each open file again, so a file the model fixed opens the gate itself. Every commit stops, whatever files it holds, because a command can stage a file after any read of the index (`git add src/db.ts && git commit`). There is no bypass; only you turn the gate off, with `/sql-concat-watch mode note`. `note` mode is the default and stops nothing.
+8. In `deny` mode the mod also stops `git commit`, `git push` and `git merge` while a file still builds SQL from strings, also a call that only asks git (`--dry-run`, `-h`, `--help`). Before it stops one it reads each open file again, so a file the model fixed opens the gate itself. Every commit stops, whatever files it holds, because a command can stage a file after any read of the index (`git add src/db.ts && git commit`). There is no bypass; only you turn the gate off, with `/sql-concat-watch mode note`. `note` mode is the default and stops nothing.
 
 In the live check the model put `` db.query(`SELECT * FROM users WHERE id = ${id}`) `` into a file with one Edit, read the note naming `src/users.ts:3`, and named the parameterized form in its answer.
 
@@ -88,8 +88,8 @@ Reach L2, it runs git to find the repository root.
 - An edit through Bash is not checked.
 - A finding closes when the reported lines are gone from the file. A line moved to another file keeps it open.
 - The `deny` mode has no bypass. When a finding cannot be fixed, you turn the gate off with `/sql-concat-watch mode note`.
-- The gate reads the command text. A commit through a script or an alias that hides `git commit` is not stopped.
-- In `deny` mode a commit stops while any file still builds SQL from strings, also one that holds none of those files.
+- While a finding stands in `deny` mode, no commit, push or merge runs, even one that does not hold the file or only asks git. Telling those apart means reading the command as the shell would, and braces, globs, `$X`, backquotes and backslashes each turned such a command into a real commit.
+- The gate reads the command text only, so it does not see a name the shell builds while it runs (`$g commit`, `$(...)`, `eval` of built text), a script file, or a git alias (`git ci`).
 
 ## Development
 

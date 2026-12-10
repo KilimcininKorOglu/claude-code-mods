@@ -61,7 +61,7 @@ Model `` db.query(`SELECT * FROM users WHERE id = ${id}`) `` yazar. Sorgu testte
    - Size yeni bir satır gösterilmez, çünkü pane aynı sorunu zaten gösterir.
 
 8. `deny` modunda bir dosya hâlâ string'lerden SQL oluşturduğu sürece mod `git commit`, `git push` ve `git merge` komutlarını da durdurur.
-   - `--dry-run`, `--help` ya da `-h` içeren bir komut durdurulmaz.
+   - Git'ten sadece bilgi isteyen bir komut da (`--dry-run`, `-h`, `--help`) durdurulur.
    - Mod bir komutu durdurmadan önce açık her dosyayı yeniden okur. Böylece modelin düzelttiği bir dosya gate'i otomatik olarak açar.
    - Hangi dosyaları içerirse içersin her commit durdurulur. Bir komut, gate index'i okuduktan sonra bir dosyayı stage edebilir (`git add src/db.ts && git commit`).
    - Gate'i atlamanın bir yolu yoktur. Gate'i sadece siz `/sql-concat-watch mode note` ile kapatabilirsiniz. Varsayılan mod `note` modudur ve hiçbir işlemi durdurmaz.
@@ -109,8 +109,8 @@ Reach L2: mod repository kökünü bulmak için git çalıştırır.
 - Bash ile yapılan bir düzenleme kontrol edilmez.
 - Gösterilen satırlar dosyadan kaldırıldığında sorun kapanır. Başka bir dosyaya taşınan bir satır sorunu açık tutar.
 - `deny` modunu atlamanın bir yolu yoktur. Bir sorun düzeltilemiyorsa gate'i `/sql-concat-watch mode note` ile siz kapatırsınız.
-- Gate komutun metnini okur. `git commit` komutunu gizleyen bir script ya da alias ile yapılan bir commit durdurulmaz.
-- `deny` modunda bir dosya hâlâ string'lerden SQL oluşturduğu sürece her commit durdurulur. Bu, o dosyaları içermeyen bir commit için de geçerlidir.
+- `deny` modunda bir sorun açık kaldığı sürece hiçbir commit, push veya merge çalışmaz. Dosyayı içermeyen ya da git'ten sadece bilgi isteyen bir komut da durdurulur. Bu komutları ayırt etmek için komutu shell'in okuduğu gibi okumak gerekir. Süslü parantez, glob, `$X`, backquote ve backslash, böyle bir komutu her seferinde gerçek bir commit'e çevirdi.
+- Gate yalnızca komutun metnini okur. Bu yüzden shell'in çalışırken kurduğu bir adı (`$g commit`, `$(...)`, kurulmuş metni çalıştıran `eval`), bir script dosyasını ve bir git alias'ını (`git ci`) görmez.
 
 ## Geliştirme
 
