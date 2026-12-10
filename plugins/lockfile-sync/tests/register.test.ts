@@ -613,6 +613,21 @@ describe('lockfile-sync', () => {
     ])
   })
 
+  // The repository that fails comes first, so a loop that stops at the first failure loses the note after it.
+  test('a git error in the first repository keeps the note of the one after it', async ($, on) => {
+    const w = world(on)
+    w.files.add(`${LIB}/package-lock.json`)
+    w.lib.showFails = true
+    w.cwd = LIB
+    w.commits = [LIB, ROOT]
+    const r = await $.tool.call({ tool: 'Bash', command: `git commit -m a && cd ${ROOT} && git commit -m b` })
+    expect(r.context).toEqual([NOTE])
+    expect(w.logs).toEqual([
+      "the commit's lockfiles were not checked: git show --name-status HEAD failed",
+      'this commit changes package.json but not package-lock.json',
+    ])
+  })
+
   // A turn end that cannot measure one repository still measures the others: a lockfile fixed there closes.
   test('a git error in one repository at the turn end leaves the others measured', async ($, on) => {
     const w = world(on)
