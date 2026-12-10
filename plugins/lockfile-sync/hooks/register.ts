@@ -445,14 +445,15 @@ async function caughtUp($: EngineInterface, root: string, stale: readonly Stale[
  * Measures every open finding outside a commit and owes the model a note while one still stands. A git error
  * throws to the turn end's `.catch` only after the note is owed, so what the other repositories still hold, and
  * what could not be measured, reaches the model at the next prompt. A store that cannot be read leaves the
- * findings unmeasured, yet they stay open, so their note is still owed.
+ * findings unmeasured, yet they stay open, so their note is still owed. A turn that ends while the mod is off
+ * owes nothing.
  */
 async function recheckNow($: EngineInterface, state: State): Promise<void> {
   try {
     await readSettings($, state)
     if (state.enabled) await measureAll($, state)
   } finally {
-    if (state.enabled) state.owed = state.open.length > 0
+    state.owed = state.enabled && state.open.length > 0
   }
 }
 

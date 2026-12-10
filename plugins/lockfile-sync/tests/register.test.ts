@@ -477,6 +477,23 @@ describe('lockfile-sync', () => {
     ])
   })
 
+  test('a turn that ends while the mod is off owes nothing, also once it is on again', async ($, on) => {
+    const w = world(on)
+    const notes: string[][] = []
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    on('prompt.submit', (_, e) => {
+      notes.push([...(e.context ?? [])])
+      return { text: e.text }
+    })
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m bump' })
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+    w.store.set('enabled', false)
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't2', reason: 'answer' })
+    w.store.set('enabled', true)
+    await $.prompt.submit({ text: 'next', origin: { kind: 'composer' }, wait: false })
+    expect(notes).toEqual([[]])
+  })
+
   test('only the word mode is the mode command, and the store keeps what it held', async ($, on) => {
     const w = world(on)
     expect((await $.command.run(run('modedeny'))).text).toBe('expects nothing (the status), on, off or mode note | deny')
