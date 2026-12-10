@@ -1,16 +1,5 @@
 /** Which commands commit, which manifests pair with which lockfiles, and whether a manifest diff touches dependencies. */
 
-/** The global flags git takes before the subcommand, so `git -c user.name=x commit` is still a commit. */
-const GIT_FLAG = String.raw`(?:\s+-[cC]\s+\S+|\s+--(?:git-dir|work-tree|namespace)=\S+|\s+--(?:no-pager|no-replace-objects|bare|literal-pathspecs|paginate))`
-
-/** A `git commit` the model runs, not one it only asks about. */
-const COMMIT = new RegExp(String.raw`(^|[\s;&|(])git(?:${GIT_FLAG})*\s+commit\b`)
-const NOT_A_COMMIT = /\s(--dry-run|--help|-h)(\s|$)/
-
-export function isCommit(command: string): boolean {
-  return COMMIT.test(command) && !NOT_A_COMMIT.test(command)
-}
-
 /** One shell word, a quoted run counted with it, so `user.name="A B"` is one word. */
 const WORD = String.raw`(?:"[^"]*"|'[^']*'|[^\s"'])+`
 
@@ -78,6 +67,18 @@ export function isGuarded(command: string): boolean {
   return GUARDED.test(command) || GUARDED.test(shellWords(command)) || quotedRuns(command).some(isGuarded)
 }
 
+/** A `git commit` found where the gate finds git, so the check after a commit reads every commit the gate stops. */
+const COMMIT_CALL = new RegExp(String.raw`(?<![\w.-])git(?:${GIT_OPTION})*\s+commit(?![\w-])`)
+
+/**
+ * Whether the command may make a commit: `git commit` read the three ways `isGuarded` reads git. A dry run, a
+ * flag in the message or a text that only names a commit counts too, because the check after the command reads
+ * HEAD, and a command that made no commit leaves HEAD where it was.
+ */
+export function isCommit(command: string): boolean {
+  return COMMIT_CALL.test(command) || COMMIT_CALL.test(shellWords(command)) || quotedRuns(command).some(isCommit)
+}
+
 /** The mode of the mod: a note only, or a note and a gate on git commit, push and merge. */
 export type Mode = 'note' | 'deny'
 
@@ -127,7 +128,7 @@ function joinDir(base: string, word: string, how: string): string {
  * command's own `cd` has run.
  */
 export function commitDir(command: string, cwd: string): string {
-  const commit = COMMIT.exec(command)
+  const commit = COMMIT_CALL.exec(command)
   if (commit === null) return cwd
   const cds = [...command.slice(0, commit.index).matchAll(/(?:^|[;&|(]\s*)cd\s+("[^"]*"|'[^']*'|[^\s;&|)]+)/g)]
   const afterCd = cds.reduce(

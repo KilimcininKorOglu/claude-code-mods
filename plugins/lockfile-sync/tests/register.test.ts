@@ -155,6 +155,15 @@ describe('lockfile-sync', () => {
     expect(w.logs).toEqual(['this commit changes package.json but not package-lock.json'])
   })
 
+  // README item 1: a commit run through bash -c, or one whose message names a flag, is a commit like any other.
+  test('a commit run through bash -c or with a flag in its message gets the note', async ($, on) => {
+    const w = world(on)
+    expect((await $.tool.call({ tool: 'Bash', command: 'bash -c "git commit -m bump"' })).context).toEqual([NOTE])
+    w.next = 'ccc'
+    w.names = 'M\tpackages/web/package.json\n'
+    expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m "add -h flag"' })).context?.[0]).toContain('changes packages/web/package.json but not package-lock.json.')
+  })
+
   withSidebar('an open sidebar takes the pairs and the transcript stays clean', async ($, on) => {
     const w = world(on)
     const bar: Bar = { open: true, sections: [], cleared: [] }

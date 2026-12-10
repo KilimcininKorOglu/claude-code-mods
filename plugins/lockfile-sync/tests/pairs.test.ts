@@ -1,6 +1,6 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 
-import { changedFiles, commitDir, denyText, isGuarded, isManifest, lockCandidates, modeOf, noteText, touchesDependencies } from '../hooks/pairs'
+import { changedFiles, commitDir, denyText, isCommit, isGuarded, isManifest, lockCandidates, modeOf, noteText, touchesDependencies } from '../hooks/pairs'
 
 tier('user')
 
@@ -22,6 +22,21 @@ describe('commits', () => {
     expect(commitDir('cd a && cd b && git commit -m x', '/r')).toBe('/r/a/b')
     expect(() => commitDir('cd $D && git commit -m x', '/r')).toThrow("the commit's directory is not known: cd $D")
     expect(() => commitDir('cd `mktemp -d` && git commit -m x', '/r')).toThrow("the commit's directory is not known: cd `mktemp")
+  })
+
+  // README item 1: every commit the model runs is checked. The gate finds git three ways (as written, as bash
+  // builds its words, each quoted run as a command), so a commit it stops in deny mode is one the check reads in
+  // note mode too; whether one was made is HEAD's to say, so a dry run or a text that only names a commit says nothing.
+  test('a commit is read the three ways the gate reads git, a flag in its message included', () => {
+    for (const command of [
+      'bash -c "git commit -m x"', '`git commit -m x`', 'g"i"t commit -m x', 'git c\\ommit -m x',
+      'git commit -m "explain --dry-run mode"', 'git commit -m "fix -h"', 'git commit -m x && git push --dry-run', 'git commit --dry-run',
+    ]) {
+      expect(isCommit(command), command).toBe(true)
+    }
+    for (const command of ['git status', 'git commit-tree HEAD^{tree}', 'mygit commit -m x', 'echo "gitcommit"', 'git push']) {
+      expect(isCommit(command), command).toBe(false)
+    }
   })
 })
 
