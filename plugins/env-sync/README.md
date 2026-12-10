@@ -63,7 +63,7 @@ In the live check the model added `process.env.STRIPE_KEY` to a file in a reposi
 
 ## Command
 
-    /env-sync                 on or off, the mode, and the variables still missing
+    /env-sync                 on or off, the mode, and each reference file with the variables it still lacks
     /env-sync on | off        on by default
     /env-sync mode note       note only; the default
     /env-sync mode deny       a commit, a push and a merge also stop while a variable is missing
@@ -90,7 +90,7 @@ Reach L2: it runs processes.
 
     1. Reads:    the Bash command text; the reference file at the repository root; each file an open finding came from, again, in its own repository, also at the turn's end; through git, the commit's added lines
     2. Runs:     git rev-parse, git reflog and git show, read-only, by argv, at most four times per commit, and git rev-parse once at the session start; nothing at the turn's end or at the gate
-    3. Sends:    a note to the model after the commit's result, one more with the next prompt while a finding stands, and one line to the transcript; nothing leaves the machine
+    3. Sends:    a note to the model after the commit's result, one more per repository with the next prompt while a finding stands there, and one line to the transcript; nothing leaves the machine
     4. Persists: in $.store, the on/off setting and the mode
     5. Hostile input: the directory comes from the command text and reaches git only as the working directory, never through a shell; the note names variables, never a value from .env.example
 

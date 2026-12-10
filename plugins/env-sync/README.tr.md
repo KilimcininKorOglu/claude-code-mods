@@ -63,7 +63,7 @@ Canlı testte `.env.example` dosyası sadece `DB_URL` değişkenini listeleyen b
 
 ## Komut
 
-    /env-sync                 açık mı kapalı mı, mod ve hâlâ eksik olan değişkenler
+    /env-sync                 açık mı kapalı mı, mod ve her referans dosyasında hâlâ eksik olan değişkenler
     /env-sync on | off        varsayılan açık
     /env-sync mode note       sadece not verir; varsayılan
     /env-sync mode deny       bir değişken eksik kaldığı sürece commit, push ve merge de durdurulur
@@ -90,7 +90,7 @@ Reach L2: mod process çalıştırır.
 
     1. Okur:         Bash komutunun metnini; repository kökündeki referans dosyasını; açık bir sorunun geldiği her dosyayı yeniden, kendi repository'sinde, turn sonunda da; git ile commit'in eklediği satırları
     2. Çalıştırır:   argv ile salt okunur git rev-parse, git reflog ve git show, her commit için en fazla dört kez; session başında bir kez git rev-parse; turn sonunda ve gate'te hiçbir şey çalıştırmaz
-    3. Gönderir:     commit'in sonucundan sonra modele bir not; sorun açık kaldığı sürece bir sonraki prompt'la bir not daha; transcript'e bir satır; makineden dışarı hiçbir şey çıkmaz
+    3. Gönderir:     commit'in sonucundan sonra modele bir not; sorunu açık kalan her repository için bir sonraki prompt'la bir not daha; transcript'e bir satır; makineden dışarı hiçbir şey çıkmaz
     4. Saklar:       açık/kapalı ayarını ve modu $.store içinde
     5. Düşman girdi: dizin komutun metninden gelir ve git'e hiçbir zaman bir shell üzerinden değil, sadece çalışma dizini olarak verilir; not sadece değişken adlarını yazar, .env.example içindeki hiçbir değeri yazmaz
 
