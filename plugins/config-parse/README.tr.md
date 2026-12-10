@@ -17,7 +17,7 @@
        config-parse: 1 file(s) still do not parse: package.json. Fix them.
 
    Bu not her prompt'ta değil, her turn'de bir kez gönderilir. Bu not olmasaydı sorun sadece düzenleme anında bir kez gösterilirdi. Sonra pane'de kalırdı ve model onu unuturdu. Size yeni bir satır gösterilmez, çünkü pane aynı sorunu zaten gösterir.
-8. `deny` modunda bir dosya parse edilemediği sürece her `git commit`, `git push` ve `git merge` komutu da durdurulur. Mod bir komutu durdurmadan önce açık bütün dosyaları yeniden parse eder. Model dosyaları düzelttiyse komut otomatik olarak çalışır. Gate'in hiçbir istisnası yoktur. Bozuk dosyaların hiçbirini içermeyen bir commit de durdurulur. Sadece bilgi isteyen bir çağrı da (`--dry-run`, `-h`, `--help`) durdurulur. Bu gate'i atlamanın bir yolu yoktur. Varsayılan mod `note` modudur ve hiçbir işlemi durdurmaz.
+8. `deny` modunda bir dosya parse edilemediği sürece her `git commit`, `git push` ve `git merge` komutu da durdurulur. Mod bir komutu durdurmadan önce açık bütün dosyaları yeniden parse eder. Model dosyaları düzelttiyse komut otomatik olarak çalışır. Gate'in hiçbir istisnası yoktur. Bozuk dosyaların hiçbirini içermeyen bir commit de durdurulur. Sadece bilgi isteyen bir çağrı da (`--dry-run`, `-h`, `--help`) durdurulur. Bu gate'i atlamanın bir yolu yoktur. Tırnak, ters tırnak ya da ters bölü işaretinden sonra gelen `git` de durdurulur (`bash -c "git commit"`, `` `git push` ``, `\git merge`). Metninde sadece `git commit` geçen bir komut da durdurulur, örneğin `echo "git commit"`. Bash tırnakları ve ters bölüleri kaldırdıktan sonra `git commit` olarak çalışan bir yazım da durdurulur: `git "commit"`, `g"i"t push`, `git c\ommit` ve ters bölüyle biten satırın ardından gelen `commit`. Varsayılan mod `note` modudur ve hiçbir işlemi durdurmaz.
 
 Canlı testte sonunda fazladan bir virgül olan bir JSON dosyası için not gönderildi (`Property name must be a string literal`). `a: 1: 2` ile bozulan bir YAML dosyası için python hatası gösterildi. Ardından yapılan `a: 1` Write çağrısı sorunu `parses as YAML again` ile kapattı.
 
@@ -45,7 +45,7 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 `claude plugin validate` ile doğrulandı:
 
     ❯ ./register.ts hooks: session.start, command.run{command=config-parse}, tool.call{tool=Edit}, tool.call{tool=Write}, turn.complete, prompt.submit, tool.call{tool=Bash}
-    ❯ ./register.ts calls: $.command.register, $.fs.exists (via isGone), $.fs.read (via fileText), $.fs.stat (via landedPath), $.process.run (via pythonCheck, shownRootOf), $.session.root, $.sidebar.clear (via closeOne), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via logOnce, skipKind, toPerson)
+    ❯ ./register.ts calls: $.command.register (via startSteps), $.fs.exists (via isGone), $.fs.read (via fileText), $.fs.stat (via landedPath), $.process.run (via pythonCheck, shownRootOf), $.session.root (via afterEdit, startSteps), $.sidebar.clear (via closeOne), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via logOnce, skipKind, toPerson)
 
 Reach L2: mod dosya okur ve bir process çalıştırır.
 
@@ -61,7 +61,7 @@ Reach L2: mod dosya okur ve bir process çalıştırır.
 - `deny` modunu atlamanın bir yolu yoktur. Bir sorun düzeltilemiyorsa gate'i `/config-parse mode note` ile siz kapatırsınız.
 - Gate'in kendisi hata verirse ya da hook'un süresi dolarsa, açık bir bulgu varken komut `deny` modunda `stopped: the gate could not measure the open files (<neden>)` metniyle durdurulur. Komut yeniden çalıştırılınca ölçüm tekrarlanır. Gate son açık bulguyu kapattıktan sonra süresi dolarsa komut çalışır, çünkü durdurmak için bir bulgu kalmamıştır.
 - `deny` modunda bir sorun açık kaldığı sürece hiçbir commit, push veya merge çalışmaz. Bozuk dosyayı içermeyen ya da git'ten sadece bilgi isteyen bir komut da durdurulur. Bu komutları ayırt etmek için komutu shell'in okuduğu gibi okumak gerekir. Süslü parantez, glob, `$X`, backquote ve backslash, böyle bir komutu her seferinde gerçek bir commit'e çevirdi.
-- Bir git komutu modun `git commit|push|merge` olarak tanıyamadığı bir wrapper, alias ya da script ile çalışırsa gate'ten geçer.
+- Gate yalnızca komutun metnini okur. Bu yüzden shell'in çalışırken kurduğu bir adı (`$g commit`, `$(...)`, kurulmuş metni çalıştıran `eval`), bir script dosyasını ve bir git alias'ını (`git ci`) görmez.
 - Kendisi bir link olan yapılandırma dosyası kendi adını korur. Bu yüzden link üzerinden yapılan düzenleme ile link'in gösterdiği dosyanın düzenlenmesi iki ayrı sorun açar.
 - `.env` satırının sadece biçimi kontrol edilir. Yanlış bir değer ya da tekrarlanan bir key sorun sayılmaz. Ters eğik çizgi, shell'de olduğu gibi yalnızca çift tırnak içinde sonraki karakteri kaçırır.
 - Yorumlu bir JSON dosyası, modun tanımadığı bir adla kaydedilmişse bozuk olarak gösterilir. Bu, 1. maddedeki listenin dışındaki bir `.json` adıdır. Böyle bir dosya katı kurallarla okunur.

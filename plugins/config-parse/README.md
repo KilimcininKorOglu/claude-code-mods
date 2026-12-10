@@ -17,7 +17,7 @@ A missing comma in `package.json` or a bad indent in a YAML file costs nothing a
        config-parse: 1 file(s) still do not parse: package.json. Fix them.
 
    That is one note per turn, not one per prompt. Without it the finding would be said once, at the edit, and then sit in the pane while the model forgot about it. You read nothing new, because the pane already shows the same finding.
-8. In `deny` mode it also stops every `git commit`, `git push` and `git merge` while a file does not parse. Before stopping one it parses every open file again, so the command goes through by itself once the model fixed them. The gate has no exception: a commit that holds none of the broken files and a call that only asks (`--dry-run`, `-h`, `--help`) stop too, and there is no bypass. `note` mode is the default and stops nothing.
+8. In `deny` mode it also stops every `git commit`, `git push` and `git merge` while a file does not parse. Before stopping one it parses every open file again, so the command goes through by itself once the model fixed them. The gate has no exception: a commit that holds none of the broken files and a call that only asks (`--dry-run`, `-h`, `--help`) stop too, and there is no bypass. A `git` after a quote, a backquote or a backslash stops too (`bash -c "git commit"`, `` `git push` ``, `\git merge`), and so does a command that only names `git commit` in its text, such as `echo "git commit"`. A word that bash runs as `git commit` once it removes quotes and backslashes stops too: `git "commit"`, `g"i"t push`, `git c\ommit`, and a `commit` on the next line after a trailing backslash. `note` mode is the default and stops nothing.
 
 In the live check a JSON file broken with a trailing comma got the note (`Property name must be a string literal`), a YAML file broken with `a: 1: 2` got the python error, and the next Write of `a: 1` closed the finding with `parses as YAML again`.
 
@@ -45,7 +45,7 @@ Function hooks are early access. Claude Code loads them by default, so there is 
 Validated with `claude plugin validate`:
 
     ❯ ./register.ts hooks: session.start, command.run{command=config-parse}, tool.call{tool=Edit}, tool.call{tool=Write}, turn.complete, prompt.submit, tool.call{tool=Bash}
-    ❯ ./register.ts calls: $.command.register, $.fs.exists (via isGone), $.fs.read (via fileText), $.fs.stat (via landedPath), $.process.run (via pythonCheck, shownRootOf), $.session.root, $.sidebar.clear (via closeOne), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via logOnce, skipKind, toPerson)
+    ❯ ./register.ts calls: $.command.register (via startSteps), $.fs.exists (via isGone), $.fs.read (via fileText), $.fs.stat (via landedPath), $.process.run (via pythonCheck, shownRootOf), $.session.root (via afterEdit, startSteps), $.sidebar.clear (via closeOne), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via logOnce, skipKind, toPerson)
 
 Reach L2: it reads files and runs a process.
 
@@ -61,7 +61,7 @@ Reach L2: it reads files and runs a process.
 - The `deny` mode has no bypass. When a finding cannot be fixed, you turn the gate off with `/config-parse mode note`.
 - A gate that fails (an error, or its hook runs out of time) stops the command in `deny` mode with `stopped: the gate could not measure the open files (<reason>)` while a finding is open; running the command again measures again. A gate that runs out of time after it closed the last open finding lets the command run, because no finding is left to stop it for.
 - While a finding stands in `deny` mode, no commit, push or merge runs, even one that does not hold the broken file or only asks git. Telling those apart means reading the command as the shell would, and braces, globs, `$X`, backquotes and backslashes each turned such a command into a real commit.
-- A git command run through a wrapper, an alias or a script that the mod cannot read as `git commit|push|merge` passes the gate.
+- The gate reads the command text only, so it does not see a name the shell builds while it runs (`$g commit`, `$(...)`, `eval` of built text), a script file, or a git alias (`git ci`).
 - A configuration file that is itself a link keeps its own name, so an edit through the link and an edit of the file it points to are two findings.
 - A `.env` line is checked for its shape only. A wrong value or a duplicate key is not a finding. A backslash escapes the next character inside double quotes only, as in the shell.
 - A JSON file with comments under a name the mod does not know as JSON with comments (a `.json` name outside the list in item 1) is reported as broken, because that name is read strictly.
