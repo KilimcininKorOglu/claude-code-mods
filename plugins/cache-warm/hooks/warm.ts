@@ -358,9 +358,24 @@ export function statusTone(s: State, now: number): 'ok' | 'warn' | 'error' | 'di
 /** How many characters of the last event the sidebar's second line holds. */
 const MAX_EVENT = 120
 
+const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+
+/**
+ * The first `count` characters of `text` as the screen draws them: a flag, a joined emoji or a letter
+ * with a separate accent is one, so a cut never splits one. It reads no further than it keeps.
+ */
+function headOf(text: string, count: number): string {
+  let seen = 0
+  for (const { index } of GRAPHEMES.segment(text)) {
+    if (seen === count) return text.slice(0, index)
+    seen++
+  }
+  return text
+}
+
 /** A transcript line as the sidebar's second line: faint, and cut, because the pane holds one row for it. */
 export function eventShort(text: string): Line {
-  return { text: text.length > MAX_EVENT ? `${text.slice(0, MAX_EVENT - 1)}…` : text, kind: 'dim' }
+  return { text: headOf(text, MAX_EVENT) === text ? text : `${headOf(text, MAX_EVENT - 1)}…`, kind: 'dim' }
 }
 
 /** The cold write as the sidebar's second line: what it cost, without the instruction the line carries; the cost yellow. */

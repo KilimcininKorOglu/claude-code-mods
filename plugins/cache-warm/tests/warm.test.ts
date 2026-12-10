@@ -6,6 +6,7 @@ import {
   bareError,
   card,
   clockText,
+  eventShort,
   fmtDuration,
   freshState,
   isAhead,
@@ -255,5 +256,17 @@ describe('clockText', () => {
     const now = new Date(2026, 8, 23, 9, 0).getTime()
     expect(clockText(new Date(2026, 8, 23, 5, 42).getTime(), now)).toBe('05:42')
     expect(clockText(new Date(2026, 8, 22, 23, 10).getTime(), now)).toBe('22 Sep 23:10')
+  })
+})
+
+describe('eventShort', () => {
+  test('a long event line counts what the screen draws as one character and never splits one', () => {
+    // 119 characters and a flag fill the 120 the line holds; a flag is two code points.
+    const head = 'a'.repeat(119)
+    expect(eventShort(`${head}🇹🇷xyz`).text).toBe(`${head}…`)
+    expect(eventShort(`${'a'.repeat(118)}👨‍👩‍👧xyz`).text).toBe(`${'a'.repeat(118)}👨‍👩‍👧…`)
+    expect(eventShort(`${'a'.repeat(118)}éxyz`).text).toBe(`${'a'.repeat(118)}é…`)
+    // 120 characters fit, however many code units they take.
+    expect(eventShort(`${head}🇹🇷`).text).toBe(`${head}🇹🇷`)
   })
 })
