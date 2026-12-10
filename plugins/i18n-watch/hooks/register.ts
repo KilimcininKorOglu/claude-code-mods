@@ -1,7 +1,7 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
 import { callKeys, isSource, keyLines, newKeys } from './keys'
-import { addFile, denyText, doneLines, doneLog, doneTitle, isGuarded, isLocalePath, LOCALE_DIRS, LOCALE_EXT, logText, modeOf, noteText, openNote, sectionKey, shownPath, sidebarLines, verdict, type Catalog, type Line, type Lines, type Mode } from './locale'
+import { addFile, bareError, denyText, doneLines, doneLog, doneTitle, errorText, failsClosed, isGuarded, isLocalePath, LOCALE_DIRS, LOCALE_EXT, logText, modeOf, noteText, openNote, sectionKey, shownPath, sidebarLines, verdict, type Catalog, type Line, type Lines, type Mode } from './locale'
 
 const ENABLED_KEY = 'enabled'
 const MODE_KEY = 'mode'
@@ -32,9 +32,10 @@ type Open = { path: string; keys: string[]; lines: Lines }
  * locale files are looked for under it. `shownRoot` is the git repository it lies in (`shownRootOf`), and
  * a path is shown against it. Neither comes from `$.session.cwd()`, because a Bash `cd` moves it and a
  * reload runs the session start again there. `enabled` and `mode`
- * are the settings as the store held them at the last read.
+ * are the settings as the store held them at the last read. `lastErrors` is the last failure line of each
+ * step, so a failure that repeats is said once.
  */
-type State = { enabled: boolean; mode: Mode; catalog?: Catalog; reported: boolean; open: Map<string, Open>; root?: string; shownRoot?: string; owed: boolean }
+type State = { enabled: boolean; mode: Mode; catalog?: Catalog; reported: boolean; open: Map<string, Open>; root?: string; shownRoot?: string; owed: boolean; lastErrors: Map<string, string> }
 
 /**
  * Reads the on/off setting and the mode from the store, which every window shares, so a change made in
@@ -63,8 +64,18 @@ async function shownRootOf($: EngineInterface, start: string): Promise<string> {
 /** A locale file and the locale directory it was found under. */
 type Found = { root: string; path: string }
 
-function errorText(err: unknown): string {
-  return err instanceof Error ? err.message : String(err)
+/**
+ * Writes a failure line only when it differs from the last one of the same step, so a failure that repeats
+ * at every turn's end is said once, and a new one is said at once.
+ */
+function logOnce($: EngineInterface, state: State, step: string, text: string): void {
+  if (text !== state.lastErrors.get(step)) $.ui.log(text)
+  state.lastErrors.set(step, text)
+}
+
+/** A failed hook's error as the person reads it; a hook cut at its time limit carries no message. */
+function failureLine(error: { message?: string }): string {
+  return bareError(error.message ?? 'it took too long')
 }
 
 async function walkLocales($: EngineInterface, root: string, dir: string, depth: number, out: Found[]): Promise<void> {
@@ -244,6 +255,18 @@ async function gate($: EngineInterface, state: State, command: string): Promise<
   return denyText([...state.open].map(([file, open]) => ({ file, keys: open.keys, lines: open.lines })))
 }
 
+/**
+ * A Bash step that failed before the command ran. In deny mode a guarded command stops while a finding is
+ * open, because a gate that cannot measure does not open; anything else runs, and the failure is said once.
+ */
+async function bashFailed($: EngineInterface, state: State, command: string, why: string, run: () => Promise<ToolCallResult>): Promise<ToolCallResult> {
+  if (isGuarded(command) && failsClosed(state.enabled, state.mode, state.open.size)) {
+    return { deny: `stopped: the gate could not measure the files that lack translation keys (${why}). Run the command again; there is no way around this gate.` }
+  }
+  logOnce($, state, 'bash', `the Bash step failed, ${why}`)
+  return run()
+}
+
 async function setMode($: EngineInterface, state: State, word: string): Promise<string> {
   const mode = modeOf(word)
   if (mode === undefined) return 'mode expects note or deny'
@@ -271,7 +294,7 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
 }
 
 export const register: Register = on => {
-  const state: State = { enabled: true, mode: 'note', reported: false, open: new Map(), owed: false }
+  const state: State = { enabled: true, mode: 'note', reported: false, open: new Map(), owed: false, lastErrors: new Map() }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
@@ -296,6 +319,10 @@ export const register: Register = on => {
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     const stop = await gate($, state, e.command)
     return stop === undefined ? next(e) : { deny: stop }
+  }).catch(($, e, next) => {
+    // A failure after the command ran keeps its result.
+    if (next.called) return next(e)
+    return bashFailed($, state, e.command, failureLine(next.error), () => next(e))
   })
 
   /*

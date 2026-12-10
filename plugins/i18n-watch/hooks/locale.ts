@@ -308,6 +308,27 @@ export function isGuarded(command: string): boolean {
   return GUARDED.test(command) || GUARDED.test(shellWords(command)) || quotedRuns(command).some(isGuarded)
 }
 
+/**
+ * Whether a guarded command stops when the gate cannot measure: in deny mode while a finding is open, as a
+ * finding that measured open would stop it. There is no bypass, so a gate that fails does not open.
+ */
+export function failsClosed(enabled: boolean, mode: Mode, openCount: number): boolean {
+  return enabled && mode === 'deny' && openCount > 0
+}
+
+/**
+ * A failure as the person reads it: the engine words one failure apart in different hooks, with and without a
+ * `HooksError: ` prefix and the mod's name, and dropping both lets the mod say a repeated failure once.
+ */
+export function bareError(message: string): string {
+  return message.replace(/^HooksError: /, '').replace(/^i18n-watch: /, '')
+}
+
+/** A thrown value as one line of a failure the person reads. */
+export function errorText(err: unknown): string {
+  return bareError(err instanceof Error ? err.message : String(err))
+}
+
 /** The mode of the mod: a note only, or a note and a gate on git commit, push and merge. */
 export type Mode = 'note' | 'deny'
 

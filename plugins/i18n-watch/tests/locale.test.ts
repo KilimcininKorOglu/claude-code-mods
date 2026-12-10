@@ -1,7 +1,7 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 
 import { callKeys, newKeys } from '../hooks/keys'
-import { addFile, denyText, doneLines, fileLang, isGuarded, jsonKeys, missingKeys, modeOf, noteText, phpKeys, poKeys, sidebarLines, yamlKeys, type Catalog } from '../hooks/locale'
+import { addFile, bareError, denyText, doneLines, fileLang, isGuarded, jsonKeys, missingKeys, modeOf, noteText, phpKeys, poKeys, sidebarLines, yamlKeys, type Catalog } from '../hooks/locale'
 
 tier('user')
 
@@ -164,5 +164,13 @@ describe('the gate', () => {
     ]) {
       expect(isGuarded(command), command).toBe(false)
     }
+  })
+
+  // The engine words one failure with and without `HooksError: ` and the mod's name in different hooks; the
+  // person reads it bare, so a repeated failure is said once.
+  test('a failure reads without the engine prefix or the mod name', () => {
+    expect(bareError('HooksError: i18n-watch: no implementation for store.get')).toBe('no implementation for store.get')
+    expect(bareError('i18n-watch: no implementation for store.get')).toBe('no implementation for store.get')
+    expect(bareError('no implementation for store.get')).toBe('no implementation for store.get')
   })
 })

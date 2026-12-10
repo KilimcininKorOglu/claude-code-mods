@@ -259,6 +259,21 @@ describe('i18n-watch', () => {
     expect(w.git.filter(c => c.includes('--cached'))).toEqual([])
   })
 
+  test('a gate that cannot read its settings stops a guarded command in deny mode and nothing in note mode', async ($, on) => {
+    const w = world(on, LOCALES)
+    await started($)
+    await edit(w, $, 'index.php', '', "__('Unauthorized Access')")
+    w.storeFails = true
+    // The last mode read is note: the push runs.
+    expect((await bash($, 'git push')).result).toBe('ok')
+    w.storeFails = undefined
+    await $.command.run(run('mode deny'))
+    w.storeFails = true
+    const denied = await bash($, 'git push')
+    expect(denied.deny).toMatch(/^stopped: the gate could not measure the files that lack translation keys \(.+\)\. Run the command again; there is no way around this gate\.$/)
+    expect((await bash($, 'git status')).result).toBe('ok')
+  })
+
   test("the turn's end owes the model a note, and the next prompt carries it once", async ($, on) => {
     const w = world(on, LOCALES)
     const contexts: (readonly string[] | undefined)[] = []
