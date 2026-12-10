@@ -348,8 +348,9 @@ async function setMode($: EngineInterface, state: State, arg: string): Promise<s
 }
 
 async function runCommand($: EngineInterface, state: State, args: string): Promise<string> {
-  const [first = '', second = ''] = args.trim().split(/\s+/)
-  if (first === 'mode') return setMode($, state, second)
+  // Every word after `mode` is the mode, so `mode deny now` is no mode, and `modedeny` is no command.
+  const [head = '', ...rest] = args.trim().split(/\s+/)
+  if (head === 'mode') return setMode($, state, rest.join(' '))
   const word = args.trim()
   if (word === 'on' || word === 'off') {
     await $.store.set(ENABLED_KEY, word === 'on')

@@ -384,6 +384,13 @@ describe('lockfile-sync', () => {
     expect(notes[1]).toEqual(["lockfile-sync: 1 lockfile(s) are still behind their manifest: package-lock.json behind package.json. Run the package manager's install so the lockfile is written, or take the dependency change back."])
   })
 
+  test('only the word mode is the mode command, and the store keeps what it held', async ($, on) => {
+    const w = world(on)
+    expect((await $.command.run(run('modedeny'))).text).toBe('expects nothing (the status), on, off or mode note | deny')
+    expect((await $.command.run(run('mode deny now'))).text).toBe('mode expects note or deny')
+    expect(w.store.has('mode')).toBe(false)
+  })
+
   test('a setting another window stored applies here at the next hook that acts on it', async ($, on) => {
     const w = world(on)
     await $.tool.call({ tool: 'Bash', command: 'git commit -m bump' })
