@@ -44,6 +44,20 @@ export function nodeFailure(stderr: string): string {
   return `node did not run: ${cutAt(stderr.trim(), 200)}`
 }
 
+/**
+ * Whether an engine call failed because its dispatch was cut (the person pressed Escape or rejected a
+ * question, a hook above settled first, the hook's budget ran out), not because the daemon or the
+ * command failed. Measured on 2.1.340 and 2.1.341: a cut `$.process.run` throws
+ * `$.process.run(<cmd>) aborted`; a cut `$.http.fetch` throws `... failed: The operation was aborted.`
+ * when the cut lands while it runs, and `... failed: user-cancel` when it starts after an Escape cut
+ * its dispatch. The engine's own timeouts go on after `aborted:` (`still running after <n>ms`,
+ * `no complete answer within <n>ms`), so a slow call is never read as a cut. The error carries no
+ * other field that tells them apart.
+ */
+export function isCut(message: string): boolean {
+  return /\) aborted$/.test(message) || /(The operation was aborted\.?|user-cancel)$/.test(message)
+}
+
 /** The daemon's token from `server.json`. */
 export function tokenOf(serverFile: string): string {
   const token = (JSON.parse(serverFile) as { token?: unknown }).token

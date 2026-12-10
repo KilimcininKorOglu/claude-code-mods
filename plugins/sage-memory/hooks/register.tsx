@@ -24,6 +24,7 @@ import {
   type Part,
   type SessionCounts,
   type StoredCounts,
+  isCut,
   skippedLines,
 } from './link'
 import { hexOf, keySource, projectKey, projectNameFrom } from './project'
@@ -266,6 +267,12 @@ function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
+/** A red entry `<what>: <error>`. A call cut with its dispatch is the person's stop, not a failure, and writes none. */
+async function failureLine($: EngineInterface, what: string, err: unknown): Promise<void> {
+  if (isCut(errorText(err))) return
+  await toStream($, 'error', { text: `${what}: ${errorText(err)}`, kind: 'error' })
+}
+
 /** Reads the on/off setting at the hook that acts on it, because every window shares the store. */
 async function readEnabled($: EngineInterface, state: State): Promise<boolean> {
   state.enabled = (await $.store.get(ENABLED_KEY)) !== false
@@ -308,7 +315,7 @@ async function readStored($: EngineInterface, state: State): Promise<void> {
       await toStream($, 'error', { text: `a memory store was left out, so its memories are not reminded: ${line}`, kind: 'error' })
     }
   } catch (err) {
-    await toStream($, 'error', { text: `the store count was not read: ${errorText(err)}`, kind: 'error' })
+    await failureLine($, 'the store count was not read', err)
   }
 }
 
@@ -337,7 +344,7 @@ async function readEmbedding($: EngineInterface, state: State): Promise<void> {
     const status = await ask<EmbedStatus>($, state, '/embed/status', {})
     if (state.link.state === 'ready') state.link = { ...state.link, embedding: status.embedding, setup: status.setup }
   } catch (err) {
-    await toStream($, 'error', { text: `the embeddings state was not read: ${errorText(err)}`, kind: 'error' })
+    await failureLine($, 'the embeddings state was not read', err)
   }
 }
 
@@ -401,7 +408,8 @@ type Sent = { response: { status: number; text: string } } | { gone: string }
 /**
  * One request to the daemon. A refused connection (the daemon closed after five idle minutes) and a
  * 401 (another session replaced it, so the token changed) read as a daemon that is gone; a request
- * that runs past its time is only late, and throws.
+ * that runs past its time is only late, and throws. A request cut with its dispatch says nothing about
+ * the daemon, so it throws too instead of starting the daemon again.
  */
 async function send($: EngineInterface, state: State, path: string, body: Record<string, unknown>, ms: number): Promise<Sent> {
   if (state.layout === undefined || state.token === undefined) throw new Error('the daemon is not connected')
@@ -419,7 +427,10 @@ async function send($: EngineInterface, state: State, path: string, body: Record
       if (response.status === 503) return { gone: 'the daemon is closing' }
       return { response }
     },
-    (err: unknown): Sent => ({ gone: errorText(err) }),
+    (err: unknown): Sent => {
+      if (isCut(errorText(err))) throw err
+      return { gone: errorText(err) }
+    },
   )
   return within($, ms, path, fetching)
 }
@@ -432,12 +443,29 @@ function relink($: EngineInterface, state: State): Promise<void> {
   return state.relinking
 }
 
-/** A relaunch that fails leaves the window failed, so its line stops saying ready and the minute retry takes it up. */
+/**
+ * Joins the shared relaunch, and launches on its own when the shared one was cut with the dispatch
+ * that started it: that cut says nothing about this caller, whose own calls still run.
+ */
+async function relinkOnce($: EngineInterface, state: State): Promise<void> {
+  try {
+    await relink($, state)
+  } catch (err) {
+    if (!isCut(errorText(err))) throw err
+    await relaunch($, state)
+  }
+}
+
+/**
+ * A relaunch that fails leaves the window failed, so its line stops saying ready and the minute retry
+ * takes it up. A relaunch cut with its dispatch leaves the link as it was: the next request tries again.
+ */
 async function relaunch($: EngineInterface, state: State): Promise<void> {
   if (state.layout === undefined) throw new Error('the daemon is not connected')
   try {
     state.token = await launch($, state.layout)
   } catch (err) {
+    if (isCut(errorText(err))) throw err
     await markFailed($, state, err)
     await show($, state)
     throw err
@@ -453,7 +481,7 @@ async function markFailed($: EngineInterface, state: State, err: unknown): Promi
 async function ask<T>($: EngineInterface, state: State, path: string, body: Record<string, unknown>, ms = CALL_MS): Promise<T> {
   let sent = await send($, state, path, body, ms)
   if ('gone' in sent) {
-    await relink($, state)
+    await relinkOnce($, state)
     sent = await send($, state, path, body, ms)
   }
   if ('gone' in sent) throw new Error(`${path}: the daemon is gone and did not come back: ${sent.gone}`)
@@ -481,9 +509,19 @@ async function linkUp($: EngineInterface, state: State): Promise<void> {
     const status = await ask<EmbedStatus>($, state, '/embed/status', {})
     state.link = { state: 'ready', pid: daemon.pid, embedding: status.embedding, setup: status.setup }
   } catch (err) {
-    await markFailed($, state, err)
+    await linkFailed($, state, err)
   }
   await show($, state)
+}
+
+/**
+ * A connection that failed is marked failed for the minute retry. One cut with its dispatch is no
+ * failure: the link stays starting with no connection under way, and the next hook connects at once.
+ */
+async function linkFailed($: EngineInterface, state: State, err: unknown): Promise<void> {
+  if (!isCut(errorText(err))) return markFailed($, state, err)
+  state.link = { state: 'starting' }
+  state.connecting = undefined
 }
 
 /** Waits for this window's connection, starting it when none began: a command can come before session.start's. */
@@ -500,7 +538,9 @@ const RELINK_MS = 60_000
  * is still chosen only from git's own answer.
  */
 async function retryLink($: EngineInterface, state: State): Promise<void> {
-  if (!state.enabled || state.link.state !== 'failed') return
+  if (!state.enabled) return
+  if (state.link.state === 'starting' && state.connecting === undefined) return connect($, state)
+  if (state.link.state !== 'failed') return
   if ((await $.clock.now()) - (state.failedAt ?? 0) < RELINK_MS) return
   await connect($, state)
 }
@@ -885,12 +925,12 @@ function loopOf(state: State, key: string): Loop {
   return loop
 }
 
-/** Runs one daemon call a hook can go without, and writes a red entry when it fails. */
+/** Runs one daemon call a hook can go without, and writes a red entry when it fails on its own. */
 async function guarded<T>($: EngineInterface, what: string, work: () => Promise<T | undefined>): Promise<T | undefined> {
   try {
     return await work()
   } catch (err) {
-    await toStream($, 'error', { text: `${what} failed: ${errorText(err)}`, kind: 'error' })
+    await failureLine($, `${what} failed`, err)
     return undefined
   }
 }
@@ -1568,7 +1608,7 @@ async function writeParts($: EngineInterface, state: State, input: RememberInput
     for (const text of await shortened($, input.text)) await writeOne($, state, { ...input, text })
     return true
   } catch (err) {
-    await toStream($, 'error', { text: `the consolidator's memory was not written: ${errorText(err)}`, kind: 'error' })
+    await failureLine($, "the consolidator's memory was not written", err)
     return false
   }
 }
@@ -1599,7 +1639,7 @@ async function writeOne($: EngineInterface, state: State, given: RememberInput):
     if (result.outcome === 'similar') await settleSimilar($, state, input, result.similar)
     return true
   } catch (err) {
-    await toStream($, 'error', { text: `the consolidator's memory was not written: ${errorText(err)}`, kind: 'error' })
+    await failureLine($, "the consolidator's memory was not written", err)
     return false
   }
 }
@@ -1798,7 +1838,7 @@ async function applyStep($: EngineInterface, state: State, step: Step, tally: Ta
     else await replaceWith($, state, step)
     tally[step.count] += 1
   } catch (err) {
-    await toStream($, 'error', { text: `a curator step was not applied: ${errorText(err)}`, kind: 'error' })
+    await failureLine($, 'a curator step was not applied', err)
   }
 }
 
@@ -2151,7 +2191,7 @@ async function shortenFailed($: EngineInterface, state: State, memory: Memory, e
   try {
     await ask($, state, '/memory/shorten-failed', { id: memory.id, reason: errorText(err) })
   } catch (recordError) {
-    await toStream($, 'error', { text: `the failed rewrite of ${memory.id} was not recorded: ${errorText(recordError)}`, kind: 'error' })
+    await failureLine($, `the failed rewrite of ${memory.id} was not recorded`, recordError)
   }
 }
 
@@ -2230,7 +2270,7 @@ async function redateOne($: EngineInterface, state: State, memory: Memory): Prom
     try {
       await ask($, state, '/memory/redate-failed', { id: memory.id, reason: errorText(err) })
     } catch (recordError) {
-      await toStream($, 'error', { text: `the failed rewrite of ${memory.id} was not recorded: ${errorText(recordError)}`, kind: 'error' })
+      await failureLine($, `the failed rewrite of ${memory.id} was not recorded`, recordError)
     }
     return false
   }

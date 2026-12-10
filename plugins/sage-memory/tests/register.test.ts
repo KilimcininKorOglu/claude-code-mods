@@ -58,6 +58,10 @@ type World = {
   lost?: 'socket' | 'token' | 'closing'
   /** The reason the launcher gives when it does not start the daemon, as when a newer one runs. */
   launchError?: string
+  /** How many daemon requests the engine cuts with their dispatch, as after the person's Escape. */
+  cutFetches?: number
+  /** How many launcher runs the engine cuts with their dispatch. */
+  cutLaunches?: number
   tools: string[]
   asked: { system: string; prompt: string; model: string; maxTokens?: number; timeoutMs?: number }[]
   modelText?: string
@@ -98,6 +102,24 @@ function lostAnswer(lost: World['lost']): { value: unknown } | undefined {
   if (lost === 'closing') return { value: { status: 503, ok: false, headers: {}, text: JSON.stringify({ ok: false, error: 'the daemon is closing' }) } }
   if (lost === 'token') return { value: { status: 401, ok: false, headers: {}, text: JSON.stringify({ ok: false, error: 'unauthorized' }) } }
   return undefined
+}
+
+/** The texts the engine gives a call it cut with its dispatch (measured after an Escape). */
+const CUT_RUN = 'sage-memory: $.process.run(node) aborted'
+const CUT_FETCH = 'The operation was aborted.'
+
+/** A deny for the next launcher run the world cuts, or undefined to run it. */
+function cutLaunch(w: World, argv: readonly string[]): { deny: string } | undefined {
+  if (!argv.includes('--dir') || (w.cutLaunches ?? 0) === 0) return undefined
+  w.cutLaunches = (w.cutLaunches ?? 0) - 1
+  return { deny: CUT_RUN }
+}
+
+/** A deny for the next daemon request the world cuts, or undefined to serve it. */
+function cutFetch(w: World): { deny: string } | undefined {
+  if ((w.cutFetches ?? 0) === 0) return undefined
+  w.cutFetches = (w.cutFetches ?? 0) - 1
+  return { deny: CUT_FETCH }
 }
 
 /** The launcher's last line: the daemon ready, or the reason it was not started. */
@@ -177,6 +199,8 @@ function world(on: On): World {
     if (w.openerFails === true && ['open', 'xdg-open', 'cmd'].includes(e.argv[0] ?? '')) return { value: { exitCode: 1, stdout: '', stderr: 'command not found', isStdoutTruncated: false, isStderrTruncated: false } }
     if (e.argv[0] === 'git' && w.gitDown === true) throw new Error('git did not finish in time')
     if (e.argv[0] === 'git') return gitAnswer(w, e)
+    const cut = cutLaunch(w, e.argv)
+    if (cut !== undefined) return cut as never
     return { value: { exitCode: 0, stdout: nodeStdout(w, e.argv), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('session.id', () => ({ value: 'sess-1' }))
@@ -219,16 +243,23 @@ function world(on: On): World {
     const init = (e.init ?? {}) as { socketPath?: string; headers?: Record<string, string>; body?: string }
     const path = new URL(e.url).pathname
     w.fetches.push({ url: path, socketPath: init.socketPath, auth: init.headers?.authorization, body: JSON.parse(init.body ?? '{}') as Record<string, unknown> })
-    const lost = lostAnswer(w.lost)
-    // The closing window catches exactly one request; the relaunch that answers it closes it.
-    if (w.lost === 'closing') w.lost = undefined
-    if (lost !== undefined) return lost as never
-    const route = w.routes.get(path)
-    const value = typeof route === 'function' ? (route as (body: Record<string, unknown>) => unknown)(w.fetches.at(-1)?.body ?? {}) : route
-    const reply = value === undefined ? { ok: false, error: 'no such route' } : { ok: true, value }
-    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(reply) } }
+    const cut = cutFetch(w)
+    if (cut !== undefined) return cut as never
+    return daemonAnswer(w, path) as never
   })
   return w
+}
+
+/** The daemon's answer to one request: a lost daemon's failure, or the route's reply. */
+function daemonAnswer(w: World, path: string): unknown {
+  const lost = lostAnswer(w.lost)
+  // The closing window catches exactly one request; the relaunch that answers it closes it.
+  if (w.lost === 'closing') w.lost = undefined
+  if (lost !== undefined) return lost
+  const route = w.routes.get(path)
+  const value = typeof route === 'function' ? (route as (body: Record<string, unknown>) => unknown)(w.fetches.at(-1)?.body ?? {}) : route
+  const reply = value === undefined ? { ok: false, error: 'no such route' } : { ok: true, value }
+  return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(reply) } }
 }
 
 const START = { surface: 'terminal', isInteractive: true, cwd: '/src/my app/sub' } as const
@@ -482,6 +513,52 @@ describe('sage-memory', () => {
     w.lost = 'token'
     expect(String((await $.command.run(run('stats'))).text)).toMatch(/^project: 2 memories/)
     expect(launches()).toBe(3)
+  })
+
+  // The person's Escape cuts every daemon request and launcher run of the stopped tool's hook. That is
+  // their stop, not a dead daemon: nothing is launched for it, nothing turns failed, nothing turns red.
+  withSidebar('a daemon request cut with a stopped tool starts no daemon and writes no red line', async ($, on) => {
+    const w = world(on)
+    await $.session.start(START)
+    const launches = () => w.argvs.filter(a => a.includes('--dir')).length
+    w.cutFetches = 1
+    const r = await $.tool.call({ tool: 'Bash', command: GATED } as never)
+    expect('deny' in r && r.deny).toBe(GATE_TEXT)
+    expect(w.cutFetches).toBe(0)
+    expect(launches()).toBe(1)
+    expect([...w.byKey.values()].flat().filter(l => l.kind === 'error' && l.text.includes(CUT_FETCH))).toEqual([])
+  })
+
+  withSidebar('a relaunch cut with a stopped tool leaves the daemon link as it was', async ($, on) => {
+    const w = world(on)
+    await $.session.start(START)
+    w.lost = 'socket'
+    w.cutLaunches = 2
+    await $.tool.call({ tool: 'Bash', command: GATED } as never)
+    expect(w.cutLaunches).toBe(0)
+    expect(String((await $.command.run(run(''))).text)).not.toContain('daemon failed')
+  })
+
+  withSidebar('a request whose shared relaunch was cut launches the daemon itself and goes through', async ($, on) => {
+    const w = world(on)
+    w.routes.set('/memory/stats', { project: { total: 2, byStatus: { active: 2 }, byKind: {}, edges: 0 }, global: { total: 0, byStatus: {}, byKind: {}, edges: 0 } })
+    await $.session.start(START)
+    const launches = () => w.argvs.filter(a => a.includes('--dir')).length
+    w.lost = 'socket'
+    w.cutLaunches = 1
+    expect(String((await $.command.run(run('stats'))).text)).toMatch(/^project: 2 memories/)
+    expect(launches()).toBe(3)
+  })
+
+  withSidebar('a connection cut at the session start is no failure and connects at the next prompt', async ($, on) => {
+    const w = world(on)
+    w.cutLaunches = 1
+    await $.session.start(START)
+    const launches = () => w.argvs.filter(a => a.includes('--dir')).length
+    expect(launches()).toBe(1)
+    expect(w.lines.filter(l => l.startsWith('daemon failed'))).toEqual([])
+    await $.prompt.submit(typed('first question'))
+    expect(launches()).toBe(2)
   })
 
   withSidebar('answers an unknown word with the usage', async ($, on) => {
