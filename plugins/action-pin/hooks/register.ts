@@ -150,11 +150,14 @@ async function stillMoving($: EngineInterface, path: string, refs: readonly stri
   }
 }
 
-/** Reads each open workflow again and closes the findings whose refs are pinned now. */
-async function closeResolved($: EngineInterface, state: State, skip?: string): Promise<Left[]> {
+/**
+ * Reads each open workflow again and closes the findings whose refs are all pinned; the closing line names
+ * every ref the finding held. A file that was not read keeps its finding as it was.
+ */
+async function closeResolved($: EngineInterface, state: State): Promise<Left[]> {
   const left: Left[] = []
   for (const [path, refs] of [...state.open]) {
-    const moving = path === skip ? refs : await stillMoving($, path, refs)
+    const moving = await stillMoving($, path, refs)
     if (moving === undefined || moving.length > 0) {
       left.push({ path, refs: [...(moving ?? refs)] })
       continue
@@ -162,10 +165,24 @@ async function closeResolved($: EngineInterface, state: State, skip?: string): P
     state.open.delete(path)
     const shown = shownPath(path, state.root)
     await dropEntry($, shown)
-    const gone = path !== skip && !(await isThere($, path))
+    const gone = !(await isThere($, path))
     await toPerson($, shown, doneTitle(gone), doneLines(shown, refs), doneLog(shown, refs, gone))
   }
   return left
+}
+
+/** A workflow's text as it stands, empty when the file is not there; a look or a read that fails throws. */
+async function workflowText($: EngineInterface, path: string): Promise<string> {
+  return (await $.fs.exists(path)) ? $.fs.read(path) : ''
+}
+
+/**
+ * What an Edit or Write hook measures before the tool runs: the settings, and the workflow's text as it
+ * stood, so the edit is judged by the lines it added to the file and not by the text the tool was given.
+ */
+async function beforeEdit($: EngineInterface, state: State, path: string): Promise<string> {
+  await readSettings($, state)
+  return state.enabled && isWorkflow(path) ? workflowText($, path) : ''
 }
 
 /**
@@ -185,13 +202,15 @@ async function landedPath($: EngineInterface, path: string): Promise<string> {
   }
 }
 
-/** Adds the note to an edit that pins an action to a moving ref, and closes what a later edit fixed. */
-async function afterEdit($: EngineInterface, state: State, given: string, before: string, after: string, r: ToolCallResult): Promise<ToolCallResult> {
-  if (r.deny !== undefined || r.isError === true) return r
-  await readSettings($, state)
-  if (!state.enabled) return r
+/**
+ * Adds the note to an edit that pins an action to a moving ref, and closes what a later edit fixed. The
+ * workflow is read again after the tool ran, so a change to the ref alone inside a `uses:` line counts, and a
+ * Write over a workflow names only the refs it added.
+ */
+async function afterEdit($: EngineInterface, state: State, given: string, before: string, r: ToolCallResult): Promise<ToolCallResult> {
+  if (r.deny !== undefined || r.isError === true || !state.enabled) return r
   // The given path names the workflow; its resolved directory may not hold `.github/workflows`.
-  const found = isWorkflow(given) ? unpinnedUses(before, after) : []
+  const found = isWorkflow(given) ? unpinnedUses(before, await workflowText($, given)) : []
   if (found.length === 0) {
     await closeResolved($, state)
     return r
@@ -202,7 +221,7 @@ async function afterEdit($: EngineInterface, state: State, given: string, before
   // The note goes to the model, the finding to the person: neither reads the other's channel.
   const shown = shownPath(path, state.root)
   await toPerson($, shown, 'actions by a moving ref', sidebarLines(shown, uses), logText(shown, uses))
-  await closeResolved($, state, path)
+  await closeResolved($, state)
   return { ...r, context: [...(r.context ?? []), noteText(uses)] }
 }
 
@@ -313,8 +332,13 @@ export const register: Register = on => {
   })
 
   // An edit the tool made stands when its check fails; the person reads that it was not checked.
-  on('tool.call', { tool: 'Edit' }, async ($, e, next) => afterEdit($, state, e.file_path, e.old_string, e.new_string, await next(e)))
-    .catch(($, e, next) => goOn($, state, 'edit', `the edit was not checked: ${failureText(next.error)}`, () => next(e)))
-  on('tool.call', { tool: 'Write' }, async ($, e, next) => afterEdit($, state, e.file_path, '', e.content, await next(e)))
-    .catch(($, e, next) => goOn($, state, 'edit', `the edit was not checked: ${failureText(next.error)}`, () => next(e)))
+  // A check that fails before the tool ran lets the tool run in the `.catch`; one that fails after it keeps its result.
+  on('tool.call', { tool: 'Edit' }, async ($, e, next) => {
+    const before = await beforeEdit($, state, e.file_path)
+    return afterEdit($, state, e.file_path, before, await next(e))
+  }).catch(($, e, next) => goOn($, state, 'edit', `the edit was not checked: ${failureText(next.error)}`, () => next(e)))
+  on('tool.call', { tool: 'Write' }, async ($, e, next) => {
+    const before = await beforeEdit($, state, e.file_path)
+    return afterEdit($, state, e.file_path, before, await next(e))
+  }).catch(($, e, next) => goOn($, state, 'edit', `the edit was not checked: ${failureText(next.error)}`, () => next(e)))
 }

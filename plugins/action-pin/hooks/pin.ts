@@ -45,7 +45,10 @@ function addedLines(before: string, after: string): string[] {
   return after.split('\n').filter(l => !had.has(l.trim()))
 }
 
-/** The actions this edit pins to a moving ref, each once, in the order they appear. */
+/**
+ * The actions `after` pins to a moving ref on a line `before` did not have, each once, in the order they
+ * appear. Given a workflow's whole text before and after an edit, a line whose ref alone changed counts.
+ */
 export function unpinnedUses(before: string, after: string): Unpinned[] {
   const out: Unpinned[] = []
   const seen = new Set<string>()

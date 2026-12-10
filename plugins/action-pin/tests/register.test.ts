@@ -75,7 +75,22 @@ function statAnswer(w: World, path: string, resolve: boolean) {
 /** `$.fs.exists` as the world answers it: whether the file is there, or a look that fails. */
 function existsAnswer(w: World, path: string) {
   if (w.existsFails) throw new Error('EIO: the volume did not answer')
-  return { value: w.files.has(path) }
+  return { value: w.files.has(realPath(path)) }
+}
+
+/** `$.fs.read` as the world answers it: the text, a read that fails, or a file that is not there. */
+function readAnswer(w: World, path: string) {
+  const text = w.files.get(realPath(path))
+  if (w.readFails) throw new Error('EACCES')
+  if (text === undefined) throw new Error('ENOENT')
+  return { value: text } as never
+}
+
+/** What an Edit leaves in the file: `old_string` replaced, or `new_string` added as new lines when it is empty. */
+function edited(text: string, before: string, after: string): string {
+  if (before !== '') return text.replace(before, after)
+  const head = text === '' || text.endsWith('\n') ? text : `${text}\n`
+  return `${head}${after}\n`
 }
 
 function bashTool(w: World) {
@@ -104,9 +119,12 @@ function registerAnswer(w: World, name: string) {
   return { value: { command: name } }
 }
 
-/** The Edit or Write tool as the world runs it: done, or failed on its own. */
-function editTool(w: World) {
+/** The Edit or Write tool as the world runs it: the file written, or the tool failed on its own. */
+function editTool(w: World, e: { file_path: string; old_string?: string; new_string?: string; content?: string }) {
   if (w.toolFails) throw new Error('the tool failed beneath')
+  const path = realPath(e.file_path)
+  const text = e.content ?? edited(w.files.get(path) ?? '', e.old_string ?? '', e.new_string ?? '')
+  w.files.set(path, text)
   return { result: 'ok' } as never
 }
 
@@ -135,15 +153,10 @@ function world(on: On): World {
   on('http.fetch', (_, e) => githubAnswer(w, e.url))
   on('fs.exists', (_, e) => existsAnswer(w, e.path))
   on('fs.stat', (_, e) => statAnswer(w, e.path, e.resolve === true))
-  on('fs.read', (_, e) => {
-    const text = w.files.get(e.path)
-    if (w.readFails) throw new Error('EACCES')
-    if (text === undefined) throw new Error('ENOENT')
-    return { value: text } as never
-  })
+  on('fs.read', (_, e) => readAnswer(w, e.path))
   on('tool.call', { tool: 'Bash' }, () => bashTool(w))
-  on('tool.call', { tool: 'Edit' }, () => editTool(w))
-  on('tool.call', { tool: 'Write' }, () => editTool(w))
+  on('tool.call', { tool: 'Edit' }, (_, e) => editTool(w, e as never))
+  on('tool.call', { tool: 'Write' }, (_, e) => editTool(w, e as never))
   return w
 }
 
@@ -177,6 +190,7 @@ describe('action-pin', () => {
   test('an edit that uses an action by a tag gets the note with the commit SHA', async ($, on) => {
     const w = world(on)
     await started($)
+    w.files.set(`${ROOT}/${WORKFLOW}`, '  - run: npm ci\n')
     const r = await edit($, WORKFLOW, '  - run: npm ci', '  - uses: actions/checkout@v4\n  - run: npm ci')
     expect(r.context?.[0]).toContain(`actions/checkout@v4 → ${SHA}`)
     expect(r.context?.[0]).toContain(`for example: uses: actions/checkout@${SHA} # v4`)
@@ -204,22 +218,19 @@ describe('action-pin', () => {
     const real = `/private/tmp/proj/${WORKFLOW}`
     const r = await $.tool.call({ tool: 'Write', file_path: `/tmp/proj/${WORKFLOW}`, content: '  - uses: actions/checkout@v4' } as never)
     expect(r.context?.[0]).toContain(`actions/checkout@v4 → ${SHA}`)
-    // The file the edit wrote is not read again, so its finding stands though the world holds no such file.
     expect(w.logs).toEqual([`${WORKFLOW} uses actions by a moving ref: actions/checkout@v4 → ${SHA}`])
-    await $.tool.call({ tool: 'Edit', file_path: real, old_string: '', new_string: '  - uses: actions/checkout@v4' } as never)
+    await $.tool.call({ tool: 'Edit', file_path: real, old_string: '', new_string: '  - uses: actions/cache@v4' } as never)
     expect(w.logs).toHaveLength(2)
     expect((await $.command.run(run(''))).text).toBe('on · mode note · 1 workflow(s) still use a moving ref')
     // Pinned through the link, the one finding closes.
-    w.files.set(real, `  - uses: actions/checkout@${SHA} # v4\n`)
     await $.tool.call({ tool: 'Write', file_path: `/tmp/proj/${WORKFLOW}`, content: `  - uses: actions/checkout@${SHA} # v4` } as never)
-    expect(w.logs.slice(2)).toEqual([`every action of ${WORKFLOW} is pinned to a commit now: actions/checkout@v4`])
+    expect(w.logs.slice(2)).toEqual([`every action of ${WORKFLOW} is pinned to a commit now: actions/checkout@v4 · actions/cache@v4`])
     expect((await $.command.run(run(''))).text).toBe('on · mode note · no workflow is open')
   })
 
   test('a directory that cannot be resolved leaves the path as the tool gave it, and the finding still opens', async ($, on) => {
     const w = world(on)
     await started($)
-    w.files.set(`${ROOT}/${WORKFLOW}`, '  - uses: actions/checkout@v4\n')
     w.statDown = true
     expect((await edit($, WORKFLOW, '', '  - uses: actions/checkout@v4')).context?.[0]).toContain('actions/checkout@v4')
     // A look that answers no real path.
@@ -243,17 +254,16 @@ describe('action-pin', () => {
     expect(w.stats).toEqual([])
     // Once on, the workflow's directory is resolved, not the file: a workflow that is a link keeps its own name.
     await $.command.run(run('on'))
-    await edit($, WORKFLOW, '', '  - uses: actions/checkout@v4')
+    await edit($, WORKFLOW, '', '  - uses: actions/cache@v4')
     expect(w.stats).toEqual([`${ROOT}/.github/workflows`])
   })
 
   withSidebar('two workflows under a long directory keep one sidebar key each', async ($, on) => {
-    const w = world(on)
+    world(on)
     const bar: Bar = { open: true, sections: [] }
     seatSidebar(on, bar)
     // An absolute path this long is cut at 64 characters, so it would give both workflows one key.
     const long = '/Users/someone/Desktop/repositories/long-example-project.example.com'
-    for (const name of ['ci', 'release']) w.files.set(`${long}/.github/workflows/${name}.yml`, '  - uses: actions/checkout@v4\n')
     await $.session.start({ surface: null, isInteractive: true, cwd: long })
     await $.tool.call({ tool: 'Edit', file_path: `${long}/.github/workflows/ci.yml`, old_string: '', new_string: '  - uses: actions/checkout@v4' } as never)
     await $.tool.call({ tool: 'Edit', file_path: `${long}/.github/workflows/release.yml`, old_string: '', new_string: '  - uses: actions/checkout@v4' } as never)
@@ -277,7 +287,6 @@ describe('action-pin', () => {
       await started($)
       await edit($, `.github/workflows/${name}.yml`, '', '  - uses: actions/checkout@v4')
     }
-    // Each edit also reads the workflows left open, which the world does not hold, so they close as gone.
     expect(w.logs.filter(l => l.includes(' uses actions by a moving ref: '))).toEqual(['ci', 'release', 'lint'].map(n => `.github/workflows/${n}.yml uses actions by a moving ref: actions/checkout@v4 → ${SHA}`))
   })
 
@@ -298,6 +307,8 @@ describe('action-pin', () => {
     w.root = ROOT
     for (const state of ['repo', 'none', 'fails'] as const) {
       git.state = state
+      // Each round adds the moving ref to a workflow that does not hold it yet.
+      w.files.delete(`${ROOT}/${WORKFLOW}`)
       await $.session.start({ surface: null, isInteractive: true, cwd: nested })
       await edit($, WORKFLOW, '', '  - uses: actions/checkout@v4')
     }
@@ -326,11 +337,30 @@ describe('action-pin', () => {
     await edit($, WORKFLOW, '', '  - uses: actions/checkout@v4')
     await $.command.run(run('mode deny'))
     // The workflow is gone, but the look at it fails: nothing is proven, so the gate holds.
+    w.files.delete(`${ROOT}/${WORKFLOW}`)
     w.existsFails = true
     expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m x' } as never)).deny).toContain('actions/checkout@v4')
     w.existsFails = false
     expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m x' } as never)).result).toBe('ok')
     expect(w.logs.at(-1)).toBe(`${WORKFLOW} is no longer there: actions/checkout@v4`)
+  })
+
+  test('a ref pinned earlier is not named again by a later edit or by the gate', async ($, on) => {
+    world(on)
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    await started($)
+    await edit($, WORKFLOW, '', '  - uses: actions/checkout@v4\n  - uses: actions/cache@v4')
+    await $.command.run(run('mode deny'))
+    await edit($, WORKFLOW, '  - uses: actions/checkout@v4', `  - uses: actions/checkout@${SHA} # v4`)
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+    // The edit names the ref it added, and the gate the refs that still move: neither names the pinned one.
+    const r = await edit($, WORKFLOW, '', '  - uses: actions/setup-node@v4')
+    expect(r.context?.[0]).toContain('actions/setup-node@v4')
+    expect(r.context?.[0]).not.toContain('actions/checkout@v4')
+    const denied = (await $.tool.call({ tool: 'Bash', command: 'git commit -m x' } as never)).deny ?? ''
+    expect(denied).toContain('actions/cache@v4')
+    expect(denied).toContain('actions/setup-node@v4')
+    expect(denied).not.toContain('actions/checkout@v4')
   })
 
   withSidebar('a closed sidebar leaves the finding to the transcript line', async ($, on) => {
@@ -549,16 +579,18 @@ describe('action-pin', () => {
     const w = world(on)
     w.fails = true
     await started($)
-    const write = () => $.tool.call({ tool: 'Write', file_path: `${ROOT}/${WORKFLOW}`, content: '  - uses: actions/cache@main' } as never)
+    // Each write adds the same moving ref to a workflow that did not have it, so its lookup runs again.
+    const write = (i: number) => $.tool.call({ tool: 'Write', file_path: `${ROOT}/.github/workflows/w${i}.yml`, content: '  - uses: actions/cache@main' } as never)
     const unchecked = async () => {
       w.storeFails = true
       await edit($, '.github/workflows/release.yml', '', '  - uses: actions/cache@v4')
       w.storeFails = false
     }
     for (let i = 0; i < 2; i++) {
-      await write()
+      await write(i)
       await unchecked()
     }
+    expect(w.urls).toEqual(['https://api.github.com/repos/actions/cache/commits/main', 'https://api.github.com/repos/actions/cache/commits/main'])
     expect(w.logs.filter(l => l.startsWith('a commit SHA was not resolved'))).toHaveLength(1)
     expect(w.logs.filter(l => l.startsWith('the edit was not checked'))).toHaveLength(1)
   })
@@ -581,7 +613,8 @@ describe('action-pin', () => {
     const r = await $.tool.call({ tool: 'Write', file_path: `${ROOT}/${WORKFLOW}`, content: '  - uses: actions/cache@main' } as never)
     expect(r.context?.[0]).toContain('actions/cache@main. A tag or a branch can be moved')
     expect(r.context?.[0]).toContain('Pin each to the commit SHA of that tag')
-    await edit($, WORKFLOW, '', '  - uses: actions/cache@main')
+    await edit($, '.github/workflows/release.yml', '', '  - uses: actions/cache@main')
+    expect(w.urls).toHaveLength(2)
     const failures = w.logs.filter(l => l.startsWith('a commit SHA was not resolved'))
     expect(failures).toEqual(['a commit SHA was not resolved: api.github.com answered HTTP 403 for actions/cache@main'])
   })
@@ -592,7 +625,8 @@ describe('action-pin', () => {
     await started($)
     const both = '  - uses: actions/checkout@v4\n  - uses: actions/cache@main'
     await $.tool.call({ tool: 'Write', file_path: `${ROOT}/${WORKFLOW}`, content: both } as never)
-    await $.tool.call({ tool: 'Write', file_path: `${ROOT}/${WORKFLOW}`, content: both } as never)
+    await $.tool.call({ tool: 'Write', file_path: `${ROOT}/.github/workflows/release.yml`, content: both } as never)
+    expect(w.urls).toHaveLength(4)
     expect(w.logs.filter(l => l.startsWith('a commit SHA was not resolved'))).toEqual([
       'a commit SHA was not resolved: api.github.com answered HTTP 403 for actions/checkout@v4',
       'a commit SHA was not resolved: api.github.com answered HTTP 403 for actions/cache@main',
@@ -606,13 +640,14 @@ describe('action-pin', () => {
     // checkout@v4 is known now and resolves from the session's own answers; cache@main asks GitHub and fails.
     w.fails = true
     const both = '  - uses: actions/checkout@v4\n  - uses: actions/cache@main'
-    await $.tool.call({ tool: 'Write', file_path: `${ROOT}/${WORKFLOW}`, content: both } as never)
-    await $.tool.call({ tool: 'Write', file_path: `${ROOT}/${WORKFLOW}`, content: both } as never)
+    const write = (name: string, content: string) => $.tool.call({ tool: 'Write', file_path: `${ROOT}/.github/workflows/${name}.yml`, content } as never)
+    await write('release', both)
+    await write('lint', both)
     const line = 'a commit SHA was not resolved: api.github.com answered HTTP 403 for actions/cache@main'
     expect(w.logs.filter(l => l.startsWith('a commit SHA was not resolved'))).toEqual([line])
     // An edit whose every lookup resolves forgets the error, so the next failure is logged again.
-    await $.tool.call({ tool: 'Write', file_path: `${ROOT}/${WORKFLOW}`, content: '  - uses: actions/checkout@v4' } as never)
-    await $.tool.call({ tool: 'Write', file_path: `${ROOT}/${WORKFLOW}`, content: both } as never)
+    await write('deploy', '  - uses: actions/checkout@v4')
+    await write('pages', both)
     expect(w.logs.filter(l => l.startsWith('a commit SHA was not resolved'))).toEqual([line, line])
   })
 
@@ -762,4 +797,36 @@ describe('action-pin', () => {
     await prompt('after')
     expect(notes.at(-1)).toEqual([])
   })
+
+  test('an edit that changes only the ref inside a uses line gets the note', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.files.set(`${ROOT}/${WORKFLOW}`, '  - uses: actions/checkout@v3\n')
+    const r = await edit($, WORKFLOW, 'checkout@v3', 'checkout@v4')
+    expect(r.context?.[0]).toContain(`actions/checkout@v4 → ${SHA}`)
+    expect(w.logs).toEqual([`${WORKFLOW} uses actions by a moving ref: actions/checkout@v4 → ${SHA}`])
+  })
+
+  test('a write over a workflow names only the moving refs the workflow did not have', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.files.set(`${ROOT}/${WORKFLOW}`, '  - uses: actions/cache@v4\n')
+    const content = '  - uses: actions/cache@v4\n  - uses: actions/checkout@v4\n'
+    const r = await $.tool.call({ tool: 'Write', file_path: `${ROOT}/${WORKFLOW}`, content } as never)
+    expect(r.context?.[0]).toContain('actions/checkout@v4')
+    expect(r.context?.[0]).not.toContain('actions/cache@v4')
+    expect(w.urls).toEqual(['https://api.github.com/repos/actions/checkout/commits/v4'])
+  })
+
+  test('an edit whose workflow cannot be read before it runs stands, and the person reads that it was not checked', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.files.set(`${ROOT}/${WORKFLOW}`, '  - run: npm ci\n')
+    w.existsFails = true
+    const r = await edit($, WORKFLOW, '  - run: npm ci', '  - uses: actions/checkout@v4')
+    expect(r.result).toBe('ok')
+    expect(w.files.get(`${ROOT}/${WORKFLOW}`)).toBe('  - uses: actions/checkout@v4\n')
+    expect(w.logs).toEqual(['the edit was not checked: no implementation for fs.exists'])
+  })
+
 })
