@@ -158,6 +158,10 @@ describe('prompt-deck', () => {
       await $.session.start({ surface: null, isInteractive: true, cwd: nested })
       expect((await $.command.run(run('list'))).text, top).toBe('on · project app\n1. devam et (4)')
     }
+    // Once more where git does not run at all.
+    w.gitFails = true
+    await $.session.start({ surface: null, isInteractive: true, cwd: nested })
+    expect((await $.command.run(run('list'))).text, 'no git').toBe('on · project app\n1. devam et (4)')
     await $.prompt.submit(typed('başka'))
     expect(Object.keys(w.store).filter(k => k.startsWith('counts:'))).toEqual(['counts:/Users/u/app'])
   })
