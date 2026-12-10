@@ -780,6 +780,24 @@ describe('action-pin', () => {
     ])
   })
 
+  test('a turn that ends while the mod is off owes nothing, also once it is on again', async ($, on) => {
+    const w = world(on)
+    const notes: string[][] = []
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    on('prompt.submit', (_, e) => {
+      notes.push([...(e.context ?? [])])
+      return { text: e.text }
+    })
+    await started($)
+    await edit($, WORKFLOW, '', '  - uses: actions/checkout@v4')
+    w.files.set(`${ROOT}/${WORKFLOW}`, '  - uses: actions/checkout@v4\n')
+    await $.command.run(run('off'))
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+    await $.command.run(run('on'))
+    await $.prompt.submit({ text: 'next', origin: { kind: 'composer' }, wait: false })
+    expect(notes).toEqual([[]])
+  })
+
   test('two steps that fail in turn write one line each', async ($, on) => {
     const w = world(on)
     on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
