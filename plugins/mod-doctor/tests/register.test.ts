@@ -70,6 +70,8 @@ function world(on: On, record: string, env: Record<string, string> = { HOME: '/U
   })
   mock.env(on, env)
   on('session.start', (_, e) => ({ cwd: e.cwd }))
+  // The directory the session started in, which a Bash cd does not move.
+  on('session.root', () => ({ value: '/work' }))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
@@ -228,6 +230,18 @@ describe('mod-doctor', () => {
     }))
     await started($)
     expect(w.logs).toEqual(['2 plugin(s) are behind their clone: cache-warm 0.4.0 → 0.5.0, sidebar 0.4.1 → 0.5.0'])
+  })
+
+  test("a reload after a cd still reads this project's record, the one of the directory the session started in", async ($, on) => {
+    const w = world(on, JSON.stringify({
+      plugins: {
+        // This project pins an older version over the user install.
+        'cache-warm@kilimcininkoroglu-mods': [{ scope: 'user', version: '0.5.0' }, { scope: 'project', version: '0.4.0', projectPath: '/work' }],
+      },
+    }))
+    // A Bash cd took the shell out of the project, then the module loaded again: the engine starts the session there.
+    await $.session.start({ surface: null, isInteractive: true, cwd: '/scratch' })
+    expect(w.logs).toEqual(['1 plugin(s) are behind their clone: cache-warm 0.4.0 → 0.5.0'])
   })
 
   test('CLAUDE_CONFIG_DIR moves the record and the clones, as it moves them for the host', async ($, on) => {

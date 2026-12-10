@@ -212,7 +212,8 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const r = await next(e)
     await readSettings($, state)
-    state.cwd = e.cwd
+    // The start directory: a reload after a Bash cd starts the session in the shell's directory.
+    state.cwd = await $.session.root()
     state.config = configDirOf(await $.env.get('CLAUDE_CONFIG_DIR'), await $.env.get('HOME'))
     await $.command.register({
       name: 'mod-doctor',
