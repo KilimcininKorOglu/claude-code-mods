@@ -36,10 +36,10 @@ const run = (args: string): CommandRunInput => ({
  * `store` is the store every window shares, which a test writes as another window; `storeFails` makes
  * every read of it fail.
  */
-type World = { file: string; readFails: boolean; gone: boolean; reads: number; logs: string[]; cwd: string; root?: string; store: Map<string, unknown>; storeFails?: true }
+type World = { file: string; readFails: boolean; gone: boolean; reads: number; logs: string[]; cwd: string; root?: string; store: Map<string, unknown>; storeFails?: true; commands: string[] }
 
 function world(on: On): World {
-  const w: World = { file: '', readFails: false, gone: false, reads: 0, logs: [], cwd: ROOT, store: new Map() }
+  const w: World = { file: '', readFails: false, gone: false, reads: 0, logs: [], cwd: ROOT, store: new Map(), commands: [] }
   on('store.get', (_, e) => {
     if (w.storeFails === true) throw new Error('the store file is locked')
     return { value: w.store.get(e.key) }
@@ -52,7 +52,10 @@ function world(on: On): World {
   on('session.root', () => ({ value: w.root ?? w.cwd }))
   // The shell's directory, which a Bash `cd` moves; the mod must not take its root from it.
   on('session.cwd', () => ({ value: w.cwd }))
-  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('command.register', (_, e) => {
+    w.commands.push(e.name)
+    return { value: { command: e.name } }
+  })
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('fs.exists', () => ({ value: !w.gone }))
   on('fs.read', () => {
@@ -281,6 +284,29 @@ describe('sql-concat-watch', () => {
     const r = await $.tool.call({ tool: 'Bash', command: 'git commit -m x' } as never)
     expect(r.deny).toBe(undefined)
     expect(r.result).toBe('ok')
+  })
+
+  // A step of the mod's own that failed lets the session start go on, with one line said once.
+  test('a session start whose store read fails goes on, registers the command and says so once', async ($, on) => {
+    const w = world(on)
+    w.storeFails = true
+    await started($)
+    expect(w.commands).toEqual(['sql-concat-watch'])
+    expect(w.logs).toEqual([expect.stringMatching(/^the session start step failed, no implementation for store\.get/)])
+    await started($)
+    expect(w.logs).toHaveLength(1)
+  })
+
+  // A step that fails does not keep the others from running: the root git answers is still read.
+  test('a session start whose store read fails still reads the root paths are shown against', async ($, on) => {
+    const w = world(on)
+    on('process.run', () => ({ value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: '/Users/u\n', stderr: '' } }))
+    w.storeFails = true
+    await started($)
+    w.storeFails = undefined
+    w.file = `${QUERY}\n`
+    await $.tool.call({ tool: 'Edit', file_path: '/Users/u/lib/q.ts', old_string: 'const q = ""', new_string: QUERY } as never)
+    expect(w.logs.at(-1)).toBe('SQL built from strings: lib/q.ts:1')
   })
 
   test('the turn end reads the open file again and the next prompt carries the note', async ($, on) => {

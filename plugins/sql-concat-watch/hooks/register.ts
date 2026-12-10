@@ -12,12 +12,18 @@ type Finding = { path: string; lines: string[]; places: string[] }
 
 /**
  * The on/off setting and the mode as the store held them at the last read, whether a read error was
- * logged, the open findings by shown path, whether the model is owed a note for them, and the root read
- * once at the session's start from the directory it started in (`shownRootOf`). A path is shown against
- * that root, not against `$.session.cwd()`, because a Bash `cd` moves the session's directory and would
- * then leave every path outside it written in full.
+ * logged, the open findings by shown path, whether the model is owed a note for them, the last failure line
+ * of each step (`logOnce`), and the root read once at the session's start from the directory it started in
+ * (`shownRootOf`). A path is shown against that root, not against `$.session.cwd()`, because a Bash `cd`
+ * moves the session's directory and would then leave every path outside it written in full.
  */
-type State = { enabled: boolean; mode: Mode; reported: boolean; open: Map<string, Finding>; owed: boolean; root?: string }
+type State = { enabled: boolean; mode: Mode; reported: boolean; open: Map<string, Finding>; owed: boolean; lastErrors: Map<string, string>; root?: string }
+
+/** Writes a step's failure line once, and again only when the step fails another way. */
+function logOnce($: EngineInterface, state: State, step: string, text: string): void {
+  if (text !== state.lastErrors.get(step)) $.ui.log(text)
+  state.lastErrors.set(step, text)
+}
 
 /**
  * Reads the on/off setting and the mode from the store, which every window shares, so a change made in
@@ -162,6 +168,33 @@ function failureText(error: { message?: string }): string {
   return bareError(error.message ?? 'it took too long')
 }
 
+/**
+ * The session start's steps, each run whatever another one does: a store that cannot be read leaves the
+ * command and the root in place. Every failure is thrown afterwards in one error for the hook's `.catch` to
+ * report.
+ */
+async function startSteps($: EngineInterface, state: State): Promise<void> {
+  const settled = await Promise.allSettled([
+    $.command.register({ name: 'sql-concat-watch', description: 'SQL an edit builds from strings: status, on, off, mode (sql-concat-watch)', argumentHint: '[on | off | mode note | deny]' }),
+    readSettings($, state),
+    shownRootOf($).then(root => { state.root = root }),
+  ])
+  const failed = settled.filter((s): s is PromiseRejectedResult => s.status === 'rejected')
+  if (failed.length > 0) throw new Error(failed.map(f => failureText(f.reason as { message?: string })).join('; '))
+}
+
+/**
+ * A failed hook's `.catch`: the event goes on as it would without the mod, and the person reads the line
+ * once until the step fails another way. Every hook here but the gate calls `next` before a step of its own,
+ * so an event that failed beneath the mod rejects the replay again, and that rejection reaches the caller as
+ * it came, with no line from the mod.
+ */
+async function goOn<R>($: EngineInterface, state: State, step: string, line: string, replay: () => Promise<R>): Promise<R> {
+  const r = await replay()
+  logOnce($, state, step, line)
+  return r
+}
+
 async function setMode($: EngineInterface, state: State, word: string): Promise<string> {
   const mode = modeOf(word)
   if (mode === undefined) return 'mode expects note or deny'
@@ -189,15 +222,13 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
 }
 
 export const register: Register = on => {
-  const state: State = { enabled: true, mode: 'note', reported: false, open: new Map(), owed: false }
+  const state: State = { enabled: true, mode: 'note', reported: false, open: new Map(), owed: false, lastErrors: new Map() }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
-    await $.command.register({ name: 'sql-concat-watch', description: 'SQL an edit builds from strings: status, on, off, mode (sql-concat-watch)', argumentHint: '[on | off | mode note | deny]' })
-    await readSettings($, state)
-    state.root = await shownRootOf($)
+    await startSteps($, state)
     return r
-  })
+  }).catch(($, e, next) => goOn($, state, 'session start', `the session start step failed, ${failureText(next.error)}`, () => next(e)))
 
   // The engine prints the plugin name in front of command text and log lines, so the texts do not repeat it.
   on('command.run', { command: 'sql-concat-watch' }, async ($, e) => ({ text: await runCommand($, state, String(e.args ?? '')) }))
