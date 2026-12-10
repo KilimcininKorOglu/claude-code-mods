@@ -1,4 +1,4 @@
-import { asksVerbose, ENV_OPTIONS, optionWords } from './filters/common'
+import { asksVerbose, ENV_OPTIONS, optionWords, type OptionSpec } from './filters/common'
 import { hidesStdout, isAssignment, parse, type Segment, type Stage, type Token } from './shell'
 
 /** The variable that leaves one call's output as it is: `BASH_DIET_RAW=1 git diff`. */
@@ -40,8 +40,34 @@ const QUIET = new Set([
   'chmod', 'chown', 'touch', 'true', 'false', ':', 'sleep', 'wait', 'trap', 'alias', 'umask', 'shopt',
 ])
 
-/** Wrappers that take no argument of their own. */
-const PLAIN_WRAPPERS = new Set(['command', 'builtin', 'exec', 'noglob', 'nocorrect', 'nohup', 'time', 'sudo'])
+/** A wrapper: its options, read as getopt reads them, and how many operands it takes before the command. */
+type Wrapper = OptionSpec & { operands?: number }
+
+/**
+ * The wrappers a command is read through, with the options that take a value from their man pages: timeout
+ * (GNU), nice (BSD and GNU), sudo, time (BSD and GNU), env, and bash's `exec [-cl] [-a name]` and `command
+ * [-pVv]`. A `stops` option makes the wrapper run no command of its own: `command -v` names where a command
+ * is, `sudo -l` lists rights, `sudo -e` edits a file.
+ */
+const WRAPPERS = new Map<string, Wrapper>([
+  ['command', { values: [], stops: ['-v', '-V'] }],
+  ['builtin', { values: [] }],
+  ['exec', { values: ['-a'] }],
+  ['noglob', { values: [] }],
+  ['nocorrect', { values: [] }],
+  ['nohup', { values: [] }],
+  ['time', { values: ['-f', '-o', '--format', '--output'] }],
+  ['sudo', {
+    values: ['-C', '-D', '-g', '-p', '-R', '-r', '-T', '-t', '-U', '-u', '--chdir', '--chroot', '--close-from', '--command-timeout', '--group', '--host', '--other-user', '--prompt', '--role', '--type', '--user'],
+    stops: ['-e', '-h', '-K', '-l', '-V', '-v', '--edit', '--help', '--list', '--remove-timestamp', '--validate', '--version'],
+  }],
+  ['env', ENV_OPTIONS],
+  ['nice', { values: ['-n', '--adjustment'] }],
+  ['timeout', { values: ['-k', '-s', '--kill-after', '--signal'], operands: 1 }],
+])
+
+/** A command word's name without its directory: `/usr/bin/env` is `env`. */
+const baseName = (word: string): string => word.split('/').pop() ?? word
 
 /** Stages after a producer that only cut its output, so the producer's filter still reads it. */
 const CUTTERS = new Set(['cat', 'head', 'tail'])
@@ -61,27 +87,18 @@ function asksRaw(segments: Segment[]): boolean {
 }
 
 /**
- * How many words `timeout`, `nice` or `env` take before the command they wrap. `env` wraps only when a
- * command follows its options and variables; alone it is the command, and it prints the environment.
+ * How many words a wrapper takes before the command it wraps, itself included, or 0 when the word is no
+ * wrapper. A wrapper wraps only when a command follows its options, operands and variables; alone, or with
+ * one of its `stops`, it is the command (`env` alone prints the environment).
  */
 function wrapperLength(words: Token[], at: number): number {
-  const name = words[at]?.text ?? ''
-  if (PLAIN_WRAPPERS.has(name)) return 1
-  if (name === 'env') {
-    const options = optionWords(words.slice(at + 1).map(w => w.text), ENV_OPTIONS)
-    if (options === undefined) return 0
-    return words.slice(at + 1 + options).some(w => !isAssignment(w.text)) ? options + 1 : 0
-  }
-  if (name === 'nice') return optionsLength(words, at + 1, /^-(n)?\d*$|^--adjustment=/) + 1
-  if (name === 'timeout') return optionsLength(words, at + 1, /^-/) + 2
-  return 0
-}
-
-/** The words from `from` that match `option`; `-n 5` and `-s KILL` take the word after them too. */
-function optionsLength(words: Token[], from: number, option: RegExp): number {
-  let i = from
-  while (i < words.length && option.test(words[i]?.text ?? '')) i += /^-[nsk]$/.test(words[i]?.text ?? '') ? 2 : 1
-  return i - from
+  const wrapper = WRAPPERS.get(baseName(words[at]?.text ?? ''))
+  if (wrapper === undefined) return 0
+  const rest = words.slice(at + 1).map(w => w.text)
+  const options = optionWords(rest, wrapper)
+  if (options === undefined) return 0
+  const taken = options + (wrapper.operands ?? 0)
+  return rest.slice(taken).some(w => !isAssignment(w)) ? taken + 1 : 0
 }
 
 /** The stage's words after its variables and wrappers, and whether a wrapper forbids a flag. */
@@ -93,7 +110,7 @@ export function peel(words: Token[]): { words: Token[]; noFlags: boolean } {
     if (isAssignment(text)) { at += 1; continue }
     const n = wrapperLength(words, at)
     if (n === 0) break
-    noFlags ||= NO_FLAG_WRAPPERS.has(text)
+    noFlags ||= NO_FLAG_WRAPPERS.has(baseName(text))
     at += n
   }
   return { words: words.slice(at), noFlags }

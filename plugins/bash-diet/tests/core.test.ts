@@ -49,6 +49,26 @@ describe('shell reading', () => {
     expect(parse('a; b &').segments.map(g => g.background)).toEqual([false, true])
   })
 
+  // The options that take a value come from the man pages of timeout (GNU), nice (BSD and GNU), sudo and
+  // time (BSD and GNU), and from bash's `exec [-cl] [-a name]` and `command [-pVv]`.
+  test('a wrapper reads its options as the wrapper does, an option that takes a value with that value', () => {
+    for (const cmd of [
+      'timeout --signal KILL 60 git status', 'timeout --signal=KILL 60 git status', 'timeout --kill-after 5 60 git status', 'timeout -k5 60 git status', 'timeout -v 60 git status',
+      'nice --adjustment 5 git status', 'nice -n5 git status', 'nice -5 git status', 'nice -n 5 -- git status',
+      'sudo -u bob git status', 'sudo --user bob git status', 'sudo -E -u bob git status', 'sudo -ubob git status',
+      'exec -a name git status', 'time -p git status', '/usr/bin/time -o out.txt git status',
+      '/usr/bin/env FOO=1 git status', '/usr/bin/timeout 5 git status', '/usr/bin/sudo git status',
+    ]) {
+      expect(words(cmd), cmd).toEqual(['git', 'status'])
+    }
+    // These run no command of their own: `command -v` names where git is, `sudo -l` lists rights, `sudo -e` edits.
+    for (const cmd of ['command -v git', 'command -V git', 'sudo -l', 'sudo -e /etc/hosts', 'sudo -lu bob']) {
+      expect(words(cmd)?.[0], cmd).toBe(cmd.split(' ')[0])
+    }
+    const r = read('/usr/bin/sudo git log')
+    expect(r.kind === 'target' && r.target.canAddFlags).toBe(false)
+  })
+
   test('a flag goes after the subcommand, and only where nothing else joins the command', () => {
     const r = read('go test ./... -run X')
     if (r.kind !== 'target') throw new Error(r.kind)
