@@ -54,6 +54,7 @@ type World = {
   statDown?: true
   statWithheld?: true
   startFails?: true
+  registerFails?: true
   commands: string[]
   links: Map<string, string>
   stats: string[]
@@ -133,6 +134,7 @@ function world(on: On): World {
   // The shell's directory, which a Bash `cd` moves; the mod must not take its root from it.
   on('session.cwd', () => ({ value: w.cwd }))
   on('command.register', (_, e) => {
+    if (w.registerFails === true) throw new Error('the command table is locked')
     w.commands.push(e.name)
     return { value: { command: e.name } }
   })
@@ -651,6 +653,24 @@ describe('config-parse', () => {
     await started($)
     expect(w.logs).toHaveLength(2)
     expect(w.logs[1]).toMatch(/^the session start step failed, no implementation for session\.root/)
+    // Two steps that fail together are both named: neither failure is dropped for the other.
+    w.rootFails = undefined
+    w.registerFails = true
+    w.storeFails = true
+    await started($)
+    expect(w.logs[2]).toBe('the session start step failed, no implementation for command.register; no implementation for store.get')
+  })
+
+  // A step that fails does not keep the others from running: the root git answers is still read.
+  test('a session start whose store read fails still reads the root files are shown against', async ($, on) => {
+    const w = world(on)
+    w.top = '/Users/u'
+    w.storeFails = true
+    await started($)
+    w.storeFails = undefined
+    w.file = '{"a": 1,}'
+    await $.tool.call({ tool: 'Edit', file_path: '/Users/u/lib/a.json', old_string: 'a', new_string: 'b' } as never)
+    expect(w.logs.at(-1)).toMatch(/^lib\/a\.json does not parse as JSON: /)
   })
 
   test('a turn end whose step fails keeps its answer, says so once, and measures again once the store answers', async ($, on) => {

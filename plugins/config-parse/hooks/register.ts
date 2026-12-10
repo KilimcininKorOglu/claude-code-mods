@@ -198,6 +198,23 @@ async function recheckOpen($: EngineInterface, state: State): Promise<void> {
 }
 
 /**
+ * The session start's steps, each run whatever another one does: a store that cannot be read leaves the
+ * command and the root in place. Every failure is thrown afterwards in one error for the hook's `.catch` to
+ * report.
+ */
+async function startSteps($: EngineInterface, state: State): Promise<void> {
+  const settled = await Promise.allSettled([
+    $.command.register({ name: 'config-parse', description: 'JSON, YAML, TOML and .env files an edit broke: status, on, off, mode note | deny (config-parse)', argumentHint: '[on | off | mode note | mode deny]' }),
+    readSettings($, state),
+    // The directory the session started in: a reload runs the start again at the shell's directory, which a Bash
+    // `cd` moved, in `e.cwd` and in `$.session.cwd()` alike.
+    $.session.root().then(async start => { state.root = await shownRootOf($, start) }),
+  ])
+  const failed = settled.filter((s): s is PromiseRejectedResult => s.status === 'rejected')
+  if (failed.length > 0) throw new Error(failed.map(f => failureText(f.reason as { message?: string })).join('; '))
+}
+
+/**
  * The failure as the person reads it. The engine hands the same failure to the Edit hook bare and to the
  * Write hook behind a `HooksError: ` prefix; dropping it lets `logOnce` see one failure, not two.
  */
@@ -247,11 +264,7 @@ export const register: Register = on => {
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
-    await $.command.register({ name: 'config-parse', description: 'JSON, YAML, TOML and .env files an edit broke: status, on, off, mode note | deny (config-parse)', argumentHint: '[on | off | mode note | mode deny]' })
-    await readSettings($, state)
-    // The directory the session started in: a reload runs this hook again at the shell's directory, which a Bash
-    // `cd` moved, in `e.cwd` and in `$.session.cwd()` alike.
-    state.root = await shownRootOf($, await $.session.root())
+    await startSteps($, state)
     return r
   }).catch(($, e, next) => goOn($, state, 'session start', `the session start step failed, ${failureText(next.error)}`, () => next(e)))
 
