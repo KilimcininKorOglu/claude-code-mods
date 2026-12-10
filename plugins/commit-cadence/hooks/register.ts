@@ -205,11 +205,13 @@ async function afterTurn($: EngineInterface, state: State): Promise<void> {
 async function setEnabled($: EngineInterface, state: State, on: boolean): Promise<string> {
   if (!on) await mergeStoredKeys($, state)
   state.enabled = on
-  await $.store.set(ENABLED_KEY, on)
+  // The finding is forgotten before the setting is stored: a forget the store refuses leaves the mod on with
+  // its finding, and a setting it refuses leaves the mod on with nothing reported, so the next turn reports again.
   if (!on) {
+    await saveOpen($, state.root, [], state.keys)
     forgetOpen(state)
-    await saveOpen($, state.root, state.open, state.keys)
   }
+  await $.store.set(ENABLED_KEY, on)
   return on ? 'on: the tree is measured at the end of each turn' : 'off: the tree is not measured'
 }
 

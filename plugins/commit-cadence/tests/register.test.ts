@@ -412,6 +412,38 @@ describe('commit-cadence', () => {
     expect(store['open:/work']).toEqual({ paths: [], keys: ['dirty-3'] })
   })
 
+  // The person's decision on the order of off: the finding is forgotten first, then the setting is stored.
+  test('an off whose forget the store refuses fails, and stores, forgets and turns off nothing', async ($, on) => {
+    const store: Record<string, unknown> = {}
+    const w = world(on, store)
+    await started($)
+    w.status = DIRTY
+    await $.turn.complete(turn())
+    const held = JSON.parse(JSON.stringify(store)) as Record<string, unknown>
+    w.unwritable = ['open:/work']
+    await expect($.command.run(run('off'))).rejects.toThrow(/^no implementation for command\.run/)
+    expect(store).toEqual(held)
+    w.unwritable = undefined
+    await $.turn.complete(turn())
+    expect(w.logs).toEqual(['2 uncommitted file(s): src/app.ts, src/new.ts'])
+    await $.prompt.submit(prompt())
+    expect(w.contexts.at(-1)).toEqual([noteText(['src/app.ts', 'src/new.ts'])])
+  })
+
+  test('an off whose setting the store refuses fails after the finding is forgotten, so the mod stays on and the next turn reports the tree again', async ($, on) => {
+    const store: Record<string, unknown> = {}
+    const w = world(on, store)
+    await started($)
+    w.status = DIRTY
+    await $.turn.complete(turn())
+    w.unwritable = ['enabled']
+    await expect($.command.run(run('off'))).rejects.toThrow(/^no implementation for command\.run/)
+    expect(store).toEqual({ 'open:/work': { paths: [], keys: ['dirty-2'] } })
+    w.unwritable = undefined
+    await $.turn.complete(turn())
+    expect(w.logs).toEqual(['2 uncommitted file(s): src/app.ts, src/new.ts', '2 uncommitted file(s): src/app.ts, src/new.ts'])
+  })
+
   test('off in another window keeps the keys that window stored with the ones this window drew', async ($, on) => {
     const store: Record<string, unknown> = {}
     const w = world(on, store)
