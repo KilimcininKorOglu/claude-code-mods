@@ -29,6 +29,20 @@ function errorText(err: unknown): string {
 }
 
 /**
+ * The on/off setting for a hook that acts on it, read from the store again: undefined when the store
+ * cannot be read, said once. A read or a rules file is then still recorded, so a change after it is not
+ * lost, and a call or a prompt changes nothing until the setting reads.
+ */
+async function settingOf($: EngineInterface, state: State): Promise<boolean | undefined> {
+  try {
+    return (await $.store.get(ENABLED_KEY)) !== false
+  } catch (err) {
+    logOnce($, state, 'setting', `the on/off setting was not read, so a read or a rules file is still recorded, and a call or a prompt changes nothing until it reads: ${errorText(err)}`)
+    return undefined
+  }
+}
+
+/**
  * Logs a step's line once until that step writes a different one, so a failure at every call writes one
  * line per step, also while two steps fail in turn.
  */
@@ -293,8 +307,7 @@ export const register: Register = on => {
   on('skill.prompt', async ($, e, next) => {
     const r = await next(e)
     await startTime($, state)
-    await readSettings($, state)
-    if (!state.enabled) return r
+    if ((await settingOf($, state)) !== true) return r
     try {
       const text = await callText($, state, e.skill, r.text)
       return text === r.text ? r : { ...r, text }
@@ -309,20 +322,18 @@ export const register: Register = on => {
     const r = await next(e)
     await startTime($, state)
     if (e.agentId !== undefined || r.deny !== undefined || r.isError === true) return r
-    await readSettings($, state)
-    if (!state.enabled) return r
+    if ((await settingOf($, state)) === false) return r
     try {
       await recordRead($, state, e.file_path)
     } catch (err) {
       logOnce($, state, `read ${e.file_path}`, `the write time of ${e.file_path} was not read, so a change to it is not noticed: ${errorText(err)}`)
     }
     return r
-  })
+  }).catch(($, e, next) => goOn($, state, 'read', next, () => next(e)))
 
   on('prompt.attachment', { type: 'instructions' }, async ($, e, next) => {
     await startTime($, state)
-    await readSettings($, state)
-    if (state.enabled) await recordRules($, state, e.text)
+    if ((await settingOf($, state)) !== false) await recordRules($, state, e.text)
     return next(e)
   })
 
@@ -331,9 +342,8 @@ export const register: Register = on => {
     await startTime($, state)
     // No rules file was recorded, so there is nothing to compare.
     if (state.rules.size === 0) return next(e)
-    await readSettings($, state)
-    if (!state.enabled) return next(e)
+    if ((await settingOf($, state)) !== true) return next(e)
     const notes = await changeNotes($, state)
     return notes.length === 0 ? next(e) : next({ ...e, context: [...(e.context ?? []), ...notes] })
-  })
+  }).catch(($, e, next) => goOn($, state, 'prompt', next, () => next(e)))
 }

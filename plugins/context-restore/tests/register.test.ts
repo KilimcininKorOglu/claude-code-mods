@@ -29,6 +29,8 @@ const LINT_FILE = '/Users/u/.claude/plugins/cache/tool/commands/lint.md'
 const CONFIG_LINE = 'the config directory was not read, so a personal or plugin command and the global rules are not checked: no implementation for env.get'
 const UNSET_LINE = 'neither CLAUDE_CONFIG_DIR nor HOME is set, so a personal or plugin command and the global rules are not checked'
 const CLOCK_LINE = 'the session start time was not read, so the session counts as started when it first reads: no implementation for clock.now'
+const SETTING_LINE = 'the on/off setting was not read, so a read or a rules file is still recorded, and a call or a prompt changes nothing until it reads: no implementation for store.get'
+const RULES_ATTACHMENT = `Contents of ${RULES_FILE} (user's private global instructions for all projects):\n\nUse parameters.`
 
 const run = (args: string): CommandRunInput => ({ command: 'context-restore', args, origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
 
@@ -139,9 +141,16 @@ function world(on: On, env: Record<string, string> = { HOME: '/Users/u' }): Worl
     return { value: f.text }
   })
   on('skill.prompt', (_, e) => ({ text: e.text }))
-  on('tool.call', { tool: 'Read' }, (_, e) => (w.files.has(e.file_path) ? { result: 'text' } : { result: 'no file', isError: true }) as never)
+  on('tool.call', { tool: 'Read' }, (_, e) => {
+    failIf(fail, 'tool.call')
+    return (w.files.has(e.file_path) ? { result: 'text' } : { result: 'no file', isError: true }) as never
+  })
   on('prompt.attachment', (_, e) => ({ text: e.text }))
-  on('prompt.submit', (_, e) => { w.notes.push([...(e.context ?? [])]); return { text: e.text } })
+  on('prompt.submit', (_, e) => {
+    failIf(fail, 'prompt.submit')
+    w.notes.push([...(e.context ?? [])])
+    return { text: e.text }
+  })
   return w
 }
 
@@ -540,6 +549,95 @@ describe('context-restore', () => {
     expect((await $.command.run(run('on'))).text).toBe('on: a call of a changed skill or command gets its current text, and a changed rules file reaches the model')
     expect((await $.command.run(run(''))).text).toBe('on · every skill and command call is checked against its file, 0 rules file(s) watched')
     expect(w.logs).toEqual([CLOCK_LINE, ROOT_LINE, CONFIG_LINE])
+  })
+
+  test('a call whose setting cannot be read keeps the engine\'s text, says so once, and gets the current text once it reads', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.files.set(SKILL_FILE, { text: '---\nname: rules-skill\n---\n\n# Rules\n\nRule two.\n', mtimeMs: T0 + 10 })
+    w.fail.add('store.get')
+    expect(await call($, 'rules-skill', SKILL)).toBe(SKILL)
+    expect(await call($, 'rules-skill', SKILL)).toBe(SKILL)
+    expect(w.logs).toEqual([SETTING_LINE])
+    w.fail.delete('store.get')
+    expect(await call($, 'rules-skill', SKILL)).toBe(`Base directory for this skill: ${SKILL_DIR}\n\n# Rules\n\nRule two.\n`)
+  })
+
+  test('a prompt whose setting cannot be read sends no note, says so once, and the next prompt that reads it sends the note once', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await $.prompt.attachment({ type: 'instructions', text: RULES_ATTACHMENT, origin: { kind: 'engine' } })
+    w.files.set(RULES_FILE, { text: 'Use parameters, always.', mtimeMs: T0 + 10 })
+    w.fail.add('store.get')
+    await prompt($)
+    await prompt($)
+    expect(w.notes).toEqual([[], []])
+    expect(w.logs).toEqual([SETTING_LINE])
+    w.fail.delete('store.get')
+    await prompt($)
+    await prompt($)
+    expect(w.notes.slice(2).map(n => n.length)).toEqual([1, 0])
+  })
+
+  test('a read whose setting cannot be read is still recorded, so a later call asks to read the changed file again', async ($, on) => {
+    const w = world(on)
+    const ssrf = `${SKILL_DIR}/subcommands/ssrf.md`
+    w.files.set(ssrf, { text: 'Check fetch calls.', mtimeMs: T0 - 5 })
+    await started($)
+    w.fail.add('store.get')
+    await read($, ssrf)
+    expect(w.logs).toEqual([SETTING_LINE])
+    w.fail.delete('store.get')
+    w.files.set(ssrf, { text: 'Check fetch calls and redirects.', mtimeMs: T0 + 10 })
+    expect((await call($, 'rules-skill', SKILL)).endsWith('read them again before you use them: subcommands/ssrf.md')).toBe(true)
+  })
+
+  test('rules files whose setting cannot be read are still recorded, so a later prompt sends the changed one', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.fail.add('store.get')
+    await $.prompt.attachment({ type: 'instructions', text: RULES_ATTACHMENT, origin: { kind: 'engine' } })
+    expect(w.logs).toEqual([SETTING_LINE])
+    w.fail.delete('store.get')
+    w.files.set(RULES_FILE, { text: 'Use parameters, always.', mtimeMs: T0 + 10 })
+    await prompt($)
+    expect(w.notes.at(-1)?.[0]?.endsWith('\n\nUse parameters, always.')).toBe(true)
+  })
+
+  test('a read while the mod is off is not recorded, so a call after on names nothing', async ($, on) => {
+    const w = world(on)
+    const ssrf = `${SKILL_DIR}/subcommands/ssrf.md`
+    w.files.set(ssrf, { text: 'Check fetch calls.', mtimeMs: T0 - 5 })
+    await started($)
+    w.store.set('enabled', false)
+    await read($, ssrf)
+    w.store.set('enabled', true)
+    w.files.set(ssrf, { text: 'Check fetch calls and redirects.', mtimeMs: T0 + 10 })
+    expect(await call($, 'rules-skill', SKILL)).toBe(SKILL)
+    expect(w.logs).toEqual([])
+  })
+
+  test('rules files read while the mod is off are not recorded, so a prompt after on sends nothing', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.store.set('enabled', false)
+    await $.prompt.attachment({ type: 'instructions', text: RULES_ATTACHMENT, origin: { kind: 'engine' } })
+    w.store.set('enabled', true)
+    w.files.set(RULES_FILE, { text: 'Use parameters, always.', mtimeMs: T0 + 10 })
+    await prompt($)
+    expect(w.notes).toEqual([[]])
+    expect((await $.command.run(run(''))).text).toBe('on · every skill and command call is checked against its file, 0 rules file(s) watched')
+  })
+
+  test('a read or a prompt that fails beneath the mod reaches the caller as it came, with no line from the mod', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await $.prompt.attachment({ type: 'instructions', text: RULES_ATTACHMENT, origin: { kind: 'engine' } })
+    w.fail.add('tool.call')
+    w.fail.add('prompt.submit')
+    await expect(read($, SKILL_FILE)).rejects.toThrow(/^no implementation for tool\.call/)
+    await expect(prompt($)).rejects.toThrow(/^no implementation for prompt\.submit/)
+    expect(w.logs).toEqual([])
   })
 
   withSidebar('an open sidebar takes the line and the transcript stays clean', async ($, on) => {
