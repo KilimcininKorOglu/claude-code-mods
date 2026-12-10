@@ -42,10 +42,20 @@ const run = (args: string): CommandRunInput => ({
 /**
  * Files by absolute path; `staged` is the index git answers with, `logs` the logged lines, `top` the
  * repository git answers for a directory inside it, `cwd` the shell's directory, which a Bash `cd` moves,
- * `root` the directory the session started in, `store` the store every window shares, which a test writes
- * as another window.
+ * `root` the directory the session started in, `topFails` makes the root lookup not run at all, `store` the
+ * store every window shares, which a test writes as another window.
  */
-type World = { files: Map<string, string>; staged: string[]; reads: number; logs: string[]; top: string; cwd: string; root?: string; store: Map<string, unknown> }
+type World = {
+  files: Map<string, string>
+  staged: string[]
+  reads: number
+  logs: string[]
+  top: string
+  topFails?: true
+  cwd: string
+  root?: string
+  store: Map<string, unknown>
+}
 
 function isDirPath(w: World, path: string): boolean {
   return [...w.files.keys()].some(f => f.startsWith(`${path}/`))
@@ -87,7 +97,10 @@ function world(on: On, files: Record<string, string>): World {
   })
   on('process.run', (_, e) => {
     const { argv, init } = e as unknown as { argv: string[]; init?: { cwd?: string } }
-    if (argv.includes('--show-toplevel')) return { value: topAnswer(w, init?.cwd ?? w.cwd) }
+    if (argv.includes('--show-toplevel')) {
+      if (w.topFails === true) throw new Error('git did not run')
+      return { value: topAnswer(w, init?.cwd ?? w.cwd) }
+    }
     return { value: { exitCode: 0, stdout: w.staged.map(p => `${p}\0`).join(''), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('tool.call', { tool: 'Bash' }, () => ({ result: 'ok' }))
@@ -166,6 +179,12 @@ describe('i18n-watch', () => {
       await edit(w, $, `src/${name}.vue`, "{{ $t('checkout.title') }}", "{{ $t('checkout.vat') }}")
       expect(w.logs.at(-1), top).toBe(`keys src/${name}.vue uses that the locale files lack: checkout.vat:1 (missing in de, tr)`)
     }
+    // Once more where git does not run at all.
+    w.topFails = true
+    await $.session.start({ surface: null, isInteractive: true, cwd: nested })
+    await $.turn.start({ text: 'go', turnId: 't-C' } as never)
+    await edit(w, $, 'src/C.vue', "{{ $t('checkout.title') }}", "{{ $t('checkout.vat') }}")
+    expect(w.logs.at(-1), 'no git').toBe('keys src/C.vue uses that the locale files lack: checkout.vat:1 (missing in de, tr)')
   })
 
   test('an edit before any session start reads the locales under the directory the session started in', async ($, on) => {
