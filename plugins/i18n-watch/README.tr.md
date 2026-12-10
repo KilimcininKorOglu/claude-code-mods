@@ -48,7 +48,7 @@ Model bir component'e `t('checkout.total')` ekler. Ancak bu key hiçbir locale d
 
        i18n-watch: 1 file(s) still use translation keys the locale files lack: index.php (Unauthorized Access:42). Add the keys to every locale file, or take the calls out.
 
-   Bu not her turn için bir kez gönderilir, her prompt için değil. Bu not olmasaydı model sorunu sadece düzenleme anında bir kez duyar ve ardından unuturdu. Sorun da pane'de kalırdı. Size yeni bir satır gösterilmez, çünkü pane aynı sorunu zaten gösterir.
+   Bu not her turn için bir kez gönderilir, her prompt için değil. Turn sonunda ölçülemeyen bir sorun (ayarlar okunamadıysa) açık kalır. Notu yine bir sonraki prompt'unuzla modele gider. Mod kapalıyken biten bir turn not göndermez. Bu not olmasaydı model sorunu sadece düzenleme anında bir kez duyar ve ardından unuturdu. Sorun da pane'de kalırdı. Size yeni bir satır gösterilmez, çünkü pane aynı sorunu zaten gösterir.
 
 9. `deny` modunda bir dosya, locale dosyalarında olmayan key'leri kullandığı sürece mod `git commit`, `git push` ve `git merge` komutlarını da durdurur. Bir komutu durdurmadan önce bütün sorunları yeniden ölçer. Böylece key'leri ekleyen ya da çağrıları kaldıran bir commit gate'i kendiliğinden açar.
 

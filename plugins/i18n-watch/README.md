@@ -46,7 +46,7 @@ The model adds `t('checkout.total')` to a component, and the key exists in no lo
 
        i18n-watch: 1 file(s) still use translation keys the locale files lack: index.php (Unauthorized Access:42). Add the keys to every locale file, or take the calls out.
 
-   One note per turn, not one per prompt. Without this the finding would be said once, at the edit, and then stand in the pane while the model forgot it. You read nothing new: the pane already carries the same finding.
+   One note per turn, not one per prompt. A finding the turn's end could not measure (the settings could not be read) stays open, and its note still reaches the model with your next prompt. A turn that ends while the mod is off owes no note. Without this the finding would be said once, at the edit, and then stand in the pane while the model forgot it. You read nothing new: the pane already carries the same finding.
 
 9. In `deny` mode the mod also stops `git commit`, `git push` and `git merge` while a file still uses keys the locale files lack. Before it stops one it measures every finding again, so a commit that added the keys, or one that took the calls out, opens the gate by itself. It stops every commit, push and merge alike: also `git add x && git commit`, a `--dry-run` or a `--help`, and a git call written in quotes or after a backslash (`bash -c "git push"`, `\git commit`). Telling those apart means reading the command as the shell would, and quotes, backquotes and backslashes each turned such a call into a real commit. A gate that cannot measure, for example because the store cannot be read, stops the command too:
 
