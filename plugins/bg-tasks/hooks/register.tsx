@@ -301,8 +301,9 @@ export const register: Register = on => {
   // so a command the engine refuses leaves the ages running.
   on('session.start', async ($, e, next) => {
     const r = await next(e)
-    // The pane draws the ages too, so the tick redraws it with the status line and the sidebar.
-    $.clock.every(TICK_MS, () => void tick($, state))
+    // The pane draws the ages too, so the tick redraws it with the status line and the sidebar. A -p run
+    // draws none of them, so only an interactive session ticks.
+    if (e.isInteractive) $.clock.every(TICK_MS, () => void tick($, state))
     await $.command.register({ name: 'bg-tasks', description: 'Background shell tasks: the pane with stop buttons, list, stop <id>, on, off (bg-tasks)', argumentHint: '[list | stop <id> | on | off]' })
     return r
   }).catch(($, e, next) => goOn($, state, 'session start', next, () => next(e)))

@@ -828,6 +828,20 @@ describe('bg-tasks', () => {
     expect((await $.command.run(run('list'))).text).toBe('off\nno background shell task is running')
   })
 
+  // A -p run or the SDK draws no status line, pane or sidebar, so a tick there only reads the store and the
+  // clock, and a failed one sends the host a log line about a redraw nobody sees.
+  test('a session that is not interactive sets no tick, and its list still ages', async ($, on) => {
+    const w = world(on)
+    await $.session.start({ surface: null, isInteractive: false, cwd: ROOT })
+    await background($, 'npm run dev')
+    const shown = w.statuses.length
+    w.clockFails = true
+    await w.clock.advance(12 * MINUTE)
+    w.clockFails = undefined
+    expect({ statuses: w.statuses.length, logs: w.logs }).toEqual({ statuses: shown, logs: [] })
+    expect((await $.command.run(run('list'))).text).toBe('on\nb1     12m  model  npm run dev')
+  })
+
   // A failure nobody awaits ends as an unhandled rejection and stops nothing from failing the same way again.
   test('a redraw that fails on the tick writes one line, and the next tick redraws again', async ($, on) => {
     const w = world(on)
