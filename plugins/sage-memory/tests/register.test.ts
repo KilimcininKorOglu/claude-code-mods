@@ -35,6 +35,12 @@ type World = {
   node: string
   /** Whether git does not finish, as when the engine cuts it at its time limit. */
   gitDown?: true
+  /** The directory the session started in, `START.cwd` when unset. */
+  root?: string
+  /** The shell's directory, which a Bash `cd` moves. */
+  cwd?: string
+  /** When set, git answers by the directory it is asked from: the deepest of these top levels that holds it. */
+  tops?: string[]
   routes: Map<string, unknown>
   argvs: string[][]
   fetches: { url: string; socketPath?: string; auth?: string; body: Record<string, unknown> }[]
@@ -122,6 +128,23 @@ function answerFor(w: World, system: string, prompt: string): string | undefined
   return system.startsWith('You rewrite one stored memory note') ? w.shorten?.(prompt) : modelAnswer(w, system)
 }
 
+const gitValue = (exitCode: number, stdout: string) => ({ value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
+
+/** What git answers where it runs: the directory it is given, else the shell's, which a Bash `cd` moves. */
+function gitAnswer(w: World, e: { argv: readonly string[] }) {
+  const dir = (e as { init?: { cwd?: string } }).init?.cwd ?? w.cwd ?? w.root ?? START.cwd
+  return gitAnswerIn(w, e.argv, dir)
+}
+
+/** What git answers in `dir`: the world's fixed repository, or the deepest of `tops` that holds `dir`. */
+function gitAnswerIn(w: World, argv: readonly string[], dir: string) {
+  const common = argv.includes('--git-common-dir')
+  if (w.tops === undefined) return gitValue(0, common ? '/src/my app/.git\n' : '/src/my app\n')
+  const top = w.tops.filter(t => `${dir}/`.startsWith(`${t}/`)).sort((a, b) => b.length - a.length)[0]
+  if (top === undefined) return gitValue(128, '')
+  return gitValue(0, `${common ? `${top}/.git` : top}\n`)
+}
+
 function world(on: On): World {
   const w: World = { node: NODE_OK, routes: new Map<string, unknown>([['/status', { pid: 4242 }], ['/embed/status', OFF], ['/memory/close-pairs', []], ['/memory/long', []], ['/memory/dated', []], ['/memory/live', (body: Record<string, unknown>) => body.ids], ['/project/owner', (body: Record<string, unknown>) => body.project]]), argvs: [], fetches: [], lines: [], logs: [], store: new Map(), spawned: [], tasks: [], toolFails: false, toolText: 'ok', tools: [], asked: [], emptyReplies: 0, files: new Map(), panes: [], buttons: [], byKey: new Map(), clock: mock.clock(on, { now: Date.parse('2026-09-28T12:00:00Z') }) }
   on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
@@ -130,7 +153,9 @@ function world(on: On): World {
     return { value: undefined }
   })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('session.cwd', () => ({ value: '/src/my app/sub' }))
+  on('session.root', () => ({ value: w.root ?? START.cwd }))
+  // A Bash `cd` moves the shell's directory, where a process runs when no directory is given.
+  on('session.cwd', () => ({ value: w.cwd ?? w.root ?? START.cwd }))
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
@@ -151,10 +176,7 @@ function world(on: On): World {
     w.argvs.push([...e.argv])
     if (w.openerFails === true && ['open', 'xdg-open', 'cmd'].includes(e.argv[0] ?? '')) return { value: { exitCode: 1, stdout: '', stderr: 'command not found', isStdoutTruncated: false, isStderrTruncated: false } }
     if (e.argv[0] === 'git' && w.gitDown === true) throw new Error('git did not finish in time')
-    if (e.argv[0] === 'git') {
-      const common = e.argv.includes('--git-common-dir')
-      return { value: { exitCode: 0, stdout: common ? '/src/my app/.git\n' : '/src/my app\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
-    }
+    if (e.argv[0] === 'git') return gitAnswer(w, e)
     return { value: { exitCode: 0, stdout: nodeStdout(w, e.argv), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('session.id', () => ({ value: 'sess-1' }))
@@ -246,6 +268,31 @@ describe('sage-memory', () => {
     const project = status.body.project as { key: string; name: string; root: string; commonDir: string }
     expect(project.key).toMatch(/^my-app-[0-9a-f]{8}$/)
     expect(project).toMatchObject({ name: 'my app', root: '/src/my app', commonDir: '/src/my app/.git' })
+  })
+
+  // A Bash `cd` moves the shell, and a reload runs the session start again there: the store stays the one the session started in.
+  withSidebar('a reload after a cd into a nested repository keeps the store of the project the session started in', async ($, on) => {
+    const w = world(on)
+    w.tops = ['/src/my app', '/src/my app/sub/vendor/lib']
+    w.cwd = '/src/my app/sub/vendor/lib'
+    await $.session.start(START)
+    const project = bodiesOf(w, '/status')[0]?.project as { key: string; name: string; root: string; commonDir: string }
+    expect(project.key).toMatch(/^my-app-[0-9a-f]{8}$/)
+    expect(project).toMatchObject({ name: 'my app', root: '/src/my app', commonDir: '/src/my app/.git' })
+  })
+
+  withSidebar('a session started outside any repository keeps its folder as the project after a cd into one', async ($, on) => {
+    const w = world(on)
+    w.tops = ['/src/my app']
+    w.root = '/Users/k/notes'
+    w.cwd = '/src/my app/sub'
+    await $.session.start({ ...START, cwd: '/src/my app/sub' })
+    const project = bodiesOf(w, '/status')[0]?.project as { key: string; name: string; root: string; commonDir: string }
+    // Outside git, the key's hash is taken of the folder the session started in.
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('/Users/k/notes'))
+    const hash = [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 8)
+    expect(project.key).toBe(`notes-${hash}`)
+    expect(project).toMatchObject({ name: 'notes', root: '/Users/k/notes', commonDir: '/Users/k/notes' })
   })
 
   // The user's rule: a git repository inside a project folder keeps its notes in that project's store.

@@ -351,19 +351,23 @@ async function redraw($: EngineInterface, state: State): Promise<void> {
   }
 }
 
-async function git($: EngineInterface, args: string[]): Promise<string> {
-  const r = await $.process.run(['git', ...args], { timeoutMs: 5000, env: { LC_ALL: 'C' } })
+async function git($: EngineInterface, cwd: string, args: string[]): Promise<string> {
+  const r = await $.process.run(['git', ...args], { cwd, timeoutMs: 5000, env: { LC_ALL: 'C' } })
   return r.exitCode === 0 ? r.stdout.trim() : ''
 }
 
-/** The session's project: its name, the key of its store, its root and the git common dir. */
+/**
+ * The session's project: its name, the key of its store, its root and the git common dir. Git is asked
+ * from `$.session.root()`, never from the shell's directory: a Bash `cd` moves the shell, and a reload
+ * connects again there, which would pick another project's store.
+ */
 async function resolveProject($: EngineInterface): Promise<ProjectRef> {
-  const cwd = await $.session.cwd()
-  const commonDir = await git($, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
-  const topLevel = await git($, ['rev-parse', '--show-toplevel'])
-  const name = projectNameFrom(commonDir, topLevel, cwd)
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(keySource(commonDir, cwd)))
-  return { key: projectKey(name, hexOf(new Uint8Array(digest))), name, root: topLevel !== '' ? topLevel : cwd, commonDir: keySource(commonDir, cwd) }
+  const root = await $.session.root()
+  const commonDir = await git($, root, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
+  const topLevel = await git($, root, ['rev-parse', '--show-toplevel'])
+  const name = projectNameFrom(commonDir, topLevel, root)
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(keySource(commonDir, root)))
+  return { key: projectKey(name, hexOf(new Uint8Array(digest))), name, root: topLevel !== '' ? topLevel : root, commonDir: keySource(commonDir, root) }
 }
 
 /** `<config dir>/sage-memory`, where the daemon, its socket and the stores live. */
