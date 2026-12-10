@@ -11,7 +11,7 @@ You type the same short prompts again and again every day: "go on", "commit it",
 3. A prompt reaches the band after 3 uses. The band draws the 5 most used, the latest first on a tie, as `1: commitle  2: devam et ...`, each label cut to its share of the width.
 4. With the prompt box empty, a digit key sends that prompt at once. A click, or ctrl+x tab and Enter, sends it too. A press counts as one more use.
 5. The band is not drawn while a survey holds it, while a turn runs, or while an agent's transcript is in view.
-6. The counts and the pinned prompts live in the plugin store, one deck per project, shared by every session of it. The project is the session's git top level, else its working directory, and the deck is keyed by that full path, so two checkouts named `app` keep two decks; the status names the project by its last path part. At most 200 prompts are kept per project; the least used and oldest go first.
+6. The counts and the pinned prompts live in the plugin store, one deck per project, shared by every session of it. The project is the git top level of the directory the session started in, else that directory, so a Bash `cd` does not move the deck; the deck is keyed by that full path, so two checkouts named `app` keep two decks; the status names the project by its last path part. At most 200 prompts are kept per project; the least used and oldest go first.
 
 A press sends the prompt with `$.prompt.submit({ text, asUser: true })`: the model reads it as your own words, without the `The prompt-deck plugin sent a message:` frame a plugin prompt carries. The pane labels it `Prompt from the prompt-deck plugin`. It waits for the session to be idle. A prompt that holds `&& /<name>` goes out as written, because a submitted prompt is no command's arguments. A prompt the engine drops or refuses is reported with one line.
 
@@ -42,11 +42,11 @@ Function hooks are early access. Claude Code loads them by default, so there is 
 Validated with `claude plugin validate`:
 
     ❯ ./register.tsx hooks: session.start, command.run{command=prompt-deck}, prompt.submit, ui.render{component=AbovePrompt} (default matcher key: plugin)
-    ❯ ./register.tsx calls: $.clock.after (via sendPrompt), $.clock.now (via countUse), $.command.register, $.process.run (via resolveRoot), $.prompt.submit (via sendPrompt), $.session.cwd (via resolveRoot), $.store.get (via countUse, loadDeck), $.store.set (via saveCounts, savePins, setEnabled), $.ui.invalidate, $.ui.log (via sendPrompt), $.ui.resolve
+    ❯ ./register.tsx calls: $.clock.after (via sendPrompt), $.clock.now (via countUse), $.command.register, $.process.run (via resolveRoot), $.prompt.submit (via sendPrompt), $.session.root (via resolveRoot), $.store.get (via countUse, loadDeck), $.store.set (via saveCounts, savePins, setEnabled), $.ui.invalidate, $.ui.log (via sendPrompt), $.ui.resolve
 
 Reach L2, runs git and drives Claude: a press submits a prompt.
 
-    1. Reads:    the text and origin of each submitted prompt; the session's working directory
+    1. Reads:    the text and origin of each submitted prompt; the directory the session started in
     2. Runs:     git rev-parse --show-toplevel, once per session, to find the project's root
     3. Sends:    a stored prompt as a user turn, as the person's own words, only on the person's press; nothing leaves the machine
     4. Persists: in $.store, per project, up to 200 short prompts with their use counts and last use time, up to 5 pinned prompts, and the on/off setting

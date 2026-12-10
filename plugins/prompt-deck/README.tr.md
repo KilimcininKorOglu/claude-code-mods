@@ -15,7 +15,7 @@
 5. Bant alanında bir anket gösterilirken, bir turn çalışırken ya da bir agent'ın transcript'i ekrandayken bant çizilmez.
 6. Sayımlar ve sabitlenen prompt'lar plugin store'da tutulur. Her proje için bir deck vardır ve projenin bütün session'ları bu deck'i ortak kullanır.
 
-   Proje, session'ın git top level dizinidir. Git repository'si yoksa proje çalışma dizinidir. Deck'in store'daki key'i bu tam path'tir. Bu yüzden `app` adlı iki ayrı checkout iki ayrı deck tutar. Durum çıktısı projeyi path'inin son parçasıyla adlandırır.
+   Proje, session'ın başladığı dizinin git top level dizinidir. Git repository'si yoksa proje bu dizinin kendisidir. Bu yüzden Bash'te çalışan bir `cd` komutu deck'i değiştirmez. Deck'in store'daki key'i bu tam path'tir. Bu yüzden `app` adlı iki ayrı checkout iki ayrı deck tutar. Durum çıktısı projeyi path'inin son parçasıyla adlandırır.
 
    Her proje için en fazla 200 prompt tutulur. Sınır aşıldığında en az kullanılan ve en eski prompt önce silinir.
 
@@ -50,11 +50,11 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 `claude plugin validate` ile doğrulandı:
 
     ❯ ./register.tsx hooks: session.start, command.run{command=prompt-deck}, prompt.submit, ui.render{component=AbovePrompt} (default matcher key: plugin)
-    ❯ ./register.tsx calls: $.clock.after (via sendPrompt), $.clock.now (via countUse), $.command.register, $.process.run (via resolveRoot), $.prompt.submit (via sendPrompt), $.session.cwd (via resolveRoot), $.store.get (via countUse, loadDeck), $.store.set (via saveCounts, savePins, setEnabled), $.ui.invalidate, $.ui.log (via sendPrompt), $.ui.resolve
+    ❯ ./register.tsx calls: $.clock.after (via sendPrompt), $.clock.now (via countUse), $.command.register, $.process.run (via resolveRoot), $.prompt.submit (via sendPrompt), $.session.root (via resolveRoot), $.store.get (via countUse, loadDeck), $.store.set (via saveCounts, savePins, setEnabled), $.ui.invalidate, $.ui.log (via sendPrompt), $.ui.resolve
 
 Reach L2: mod git çalıştırır ve bir tuşa basıldığında Claude'a prompt gönderir.
 
-    1. Okur:         gönderilen her prompt'un metnini ve kaynağını; session'ın çalışma dizinini
+    1. Okur:         gönderilen her prompt'un metnini ve kaynağını; session'ın başladığı dizini
     2. Çalıştırır:   projenin kökünü bulmak için her session'da bir kez git rev-parse --show-toplevel
     3. Gönderir:     saklanan bir prompt'u sizin mesajınız gibi, kullanıcı turn'ü olarak, sadece siz bastığınızda; makineden dışarı hiçbir şey çıkmaz
     4. Saklar:       $.store içinde, her proje için kullanım sayıları ve son kullanım zamanlarıyla en fazla 200 kısa prompt, en fazla 5 sabitlenmiş prompt; açık/kapalı ayarı
