@@ -50,7 +50,7 @@ const MANIFEST = '{\n  "dependencies": {\n    "left-pad": "^1.3.0"\n  }\n}\n'
  * One repository: `head` moves to `next` when a commit runs in it; `names` is the commit's name-status;
  * `lockDirty` says the working tree changed its lockfile.
  */
-type RepoState = { head: string; next: string; names: string; lockDirty: boolean; showFails?: boolean }
+type RepoState = { head: string; next: string; names: string; lockDirty: boolean; showFails?: boolean; topFails?: boolean }
 
 /**
  * The repository at ROOT is the world itself, and `lib` the one at LIB. `files` are the files on disk and `dirs`
@@ -138,6 +138,7 @@ function gitAnswer(w: World, argv: readonly string[], cwd: string): Ran {
 function gitIn(w: World, cmd: string, cwd: string): Ran {
   const r = repoIn(w, cwd)
   if (cmd === 'git rev-parse --show-toplevel') {
+    if (r.topFails === true) return failed('bad')
     const top = topOf(w, cwd)
     return top === undefined ? failed('not a git repository') : ok(`${top}\n`)
   }
@@ -610,6 +611,20 @@ describe('lockfile-sync', () => {
       'this commit changes package.json but not package-lock.json',
       "the commit's lockfiles were not checked: git show --name-status HEAD failed",
     ])
+  })
+
+  // A turn end that cannot measure one repository still measures the others: a lockfile fixed there closes.
+  test('a git error in one repository at the turn end leaves the others measured', async ($, on) => {
+    const w = world(on)
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    w.files.add(`${LIB}/package-lock.json`)
+    w.commits = [ROOT, LIB]
+    await $.tool.call({ tool: 'Bash', command: `git commit -m a && cd ${LIB} && git commit -m b` })
+    w.topFails = true
+    w.lib.lockDirty = true
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+    expect(w.logs).toContain(`a later change brought the lockfiles along: ${LIB}/package-lock.json`)
+    expect(w.logs.filter(l => l.startsWith('the turn end step failed'))).toHaveLength(1)
   })
 
   test('a commit in a directory the command makes from the shell\'s own directory is checked there', async ($, on) => {

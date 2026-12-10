@@ -333,9 +333,20 @@ async function measure($: EngineInterface, state: State, root: string): Promise<
   await closeResolved($, state, root, await caughtUp($, root, stale), await settled($, state, root, stale))
 }
 
-/** Measures every open finding in the repository it came from, wherever the shell went since. */
+/**
+ * Measures every open finding in the repository it came from, wherever the shell went since. A repository whose
+ * git fails leaves the others measured, and the first failure throws once all were tried, so the gate stays shut.
+ */
 async function measureAll($: EngineInterface, state: State): Promise<void> {
-  for (const root of new Set(state.open.map(o => o.root))) await measure($, state, root)
+  const failures: unknown[] = []
+  for (const root of new Set(state.open.map(o => o.root))) {
+    try {
+      await measure($, state, root)
+    } catch (err) {
+      failures.push(err)
+    }
+  }
+  if (failures.length > 0) throw failures[0]
 }
 
 /**
