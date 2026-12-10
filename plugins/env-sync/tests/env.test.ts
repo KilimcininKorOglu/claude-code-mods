@@ -1,6 +1,6 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 
-import { commitDir, denyText, diffReads, doneLines, errorText, isCommit, isGuarded, lineReads, listedNames, modeOf, noteText, sidebarLines } from '../hooks/env'
+import { commitDir, denyText, diffReads, doneLines, errorText, isCommit, isGuarded, isHomeRoot, lineReads, listedNames, modeOf, noteText, referenceLabel, rootKey, sidebarLines } from '../hooks/env'
 
 tier('user')
 
@@ -165,11 +165,38 @@ describe('commits', () => {
     }
   })
 
+  // One section per repository: the key must stay apart for two repositories of one directory name and fit
+  // the characters and the length the sidebar takes.
+  test('a section key names the repository by its last directory and tells two of one name apart', () => {
+    const a = rootKey('/Users/u/a/app')
+    expect(a.startsWith('app-')).toBe(true)
+    expect(a).not.toBe(rootKey('/Users/u/b/app'))
+    expect(rootKey('/Users/u/a/app')).toBe(a)
+    const long = rootKey(`/Users/u/${'x'.repeat(200)} y`)
+    expect(long.length).toBeLessThanOrEqual(64)
+    expect(long).toMatch(/^[A-Za-z0-9._:-]+$/)
+    expect(long).not.toBe(rootKey(`/Users/u/${'x'.repeat(200)} z`))
+  })
+
   // The engine prints the mod name in front of every line the mod logs, and an engine error already starts with
   // it, as a live run showed: `env-sync: the commit's env reads were not checked: env-sync: $.process.run(git) ...`.
   test('a failure line carries the engine error without a second mod name', () => {
     expect(errorText(new Error("env-sync: $.process.run(git) failed to start: ENOENT: no such file or directory, posix_spawn 'git'"))).toBe("$.process.run(git) failed to start: ENOENT: no such file or directory, posix_spawn 'git'")
     expect(errorText(new Error('HooksError: env-sync: no implementation for store.get'))).toBe('no implementation for store.get')
     expect(errorText('git show HEAD failed')).toBe('git show HEAD failed')
+  })
+
+  // README item 8: only the session's own repository is named bare. Before git answered at the session start,
+  // the session's directory decides, and a sibling that only shares a name prefix is another repository.
+  test('the session own repository is the one git named, else the one holding the session directory', () => {
+    expect(isHomeRoot('/Users/u/app', undefined, '/Users/u/app/src')).toBe(true)
+    expect(isHomeRoot('/Users/u/app', undefined, '/Users/u/app')).toBe(true)
+    expect(isHomeRoot('/Users/u/app2', undefined, '/Users/u/app/src')).toBe(false)
+    expect(isHomeRoot('/Users/u/app', undefined, '/Users/u/app2')).toBe(false)
+    // A nested repository the session started in is its own; the outer one is not.
+    expect(isHomeRoot('/Users/u/app', '/Users/u/app/lib', '/Users/u/app/lib')).toBe(false)
+    expect(isHomeRoot('/Users/u/app/lib', '/Users/u/app/lib', '/Users/u/app/lib')).toBe(true)
+    expect(referenceLabel('/Users/u/lib', '.env.example', false)).toBe('/Users/u/lib/.env.example')
+    expect(referenceLabel('/Users/u/app', '.env.example', true)).toBe('.env.example')
   })
 })

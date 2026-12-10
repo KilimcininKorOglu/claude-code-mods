@@ -1,6 +1,8 @@
 import { describe, expect, test, tier, type Plugin, type TestBody } from 'claude-code/testing'
 import type { CommandRunInput, On } from 'claude-code'
 
+import { rootKey } from '../hooks/env'
+
 tier('user')
 
 /** sidebar as an inline plugin: it adds `$.sidebar`, whose calls the hooks of `seatSidebar` answer. */
@@ -46,19 +48,19 @@ const SOURCE = 'const k = process.env.STRIPE_KEY\nconst d = process.env.DB_URL\n
 
 /**
  * `head` moves to `next` when the commit runs; `files` are the files on disk; `showFails` makes git show fail;
- * `notRepo` makes the directory no repository; `store` is the store every window shares, which a test
- * writes as another window; `storeFails` makes it unreadable, as when another window holds its file;
- * `registerFails` makes the command table refuse the mod's command.
+ * `notRepo` makes the directory no repository; `top` is the root git names for it; `store` is the store every
+ * window shares, which a test writes as another window; `storeFails` makes it unreadable, as when another
+ * window holds its file; `registerFails` makes the command table refuse the mod's command.
  */
 type World = {
   head: string; next: string; files: Map<string, string>; argv: string[]; logs: string[]; commitFails: boolean; showFails: boolean
-  notRepo: boolean; store: Map<string, unknown>; storeFails?: true; registerFails?: true
+  notRepo: boolean; store: Map<string, unknown>; top: string; storeFails?: true; registerFails?: true
 }
 
 function world(on: On): World {
   const w: World = {
     head: 'aaa', next: 'bbb', files: new Map([[`${ROOT}/.env.example`, 'DB_URL=postgres://localhost/app\n'], [PAY, SOURCE]]),
-    argv: [], logs: [], commitFails: false, showFails: false, notRepo: false, store: new Map(),
+    argv: [], logs: [], commitFails: false, showFails: false, notRepo: false, store: new Map(), top: ROOT,
   }
   on('store.get', (_, e) => {
     if (w.storeFails === true) throw new Error('the store file is locked')
@@ -75,12 +77,14 @@ function world(on: On): World {
   })
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('session.cwd', () => ({ value: `${ROOT}/src` }))
+  // The session started in the repository's subdirectory, so the repository it belongs to is ROOT.
+  on('session.root', () => ({ value: `${ROOT}/src` }))
   on('fs.exists', (_, e) => ({ value: w.files.has(e.path) }))
   on('fs.read', (_, e) => ({ value: w.files.get(e.path) ?? '' }) as never)
   on('process.run', (_, e) => {
     const cmd = e.argv.join(' ')
     w.argv.push(cmd)
-    if (cmd === 'git rev-parse --show-toplevel') return { value: w.notRepo ? { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 128, stdout: '', stderr: 'not a git repository' } : { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: `${ROOT}\n`, stderr: '' } }
+    if (cmd === 'git rev-parse --show-toplevel') return { value: w.notRepo ? { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 128, stdout: '', stderr: 'not a git repository' } : { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: `${w.top}\n`, stderr: '' } }
     if (cmd === 'git rev-parse HEAD') return { value: w.head === '' ? { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 128, stdout: '', stderr: 'unknown revision' } : { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: `${w.head}\n`, stderr: '' } }
     return { value: w.showFails ? { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 128, stdout: '', stderr: 'bad' } : { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: DIFF, stderr: '' } }
   })
@@ -113,7 +117,8 @@ describe('env-sync', () => {
     const bar: Bar = { open: true, sections: [], cleared: [] }
     seatSidebar(on, bar)
     await $.tool.call({ tool: 'Bash', command: 'git commit -m pay' })
-    expect(bar.sections).toEqual([{ key: '.env.example', title: 'env variables .env.example lacks', lines: ['STRIPE_KEY (src/pay.ts:1)'] }])
+    // The section belongs to the repository, so a reference file that changes its name keeps one section.
+    expect(bar.sections).toEqual([{ key: rootKey(ROOT), title: 'env variables .env.example lacks', lines: ['STRIPE_KEY (src/pay.ts:1)'] }])
     expect(w.logs).toEqual([])
   })
 
@@ -125,8 +130,8 @@ describe('env-sync', () => {
     w.files.set(`${ROOT}/.env.example`, 'DB_URL=postgres://localhost/app\nSTRIPE_KEY=\n')
     w.next = 'ccc'
     expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m env' })).context).toBe(undefined)
-    expect(bar.cleared).toEqual(['.env.example'])
-    expect(bar.sections).toEqual([{ key: '.env.example', title: 'env variables .env.example gained', lines: ['STRIPE_KEY'] }])
+    expect(bar.cleared).toEqual([rootKey(ROOT)])
+    expect(bar.sections).toEqual([{ key: rootKey(ROOT), title: 'env variables .env.example gained', lines: ['STRIPE_KEY'] }])
   })
 
   test('the finding stays open while one variable is still missing', async ($, on) => {
@@ -155,6 +160,18 @@ describe('env-sync', () => {
     w.files = new Map([[`${ROOT}/.env.dist`, ''], [PAY, SOURCE]])
     w.next = 'ccc'
     expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m second' })).context?.[0]).toContain('reads env variables .env.dist lacks: STRIPE_KEY (src/pay.ts:1) · DB_URL (src/pay.ts:2)')
+  })
+
+  // README item 10: a finding closes when the code stops reading the variable, and a repository that is gone
+  // reads nothing, so its finding never holds the gate shut.
+  test('a finding whose repository is gone closes, and the gate opens', async ($, on) => {
+    const w = world(on)
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m pay' })
+    await $.command.run(run('mode deny'))
+    w.files = new Map()
+    expect((await $.tool.call({ tool: 'Bash', command: 'git push' })).result).toBe('ok')
+    expect(w.logs.at(-1)).toBe('the code no longer reads: STRIPE_KEY')
+    expect((await $.command.run(run(''))).text).toBe('on · mode deny · no variable is open')
   })
 
   test('no note for another command, a failed or empty commit, no reference file, outside a repository, or when off', async ($, on) => {
@@ -223,6 +240,22 @@ describe('env-sync', () => {
     expect(w.head).toBe('bbb')
   })
 
+  // README item 10: the gate measures the findings it holds, each in its own repository, and stops while
+  // one stands. It needs neither the command's directory nor a repository there to do so.
+  test('a gate stops a guarded command whose own directory it cannot read', async ($, on) => {
+    const w = world(on)
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m pay' })
+    await $.command.run(run('mode deny'))
+    expect((await $.tool.call({ tool: 'Bash', command: 'cd $D && git commit -m x' })).deny).toContain('STRIPE_KEY')
+    w.notRepo = true
+    expect((await $.tool.call({ tool: 'Bash', command: 'git push' })).deny).toContain('STRIPE_KEY')
+    w.notRepo = false
+    // A reference file that is gone lists nothing, and the file still reads the variable.
+    w.files.delete(`${ROOT}/.env.example`)
+    expect((await $.tool.call({ tool: 'Bash', command: 'git push' })).deny).toBe('stopped: .env.example still lacks 1 variable(s): STRIPE_KEY. Add them with a placeholder value and run the command again; there is no way around this gate.')
+    expect(w.head).toBe('bbb')
+  })
+
   test('a gate that cannot read its settings stops a guarded command in deny mode and nothing in note mode', async ($, on) => {
     const w = world(on)
     await $.tool.call({ tool: 'Bash', command: 'git commit -m pay' })
@@ -280,6 +313,44 @@ describe('env-sync', () => {
     expect((await $.command.run(run(''))).text).toBe('on · mode deny · no variable is open')
   })
 
+  // README item 8: a finding closes only when its own reference file lists the variable or its own file
+  // stops reading it. A shell that moved into another repository measures neither.
+  test('a finding is measured in the repository it came from after the shell moved to another one', async ($, on) => {
+    const w = world(on)
+    const other = '/Users/u/other'
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m pay' })
+    w.top = other
+    w.files.set(`${other}/.env.example`, '')
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+    expect(w.logs).toEqual(['env variables .env.example lacks: STRIPE_KEY (src/pay.ts:1)'])
+    await $.command.run(run('mode deny'))
+    expect((await $.tool.call({ tool: 'Bash', command: 'git push' })).deny).toContain('STRIPE_KEY')
+    expect((await $.command.run(run(''))).text).toBe('on · mode deny · STRIPE_KEY still missing')
+  })
+
+  // README item 8: the texts name a reference file bare only in the repository the session started in. A lone
+  // finding in another repository read bare would send the model to the session's own file, where adding the
+  // variable never closes it, and in deny mode nothing else opens the gate.
+  test('a finding in a repository the session did not start in names its reference file by its full path', async ($, on) => {
+    const w = world(on)
+    const other = '/Users/u/lib'
+    const notes: (readonly string[])[] = []
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    on('prompt.submit', (_, e) => { notes.push(e.context ?? []); return { text: e.text } })
+    w.files.set(`${other}/.env.example`, '')
+    w.files.set(`${other}/src/pay.ts`, SOURCE)
+    await $.session.start({ surface: null, isInteractive: true, cwd: '/Users/u' })
+    w.top = other
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m pay' })
+    expect(w.logs.at(-1)).toBe(`env variables ${other}/.env.example lacks: STRIPE_KEY (src/pay.ts:1) · DB_URL (src/pay.ts:2)`)
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+    await $.prompt.submit({ text: 'next', origin: { kind: 'user' }, wait: true } as never)
+    expect(notes).toEqual([[`env-sync: ${other}/.env.example still lacks 2 env variable(s) the code reads: STRIPE_KEY (src/pay.ts) · DB_URL (src/pay.ts). Add them to ${other}/.env.example with a placeholder value, or take the reads out.`]])
+    await $.command.run(run('mode deny'))
+    expect((await $.tool.call({ tool: 'Bash', command: 'git push' })).deny).toBe(`stopped: ${other}/.env.example still lacks 2 variable(s): STRIPE_KEY · DB_URL. Add them with a placeholder value and run the command again; there is no way around this gate.`)
+  })
+
   test('a git error is logged once and the commit result stays', async ($, on) => {
     const w = world(on)
     w.showFails = true
@@ -297,6 +368,34 @@ describe('env-sync', () => {
     expect(bar.sections).toEqual([{ key: 'unchecked', title: 'not checked', lines: ["the commit's env reads were not checked: the commit's directory is not known: cd $D"] }])
     expect(bar.kinds).toEqual(['warn'])
     expect(w.logs).toEqual([])
+  })
+
+  // One finding per repository: each is measured against its own root and reference file and has its own
+  // section, so closing one leaves the other, also when both repositories end in the same directory name.
+  withSidebar('two repositories keep a finding each, and one closing leaves the other standing', async ($, on) => {
+    const w = world(on)
+    const bar: Bar = { open: true, sections: [], cleared: [] }
+    seatSidebar(on, bar)
+    const other = '/Users/u/b/app'
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m pay' })
+    w.top = other
+    w.files.set(`${other}/.env.example`, '')
+    w.files.set(`${other}/src/pay.ts`, SOURCE)
+    w.next = 'ccc'
+    const r = await $.tool.call({ tool: 'Bash', command: 'git commit -m pay' })
+    // A repository the session did not start in is named by the full path of its reference file.
+    expect(r.context).toEqual([`env-sync: this commit reads env variables ${other}/.env.example lacks: STRIPE_KEY (src/pay.ts:1) · DB_URL (src/pay.ts:2). Add them to ${other}/.env.example with a placeholder value, never a real secret.`])
+    const [first, second] = bar.sections.map(s => s.key)
+    expect(first).not.toBe(second)
+    await $.command.run(run('mode deny'))
+    w.files.set(`${ROOT}/.env.example`, 'DB_URL=\nSTRIPE_KEY=\n')
+    expect((await $.tool.call({ tool: 'Bash', command: 'git push' })).deny).toBe(`stopped: ${other}/.env.example still lacks 2 variable(s): STRIPE_KEY · DB_URL. Add them with a placeholder value and run the command again; there is no way around this gate.`)
+    expect(bar.cleared).toEqual([first])
+    expect(bar.sections).toEqual([
+      { key: second, title: `env variables ${other}/.env.example lacks`, lines: ['STRIPE_KEY (src/pay.ts:1)', 'DB_URL (src/pay.ts:2)'] },
+      { key: first, title: 'env variables .env.example gained', lines: ['STRIPE_KEY'] },
+    ])
+    expect((await $.command.run(run(''))).text).toBe('on · mode deny · STRIPE_KEY · DB_URL still missing')
   })
 
   // A step of the mod's own that failed lets the event go on as it would without the mod, with one line per

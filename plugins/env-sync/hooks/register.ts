@@ -1,19 +1,29 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
-import { bareError, commitDir, denyText, diffReads, doneLines, doneLog, doneTitle, errorText, failsClosed, fileReads, isCommit, isGuarded, listedNames, logText, modeOf, noteText, openNote, openReads, REFERENCE_FILES, sectionKey, sidebarLines, type Line, type Mode, type Open } from './env'
+import { bareError, commitDir, denyText, diffReads, doneLines, doneLog, doneTitle, errorText, failsClosed, fileReads, isCommit, isGuarded, isHomeRoot, listedNames, logText, modeOf, noteText, openNote, openReads, REFERENCE_FILES, referenceLabel, rootKey, sidebarLines, type Line, type Mode, type Open } from './env'
 
 const ENABLED_KEY = 'enabled'
 const MODE_KEY = 'mode'
 
 const USAGE = 'expects nothing (the status), on, off or mode note | deny'
 
+/** The sidebar section of a commit the mod could not check, apart from every repository's finding. */
+const UNCHECKED_KEY = 'unchecked'
+
+/**
+ * One repository's finding: the variables it holds open, each with the file whose added lines read it, and
+ * the reference file it was last measured against, which names it in the texts while the file is gone.
+ */
+type Finding = { reference: string; open: Open[] }
+
 /**
  * The on/off setting and the mode as the store held them at the last read; the last commit error and the
- * last failure of each hook step, so the same one is said once. `open` holds the variables the last finding
- * named, so a commit that adds them all closes it, and in `deny` mode it also holds the gate shut. `owed` is
- * the reference file the model is owed a note against, set at the turn's end while the finding stands.
+ * last failure of each hook step, so the same one is said once. `findings` holds one finding per repository
+ * root, so each is measured where it came from wherever the shell went since. `owed` says the model is owed
+ * a note at the next prompt, set at the turn's end while a finding stands. `home` is the repository the
+ * session started in, the one whose reference file the texts name bare.
  */
-type State = { enabled: boolean; mode: Mode; lastError?: string; lastErrors: Map<string, string>; open: Open[]; owed?: string }
+type State = { enabled: boolean; mode: Mode; lastError?: string; lastErrors: Map<string, string>; findings: Map<string, Finding>; owed: boolean; home?: string }
 
 /**
  * Reads the on/off setting and the mode from the store, which every window shares, so a change made in
@@ -61,7 +71,7 @@ async function report($: EngineInterface, state: State, err: unknown): Promise<v
   if (text === state.lastError) return
   state.lastError = text
   const line = `the commit's env reads were not checked: ${text}`
-  await toPerson($, 'unchecked', 'not checked', [{ text: line, kind: 'warn' }], line)
+  await toPerson($, UNCHECKED_KEY, 'not checked', [{ text: line, kind: 'warn' }], line)
 }
 
 async function git($: EngineInterface, root: string, args: string[]): Promise<{ ok: boolean; out: string }> {
@@ -69,7 +79,10 @@ async function git($: EngineInterface, root: string, args: string[]): Promise<{ 
   return { ok: r.exitCode === 0, out: r.stdout }
 }
 
-/** The repository root and HEAD, or undefined outside a repository. */
+/**
+ * The repository root and HEAD of the commit this command makes, or undefined outside a repository. Only the
+ * check after the commit reads it; the gate measures the roots its findings came from.
+ */
 async function beforeCommit($: EngineInterface, state: State, command: string): Promise<Before | undefined> {
   try {
     const top = await git($, commitDir(command, await $.session.cwd()), ['rev-parse', '--show-toplevel'])
@@ -93,9 +106,9 @@ async function referenceFile($: EngineInterface, root: string): Promise<string |
  * The finding the person reads: an entry in the shared sidebar's stream while it is open, else the
  * transcript line, as before. The model's note is another channel and does not change here.
  */
-async function toPerson($: EngineInterface, reference: string, title: string, lines: Line[], line: string): Promise<void> {
+async function toPerson($: EngineInterface, key: string, title: string, lines: Line[], line: string): Promise<void> {
   try {
-    const taken = await $.sidebar.set({ consumer: 'env-sync', key: sectionKey(reference), title, lines, until: 'stream' })
+    const taken = await $.sidebar.set({ consumer: 'env-sync', key, title, lines, until: 'stream' })
     if (taken) return
   } catch {
     // The sidebar mod is not installed.
@@ -103,10 +116,10 @@ async function toPerson($: EngineInterface, reference: string, title: string, li
   $.ui.log(line)
 }
 
-/** Drops the sidebar entries of one finding, so a variable that was added leaves no warning behind. */
-async function dropEntry($: EngineInterface, reference: string): Promise<void> {
+/** Drops the sidebar entries of one repository, so a variable that was added leaves no warning behind. */
+async function dropEntry($: EngineInterface, key: string): Promise<void> {
   try {
-    await $.sidebar.clear({ consumer: 'env-sync', key: sectionKey(reference) })
+    await $.sidebar.clear({ consumer: 'env-sync', key })
   } catch {
     // The sidebar mod is not installed.
   }
@@ -126,62 +139,98 @@ async function stillRead($: EngineInterface, root: string, open: Open): Promise<
   }
 }
 
-/**
- * Measures the open finding again and closes it when nothing it named stands: the reference file gained
- * the variable, or the code stopped reading it. Each measure reads the source again, so the finding is a
- * claim and never an answer.
- */
-async function recheckOpen($: EngineInterface, state: State, root: string, reference: string, listed: ReadonlySet<string>): Promise<void> {
-  if (state.open.length === 0) return
-  const added: string[] = []
-  const gone: string[] = []
-  const left: Open[] = []
-  for (const open of state.open) {
-    if (listed.has(open.name)) added.push(open.name)
-    else if (await stillRead($, root, open)) left.push(open)
-    else gone.push(open.name)
-  }
-  state.open = left
-  if (left.length > 0 || added.length + gone.length === 0) return
-  await dropEntry($, reference)
-  await toPerson($, reference, doneTitle(added, gone, reference), doneLines(added, gone), doneLog(added, gone, reference))
+/** Every open variable in every repository, as the status names them. */
+function openNames(state: State): string[] {
+  return [...state.findings.values()].flatMap(f => f.open.map(o => o.name))
+}
+
+function openCount(state: State): number {
+  return openNames(state).length
+}
+
+/** The name the texts give this repository's reference file: bare only in the session's own repository. */
+async function labelOf($: EngineInterface, state: State, root: string, reference: string): Promise<string> {
+  const start = state.home === undefined ? await $.session.root() : ''
+  return referenceLabel(root, reference, isHomeRoot(root, state.home, start))
 }
 
 /**
- * Measures the open finding outside a commit: the repository root and its reference file are read again.
- * It answers the reference file while the finding still stands, and undefined when nothing is left, no
- * repository holds this directory, or the repository has no reference file.
+ * The repository the session started in, so a session opened in a subdirectory still names its own reference
+ * file bare; the session's own directory where git does not answer.
  */
-async function recheckNow($: EngineInterface, state: State): Promise<string | undefined> {
+async function homeRootOf($: EngineInterface, start: string): Promise<string> {
   try {
-    const top = await git($, await $.session.cwd(), ['rev-parse', '--show-toplevel'])
-    if (!top.ok) return undefined
-    const root = top.out.trim()
-    const reference = await referenceFile($, root)
-    if (reference === undefined) return undefined
-    await recheckOpen($, state, root, reference, listedNames(await $.fs.read(`${root}/${reference}`)))
-    return state.open.length === 0 ? undefined : reference
-  } catch (err) {
-    await report($, state, err)
-    return undefined
+    const top = await $.process.run(['git', 'rev-parse', '--show-toplevel'], { cwd: start, timeoutMs: 10_000 })
+    const root = top.stdout.trim()
+    return top.exitCode === 0 && root !== '' ? root : start
+  } catch {
+    // No git here, or the command did not run: only the session's own directory counts as its repository.
+    return start
   }
+}
+
+/**
+ * What the repository's reference file lists now, and its name. A repository whose reference file is gone
+ * lists nothing, and the finding keeps the name it was last measured against.
+ */
+async function listedNow($: EngineInterface, root: string, last: string): Promise<{ reference: string; listed: ReadonlySet<string> }> {
+  const reference = await referenceFile($, root)
+  if (reference === undefined) return { reference: last, listed: new Set() }
+  return { reference, listed: listedNames(await $.fs.read(`${root}/${reference}`)) }
+}
+
+/** The open variables sorted by what the sources say now: listed, no longer read, or still missing. */
+async function sortOpen($: EngineInterface, root: string, open: readonly Open[], listed: ReadonlySet<string>): Promise<{ added: string[]; gone: string[]; left: Open[] }> {
+  const sorted = { added: [] as string[], gone: [] as string[], left: [] as Open[] }
+  for (const o of open) {
+    if (listed.has(o.name)) sorted.added.push(o.name)
+    else if (await stillRead($, root, o)) sorted.left.push(o)
+    else sorted.gone.push(o.name)
+  }
+  return sorted
+}
+
+/**
+ * Measures one repository's finding again in that repository, and closes it when nothing it named stands:
+ * the reference file gained the variable, or the code stopped reading it. Each measure reads the sources
+ * again, so a finding is a claim and never an answer.
+ */
+async function measure($: EngineInterface, state: State, root: string): Promise<void> {
+  const finding = state.findings.get(root)
+  if (finding === undefined) return
+  const { reference, listed } = await listedNow($, root, finding.reference)
+  const { added, gone, left } = await sortOpen($, root, finding.open, listed)
+  const label = await labelOf($, state, root, reference)
+  finding.reference = reference
+  finding.open = left
+  if (left.length > 0) return
+  state.findings.delete(root)
+  if (added.length + gone.length === 0) return
+  await dropEntry($, rootKey(root))
+  await toPerson($, rootKey(root), doneTitle(added, gone, label), doneLines(added, gone), doneLog(added, gone, label))
+}
+
+async function measureAll($: EngineInterface, state: State): Promise<void> {
+  for (const root of [...state.findings.keys()]) await measure($, state, root)
 }
 
 /** The note for the commit that moved HEAD, or undefined when it reads no variable the reference file lacks. */
 async function commitNote($: EngineInterface, state: State, before: Before): Promise<string | undefined> {
-  const head = await git($, before.root, ['rev-parse', 'HEAD'])
-  const reference = await referenceFile($, before.root)
+  const { root } = before
+  const head = await git($, root, ['rev-parse', 'HEAD'])
+  const reference = await referenceFile($, root)
   if (!head.ok || head.out.trim() === before.head || reference === undefined) return undefined
-  const diff = await git($, before.root, ['show', '--format=', '--unified=0', '--no-color', '--no-ext-diff', 'HEAD'])
+  const diff = await git($, root, ['show', '--format=', '--unified=0', '--no-color', '--no-ext-diff', 'HEAD'])
   if (!diff.ok) throw new Error('git show HEAD failed')
-  const listed = listedNames(await $.fs.read(`${before.root}/${reference}`))
-  await recheckOpen($, state, before.root, reference, listed)
+  await measure($, state, root)
+  const listed = listedNames(await $.fs.read(`${root}/${reference}`))
   const missing = diffReads(diff.out).filter(r => !listed.has(r.name))
   if (missing.length === 0) return undefined
-  state.open = openReads(state.open, missing)
+  state.findings.set(root, { reference, open: openReads(state.findings.get(root)?.open ?? [], missing) })
+  const label = await labelOf($, state, root, reference)
   // The note goes to the model, the finding to the person: neither reads the other's channel.
-  await toPerson($, reference, `env variables ${reference} lacks`, sidebarLines(missing), logText(missing, reference))
-  return noteText(missing, reference)
+  await toPerson($, rootKey(root), `env variables ${label} lacks`, sidebarLines(missing), logText(missing, label))
+  return noteText(missing, label)
 }
 
 async function afterCommit($: EngineInterface, state: State, before: Before, r: ToolCallResult): Promise<ToolCallResult> {
@@ -197,18 +246,17 @@ async function afterCommit($: EngineInterface, state: State, before: Before, r: 
 }
 
 /**
- * The gate: in deny mode a commit, push or merge waits while the reference file still lacks a variable.
- * The reference file is read again first, so a commit that added the variables opens the gate itself. Which
- * files a commit holds is read from what the shell runs (`git add x && git commit`), so every commit stops alike.
- * A measure that fails throws, and the hook's `.catch` stops the command.
+ * The gate: in deny mode a commit, push or merge waits while a repository's reference file still lacks a
+ * variable. Every finding is measured again first, in the repository it came from, so a commit that added
+ * the variables opens the gate itself. A measure that fails throws, and the hook's `.catch` stops the command.
  */
 async function gate($: EngineInterface, state: State, command: string): Promise<{ deny: string } | undefined> {
-  if (!failsClosed(state.enabled, state.mode, state.open.length) || !isGuarded(command)) return undefined
-  const before = await beforeCommit($, state, command)
-  const reference = before === undefined ? undefined : await referenceFile($, before.root)
-  if (before === undefined || reference === undefined) return undefined
-  await recheckOpen($, state, before.root, reference, listedNames(await $.fs.read(`${before.root}/${reference}`)))
-  return state.open.length === 0 ? undefined : { deny: denyText(state.open.map(o => o.name), reference) }
+  if (!failsClosed(state.enabled, state.mode, openCount(state)) || !isGuarded(command)) return undefined
+  await measureAll($, state)
+  for (const [root, f] of state.findings) {
+    if (f.open.length > 0) return { deny: denyText(f.open.map(o => o.name), await labelOf($, state, root, f.reference)) }
+  }
+  return undefined
 }
 
 /**
@@ -216,7 +264,7 @@ async function gate($: EngineInterface, state: State, command: string): Promise<
  * open, because a gate that cannot measure does not open; anything else runs, and a commit is said unchecked.
  */
 async function bashFailed($: EngineInterface, state: State, command: string, why: string, run: () => Promise<ToolCallResult>): Promise<ToolCallResult> {
-  if (isGuarded(command) && failsClosed(state.enabled, state.mode, state.open.length)) {
+  if (isGuarded(command) && failsClosed(state.enabled, state.mode, openCount(state))) {
     return { deny: `stopped: the gate could not measure the open variables (${why}). Run the command again; there is no way around this gate.` }
   }
   if (isCommit(command)) await report($, state, new Error(why))
@@ -232,6 +280,9 @@ async function startSteps($: EngineInterface, state: State): Promise<void> {
   const settled = await Promise.allSettled([
     $.command.register({ name: 'env-sync', description: 'Env variables a commit reads that .env.example lacks: status, on, off, mode note | deny (env-sync)', argumentHint: '[on | off | mode note | mode deny]' }),
     readSettings($, state),
+    // The directory the session started in: a reload runs the start again at the shell's directory, which a Bash
+    // `cd` moved, in `e.cwd` and in `$.session.cwd()` alike.
+    $.session.root().then(async start => { state.home = await homeRootOf($, start) }),
   ])
   const failed = settled.filter((s): s is PromiseRejectedResult => s.status === 'rejected')
   if (failed.length > 0) throw new Error(failed.map(f => failureLine(f.reason as { message?: string })).join('; '))
@@ -259,12 +310,22 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
   }
   if (word !== '') return USAGE
   await readSettings($, state)
-  const open = state.open.length === 0 ? 'no variable is open' : `${state.open.map(o => o.name).join(' · ')} still missing`
+  const names = openNames(state)
+  const open = names.length === 0 ? 'no variable is open' : `${names.join(' · ')} still missing`
   return `${state.enabled ? 'on' : 'off'} · mode ${state.mode} · ${open}`
 }
 
+/** One note per repository that holds a finding, so the model reads which reference file lacks what. */
+async function openNotes($: EngineInterface, state: State): Promise<string[]> {
+  const notes: string[] = []
+  for (const [root, f] of state.findings) {
+    if (f.open.length > 0) notes.push(openNote(f.open, await labelOf($, state, root, f.reference)))
+  }
+  return notes
+}
+
 export const register: Register = on => {
-  const state: State = { enabled: true, mode: 'note', lastErrors: new Map(), open: [] }
+  const state: State = { enabled: true, mode: 'note', lastErrors: new Map(), findings: new Map(), owed: false }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
@@ -276,37 +337,37 @@ export const register: Register = on => {
   on('command.run', { command: 'env-sync' }, async ($, e) => ({ text: await runCommand($, state, String(e.args ?? '')) }))
 
   /*
-   * The turn's end measures the open finding again and owes the model a note for what is left, because a
+   * The turn's end measures every open finding again and owes the model a note for what is left, because a
    * finding it did not close would otherwise stand in the pane and reach it never again.
    */
   on('turn.complete', async ($, e, next) => {
     const r = await next(e)
-    if (e.agentId !== undefined || state.open.length === 0) return r
+    if (e.agentId !== undefined || openCount(state) === 0) return r
     await readSettings($, state)
     if (!state.enabled) return r
-    state.owed = await recheckNow($, state)
+    await measureAll($, state)
+    state.owed = openCount(state) > 0
     return r
   }).catch(($, e, next) => goOn($, state, 'turn end', `the turn end step failed, ${failureLine(next.error)}`, () => next(e)))
 
   // The note goes to the model alone; the person reads the pane, which carries the same finding.
   on('prompt.submit', async ($, e, next) => {
-    const reference = state.owed
-    if (reference === undefined || state.open.length === 0) return next(e)
+    if (!state.owed || openCount(state) === 0) return next(e)
     // Another window may have turned the mod off since the turn ended: an off mod owes nothing.
     await readSettings($, state)
     if (!state.enabled) {
-      state.owed = undefined
+      state.owed = false
       return next(e)
     }
-    const r = await next({ ...e, context: [...(e.context ?? []), openNote(state.open, reference)] })
+    const r = await next({ ...e, context: [...(e.context ?? []), ...(await openNotes($, state))] })
     // Only a prompt that went through carried the note: one that failed beneath leaves it owed.
-    state.owed = undefined
+    state.owed = false
     return r
   }).catch(($, e, next) => goOn($, state, 'prompt', `the prompt step failed, ${failureLine(next.error)}`, () => next(e)))
 
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     // Only a commit, or a guarded command while a finding is open, acts on a setting.
-    if (!isCommit(e.command) && (state.open.length === 0 || !isGuarded(e.command))) return next(e)
+    if (!isCommit(e.command) && (openCount(state) === 0 || !isGuarded(e.command))) return next(e)
     await readSettings($, state)
     const stopped = await gate($, state, e.command)
     if (stopped !== undefined) return stopped

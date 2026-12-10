@@ -305,7 +305,35 @@ export function openNote(open: readonly Open[], reference: string): string {
   return `env-sync: ${reference} still lacks ${open.length} env variable(s) the code reads: ${named}. Add them to ${reference} with a placeholder value, or take the reads out.`
 }
 
-/** A sidebar section key: the subject cut to what the sidebar takes, so one reference file keeps one section. */
-export function sectionKey(text: string): string {
-  return text.replace(/[^A-Za-z0-9._:-]+/g, '-').slice(0, 64) || 'note'
+/** FNV-1a over the text's code units: a short tag that stays the same for one root and differs between two. */
+function hashOf(text: string): string {
+  let hash = 0x811c9dc5
+  for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193)
+  return (hash >>> 0).toString(16).padStart(8, '0')
+}
+
+/**
+ * The sidebar section of one repository: its last directory name, which the person knows, and a tag of the
+ * whole root, so two repositories of one name keep two sections. It fits the 64 characters the sidebar takes.
+ */
+export function rootKey(root: string): string {
+  const name = root.replace(/\/+$/, '').split('/').at(-1) ?? ''
+  return `${name.replace(/[^A-Za-z0-9._:-]+/g, '-').slice(0, 55) || 'repo'}-${hashOf(root)}`
+}
+
+/**
+ * The name a text gives a reference file: the bare name in the repository the session started in, and the
+ * full path in any other, so a finding in another repository never sends the model to the session's own file.
+ */
+export function referenceLabel(root: string, reference: string, isHome: boolean): string {
+  return isHome ? reference : `${root}/${reference}`
+}
+
+/**
+ * Whether a repository is the one the session started in. `home` is git's answer at the session start; before
+ * it, a repository counts when the session's directory lies inside it.
+ */
+export function isHomeRoot(root: string, home: string | undefined, start: string): boolean {
+  if (home !== undefined) return root === home
+  return start === root || start.startsWith(`${root}/`)
 }
