@@ -268,14 +268,15 @@ async function recheckOpen($: EngineInterface, state: State, now: number): Promi
 
 /**
  * Checks the open packages at a turn's end and owes the model a note for what is left. A store that cannot
- * be read leaves the packages unchecked, yet they stay open, so their note is still owed.
+ * be read leaves the packages unchecked, yet they stay open, so their note is still owed. A turn that ends
+ * while the mod is off owes nothing.
  */
 async function recheckNow($: EngineInterface, state: State): Promise<void> {
   try {
     await readSettings($, state)
     if (state.enabled) await recheckOpen($, state, await $.clock.now())
   } finally {
-    if (state.enabled) state.owed = state.open.size > 0
+    state.owed = state.enabled && state.open.size > 0
   }
 }
 

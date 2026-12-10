@@ -419,6 +419,24 @@ describe('dep-sentinel', () => {
     expect(notes).toEqual([['dep-sentinel: 1 package(s) are still installed unchecked: lodash. Run the install again so the registry and OSV.dev answer, or take the package out.'], []])
   })
 
+  test('a turn that ends while the mod is off owes nothing, also once it is on again', async ($, on) => {
+    const w = world(on)
+    const notes: string[][] = []
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    on('prompt.submit', (_, e) => {
+      notes.push([...(e.context ?? [])])
+      return { text: e.text }
+    })
+    w.down = true
+    await $.tool.call({ tool: 'Bash', command: 'npm i lodash' })
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+    await $.command.run(run('off'))
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't2', reason: 'answer' })
+    await $.command.run(run('on'))
+    await $.prompt.submit({ text: 'next', origin: { kind: 'composer' }, wait: false })
+    expect(notes).toEqual([[]])
+  })
+
   // A prompt step that cannot read the settings lets the prompt go on, and the note stays owed.
   test('a prompt whose step fails goes on without the note and leaves it owed for the next prompt', async ($, on) => {
     const w = world(on)
