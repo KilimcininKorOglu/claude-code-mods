@@ -1226,6 +1226,45 @@ describe('store per session', () => {
     expect(w.store.has('deadline:S1')).toBe(false)
   })
 
+  test('values the mod never writes beside a live window read as absent, so the window pings as on an empty store and ends without coming back', async ($, on) => {
+    const kept = { kind: 'ping', read: '200000', write: 0, usd: 0.05, at: START - 5 * MIN }
+    const w = world(on, [warm, warm, warm], {
+      store: [['always', 1], ['deadline:S1', START + 2 * HOUR], ['every:S1', String(20 * MIN)], ['window:S1', String(2 * HOUR)], ['request:S1', String(START - 10 * MIN)], ['last:S1', kept]],
+    })
+    w.live.tokens = 200_000
+    w.transcripts.set(TRANSCRIPT, START - 20 * MIN)
+    await $.session.start(session)
+    // No always, the default period, and the transcript's last write as the last request.
+    expect((await $.command.run(run('cache-warm', 'status'))).text).toBe('2h left · ping in 30m')
+    await $.turn.complete(turn())
+    await w.clock.advance(3 * HOUR)
+    // A ping 50 and 100 minutes after the turn; the next one would fall after the 2-hour end.
+    expect(w.forks).toBe(2)
+    expect((await $.command.run(run('cache-warm', 'status'))).text).toMatch(/^off · no cold write · /)
+    expect(w.store.get('always')).toBe(1)
+  })
+
+  test('a period below the minimum and a length of no time beside a live window read as absent', async ($, on) => {
+    const w = world(on, [warm, warm, warm], { store: [['deadline:S1', START + 2 * HOUR], ['every:S1', MIN - 1], ['window:S1', -HOUR]] })
+    w.live.tokens = 200_000
+    w.transcripts.set(TRANSCRIPT, START - 20 * MIN)
+    await $.session.start(session)
+    expect((await $.command.run(run('cache-warm', 'status'))).text).toBe('2h left · ping in 30m')
+    await $.turn.complete(turn())
+    await w.clock.advance(3 * HOUR)
+    expect(w.forks).toBe(2)
+    expect((await $.command.run(run('cache-warm', 'status'))).text).toMatch(/^off · no cold write · /)
+  })
+
+  test('a start deletes a window whose end is no number, and records of other sessions the mod never writes', async ($, on) => {
+    const w = world(on, [], {
+      store: [['deadline:S1', String(START + 2 * HOUR)], ['every:S1', MIN], ['window:S1', 2 * HOUR], ['request:OTHER', String(START - MIN)], ['last:OTHER', { kind: 'ping', at: START - MIN }]],
+    })
+    await $.session.start(session)
+    expect([...w.store.keys()]).toEqual([])
+    expect((await $.command.run(run('cache-warm', 'status'))).text).toMatch(/^off/)
+  })
+
   test('off deletes only this session\'s keys and the always switch', async ($, on) => {
     const w = world(on, [], { sid: 'mine', store: [['deadline:other', START + HOUR], ['every:other', MIN], ['always', true]] })
     await $.session.start(session)

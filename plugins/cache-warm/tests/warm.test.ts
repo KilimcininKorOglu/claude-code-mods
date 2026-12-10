@@ -12,6 +12,7 @@ import {
   isWarmPing,
   parseDuration,
   parseWarmArgs,
+  pingRecordOf,
   resetForClear,
   seedFromResume,
   coldWriteShort,
@@ -97,6 +98,30 @@ describe('cache checks', () => {
     expect(isColdWrite(200_000, 200_502)).toBe(true)
     expect(isColdWrite(200_000, 2_000)).toBe(false)
     expect(isColdWrite(10_000, 10_000)).toBe(false)
+  })
+})
+
+describe('stored records', () => {
+  const record = { kind: 'ping', read: 200_000, write: 0, usd: 0.05, at: NOW }
+
+  test('a ping or turn record the mod wrote reads back as it was, also with no price', () => {
+    expect(pingRecordOf(record)).toEqual(record)
+    expect(pingRecordOf({ ...record, kind: 'turn', usd: null })).toEqual({ ...record, kind: 'turn', usd: null })
+  })
+
+  test('a record the mod never writes reads as none', () => {
+    const hostile: unknown[] = [
+      null,
+      'ping',
+      NOW,
+      { ...record, kind: 'other' },
+      { ...record, read: '200000' },
+      { ...record, write: -1 },
+      { ...record, at: String(NOW) },
+      { ...record, usd: '0.05' },
+      { kind: 'ping', read: 200_000, write: 0, at: NOW },
+    ]
+    expect(hostile.map(pingRecordOf)).toEqual(hostile.map(() => null))
   })
 })
 
