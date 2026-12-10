@@ -359,6 +359,76 @@ describe('commit-cadence', () => {
     expect(openOf({ paths: 'a', keys: [] })).toBe(undefined)
   })
 
+  // Every window of a repository shares one stored finding, so a write here keeps the keys of the red
+  // entries another window drew after this one read it (AGENTS.md: a stored list is written over what the
+  // store holds now). The paths stay this window's: every window measures the same tree.
+  test('a dirty tree keeps the keys of the red entries another window stored', async ($, on) => {
+    const store: Record<string, unknown> = {}
+    const w = world(on, store)
+    await started($)
+    store['open:/work'] = { paths: ['src/other.ts'], keys: ['dirty-3'] }
+    w.status = DIRTY
+    await $.turn.complete(turn())
+    const open = openOf(store['open:/work'])
+    expect(open?.paths).toEqual(['src/app.ts', 'src/new.ts'])
+    expect([...(open?.keys ?? [])].sort()).toEqual(['dirty-2', 'dirty-3'])
+  })
+
+  withSidebar('a clean tree closes the red entries another window drew, also when this one drew none', async ($, on) => {
+    const store: Record<string, unknown> = {}
+    const w = world(on, store)
+    const bar: Bar = { open: true, sections: [], cleared: [] }
+    seatSidebar(on, bar)
+    await started($)
+    store['open:/work'] = { paths: ['src/other.ts'], keys: ['dirty-3'] }
+    w.status = ''
+    await $.turn.complete(turn())
+    expect(bar.cleared).toEqual(['dirty-3'])
+    expect(store['open:/work']).toBe(undefined)
+    expect(bar.sections.at(-1)?.lines).toEqual([{ text: 'the working tree is clean again', kind: 'ok' }])
+  })
+
+  test('off keeps the keys of the red entries another window stored', async ($, on) => {
+    const store: Record<string, unknown> = {}
+    world(on, store)
+    await started($)
+    store['open:/work'] = { paths: ['src/other.ts'], keys: ['dirty-3'] }
+    await $.command.run(run('off'))
+    expect(store['open:/work']).toEqual({ paths: [], keys: ['dirty-3'] })
+  })
+
+  test('off in another window keeps the keys that window stored with the ones this window drew', async ($, on) => {
+    const store: Record<string, unknown> = {}
+    const w = world(on, store)
+    await started($)
+    w.status = DIRTY
+    await $.turn.complete(turn())
+    store['open:/work'] = { paths: ['src/other.ts'], keys: ['dirty-3'] }
+    store.enabled = false
+    await $.turn.complete(turn())
+    const open = openOf(store['open:/work'])
+    expect(open?.paths).toEqual([])
+    expect([...(open?.keys ?? [])].sort()).toEqual(['dirty-2', 'dirty-3'])
+  })
+
+  test('a turn end whose stored keys cannot be read reports nothing and writes nothing, and the next turn reports with every key', async ($, on) => {
+    const store: Record<string, unknown> = {}
+    const w = world(on, store)
+    await started($)
+    store['open:/work'] = { paths: ['src/other.ts'], keys: ['dirty-3'] }
+    w.unreadable = ['open:/work']
+    w.status = DIRTY
+    await $.turn.complete(turn())
+    expect(w.logs).toEqual(['the turn end step failed, no implementation for store.get'])
+    expect(store['open:/work']).toEqual({ paths: ['src/other.ts'], keys: ['dirty-3'] })
+    await $.prompt.submit(prompt())
+    expect(w.contexts.at(-1)).toBe(undefined)
+    w.unreadable = undefined
+    await $.turn.complete(turn())
+    expect(w.logs.at(-1)).toBe('2 uncommitted file(s): src/app.ts, src/new.ts')
+    expect([...(openOf(store['open:/work'])?.keys ?? [])].sort()).toEqual(['dirty-2', 'dirty-3'])
+  })
+
   test('a prompt whose step fails goes on as typed, writes one line, and the note waits for the next prompt', async ($, on) => {
     const w = world(on)
     await started($)

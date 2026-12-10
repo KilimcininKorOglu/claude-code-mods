@@ -68,6 +68,7 @@ async function readSettings($: EngineInterface, state: State): Promise<void> {
   const was = state.enabled
   state.enabled = (await $.store.get(ENABLED_KEY)) !== false
   if (!was || state.enabled || state.open.length === 0) return
+  await mergeStoredKeys($, state)
   forgetOpen(state)
   await saveOpen($, state)
 }
@@ -95,9 +96,21 @@ async function dropEntries($: EngineInterface, state: State): Promise<void> {
 }
 
 /**
+ * Adds the keys of the red entries the store holds now to this window's, so a write keeps the keys another
+ * window of the same repository drew after this one read the finding. The paths stay this window's: every
+ * window measures the same tree. Each writer calls it before it changes anything, so a read that fails
+ * leaves the window as it was.
+ */
+async function mergeStoredKeys($: EngineInterface, state: State): Promise<void> {
+  const open = openOf(await $.store.get(openKey(state.root)))
+  for (const key of open?.keys ?? []) state.keys.add(key)
+}
+
+/**
  * Keeps the open finding in `$.store`, so a module loaded again (`/reload-plugins`, an update, a restart)
  * still closes the red entries the one before it wrote. After `off` the paths are gone but the keys stay,
- * so the first clean tree after `on` still clears what was drawn.
+ * so the first clean tree after `on` still clears what was drawn. Every writer runs `mergeStoredKeys` first,
+ * so the write keeps the keys another window stored.
  */
 async function saveOpen($: EngineInterface, state: State): Promise<void> {
   if (state.open.length === 0 && state.keys.size === 0) await $.store.delete(openKey(state.root))
@@ -165,6 +178,7 @@ function isSame(a: readonly string[], b: readonly string[]): boolean {
 async function afterTurn($: EngineInterface, state: State): Promise<void> {
   const paths = await readTree($, state)
   if (paths === undefined) return
+  await mergeStoredKeys($, state)
   if (paths.length === 0) {
     // Red entries an `off` left behind are cleared too, although no paths stand.
     if (state.open.length === 0 && state.keys.size === 0) return
@@ -185,6 +199,7 @@ async function afterTurn($: EngineInterface, state: State): Promise<void> {
 }
 
 async function setEnabled($: EngineInterface, state: State, on: boolean): Promise<string> {
+  if (!on) await mergeStoredKeys($, state)
   state.enabled = on
   await $.store.set(ENABLED_KEY, on)
   if (!on) {
