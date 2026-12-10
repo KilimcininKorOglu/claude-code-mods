@@ -617,6 +617,20 @@ describe('env-sync', () => {
     expect(w.logs.slice(1)).toEqual(['the turn end step failed, no implementation for store.get'])
   })
 
+  // README item 9: every open finding is measured at the turn's end, each in its own repository. One that
+  // cannot be read leaves the others measured, and the failure is still said.
+  test('a reference file that cannot be read at the turn end leaves the other repositories measured', async ($, on) => {
+    const w = world(on)
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    twoRepos(w, [ROOT, OTHER])
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m a; cd ../../other && git commit -m b' })
+    w.readFails.add(`${ROOT}/.env.example`)
+    w.files.set(`${OTHER}/.env.example`, 'DB_URL=\nSTRIPE_KEY=\n')
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+    expect(w.logs).toContain(`${OTHER}/.env.example now lists the variables it lacked: STRIPE_KEY`)
+    expect(w.logs.filter(l => l.startsWith('the turn end step failed'))).toHaveLength(1)
+  })
+
   // A note is owed to the mod as it stands at the prompt: one turned off since the turn ended owes nothing.
   test('a note owed at the turn end is not sent once another window turned the mod off', async ($, on) => {
     const w = world(on)
