@@ -45,11 +45,17 @@ const prompt = (): PromptSubmitInput => ({ text: 'devam', origin: { kind: 'compo
  * The logged lines, and what `git status` answers in this world. `storeFails` makes the store unreadable, a
  * step of the mod's own; `failsBeneath` makes the turn's end and the prompt fail beneath the mod.
  */
-type World = { logs: string[]; status: string; exitCode: number; contexts: (readonly string[] | undefined)[]; commands: string[]; storeFails?: true; failsBeneath?: true }
+type World = {
+  logs: string[]; status: string; exitCode: number; contexts: (readonly string[] | undefined)[]; commands: string[]; storeFails?: true; failsBeneath?: true
+  /** The shell's directory, which a Bash `cd` moves; `/work`, the start directory, when unset. */
+  cwd?: string
+  /** The directory each `git status` ran in. */
+  dirs: (string | undefined)[]
+}
 
 /** `store` is what an earlier module of the same repository left in `$.store`. */
 function world(on: On, store: Record<string, unknown> = {}): World {
-  const w: World = { logs: [], status: '', exitCode: 0, contexts: [], commands: [] }
+  const w: World = { logs: [], status: '', exitCode: 0, contexts: [], commands: [], dirs: [] }
   on('store.get', (_, e) => {
     if (w.storeFails) throw new Error('the store is not readable')
     return { value: store[e.key] }
@@ -57,7 +63,8 @@ function world(on: On, store: Record<string, unknown> = {}): World {
   on('store.set', (_, e) => { store[e.key] = JSON.parse(JSON.stringify(e.value)); return { value: undefined } })
   on('store.delete', (_, e) => { delete store[e.key]; return { value: undefined } })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('session.cwd', () => ({ value: '/work' }))
+  on('session.cwd', () => ({ value: w.cwd ?? '/work' }))
+  on('session.root', () => ({ value: '/work' }))
   on('command.register', (_, e) => { w.commands.push(e.name); return { value: { command: e.name } } })
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('turn.complete', (_, e) => {
@@ -69,7 +76,10 @@ function world(on: On, store: Record<string, unknown> = {}): World {
     if (w.failsBeneath) throw new Error('the prompt failed')
     return { text: e.text }
   })
-  on('process.run', () => ({ value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: w.exitCode, stdout: w.status, stderr: '' } }))
+  on('process.run', (_, e) => {
+    w.dirs.push((e as { init?: { cwd?: string } }).init?.cwd)
+    return { value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: w.exitCode, stdout: w.status, stderr: '' } }
+  })
   return w
 }
 
@@ -363,5 +373,17 @@ describe('commit-cadence', () => {
       expect.stringMatching(/^the prompt step failed, no implementation for store\.get/),
       expect.stringMatching(/^the turn end step failed, no implementation for store\.get/),
     ])
+  })
+
+  test('a reload after a cd keeps measuring the directory the session started in, and closes the finding stored there', async ($, on) => {
+    // A Bash cd moved the shell, then the module loaded again: the engine starts the session in the shell's directory.
+    const store: Record<string, unknown> = { 'open:/work': { paths: ['src/app.ts', 'src/new.ts'], keys: [] } }
+    const w = world(on, store)
+    w.cwd = '/work/sub'
+    await $.session.start({ surface: null, isInteractive: true, cwd: '/work/sub' })
+    await $.turn.complete(turn())
+    expect(w.dirs).toEqual(['/work'])
+    expect(store['open:/work']).toBe(undefined)
+    expect(Object.keys(store)).toEqual([])
   })
 })

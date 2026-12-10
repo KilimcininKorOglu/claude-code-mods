@@ -169,8 +169,8 @@ export const register: Register = on => {
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
-    // The session's own directory, because a Bash cd moves what $.session.cwd() answers.
-    state.root = await $.session.cwd()
+    // The start directory: a Bash cd moves $.session.cwd(), and a reload after it starts the session there.
+    state.root = await $.session.root()
     // The command comes before the store reads, so a store that cannot be read still leaves it in place.
     await $.command.register({
       name: 'commit-cadence',
