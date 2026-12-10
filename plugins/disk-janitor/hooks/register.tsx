@@ -23,12 +23,10 @@ type Elements = ReturnType<EngineInterface['ui']['resolve']>
 
 /**
  * The last scan, the paths picked in the pane, whether the delete button was
- * pressed once, whether a scan or a deletion runs, the last background error,
- * and the directory the session started in. The repository is looked for under
- * that directory, not under `$.session.cwd()`, because a Bash `cd` moves the
- * session's directory and would point the scan at another repository.
+ * pressed once, whether a scan or a deletion runs, and the last background
+ * error.
  */
-type State = { scan?: Scan; selected: Set<string>; confirm: boolean; busy: boolean; scannedAt: number; lastError?: string; cwd?: string; event?: Line }
+type State = { scan?: Scan; selected: Set<string>; confirm: boolean; busy: boolean; scannedAt: number; lastError?: string; event?: Line }
 
 /** The section this mod owns in the shared sidebar. */
 const SECTION = { consumer: 'disk-janitor', key: 'artifacts' }
@@ -40,8 +38,14 @@ function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
-/** The repository's top level, or undefined outside git. */
-async function repoRoot($: EngineInterface, cwd: string): Promise<string | undefined> {
+/**
+ * The top level of the repository the session started in, or undefined outside
+ * git. Git is asked from `$.session.root()`, never from `$.session.cwd()`: a Bash
+ * `cd` moves the shell's directory, and a reload runs the session start again
+ * there, which would point the scan at another repository.
+ */
+async function repoRoot($: EngineInterface): Promise<string | undefined> {
+  const cwd = await $.session.root()
   const r = await $.process.run(['git', 'rev-parse', '--show-toplevel'], { cwd, timeoutMs: 10_000 })
   return r.exitCode === 0 ? r.stdout.trim() : undefined
 }
@@ -156,7 +160,7 @@ async function refresh($: EngineInterface, state: State): Promise<void> {
   if (state.busy) return
   state.busy = true
   try {
-    const root = await repoRoot($, state.cwd ?? (await $.session.cwd()))
+    const root = await repoRoot($)
     const before = state.scan
     state.scan = root === undefined ? undefined : await scanRepo($, root)
     // Stamped after the measurement, so a failed one is tried again at the next turn.
@@ -308,7 +312,6 @@ export const register: Register = on => {
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
-    state.cwd = e.cwd
     await $.command.register({
       name: 'disk-janitor',
       description: 'Build artifacts of this repository: the pane, list, rescan, delete <path> (disk-janitor)',

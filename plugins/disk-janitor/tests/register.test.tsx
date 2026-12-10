@@ -28,6 +28,10 @@ type World = {
   statuses: (string | undefined)[]
   panes: UiPane[]
   inGit: boolean
+  /** The shell's directory, which a Bash `cd` moves; the session started in `ROOT`. */
+  cwd?: string
+  /** When set, git answers by the directory it is asked from: the deepest of these top levels that holds it. */
+  tops?: string[]
 }
 
 const dir = (name: string): FsEntry => ({ name, kind: 'dir', size: 0, mtimeMs: 0, isLink: false })
@@ -36,9 +40,16 @@ type Answer = { exitCode: number; stdout: string; stderr: string; isStdoutTrunca
 
 const answer = (exitCode: number, stdout: string, stderr = ''): Answer => ({ exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false })
 
-function processAnswer(w: World, argv: readonly string[]): Answer {
+/** `git rev-parse --show-toplevel` as git answers it in `dir`. */
+function topAnswer(w: World, dir: string): Answer {
+  const holding = (w.tops ?? [ROOT]).filter(t => w.tops === undefined || `${dir}/`.startsWith(`${t}/`))
+  const top = holding.sort((a, b) => b.length - a.length)[0]
+  return w.inGit && top !== undefined ? answer(0, `${top}\n`) : answer(128, '', 'not a git repository')
+}
+
+function processAnswer(w: World, argv: readonly string[], dir: string): Answer {
   const ok = (stdout: string) => answer(0, stdout)
-  if (argv[1] === 'rev-parse') return w.inGit ? ok(`${ROOT}\n`) : answer(128, '', 'not a git repository')
+  if (argv[1] === 'rev-parse') return topAnswer(w, dir)
   if (argv[1] === 'ls-files') return ok(w.ignored)
   if (argv[1] === 'check-ignore') return w.notIgnored.has(argv.at(-1) ?? '') ? answer(1, '') : ok('')
   if (argv[0] === 'du') return ok(argv.slice(3).map(p => `${w.sizes.get(p) ?? 0}\t${p}`).join('\n'))
@@ -68,11 +79,13 @@ function world(on: On): World {
     inGit: true,
   }
   mock.store(on, {})
-  on('session.cwd', () => ({ value: ROOT }))
+  on('session.root', () => ({ value: ROOT }))
+  // The shell's directory, which a Bash `cd` moves; the mod must not look for its repository there.
+  on('session.cwd', () => ({ value: w.cwd ?? ROOT }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('turn.complete', (_, e) => ({ text: e.answer }))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
-  on('process.run', (_, e) => ({ value: processAnswer(w, e.argv) }))
+  on('process.run', (_, e) => ({ value: processAnswer(w, e.argv, (e as unknown as { init?: { cwd?: string } }).init?.cwd ?? w.cwd ?? ROOT) }))
   on('fs.exists', (_, e) => ({ value: w.files.has(e.path) }))
   on('fs.list', (_, e) => ({ value: w.dirs.get(e.path ?? '') ?? [] }))
   on('fs.stat', (_, e) => ({ value: { kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: w.links.has(e.path), realPath: e.path } }))
@@ -120,6 +133,29 @@ function seatSidebar(on: On, bar: Bar): void {
 const pane = ($: Engine) => $.ui.mount({ plugin: 'disk-janitor', surface: 'terminal', component: 'Pane', requestId: 'disk-janitor', props: PANE })
 
 describe('disk-janitor', () => {
+  test('a reload after a cd keeps measuring the repository the session started in', async ($, on) => {
+    const w = world(on)
+    const nested = `${ROOT}/vendor/lib`
+    w.tops = [ROOT, nested]
+    // A reload runs the session start again at the shell's directory: once a nested repository, once a
+    // folder outside any.
+    for (const cwd of [nested, '/Users/other']) {
+      w.cwd = cwd
+      await $.session.start({ surface: null, isInteractive: true, cwd })
+      await w.clock.settle()
+      expect((await $.command.run(run('list'))).text?.split('\n')[0], cwd).toBe(`${ROOT} · 4 artifact dir(s) · 6.5 GB`)
+    }
+  })
+
+  test('a scan before any session start looks for the repository the session started in', async ($, on) => {
+    const w = world(on)
+    w.cwd = `${ROOT}/vendor/lib`
+    w.tops = [ROOT, w.cwd]
+    await $.command.run(run('rescan'))
+    await w.clock.settle()
+    expect((await $.command.run(run('list'))).text?.split('\n')[0]).toBe(`${ROOT} · 4 artifact dir(s) · 6.5 GB`)
+  })
+
   test('lists the artifacts with their sizes, never a data directory, and shows the total over 5 GB', async ($, on) => {
     const w = world(on)
     await started($, w)
