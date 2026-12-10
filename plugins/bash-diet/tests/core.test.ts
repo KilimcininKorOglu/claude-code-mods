@@ -3,7 +3,7 @@ import { describe, expect, test, tier } from 'claude-code/testing'
 import { read, withEnv, withFlags } from '../hooks/command'
 import { ruleOf } from '../hooks/dsl'
 import { cleanup } from '../hooks/filters/generic'
-import { capped, collapseRepeats, stripAnsi } from '../hooks/filters/common'
+import { anyLonger, capped, collapseRepeats, cutLine, stripAnsi } from '../hooks/filters/common'
 import { failureOf, joined, persistedPathOf, planFor, replaces } from '../hooks/pipeline'
 import { hashOf, needsFile, staleFiles } from '../hooks/recall'
 import { classify } from '../hooks/rules'
@@ -205,5 +205,22 @@ describe('filter plumbing', () => {
     expect(bareError('HooksError: no implementation for store.get')).toBe('no implementation for store.get')
     expect(bareError('HooksError: bash-diet: $.fs.rename(/Users/u/a.tmp) failed: EEXIST')).toBe('$.fs.rename(/Users/u/a.tmp) failed: EEXIST')
     expect(bareError('$.fs.read(/Users/u/bash-diet: x) failed')).toBe('$.fs.read(/Users/u/bash-diet: x) failed')
+  })
+})
+
+describe('cutLine', () => {
+  test('a cut line counts what the screen draws as one character and never splits one', () => {
+    // A flag is two code points, a family emoji five joined ones, `é` here a letter and a separate accent.
+    expect(cutLine('abcdef🇹🇷xyz', 8)).toBe('abcdef🇹🇷…')
+    expect(cutLine('abcdef👨‍👩‍👧xyz', 8)).toBe('abcdef👨‍👩‍👧…')
+    expect(cutLine('abcdeféxyz', 8)).toBe('abcdefé…')
+    expect(cutLine('abcdef🇹🇷x', 8)).toBe('abcdef🇹🇷x')
+  })
+
+  test('a line reads as longer exactly when cutLine would shorten it', () => {
+    for (const line of ['abcdef🇹🇷x', 'abcdef👨‍👩‍👧x', 'abcdef🇹🇷xy', 'abcdefghi']) {
+      expect(anyLonger([line], 8), line).toBe(cutLine(line, 8) !== line)
+    }
+    expect(anyLonger(['abcdef🇹🇷x'], 8)).toBe(false)
   })
 })

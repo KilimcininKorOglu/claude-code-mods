@@ -89,13 +89,28 @@ export function linesOf(text: string): string[] {
   return lines
 }
 
+const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+
+/**
+ * The first `count` characters of `text` as the screen draws them: a flag, a joined emoji or a letter
+ * with a separate accent is one, so a cut never splits one. It reads no further than it keeps.
+ */
+function headOf(text: string, count: number): string {
+  let seen = 0
+  for (const { index } of GRAPHEMES.segment(text)) {
+    if (seen === count) return text.slice(0, index)
+    seen++
+  }
+  return text
+}
+
 /** A line cut to `max` characters, with an ellipsis where it was cut. */
 export function cutLine(line: string, max: number): string {
-  return line.length <= max ? line : `${line.slice(0, max - 1)}…`
+  return headOf(line, max) === line ? line : `${headOf(line, max - 1)}…`
 }
 
 /** Whether `cutLine` at `max` would shorten any of the lines, so the result left something out. */
-export const anyLonger = (lines: readonly string[], max: number): boolean => lines.some(l => l.length > max)
+export const anyLonger = (lines: readonly string[], max: number): boolean => lines.some(l => headOf(l, max) !== l)
 
 /** The first `cap` items and a count of the rest, or all of them when they fit. */
 export function capped(items: string[], cap: number, noun = 'more'): { lines: string[]; elided: boolean } {
