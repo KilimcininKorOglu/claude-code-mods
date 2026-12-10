@@ -284,20 +284,25 @@ describe('action-pin', () => {
   test('a reload after a cd keeps showing workflows against the directory the session started in', async ($, on) => {
     const w = world(on)
     // A reload runs the session start again at the shell's directory, here a repository nested in the one the session
-    // started in; git answers each directory with its own top, and none where `git` stands for a folder outside git.
+    // started in; git answers each directory with its own top, none where `git` stands for a folder outside git, and
+    // does not run at all in the last arm.
     const nested = `${ROOT}/vendor/lib`
-    const git = { repo: true }
+    const git: { state: 'repo' | 'none' | 'fails' } = { state: 'repo' }
+    on('session.cwd', () => ({ value: nested }))
     on('process.run', (_, e) => {
+      if (git.state === 'fails') throw new Error('git does not run')
       const top = e.init?.cwd === ROOT ? ROOT : nested
-      return { value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: git.repo ? 0 : 128, stdout: git.repo ? `${top}\n` : '', stderr: '' } }
+      const repo = git.state === 'repo'
+      return { value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: repo ? 0 : 128, stdout: repo ? `${top}\n` : '', stderr: '' } }
     })
     w.root = ROOT
-    for (const repo of [true, false]) {
-      git.repo = repo
+    for (const state of ['repo', 'none', 'fails'] as const) {
+      git.state = state
       await $.session.start({ surface: null, isInteractive: true, cwd: nested })
       await edit($, WORKFLOW, '', '  - uses: actions/checkout@v4')
     }
     expect(w.logs.filter(l => l.includes(' uses actions by a moving ref: '))).toEqual([
+      `${WORKFLOW} uses actions by a moving ref: actions/checkout@v4 → ${SHA}`,
       `${WORKFLOW} uses actions by a moving ref: actions/checkout@v4 → ${SHA}`,
       `${WORKFLOW} uses actions by a moving ref: actions/checkout@v4 → ${SHA}`,
     ])
