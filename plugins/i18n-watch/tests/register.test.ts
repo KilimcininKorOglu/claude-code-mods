@@ -44,7 +44,8 @@ const run = (args: string): CommandRunInput => ({
  * `cwd` the shell's directory, which a Bash `cd` moves, `root` the directory the session started in, `topFails`
  * makes the root lookup not run at all, `store` the store every window shares, which a test writes as another
  * window; `storeFails` makes it unreadable, as when another window holds its file; `registerFails` makes the
- * command table refuse the mod's command. `index` is what `git diff --cached` answers, a file none of the
+ * command table refuse the mod's command; `startFails` makes the session start beneath the mod fail,
+ * `bashFails` a Bash command. `index` is what `git diff --cached` answers, a file none of the
  * tests open a finding in, and `git` records every git argv the mod ran, so a test proves the index unread.
  */
 type World = {
@@ -60,6 +61,8 @@ type World = {
   store: Map<string, unknown>
   storeFails?: true
   registerFails?: true
+  startFails?: true
+  bashFails?: true
 }
 
 function isDirPath(w: World, path: string): boolean {
@@ -83,7 +86,10 @@ function world(on: On, files: Record<string, string>): World {
     w.store.set(e.key, e.value)
     return { value: undefined }
   })
-  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.start', (_, e) => {
+    if (w.startFails === true) throw new Error('the session start failed beneath')
+    return { cwd: e.cwd }
+  })
   on('session.root', () => ({ value: w.root ?? w.cwd }))
   // The shell's directory, which a Bash `cd` moves; the mod must not take its roots from it.
   on('session.cwd', () => ({ value: w.cwd }))
@@ -116,7 +122,10 @@ function world(on: On, files: Record<string, string>): World {
     if (w.topFails === true) throw new Error('git did not run')
     return { value: topAnswer(w, init?.cwd ?? w.cwd) }
   })
-  on('tool.call', { tool: 'Bash' }, () => ({ result: 'ok' }))
+  on('tool.call', { tool: 'Bash' }, () => {
+    if (w.bashFails === true) throw new Error('the command failed beneath')
+    return { result: 'ok' }
+  })
   on('tool.call', { tool: 'Edit' }, () => ({ result: 'ok' }))
   on('tool.call', { tool: 'Write' }, () => ({ result: 'ok' }))
   return w
@@ -571,6 +580,78 @@ describe('i18n-watch', () => {
     const written = (await $.tool.call({ tool: 'Write', file_path: `${ROOT}/src/b.ts`, content: "t('checkout.fee')" } as never)) as { result?: unknown }
     expect(written.result).toBe('ok')
     expect(w.logs).toEqual(['the edit was not checked: no implementation for store.get'])
+  })
+
+  // Each tool has its own failure path, so a Write that comes first must stand and say so on its own.
+  test('a Write whose step fails first keeps its result and says so once', async ($, on) => {
+    const w = world(on, LOCALES)
+    await started($)
+    w.storeFails = true
+    const written = (await $.tool.call({ tool: 'Write', file_path: `${ROOT}/src/b.ts`, content: "t('checkout.fee')" } as never)) as { result?: unknown }
+    expect(written.result).toBe('ok')
+    expect(w.logs).toEqual(['the edit was not checked: no implementation for store.get'])
+  })
+
+  // The gate let the command through, so a failure beneath it is the command's own, not a gate that could not measure.
+  test('a command the gate let through that fails beneath the mod reaches the caller as it came, in deny mode with a finding open', async ($, on) => {
+    const w = world(on, LOCALES)
+    await started($)
+    await edit(w, $, 'index.php', '', "__('Unauthorized Access')")
+    await $.command.run(run('mode deny'))
+    const said = w.logs.length
+    w.bashFails = true
+    await expect(bash($, 'ls')).rejects.toThrow(/^no implementation for tool\.call/)
+    expect(w.logs).toHaveLength(said)
+  })
+
+  // A failure beneath the mod is the caller's to see; the mod adds no line of its own to it.
+  test('a session start, a turn end or a prompt that fails beneath the mod reaches the caller as it came, with no line', async ($, on) => {
+    const w = world(on, LOCALES)
+    let beneath = false
+    on('turn.complete', (_, e) => {
+      if (beneath) throw new Error('the turn end failed beneath')
+      return { text: e.answer ?? '' }
+    })
+    on('prompt.submit', (_, e) => {
+      if (beneath) throw new Error('the prompt failed beneath')
+      return { text: e.text }
+    })
+    await started($)
+    await edit(w, $, 'index.php', '', "__('Unauthorized Access')")
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as never)
+    const said = w.logs.length
+    beneath = true
+    w.startFails = true
+    await expect(started($)).rejects.toThrow(/^no implementation for session\.start/)
+    await expect($.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't2', reason: 'answer' } as never)).rejects.toThrow(/^no implementation for turn\.complete/)
+    await expect($.prompt.submit({ text: 'x', origin: { kind: 'composer' }, wait: false } as never)).rejects.toThrow(/^no implementation for prompt\.submit/)
+    expect(w.logs).toHaveLength(said)
+  })
+
+  // The note is owed until a prompt carries it to the model; one that failed beneath never got there.
+  test('a prompt that fails beneath the mod leaves the note owed, so the next prompt carries it, and only that one', async ($, on) => {
+    const w = world(on, LOCALES)
+    let beneath = false
+    const notes: string[][] = []
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    on('prompt.submit', (_, e) => {
+      if (beneath) throw new Error('the prompt failed beneath')
+      notes.push([...(e.context ?? [])])
+      return { text: e.text }
+    })
+    const prompt = (text: string) => $.prompt.submit({ text, origin: { kind: 'composer' }, wait: false } as never)
+    await started($)
+    await edit(w, $, 'index.php', '', "__('Unauthorized Access')")
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as never)
+    beneath = true
+    await expect(prompt('lost')).rejects.toThrow(/^no implementation for prompt\.submit/)
+    beneath = false
+    await prompt('again')
+    expect(notes).toEqual([[
+      'i18n-watch: 1 file(s) still use translation keys the locale files lack: index.php (Unauthorized Access:1). Add the keys to every locale file, or take the calls out.',
+    ]])
+    await prompt('after')
+    expect(notes.at(-1)).toEqual([])
   })
 
   test('only the word mode is the mode command, and the store keeps what it held', async ($, on) => {
