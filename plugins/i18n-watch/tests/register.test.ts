@@ -430,4 +430,68 @@ describe('i18n-watch', () => {
     await start()
     expect(w.logs.at(-1)).toBe('the session start step failed, no implementation for command.register; no implementation for store.get')
   })
+
+  test('a turn end whose step fails keeps its answer and says so once', async ($, on) => {
+    const w = world(on, LOCALES)
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    const end = (turnId: string) => $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, turnId, reason: 'answer' } as never)
+    await started($)
+    await edit(w, $, 'index.php', '', "__('Unauthorized Access')")
+    w.storeFails = true
+    expect((await end('t1')).text).toBe('done')
+    await end('t2')
+    expect(w.logs.slice(1)).toEqual(['the turn end step failed, no implementation for store.get'])
+  })
+
+  // A note is owed to the mod as it stands at the prompt: one turned off since the turn ended owes nothing,
+  // and a turn that ended while the mod was off owes nothing either.
+  test('a note is not sent once another window turned the mod off', async ($, on) => {
+    const w = world(on, LOCALES)
+    const notes: string[][] = []
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    on('prompt.submit', (_, e) => {
+      notes.push([...(e.context ?? [])])
+      return { text: e.text }
+    })
+    const end = (turnId: string) => $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId, reason: 'answer' } as never)
+    const prompt = (text: string) => $.prompt.submit({ text, origin: { kind: 'composer' }, wait: false } as never)
+    await started($)
+    await edit(w, $, 'index.php', '', "__('Unauthorized Access')")
+    await end('t1')
+    w.store.set('enabled', false)
+    await prompt('off')
+    // Turned on again, the mod still owes nothing until a turn ends.
+    w.store.set('enabled', true)
+    await prompt('on')
+    // A turn that ends while the mod is off owes nothing once it is on again.
+    w.store.set('enabled', false)
+    await end('t2')
+    w.store.set('enabled', true)
+    await prompt('on again')
+    expect(notes).toEqual([[], [], []])
+  })
+
+  // A prompt step that cannot read the settings lets the prompt go on, and the note stays owed.
+  test('a prompt whose step fails goes on without the note and leaves it owed for the next prompt', async ($, on) => {
+    const w = world(on, LOCALES)
+    const notes: string[][] = []
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    on('prompt.submit', (_, e) => {
+      notes.push([...(e.context ?? [])])
+      return { text: e.text }
+    })
+    const prompt = (text: string) => $.prompt.submit({ text, origin: { kind: 'composer' }, wait: false } as never)
+    await started($)
+    await edit(w, $, 'index.php', '', "__('Unauthorized Access')")
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as never)
+    w.storeFails = true
+    await prompt('locked')
+    expect(notes).toEqual([[]])
+    expect(w.logs.slice(1)).toEqual(['the prompt step failed, no implementation for store.get'])
+    w.storeFails = undefined
+    await prompt('free')
+    expect(notes[1]).toEqual([
+      'i18n-watch: 1 file(s) still use translation keys the locale files lack: index.php (Unauthorized Access:1). Add the keys to every locale file, or take the calls out.',
+    ])
+  })
 })

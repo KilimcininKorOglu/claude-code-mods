@@ -358,19 +358,33 @@ export const register: Register = on => {
     const r = await next(e)
     if (e.agentId !== undefined) return r
     state.catalog = undefined
-    if (state.open.size > 0) await readSettings($, state)
+    if (state.open.size === 0) return r
+    await readSettings($, state)
+    // A turn that ends while the mod is off owes nothing.
+    if (!state.enabled) {
+      state.owed = false
+      return r
+    }
     await recheckOpen($, state)
     state.owed = state.open.size > 0
     return r
-  })
+  }).catch(($, e, next) => goOn($, state, 'turn end', `the turn end step failed, ${failureLine(next.error)}`, () => next(e)))
 
   // The note goes to the model alone; the person reads the pane, which carries the same finding.
-  on('prompt.submit', async (_, e, next) => {
+  on('prompt.submit', async ($, e, next) => {
     if (!state.owed || state.open.size === 0) return next(e)
-    state.owed = false
+    // Another window may have turned the mod off since the turn ended: an off mod owes nothing.
+    await readSettings($, state)
+    if (!state.enabled) {
+      state.owed = false
+      return next(e)
+    }
     const note = openNote([...state.open].map(([file, open]) => ({ file, keys: open.keys, lines: open.lines })))
-    return next({ ...e, context: [...(e.context ?? []), note] })
-  })
+    const r = await next({ ...e, context: [...(e.context ?? []), note] })
+    // Only a prompt that went through carried the note: one that failed beneath leaves it owed.
+    state.owed = false
+    return r
+  }).catch(($, e, next) => goOn($, state, 'prompt', `the prompt step failed, ${failureLine(next.error)}`, () => next(e)))
 
   on('tool.call', { tool: 'Edit' }, async ($, e, next) => afterEdit($, state, e.file_path, e.old_string, e.new_string, await next(e)))
   on('tool.call', { tool: 'Write' }, async ($, e, next) => afterEdit($, state, e.file_path, '', e.content, await next(e)))
