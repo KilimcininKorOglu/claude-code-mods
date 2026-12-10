@@ -712,6 +712,10 @@ describe('action-pin', () => {
     await started($)
     expect(w.logs).toHaveLength(2)
     expect(w.logs[1]).toBe('the session start step failed, no implementation for command.register')
+    // Two steps that fail together are both named: neither failure is dropped for the other.
+    w.storeFails = true
+    await started($)
+    expect(w.logs[2]).toBe('the session start step failed, no implementation for command.register; no implementation for store.get')
   })
 
   test('a turn end whose step fails keeps its answer, says so once, and measures again once the store answers', async ($, on) => {
@@ -827,6 +831,16 @@ describe('action-pin', () => {
     expect(r.result).toBe('ok')
     expect(w.files.get(`${ROOT}/${WORKFLOW}`)).toBe('  - uses: actions/checkout@v4\n')
     expect(w.logs).toEqual(['the edit was not checked: no implementation for fs.exists'])
+  })
+
+  test('a session start whose store read fails still shows workflows against the repository root', async ($, on) => {
+    const w = world(on)
+    w.storeFails = true
+    await started($)
+    w.storeFails = false
+    const long = `${ROOT}/${WORKFLOW}`
+    await $.tool.call({ tool: 'Write', file_path: long, content: '  - uses: actions/checkout@v4' } as never)
+    expect(w.logs.at(-1)).toBe(`${WORKFLOW} uses actions by a moving ref: actions/checkout@v4 → ${SHA}`)
   })
 
 })

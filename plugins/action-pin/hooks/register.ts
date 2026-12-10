@@ -251,6 +251,23 @@ async function setMode($: EngineInterface, state: State, word: string): Promise<
   return mode === 'deny' ? 'mode deny: git commit, push and merge stop while an action is used by a moving ref' : 'mode note: the actions are only reported'
 }
 
+/**
+ * The session start's own steps: the command, the settings and the root every workflow is shown against. Each
+ * runs whatever another one does, so a store that fails leaves the command and the root in place; every
+ * failure is thrown afterwards in one error for the hook's `.catch` to report.
+ */
+async function startSteps($: EngineInterface, state: State): Promise<void> {
+  const settled = await Promise.allSettled([
+    $.command.register({ name: 'action-pin', description: 'GitHub Actions steps an edit pins to a moving tag: status, on, off, mode (action-pin)', argumentHint: '[on | off | mode note | deny]' }),
+    readSettings($, state),
+    // The directory the session started in: a reload runs the start again at the shell's directory, which a Bash
+    // `cd` moved, in `e.cwd` and in `$.session.cwd()` alike.
+    $.session.root().then(async start => { state.root = await shownRootOf($, start) }),
+  ])
+  const failed = settled.filter((s): s is PromiseRejectedResult => s.status === 'rejected')
+  if (failed.length > 0) throw new Error(failed.map(f => failureText(f.reason as { message?: string })).join('; '))
+}
+
 function failureText(error: { message?: string }): string {
   // A hook cut at its budget fails with no message (`{ kind: 'timeout' }`).
   return bareError(error.message ?? 'it took too long')
@@ -291,11 +308,7 @@ export const register: Register = on => {
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
-    await $.command.register({ name: 'action-pin', description: 'GitHub Actions steps an edit pins to a moving tag: status, on, off, mode (action-pin)', argumentHint: '[on | off | mode note | deny]' })
-    await readSettings($, state)
-    // The directory the session started in: a reload runs this hook again at the shell's directory, which a Bash
-    // `cd` moved, in `e.cwd` and in `$.session.cwd()` alike.
-    state.root = await shownRootOf($, await $.session.root())
+    await startSteps($, state)
     return r
   }).catch(($, e, next) => goOn($, state, 'session start', `the session start step failed, ${failureText(next.error)}`, () => next(e)))
 
