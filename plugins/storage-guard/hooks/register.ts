@@ -215,7 +215,9 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
     state.enabled = word === 'on'
     return word === 'on' ? 'on: each edit is checked for localStorage and sessionStorage' : 'off: edits are not checked'
   }
-  if (word.startsWith('mode')) return setMode($, state, word.slice(4).trim())
+  // `mode` is a word of its own: a prefix test would read `modedeny` as `mode deny`.
+  const [head = '', ...rest] = word.split(/\s+/)
+  if (head === 'mode') return setMode($, state, rest.join(' '))
   if (word !== '') return USAGE
   await readSettings($, state)
   return statusText(state)
