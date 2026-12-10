@@ -49,12 +49,12 @@ const SOURCE = 'const k = process.env.STRIPE_KEY\nconst d = process.env.DB_URL\n
  * `notRepo` makes the directory no repository; `store` is the store every window shares, which a test
  * writes as another window.
  */
-type World = { head: string; next: string; files: Map<string, string>; staged: string[]; argv: string[]; logs: string[]; commitFails: boolean; showFails: boolean; notRepo: boolean; store: Map<string, unknown> }
+type World = { head: string; next: string; files: Map<string, string>; argv: string[]; logs: string[]; commitFails: boolean; showFails: boolean; notRepo: boolean; store: Map<string, unknown> }
 
 function world(on: On): World {
   const w: World = {
     head: 'aaa', next: 'bbb', files: new Map([[`${ROOT}/.env.example`, 'DB_URL=postgres://localhost/app\n'], [PAY, SOURCE]]),
-    staged: ['src/pay.ts'], argv: [], logs: [], commitFails: false, showFails: false, notRepo: false, store: new Map(),
+    argv: [], logs: [], commitFails: false, showFails: false, notRepo: false, store: new Map(),
   }
   on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
   on('store.set', (_, e) => {
@@ -70,7 +70,6 @@ function world(on: On): World {
     w.argv.push(cmd)
     if (cmd === 'git rev-parse --show-toplevel') return { value: w.notRepo ? { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 128, stdout: '', stderr: 'not a git repository' } : { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: `${ROOT}\n`, stderr: '' } }
     if (cmd === 'git rev-parse HEAD') return { value: w.head === '' ? { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 128, stdout: '', stderr: 'unknown revision' } : { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: `${w.head}\n`, stderr: '' } }
-    if (cmd.startsWith('git diff --cached')) return { value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: w.staged.join('\0'), stderr: '' } }
     return { value: w.showFails ? { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 128, stdout: '', stderr: 'bad' } : { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: DIFF, stderr: '' } }
   })
   on('tool.call', { tool: 'Bash' }, (_, e) => {
@@ -198,24 +197,18 @@ describe('env-sync', () => {
     expect((await $.command.run(run(''))).text).toBe('off · mode deny · STRIPE_KEY still missing')
   })
 
-  test('a commit that holds none of the reading files runs, and a push still stops', async ($, on) => {
+  // README item 10: there is no bypass. Which files a commit holds is read from a command the shell runs
+  // (`git add x && git commit`), so the gate does not read the index and every commit stops alike.
+  test('every commit, push and merge stops while a finding stands, also one that only asks git', async ($, on) => {
     const w = world(on)
     await $.tool.call({ tool: 'Bash', command: 'git commit -m pay' })
     await $.command.run(run('mode deny'))
-    // The index holds another file: the finding stands, and the commit runs.
-    w.staged = ['README.md']
     w.next = 'ccc'
-    // The commit runs; its own note comes after it, because the world's git show still holds the read.
-    expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m docs' })).deny).toBe(undefined)
-    expect(w.logs).toContain('.env.example still lacks 1 variable(s), and this command holds none of the files that read them')
-    // A push holds no index, so every finding stands there.
-    expect((await $.tool.call({ tool: 'Bash', command: 'git push' })).deny).toContain('STRIPE_KEY')
-    // The index holds the reading file now: the commit stops.
-    w.staged = ['src/pay.ts']
-    expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m pay' })).deny).toContain('STRIPE_KEY')
-    // A `git commit -a` stages as it runs, so the index does not say what it holds and nothing is narrowed.
-    w.staged = ['README.md']
-    expect((await $.tool.call({ tool: 'Bash', command: 'git commit -am wip' })).deny).toContain('STRIPE_KEY')
+    for (const command of ['git commit -m docs', 'git add README.md && git commit -m docs', 'git commit -am wip', 'git commit --dry-run', 'git push --help', 'bash -c "git push"']) {
+      expect((await $.tool.call({ tool: 'Bash', command })).deny, command).toContain('STRIPE_KEY')
+    }
+    // No stopped commit ran: HEAD is still the first commit's.
+    expect(w.head).toBe('bbb')
   })
 
   test('the turn end measures the open variable again and the next prompt carries the note', async ($, on) => {
