@@ -103,11 +103,26 @@ export function tailOf(args: string): string {
   return rest === '' ? baseName(args.slice(0, at)) : rest
 }
 
+const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+
+/**
+ * The first `count` characters of `text` as the screen draws them: a flag, a joined emoji or a letter
+ * with a separate accent is one, so a cut never splits one. It reads no further than it keeps.
+ */
+function headOf(text: string, count: number): string {
+  let seen = 0
+  for (const { index } of GRAPHEMES.segment(text)) {
+    if (seen === count) return text.slice(0, index)
+    seen++
+  }
+  return text
+}
+
 /** The label the person reads: the program's name and its arguments, cut to `MAX_LABEL` characters. */
 export function labelOf(args: string): string {
   const at = args.indexOf(' ')
   const text = at < 0 ? baseName(args) : `${baseName(args.slice(0, at))} ${args.slice(at + 1).trim()}`
-  return text.length > MAX_LABEL ? `${text.slice(0, MAX_LABEL - 1)}…` : text
+  return headOf(text, MAX_LABEL) === text ? text : `${headOf(text, MAX_LABEL - 1)}…`
 }
 
 /**

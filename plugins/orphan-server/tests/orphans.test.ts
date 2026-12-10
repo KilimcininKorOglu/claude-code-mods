@@ -38,6 +38,15 @@ describe('orphans', () => {
     expect(tailOf('/usr/local/bin/redis-server')).toBe('redis-server')
   })
 
+  test('a long label counts what the screen draws as one character and never splits one', () => {
+    // `node` and a space take 5 of the 80; a flag is two code points, a family emoji five joined ones.
+    const pad = 'a'.repeat(73)
+    expect(labelOf(`/usr/bin/node ${pad}🇹🇷xyz`)).toBe(`node ${pad}🇹🇷…`)
+    expect(labelOf(`/usr/bin/node ${pad}👨‍👩‍👧xyz`)).toBe(`node ${pad}👨‍👩‍👧…`)
+    expect(labelOf(`/usr/bin/node ${pad}éxyz`)).toBe(`node ${pad}é…`)
+    expect(labelOf(`/usr/bin/node ${pad}🇹🇷x`)).toBe(`node ${pad}🇹🇷x`)
+  })
+
   test('the Bash call that ran while the server started is its match, and a later one naming it is not', () => {
     const calls = callsOf([USE, RESULT, LATER, '{"type":"assistant","timestamp":"2026-09-22T10:1'].join('\n'))
     expect(calls.uses.map(c => c.id)).toEqual(['toolu_01A7PcuwJju4BGXKziZfcMjs', 'toolu_later'])
