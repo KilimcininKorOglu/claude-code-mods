@@ -153,7 +153,7 @@ Haiku ile bu türden 30 global kayıtta ölçüldü: 29'u yeniden yazıldı. 1'i
 
 Bir session, kökü kendi kökünün üstündeki ya da altındaki bir klasörde olan proje store'larını da okur. Böylece kendi git repository'si olan `app/client-ios` içindeki bir session `app` store'unun kayıtlarını görür. `app` içindeki bir session da `app/client-ios` store'unun kayıtlarını görür.
 
-- Reminder'lar, search tool'u, kullanım sayaçları ve id ile çalışan route'lar (get, update, delete, recover) bu store'ları okur. Yazma işlemi yine session'ın kendi store'una yapılır ve hiçbir kayıt taşınmaz.
+- Reminder'lar, search tool'u, kullanım sayaçları ve id ile çalışan route'lar (get, update, delete, recover) bu store'ları okur. Yazma işlemi yine session'ın kendi store'una yapılır. Bu store'ları okumak hiçbir kaydı taşımaz. Kayıt yalnızca "Ne yapar" bölümünün 2. maddesindeki birleştirmede taşınır.
 - Yan klasördeki bir store okunmaz.
 - Ev dizini ve onun üstündeki klasörler proje sayılmaz: kökü orada olan bir store her projeye ulaşırdı ve orada açılan bir session bütün store'ları okurdu.
 - Her store bir path'i kendi köküne göre okur. Bir kaydın anchor'ı session'ın köküne göre gösterilir: `app/client-ios` store'undaki `Sources/App.swift`, `app` içindeki bir session'da `client-ios/Sources/App.swift` olarak görünür.
