@@ -400,6 +400,25 @@ describe('dep-sentinel', () => {
     expect(notes).toEqual([[], []])
   })
 
+  test('a turn end that cannot read the store still owes the note of an open package', async ($, on) => {
+    const w = world(on)
+    const notes: string[][] = []
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    on('prompt.submit', (_, e) => {
+      notes.push([...(e.context ?? [])])
+      return { text: e.text }
+    })
+    const prompt = (text: string) => $.prompt.submit({ text, origin: { kind: 'composer' }, wait: false })
+    w.down = true
+    await $.tool.call({ tool: 'Bash', command: 'npm i lodash' })
+    w.storeFails = true
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+    w.storeFails = undefined
+    await prompt('next')
+    await prompt('again')
+    expect(notes).toEqual([['dep-sentinel: 1 package(s) are still installed unchecked: lodash. Run the install again so the registry and OSV.dev answer, or take the package out.'], []])
+  })
+
   // A prompt step that cannot read the settings lets the prompt go on, and the note stays owed.
   test('a prompt whose step fails goes on without the note and leaves it owed for the next prompt', async ($, on) => {
     const w = world(on)

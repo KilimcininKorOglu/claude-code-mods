@@ -267,6 +267,19 @@ async function recheckOpen($: EngineInterface, state: State, now: number): Promi
 }
 
 /**
+ * Checks the open packages at a turn's end and owes the model a note for what is left. A store that cannot
+ * be read leaves the packages unchecked, yet they stay open, so their note is still owed.
+ */
+async function recheckNow($: EngineInterface, state: State): Promise<void> {
+  try {
+    await readSettings($, state)
+    if (state.enabled) await recheckOpen($, state, await $.clock.now())
+  } finally {
+    if (state.enabled) state.owed = state.open.size > 0
+  }
+}
+
+/**
  * The gate of the `deny` mode. The owed check is run again first, in both modes, so a package the
  * registry did not answer for earlier closes its own finding instead of waiting for another install.
  * A package they still do not answer for stops the command.
@@ -386,10 +399,7 @@ export const register: Register = on => {
   on('turn.complete', async ($, e, next) => {
     const r = await next(e)
     if (e.agentId !== undefined || state.open.size === 0) return r
-    await readSettings($, state)
-    if (!state.enabled) return r
-    await recheckOpen($, state, await $.clock.now())
-    state.owed = state.open.size > 0
+    await recheckNow($, state)
     return r
   }).catch(($, e, next) => goOn($, state, 'turn end', `the turn end step failed, ${failureLine(next.error)}`, () => next(e)))
 
