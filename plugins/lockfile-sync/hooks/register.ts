@@ -389,12 +389,19 @@ export const register: Register = on => {
   }).catch(($, e, next) => goOn($, state, 'turn end', `the turn end step failed, ${failureLine(next.error)}`, () => next(e)))
 
   // The note goes to the model alone; the person reads the pane, which carries the same finding.
-  on('prompt.submit', async (_, e, next) => {
-    const stale = pairsOf(state)
-    if (!state.owed || stale.length === 0) return next(e)
+  on('prompt.submit', async ($, e, next) => {
+    if (!state.owed || pairsOf(state).length === 0) return next(e)
+    // Another window may have turned the mod off since the turn ended: an off mod owes nothing.
+    await readSettings($, state)
+    if (!state.enabled) {
+      state.owed = false
+      return next(e)
+    }
+    const r = await next({ ...e, context: [...(e.context ?? []), openNote(pairsOf(state))] })
+    // Only a prompt that went through carried the note: one that failed beneath leaves it owed.
     state.owed = false
-    return next({ ...e, context: [...(e.context ?? []), openNote(stale)] })
-  })
+    return r
+  }).catch(($, e, next) => goOn($, state, 'prompt', `the prompt step failed, ${failureLine(next.error)}`, () => next(e)))
 
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     // Only a commit, or a guarded command while a finding is open, acts on a setting.
