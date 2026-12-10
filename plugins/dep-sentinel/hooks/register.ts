@@ -7,6 +7,7 @@ import {
   checkedLog,
   denyText,
   doneLines,
+  errorText,
   failsClosed,
   failureLines,
   failureText,
@@ -98,10 +99,6 @@ function openKey(p: Install): string {
 /** The names of the packages still open, as the texts name them. */
 function openNames(state: State): string[] {
   return [...state.open.values()].map(p => p.name)
-}
-
-function errorText(err: unknown): string {
-  return err instanceof Error ? err.message : String(err)
 }
 
 /** GETs a URL and answers its status and body; a network failure throws. */

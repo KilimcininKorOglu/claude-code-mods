@@ -170,6 +170,11 @@ export function bareError(message: string): string {
   return message.replace(/^HooksError: /, '').replace(/^dep-sentinel: /, '')
 }
 
+/** A thrown value as one line of a failure the person reads. */
+export function errorText(err: unknown): string {
+  return bareError(err instanceof Error ? err.message : String(err))
+}
+
 /** The mode of the mod: a note only after an unchecked install, or a note and a gate on git commit, push and merge. */
 export type Mode = 'note' | 'deny'
 

@@ -2,7 +2,7 @@ import { describe, expect, test, tier } from 'claude-code/testing'
 
 import { distance, lookAlike } from '../hooks/popular'
 import { compareVersions, cratesInfo, FETCH_BODY_LIMIT, goInfo, goOldestFirst, latestInMajor, npmInfo, npmViewInfo, osvVulns, packagistInfo, pypiInfo, reachedFetchLimit, registryUrl } from '../hooks/registry'
-import { denyText, failureLines, gateText, isGuarded, modeOf, reasonLines, registryReasonParts, skippedLines, targetVersion, textOf, vulnParts, type Reason } from '../hooks/rules'
+import { denyText, errorText, failureLines, gateText, isGuarded, modeOf, reasonLines, registryReasonParts, skippedLines, targetVersion, textOf, vulnParts, type Reason } from '../hooks/rules'
 
 tier('user')
 
@@ -135,6 +135,14 @@ describe('rules', () => {
     expect(gateText(['lodash'])).toBe(
       'stopped: 1 package(s) were installed unchecked: lodash. Run the install again so the registry and OSV.dev answer, then run the command again; there is no way around this gate.',
     )
+  })
+
+  // The reason an install ran unchecked names the failure the way every other failure line of the mod does,
+  // without the engine's `HooksError: ` and mod-name prefix.
+  test('an unchecked package names its failure without the engine prefix', () => {
+    expect(errorText(new Error('HooksError: dep-sentinel: no implementation for http.fetch'))).toBe('no implementation for http.fetch')
+    expect(errorText(new Error('network unreachable'))).toBe('network unreachable')
+    expect(errorText('dep-sentinel: a thrown string')).toBe('a thrown string')
   })
 
   test('takes git wherever it is not the tail of a longer name: after a quote, a backquote or a backslash', () => {
