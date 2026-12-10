@@ -50,6 +50,20 @@ export function pingRecordOf(value: unknown): PingRecord | null {
   return { kind: r.kind, read: r.read, write: r.write, usd: r.usd, at: r.at }
 }
 
+/** Whether a time is ahead of the clock: the mod never writes one, but a clock set back leaves its own ahead. */
+export const isAhead = (at: number, now: number): boolean => at > now
+
+/**
+ * Whether a session start deletes a stored request or read record: one of any session ahead of the clock,
+ * and of another session one of no time or older than the cache, which is gone by then. This session's own
+ * record otherwise stays: its age tells the seed the cache is gone, and the next turn rewrites it.
+ */
+export function isDroppedRecord(at: number | undefined, now: number, own: boolean): boolean {
+  if (at !== undefined && isAhead(at, now)) return true
+  if (own) return false
+  return at === undefined || now - at >= TTL_MS
+}
+
 export interface ColdWrite {
   tokens: number
   usd: number | null

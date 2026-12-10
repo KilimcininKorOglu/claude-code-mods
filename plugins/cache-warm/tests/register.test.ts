@@ -177,7 +177,10 @@ function world(on: On, answers: ForkAnswer[], opts: { store?: [string, unknown][
   on('session.info', () => ({ value: { transcriptPath: w.transcriptPath } }))
   on('settings.read', () => ({ value: w.settings }))
   on('fs.exists', (_, e) => ({ value: w.transcripts.has(e.path) }))
-  on('fs.stat', (_, e) => ({ value: { kind: 'file' as const, size: 1, mtimeMs: w.transcripts.get(e.path) ?? 0, isLink: false } }))
+  on('fs.stat', async (_, e) => {
+    await passPark(w, `stat:${e.path}`)
+    return { value: { kind: 'file' as const, size: 1, mtimeMs: w.transcripts.get(e.path) ?? 0, isLink: false } }
+  })
   on('store.get', async (_, e) => {
     await passPark(w, e.key)
     if (w.failStore === true) throw storeFailure()
@@ -239,6 +242,9 @@ function world(on: On, answers: ForkAnswer[], opts: { store?: [string, unknown][
 }
 
 const warm: ForkAnswer = { read: 200_000, write: 0 }
+
+/** The read record a warm ping at `at` keeps in the store. */
+const pingAt = (at: number) => ({ kind: 'ping', read: 200_000, write: 0, usd: 0.05, at })
 
 describe('keep warm', () => {
   test('a bare /cache-warm pings 50 minutes after the last request, then again', async ($, on) => {
@@ -729,6 +735,79 @@ describe('always', () => {
     w.transcripts.set('/Users/u/.claude/projects/-work/S1.jsonl', START)
     await $.session.start(session)
     expect((await $.command.run(run('cache-warm', 'status'))).text).toBe('always · waiting for the first turn')
+  })
+
+  // A clock set back leaves the times the mod kept ahead of it. Such a time is no request: the reload pings
+  // one period after the transcript's last write (README), and the start deletes the record for good.
+  test('a kept request ahead of the clock is no request: the reload reads the transcript, and the start deletes it', async ($, on) => {
+    const w = world(on, [warm], { store: [['always', true], ['request:S1', START + 10 * HOUR]] })
+    w.live.tokens = 200_000
+    w.transcripts.set(TRANSCRIPT, START - 10 * MIN)
+    await $.session.start(session)
+    expect((await $.command.run(run('cache-warm', 'status'))).text).toBe('always · ping in 40m')
+    expect(w.store.has('request:S1')).toBe(false)
+  })
+
+  test('a kept ping ahead of the clock is no ping: the reload reads the transcript, and the start deletes it', async ($, on) => {
+    const w = world(on, [warm], { store: [['always', true], ['last:S1', pingAt(START + 10 * HOUR)]] })
+    w.live.tokens = 200_000
+    w.transcripts.set(TRANSCRIPT, START - 10 * MIN)
+    await $.session.start(session)
+    expect((await $.command.run(run('cache-warm', 'status'))).text).toBe('always · ping in 40m')
+    expect(w.store.has('last:S1')).toBe(false)
+  })
+
+  test('a kept request ahead of the clock leaves a kept ping beside it in force', async ($, on) => {
+    const w = world(on, [warm], { store: [['always', true], ['request:S1', START + 10 * HOUR], ['last:S1', pingAt(START - 5 * MIN)]] })
+    w.live.tokens = 200_000
+    w.transcripts.set(TRANSCRIPT, START - 20 * MIN)
+    await $.session.start(session)
+    expect((await $.command.run(run('cache-warm', 'status'))).text).toMatch(/^always · ping in 45m · last ping read 200k \$0\.05 \(/)
+    expect(w.store.has('request:S1')).toBe(false)
+    expect(w.store.get('last:S1')).toEqual(pingAt(START - 5 * MIN))
+  })
+
+  test('a transcript written ahead of the clock is no request: the reload waits for the first turn', async ($, on) => {
+    const w = world(on, [warm], { store: [['always', true]] })
+    w.live.tokens = 200_000
+    w.transcripts.set(TRANSCRIPT, START + 10 * HOUR)
+    await $.session.start(session)
+    expect((await $.command.run(run('cache-warm', 'status'))).text).toBe('always · waiting for the first turn')
+  })
+
+  test('a start deletes the records of other sessions ahead of the clock, and keeps the ones the cache still holds', async ($, on) => {
+    const w = world(on, [], {
+      store: [['request:S2', START + 10 * HOUR], ['last:S2', pingAt(START + 10 * HOUR)], ['request:S3', START - 10 * MIN], ['last:S3', pingAt(START - 10 * MIN)]],
+    })
+    await $.session.start(session)
+    expect([...w.store.keys()]).toEqual(['request:S3', 'last:S3'])
+  })
+
+  // The time is read after the record: a record another window writes while the start reads is no time ahead.
+  test('a request another window keeps while the start reads it stays', async ($, on) => {
+    const w = world(on, [], { store: [['request:S2', START - 10 * MIN]] })
+    const held = park(w, 'request:S2')
+    const started = $.session.start(session)
+    await held.reached
+    await w.clock.advance(5 * MIN)
+    w.store.set('request:S2', START + 5 * MIN)
+    held.release()
+    await started
+    expect(w.store.get('request:S2')).toBe(START + 5 * MIN)
+  })
+
+  test('a transcript line the engine writes while the start reads the transcript is the last request', async ($, on) => {
+    const w = world(on, [warm], { store: [['always', true]] })
+    w.live.tokens = 200_000
+    w.transcripts.set(TRANSCRIPT, START - 10 * MIN)
+    const held = park(w, `stat:${TRANSCRIPT}`)
+    const started = $.session.start(session)
+    await held.reached
+    await w.clock.advance(MIN)
+    w.transcripts.set(TRANSCRIPT, START + MIN)
+    held.release()
+    await started
+    expect((await $.command.run(run('cache-warm', 'status'))).text).toBe('always · ping in 50m')
   })
 
   test('each turn keeps its last request, and a session start drops the ones older than the cache', async ($, on) => {

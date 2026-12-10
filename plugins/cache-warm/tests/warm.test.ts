@@ -8,7 +8,9 @@ import {
   clockText,
   fmtDuration,
   freshState,
+  isAhead,
   isColdWrite,
+  isDroppedRecord,
   isWarmPing,
   parseDuration,
   parseWarmArgs,
@@ -98,6 +100,26 @@ describe('cache checks', () => {
     expect(isColdWrite(200_000, 200_502)).toBe(true)
     expect(isColdWrite(200_000, 2_000)).toBe(false)
     expect(isColdWrite(10_000, 10_000)).toBe(false)
+  })
+})
+
+describe('times ahead of the clock', () => {
+  // A clock set back leaves times the mod wrote ahead of it; the mod never writes a time past its own clock.
+  test('a time at the clock is one the mod wrote, and one past it is not', () => {
+    expect([NOW - 1, NOW, NOW + 1].map(at => isAhead(at, NOW))).toEqual([false, false, true])
+  })
+
+  test('a start drops a record of any session ahead of the clock, and of another session one of no time or older than the cache', () => {
+    expect(isDroppedRecord(NOW + 1, NOW, true)).toBe(true)
+    expect(isDroppedRecord(NOW + 1, NOW, false)).toBe(true)
+    expect(isDroppedRecord(NOW, NOW, true)).toBe(false)
+    expect(isDroppedRecord(NOW, NOW, false)).toBe(false)
+    // This session's own record stays while it is not ahead: its age tells the seed the cache is gone.
+    expect(isDroppedRecord(NOW - 2 * HOUR, NOW, true)).toBe(false)
+    expect(isDroppedRecord(undefined, NOW, true)).toBe(false)
+    expect(isDroppedRecord(undefined, NOW, false)).toBe(true)
+    expect(isDroppedRecord(NOW - HOUR, NOW, false)).toBe(true)
+    expect(isDroppedRecord(NOW - HOUR + 1, NOW, false)).toBe(false)
   })
 })
 

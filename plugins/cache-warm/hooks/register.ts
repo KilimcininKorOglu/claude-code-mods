@@ -17,7 +17,9 @@ import {
   freshState,
   hasWindow,
   idleText,
+  isAhead,
   isColdWrite,
+  isDroppedRecord,
   isOver,
   isWarmPing,
   keepWarmLine,
@@ -204,16 +206,14 @@ function storedAt(key: string, value: unknown): number | undefined {
   return pingRecordOf(value)?.at
 }
 
-/**
- * Deletes every other session's last request time and last read that are older than the cache, which is
- * gone by then. This session's own stay: the request's age is what tells the seed the cache is gone, and
- * the next turn rewrites both.
- */
-async function pruneRequests($: EngineInterface, s: State, now: number): Promise<void> {
+/** Deletes every last request time and last read that `isDroppedRecord` names, this session's own included. */
+async function pruneRequests($: EngineInterface, s: State): Promise<void> {
   for (const key of await $.store.keys()) {
-    if (!(key.startsWith(REQUEST) || key.startsWith(LAST)) || key === requestKey(s) || key === lastKey(s)) continue
+    if (!(key.startsWith(REQUEST) || key.startsWith(LAST))) continue
     const at = storedAt(key, await $.store.get(key))
-    if (at === undefined || now - at >= TTL_MS) await $.store.delete(key)
+    // The clock is read after the record, so a record another window kept while this loop read is not ahead.
+    const now = await $.clock.now()
+    if (isDroppedRecord(at, now, key === requestKey(s) || key === lastKey(s))) await $.store.delete(key)
   }
 }
 
@@ -678,7 +678,7 @@ async function stampRequest($: EngineInterface, s: State): Promise<void> {
 async function seedLastRequest($: EngineInterface, s: State, now: number): Promise<void> {
   const kept = await $.store.get(requestKey(s))
   const latest = Math.max(typeof kept === 'number' ? kept : 0, s.lastRead?.at ?? 0)
-  if (latest === 0) return seedFromTranscript($, s, now)
+  if (latest === 0) return seedFromTranscript($, s)
   if (now - latest < TTL_MS) s.lastRequestAt = latest
 }
 
@@ -711,7 +711,7 @@ async function readStored($: EngineInterface, s: State): Promise<void> {
   s.sid = await $.session.id()
   const now = await $.clock.now()
   await prune($, now)
-  await pruneRequests($, s, now)
+  await pruneRequests($, s)
   await restore($, s, now)
   await readFast($, s)
   // A reload gets no classic.SessionStart, and a ping can come before the first turn names the model.
@@ -767,9 +767,10 @@ function scheduleKeepWarm($: EngineInterface, s: State): void {
 
 /**
  * The engine names the transcript, so a shell `cd` or a config directory of its own does not move the
- * file this reads (measured on 2.1.339: the path stayed the same after `cd alt`).
+ * file this reads (measured on 2.1.339: the path stayed the same after `cd alt`). A last write ahead of the
+ * clock is no request: a clock set back leaves it there.
  */
-async function seedFromTranscript($: EngineInterface, s: State, now: number): Promise<void> {
+async function seedFromTranscript($: EngineInterface, s: State): Promise<void> {
   const { transcriptPath: path } = await $.session.info()
   if (path === '') {
     $.ui.log('the last request time of this session was not read: the session keeps no transcript on this machine')
@@ -781,7 +782,9 @@ async function seedFromTranscript($: EngineInterface, s: State, now: number): Pr
       return
     }
     const { mtimeMs } = await $.fs.stat(path)
-    if (now - mtimeMs < TTL_MS) s.lastRequestAt = mtimeMs
+    // The clock is read after the file, so the line a reload writes while this reads is not ahead.
+    const now = await $.clock.now()
+    if (!isAhead(mtimeMs, now) && now - mtimeMs < TTL_MS) s.lastRequestAt = mtimeMs
   } catch (err) {
     $.ui.log(`the last request time of this session was not read from ${path}: ${errorText(err)}`)
   }
