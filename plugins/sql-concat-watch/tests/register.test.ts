@@ -353,6 +353,18 @@ describe('sql-concat-watch', () => {
     expect(notes).toEqual([[], [], ['sql-concat-watch: 1 place(s) still build SQL from strings: src/users.ts:1. Pass the values as query parameters (?, $1, :name), or take the lines out.']])
   })
 
+  // `mode` is a word of its own, and every word after it is the mode: neither `modedeny` nor `mode deny now`
+  // names deny, so the store keeps what it held.
+  test('a mode word joined to the next or with more after it is no mode, and the store keeps what it held', async ($, on) => {
+    const w = world(on)
+    await started($)
+    expect((await $.command.run(run('modedeny'))).text).toBe('expects nothing (the status), on, off or mode note | deny')
+    expect((await $.command.run(run('mode deny now'))).text).toBe('mode expects note or deny')
+    expect(w.store.has('mode')).toBe(false)
+    expect((await $.command.run(run('  mode   deny  '))).text).toBe('mode deny: git commit, push and merge stop while a file builds SQL from strings')
+    expect(w.store.get('mode')).toBe('deny')
+  })
+
   test('the turn end reads the open file again and the next prompt carries the note', async ($, on) => {
     const w = world(on)
     const notes: string[][] = []
