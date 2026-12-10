@@ -97,9 +97,14 @@ function runsOf(line: string): Run[] {
   return [...quoted, ...backquoted].sort((a, b) => a.start - b.start)
 }
 
-/** The directory each `cd` in the text leaves the shell in, in turn (`cd -` back to the directory before it). */
+/**
+ * The directory each `cd` in the text leaves the shell in, in turn (`cd -` back to the directory before it). A
+ * `cd` inside a quoted run or a backquote runs in a child shell (`bash -c "cd sub"`) and moves nothing here.
+ */
 function afterCds(text: string, cwd: string): string {
-  const cds = [...text.matchAll(/(?:^|[;&|(]\s*)cd\s+("[^"]*"|'[^']*'|[^\s;&|)]+)/g)]
+  const runs = runsOf(text)
+  const cds = [...text.matchAll(/(?<=(?:^|[;&|(])\s*)cd\s+("[^"]*"|'[^']*'|[^\s;&|)]+)/g)]
+    .filter(cd => !runs.some(r => r.start < cd.index && cd.index < r.end))
   return cds.reduce(
     (at, cd) => (cd[1] === '-' ? { dir: at.prev, prev: at.dir } : { dir: joinDir(at.dir, cd[1] ?? '.', 'cd'), prev: at.dir }),
     { dir: cwd, prev: cwd },

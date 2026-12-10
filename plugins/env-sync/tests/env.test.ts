@@ -125,6 +125,13 @@ describe('commits', () => {
     expect(() => commitDir('cd "my dir" && g"i"t commit -m x', '/r')).toThrow("the commit's directory is not known")
   })
 
+  // bash(1): a `cd` inside `bash -c "..."` or a backquote runs in a child shell and leaves the commit's shell where it was.
+  test('a cd inside a quoted run or a backquote before the commit does not move the commit', () => {
+    expect(commitDir('bash -c "make && cd sub"; git commit -m x', '/r')).toBe('/r')
+    expect(commitDir('echo `cd sub && pwd` && git commit -m x', '/r')).toBe('/r')
+    expect(commitDir('cd a && bash -c "cd b" && git commit -m x', '/r')).toBe('/r/a')
+  })
+
   test('a directory the shell expands first is named, never joined as text', () => {
     expect(() => commitDir('cd $D && git commit -m x', '/r')).toThrow("the commit's directory is not known: cd $D")
     expect(() => commitDir('git -C ~/app commit -m x', '/r')).toThrow("the commit's directory is not known: git -C ~/app")
