@@ -250,7 +250,8 @@ async function noteFor($: EngineInterface, state: State, shown: string, path: st
   const held = state.open.get(shown)
   const { v, keys, lines } = await measureClaim($, state, path, claim, held?.keys ?? [], {})
   if (keys.length === 0) {
-    if (held !== undefined) await measureFile($, state, shown, { ...held, keys: claim, lines })
+    // Only the keys the finding named can close it; a key this edit brought in was never reported there.
+    if (held !== undefined) await measureFile($, state, shown, { ...held, lines })
     return r
   }
   state.open.set(shown, { path, keys, lines })

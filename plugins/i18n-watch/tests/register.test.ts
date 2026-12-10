@@ -418,6 +418,30 @@ describe('i18n-watch', () => {
     expect((await bash($, 'git commit -m x')).result).toBe('ok')
   })
 
+  // README item 7: only a key the finding named can close it; a key the same edit brought in, which no
+  // readable locale lacks, neither holds the finding open nor reads as one the file lacked.
+  test('an edit that swaps a held key for one the read locales have closes the finding while a locale is unread', async ($, on) => {
+    const w = world(on, { ...LOCALES, 'locales/tr.json': '{"checkout":{"total":"Toplam","vat":"KDV"}}' })
+    await started($)
+    await edit(w, $, 'src/Cart.vue', '', "{{ $t('checkout.total') }}")
+    await $.command.run(run('mode deny'))
+    w.files.set(`${ROOT}/locales/de.json`, '{')
+    // A new turn drops the catalog, so the broken file is what the next edit reads.
+    await $.turn.start({ text: 'again', turnId: 't2' } as never)
+    await edit(w, $, 'src/Cart.vue', "{{ $t('checkout.total') }}", "{{ $t('checkout.vat') }}")
+    expect(w.logs.at(-1)).toBe('src/Cart.vue no longer uses: checkout.total')
+    expect((await $.command.run(run(''))).text).toBe('on · mode deny · no file is open')
+    expect((await bash($, 'git commit -m x')).result).toBe('ok')
+  })
+
+  test('an edit that swaps a held key for one every locale has names only the key it took out', async ($, on) => {
+    const w = world(on, { ...LOCALES, 'locales/tr.json': '{"checkout":{"total":"Toplam","vat":"KDV"}}', 'locales/de.json': '{"checkout":{"vat":"MwSt"}}' })
+    await started($)
+    await edit(w, $, 'src/Cart.vue', '', "{{ $t('checkout.total') }}")
+    await edit(w, $, 'src/Cart.vue', "{{ $t('checkout.total') }}", "{{ $t('checkout.vat') }}")
+    expect(w.logs.at(-1)).toBe('src/Cart.vue no longer uses: checkout.total')
+  })
+
   test('a broken locale file is skipped and logged once', async ($, on) => {
     const w = world(on, { ...LOCALES, 'locales/fr.json': '{' })
     await started($)
