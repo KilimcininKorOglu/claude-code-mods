@@ -275,13 +275,15 @@ async function closeResolved($: EngineInterface, state: State, root: string, cha
 }
 
 /**
- * Whether the root is still the top of a repository. A directory that is gone cannot start git at all, and one
- * git no longer names as a root holds no lockfile a finding could wait for.
+ * Whether the root is still a repository: false only when the root or its `.git` is no longer on disk, which
+ * holds no lockfile a finding could wait for. A root still on disk that git does not read as its own top is no
+ * answer, so that throws to the caller's `.catch`, and the gate stays shut.
  */
 async function isRepo($: EngineInterface, root: string): Promise<boolean> {
-  if (!(await $.fs.exists(root))) return false
+  if (!(await $.fs.exists(root)) || !(await $.fs.exists(`${root}/.git`))) return false
   const top = await git($, root, ['rev-parse', '--show-toplevel'])
-  return top.ok && top.out.trim() === root
+  if (!top.ok || top.out.trim() !== root) throw new Error(`git does not read ${root} as a repository`)
+  return true
 }
 
 /** Closes every finding of a repository that is gone, and says which repository it was. */

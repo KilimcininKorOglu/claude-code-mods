@@ -54,11 +54,12 @@ type RepoState = { head: string; next: string; names: string; lockDirty: boolean
 
 /**
  * The repository at ROOT is the world itself, and `lib` the one at LIB. `files` are the files on disk and `dirs`
- * the directories, git runs nowhere else; `cwd` is the session's directory; `showFails` makes git show fail;
- * `notRepo` makes every directory no repository.
+ * the directories, git runs nowhere else, and a root is a repository while its `.git` is among them; `cwd` is the
+ * session's directory and `start` the one it started in; `showFails` makes git show fail; `notRepo` makes git
+ * answer that no directory is a repository, whatever is on disk.
  */
 type World = RepoState & {
-  lib: RepoState; cwd: string; dirs: Set<string>; files: Set<string>; argv: string[]; logs: string[]
+  lib: RepoState; cwd: string; start: string; dirs: Set<string>; files: Set<string>; argv: string[]; logs: string[]
   commitFails: boolean; showFails: boolean; notRepo: boolean; staged: string[]
   /** The commit that last wrote the lockfile, and the manifest's diff against it. */
   lockCommit: string; sinceLock: string
@@ -87,7 +88,7 @@ const repoIn = (w: World, dir: string): RepoState => (dir === LIB || dir.startsW
 /** The root git names for a directory, or undefined outside both repositories. */
 function topOf(w: World, dir: string): string | undefined {
   if (w.notRepo) return undefined
-  return [ROOT, LIB].find(root => dir === root || dir.startsWith(`${root}/`))
+  return [ROOT, LIB].find(root => w.dirs.has(`${root}/.git`) && (dir === root || dir.startsWith(`${root}/`)))
 }
 
 /** Whether a directory is on disk, as git needs it to start there. */
@@ -124,7 +125,7 @@ function gitAnswer(w: World, cmd: string, cwd: string): Ran {
 function world(on: On): World {
   const w: World = {
     head: 'aaa', next: 'bbb', names: 'M\tpackage.json\n', lib: { head: 'lll', next: 'mmm', names: 'M\tpackage.json\n', lockDirty: false },
-    cwd: ROOT, dirs: new Set([ROOT, LIB]), files: new Set([`${ROOT}/package-lock.json`]),
+    cwd: ROOT, start: ROOT, dirs: new Set([ROOT, `${ROOT}/.git`, `${ROOT}/src`, LIB, `${LIB}/.git`]), files: new Set([`${ROOT}/package-lock.json`]),
     argv: [], logs: [], commitFails: false, showFails: false, notRepo: false, lockDirty: false, staged: ['package.json'],
     lockCommit: 'a1b2c3', sinceLock: DEP_DIFF,
     // A failure no check reads, so the manifest's diff decides unless a test says otherwise.
@@ -145,7 +146,7 @@ function world(on: On): World {
   })
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('session.cwd', () => ({ value: w.cwd }))
-  on('session.root', () => ({ value: ROOT }))
+  on('session.root', () => ({ value: w.start }))
   on('fs.exists', (_, e) => ({ value: w.files.has(e.path) || w.dirs.has(e.path) }))
   on('fs.read', () => ({ value: MANIFEST }))
   on('process.run', (_, e) => {
@@ -495,10 +496,40 @@ describe('lockfile-sync', () => {
     const w = world(on)
     on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
     await $.tool.call({ tool: 'Bash', command: 'git commit -m bump' })
-    w.notRepo = true
+    w.dirs.delete(`${ROOT}/.git`)
     await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
     expect(w.logs.at(-1)).toBe(`${ROOT} is no longer a repository, so its open lockfiles are dropped: package-lock.json`)
     expect((await $.command.run(run(''))).text).toBe('on · mode note · no lockfile is open')
+  })
+
+  // A gate that cannot measure does not open: git failing in a repository that is still on disk is no answer.
+  test('git failing in a repository still on disk keeps the gate shut and the finding open', async ($, on) => {
+    const w = world(on)
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m bump' })
+    await $.command.run(run('mode deny'))
+    w.notRepo = true
+    expect((await $.tool.call({ tool: 'Bash', command: 'git push' })).deny).toMatch(/^stopped: the gate could not measure the open lockfiles/)
+    expect(w.logs.some(l => l.includes('no longer a repository'))).toBe(false)
+    expect((await $.command.run(run(''))).text).toBe('on · mode deny · package-lock.json still behind')
+  })
+
+  // The repository the session started in is git's root, so a session opened in a subdirectory names its files bare.
+  test('a session started in a subdirectory names its own repository\'s files bare', async ($, on) => {
+    const w = world(on)
+    w.start = `${ROOT}/src`
+    await $.session.start({ surface: null, isInteractive: true, cwd: w.start })
+    expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m bump' })).context).toEqual([NOTE])
+  })
+
+  test('a second repository that is gone closes with its own root named', async ($, on) => {
+    const w = world(on)
+    w.files.add(`${LIB}/package-lock.json`)
+    await $.tool.call({ tool: 'Bash', command: `cd ${LIB} && git commit -m bump` })
+    w.dirs.delete(LIB)
+    w.dirs.delete(`${LIB}/.git`)
+    await $.command.run(run('mode deny'))
+    expect((await $.tool.call({ tool: 'Bash', command: 'git push' })).result).toBe('ok')
+    expect(w.logs.at(-1)).toBe(`${LIB} is no longer a repository, so its open lockfiles are dropped: package-lock.json`)
   })
 
   // Each repository keeps its own finding: a second one that leaves the same lockfile out is named by its full
@@ -523,6 +554,11 @@ describe('lockfile-sync', () => {
     expect((await $.tool.call({ tool: 'Bash', command: 'git push' })).deny).toBe(`stopped: 1 lockfile(s) are behind their manifest: ${LIB}/package-lock.json behind ${LIB}/package.json. Install the dependencies so the lockfile is written, then run the command again; there is no way around this gate.`)
     expect(bar.cleared).toEqual([first])
     expect((await $.command.run(run(''))).text).toBe(`on · mode deny · ${LIB}/package-lock.json still behind`)
+    // The other repository wrote its lockfile: its closing names its files by full path, and the gate opens.
+    w.lib.lockDirty = true
+    expect((await $.tool.call({ tool: 'Bash', command: 'git push' })).result).toBe('ok')
+    expect(bar.sections.at(-1)).toEqual({ key: second, title: 'lockfiles updated', lines: [`${LIB}/package-lock.json now matches ${LIB}/package.json`] })
+    expect(bar.cleared).toEqual([first, second])
   })
 
   test('the turn end measures the open pair again and the next prompt carries the note', async ($, on) => {
