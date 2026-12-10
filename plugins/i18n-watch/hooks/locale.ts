@@ -208,12 +208,31 @@ function namedPlain(keys: string[]): string {
  */
 export type Verdict = { missing: Missing[]; gone: string[]; added: string[] }
 
-export function verdict(catalog: Catalog, claim: readonly string[], used: Set<string> | undefined): Verdict {
+export function verdict(catalog: Catalog, claim: readonly string[], used: Set<string> | undefined, complete = true): Verdict {
   const gone = used === undefined ? [] : claim.filter(k => !used.has(k))
   const alive = claim.filter(k => !gone.includes(k))
   const missing = alive.length === 0 ? [] : missingKeys(catalog, alive)
-  const added = alive.filter(k => !missing.some(m => m.key === k))
+  // A locale file that is there and was not read proves nothing, so no key counts as added while one is unread.
+  const added = complete ? alive.filter(k => !missing.some(m => m.key === k)) : []
   return { missing, gone, added }
+}
+
+/**
+ * The keys a finding holds after a measure: the missing ones, and while a locale file is unread also every
+ * key it held before that the code still calls, because only the code can prove a key gone then.
+ */
+export function heldKeys(v: Verdict, prior: readonly string[], complete: boolean): string[] {
+  const missing = v.missing.map(m => m.key)
+  if (complete) return missing
+  return [...new Set([...missing, ...prior.filter(k => !v.gone.includes(k))])]
+}
+
+/** The sentence that names the locale files no measure could read, empty when every one was read. */
+function unreadText(unread: readonly string[]): string {
+  if (unread.length === 0) return ''
+  const named = unread.slice(0, MAX_NAMED)
+  if (unread.length > MAX_NAMED) named.push(`${unread.length - MAX_NAMED} more`)
+  return ` These locale files could not be read, so no key counts as added until they are repaired: ${named.join(' · ')}.`
 }
 
 /** The title of a closed finding, by what closed it. */
@@ -338,20 +357,20 @@ export function modeOf(arg: string): Mode | undefined {
 }
 
 /** The deny text both the model and the person read: which file lacks which keys, and the one way out. */
-export function denyText(open: readonly { file: string; keys: string[]; lines: Lines }[]): string {
+export function denyText(open: readonly { file: string; keys: string[]; lines: Lines }[], unread: readonly string[] = []): string {
   const named = open.slice(0, MAX_NAMED).map(o => `${o.file} (${namedPlain(o.keys.map(k => at(k, o.lines)))})`)
   if (open.length > MAX_NAMED) named.push(`${open.length - MAX_NAMED} more`)
-  return `stopped: ${open.length} file(s) use translation keys the locale files lack: ${named.join(' · ')}. Add the keys to every locale file, then run the command again; there is no way around this gate.`
+  return `stopped: ${open.length} file(s) use translation keys the locale files lack: ${named.join(' · ')}.${unreadText(unread)} Add the keys to every locale file, then run the command again; there is no way around this gate.`
 }
 
 /**
  * The note the model reads at the next prompt while a finding stands, so a finding it did not close
  * reaches it again instead of standing in the pane alone. The person reads the pane and needs no line.
  */
-export function openNote(open: readonly { file: string; keys: string[]; lines: Lines }[]): string {
+export function openNote(open: readonly { file: string; keys: string[]; lines: Lines }[], unread: readonly string[] = []): string {
   const named = open.slice(0, MAX_NAMED).map(o => `${o.file} (${namedPlain(o.keys.map(k => at(k, o.lines)))})`)
   if (open.length > MAX_NAMED) named.push(`${open.length - MAX_NAMED} more`)
-  return `i18n-watch: ${open.length} file(s) still use translation keys the locale files lack: ${named.join(' · ')}. Add the keys to every locale file, or take the calls out.`
+  return `i18n-watch: ${open.length} file(s) still use translation keys the locale files lack: ${named.join(' · ')}.${unreadText(unread)} Add the keys to every locale file, or take the calls out.`
 }
 
 /** `path` shown relative to the session's directory when it is inside it. */

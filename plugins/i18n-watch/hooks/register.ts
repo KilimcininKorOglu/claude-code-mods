@@ -1,7 +1,7 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
 import { callKeys, isSource, keyLines, newKeys } from './keys'
-import { addFile, bareError, denyText, doneLines, doneLog, doneTitle, errorText, failsClosed, isGuarded, isLocalePath, LOCALE_DIRS, LOCALE_EXT, logText, modeOf, noteText, openNote, sectionKey, shownPath, sidebarLines, verdict, type Catalog, type Line, type Lines, type Mode } from './locale'
+import { addFile, bareError, denyText, doneLines, doneLog, doneTitle, errorText, failsClosed, heldKeys, isGuarded, isLocalePath, LOCALE_DIRS, LOCALE_EXT, logText, modeOf, noteText, openNote, sectionKey, shownPath, sidebarLines, verdict, type Catalog, type Line, type Lines, type Mode } from './locale'
 
 const ENABLED_KEY = 'enabled'
 const MODE_KEY = 'mode'
@@ -26,8 +26,8 @@ type Open = { path: string; keys: string[]; lines: Lines }
 
 /**
  * The catalog of the session directory's locale files, read at the first edit that uses a new key and
- * dropped at each turn and each edit of a locale file; `reported` makes a read error logged once.
- * `open` holds each reported file's claim, so an edit that adds the keys, and an edit that stops using
+ * dropped at each turn and each edit of a locale file; `unread` names the locale files the read that made
+ * it could not read, which leave a finding open until they are repaired. `open` holds each reported file's claim, so an edit that adds the keys, and an edit that stops using
  * them, both close the finding. `root` is the directory the session started in (`$.session.root()`), and
  * locale files are looked for under it. `shownRoot` is the git repository it lies in (`shownRootOf`), and
  * a path is shown against it. Neither comes from `$.session.cwd()`, because a Bash `cd` moves it and a
@@ -35,7 +35,7 @@ type Open = { path: string; keys: string[]; lines: Lines }
  * are the settings as the store held them at the last read. `lastErrors` is the last failure line of each
  * step, so a failure that repeats is said once.
  */
-type State = { enabled: boolean; mode: Mode; catalog?: Catalog; reported: boolean; open: Map<string, Open>; root?: string; shownRoot?: string; owed: boolean; lastErrors: Map<string, string> }
+type State = { enabled: boolean; mode: Mode; catalog?: Catalog; unread: string[]; open: Map<string, Open>; root?: string; shownRoot?: string; owed: boolean; lastErrors: Map<string, string> }
 
 /**
  * Reads the on/off setting and the mode from the store, which every window shares, so a change made in
@@ -103,16 +103,19 @@ async function isDir($: EngineInterface, path: string): Promise<boolean> {
   return (await $.fs.exists(path)) && (await $.fs.stat(path)).kind === 'dir'
 }
 
-/** Reads every locale file it finds; a directory or file that fails is named in `errors` and skipped. */
-async function loadCatalog($: EngineInterface, cwd: string): Promise<{ catalog: Catalog; errors: string[] }> {
+/** A locale directory or file the catalog could not read, and why. */
+type Unread = { where: string; why: string }
+
+/** Reads every locale file it finds; a directory or file that fails is named in `unread` and skipped. */
+async function loadCatalog($: EngineInterface, cwd: string): Promise<{ catalog: Catalog; unread: Unread[] }> {
   const found: Found[] = []
-  const errors: string[] = []
+  const unread: Unread[] = []
   for (const dir of LOCALE_DIRS) {
     const root = `${cwd}/${dir}`
     try {
       if (await isDir($, root)) await walkLocales($, root, root, 1, found)
     } catch (err) {
-      errors.push(`${dir}: ${errorText(err)}`)
+      unread.push({ where: dir, why: errorText(err) })
     }
   }
   const catalog: Catalog = new Map()
@@ -120,10 +123,10 @@ async function loadCatalog($: EngineInterface, cwd: string): Promise<{ catalog: 
     try {
       addFile(catalog, f.path.slice(f.root.length + 1), await $.fs.read(f.path))
     } catch (err) {
-      errors.push(`${f.path.slice(cwd.length + 1)}: ${errorText(err)}`)
+      unread.push({ where: f.path.slice(cwd.length + 1), why: errorText(err) })
     }
   }
-  return { catalog, errors }
+  return { catalog, unread }
 }
 
 /** The directory the session started in, read from the engine until `session.start` has recorded it. */
@@ -133,9 +136,9 @@ async function rootOf($: EngineInterface, state: State): Promise<string> {
 
 async function catalogOf($: EngineInterface, state: State): Promise<Catalog> {
   if (state.catalog !== undefined) return state.catalog
-  const { catalog, errors } = await loadCatalog($, await rootOf($, state))
-  if (errors.length > 0 && !state.reported) $.ui.log(`some locale files were not read: ${errors.slice(0, 3).join(' · ')}`)
-  state.reported ||= errors.length > 0
+  const { catalog, unread } = await loadCatalog($, await rootOf($, state))
+  if (unread.length > 0) logOnce($, state, 'locales', `some locale files were not read: ${unread.slice(0, 3).map(u => `${u.where}: ${u.why}`).join(' · ')}`)
+  state.unread = unread.map(u => u.where)
   state.catalog = catalog
   return catalog
 }
@@ -180,16 +183,27 @@ async function usedNow($: EngineInterface, path: string): Promise<{ used: Set<st
 }
 
 /**
+ * Reads the file and the locale files and measures a claim against both: the verdict, the keys the finding
+ * holds after it (`prior` are the keys it held before), and the line of each call, `lines` when the file
+ * could not be read.
+ */
+async function measureClaim($: EngineInterface, state: State, path: string, claim: readonly string[], prior: readonly string[], lines: Lines) {
+  const now = await usedNow($, path)
+  const catalog = await catalogOf($, state)
+  const complete = state.unread.length === 0
+  const v = verdict(catalog, claim, now?.used, complete)
+  return { v, keys: heldKeys(v, prior, complete), lines: now?.lines ?? lines }
+}
+
+/**
  * Measures one file's claim against the file itself and against the locale files, then writes what still
  * stands. The finding closes when nothing it named is missing any more, whether the locales gained the
  * keys or the code stopped calling them, and the person reads one line that says which of the two it was.
  */
 async function measureFile($: EngineInterface, state: State, file: string, open: Open): Promise<void> {
-  const now = await usedNow($, open.path)
-  const v = verdict(await catalogOf($, state), open.keys, now?.used)
-  const lines = now?.lines ?? open.lines
-  if (v.missing.length > 0) {
-    state.open.set(file, { path: open.path, keys: v.missing.map(m => m.key), lines })
+  const { v, keys, lines } = await measureClaim($, state, open.path, open.keys, open.keys, open.lines)
+  if (keys.length > 0) {
+    state.open.set(file, { path: open.path, keys, lines })
     return
   }
   state.open.delete(file)
@@ -234,14 +248,12 @@ async function noteFor($: EngineInterface, state: State, shown: string, path: st
   // Measured again here, because a boolean helper does not narrow the result union for the spread below.
   if (r.deny !== undefined || r.isError === true) return r
   const held = state.open.get(shown)
-  const now = await usedNow($, path)
-  const v = verdict(await catalogOf($, state), claim, now?.used)
-  const lines = now?.lines ?? {}
-  if (v.missing.length === 0) {
+  const { v, keys, lines } = await measureClaim($, state, path, claim, held?.keys ?? [], {})
+  if (keys.length === 0) {
     if (held !== undefined) await measureFile($, state, shown, { ...held, keys: claim, lines })
     return r
   }
-  state.open.set(shown, { path, keys: v.missing.map(m => m.key), lines })
+  state.open.set(shown, { path, keys, lines })
   // Only the keys this edit added are reported; a key reported before is held open without saying it again.
   const fresh = v.missing.filter(m => added.includes(m.key))
   if (fresh.length === 0) return r
@@ -263,7 +275,7 @@ async function gate($: EngineInterface, state: State, command: string): Promise<
   state.catalog = undefined
   await recheckOpen($, state)
   if (state.mode !== 'deny' || state.open.size === 0) return undefined
-  return denyText([...state.open].map(([file, open]) => ({ file, keys: open.keys, lines: open.lines })))
+  return denyText([...state.open].map(([file, open]) => ({ file, keys: open.keys, lines: open.lines })), state.unread)
 }
 
 /**
@@ -327,7 +339,7 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
 }
 
 export const register: Register = on => {
-  const state: State = { enabled: true, mode: 'note', reported: false, open: new Map(), owed: false, lastErrors: new Map() }
+  const state: State = { enabled: true, mode: 'note', unread: [], open: new Map(), owed: false, lastErrors: new Map() }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
@@ -381,7 +393,7 @@ export const register: Register = on => {
       state.owed = false
       return next(e)
     }
-    const note = openNote([...state.open].map(([file, open]) => ({ file, keys: open.keys, lines: open.lines })))
+    const note = openNote([...state.open].map(([file, open]) => ({ file, keys: open.keys, lines: open.lines })), state.unread)
     const r = await next({ ...e, context: [...(e.context ?? []), note] })
     // Only a prompt that went through carried the note: one that failed beneath leaves it owed.
     state.owed = false

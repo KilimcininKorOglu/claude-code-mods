@@ -397,6 +397,27 @@ describe('i18n-watch', () => {
     expect((await $.command.run(run(''))).text).toBe('off · mode deny · 1 file(s) still lack keys')
   })
 
+  // README item 7: a file that is there and cannot be read keeps its finding, because an unread file proves
+  // nothing; the code that stopped calling a key still closes it.
+  test('a locale file that cannot be parsed keeps the finding open, and the gate stays shut', async ($, on) => {
+    const w = world(on, LOCALES)
+    await started($)
+    await edit(w, $, 'src/Cart.vue', '', "{{ $t('checkout.total') }}")
+    expect(w.logs.at(-1)).toBe('keys src/Cart.vue uses that the locale files lack: checkout.total:1 (missing in de)')
+    await $.command.run(run('mode deny'))
+    // The only locale that lacked the key breaks: the others have it, which proves nothing about de.
+    w.files.set(`${ROOT}/locales/de.json`, '{')
+    const denied = (await bash($, 'git commit -m x')).deny
+    expect(denied).toContain('src/Cart.vue (checkout.total:1)')
+    // The way out is to repair the file, so the deny names it.
+    expect(denied).toContain('locales/de.json')
+    expect((await $.command.run(run(''))).text).toBe('on · mode deny · 1 file(s) still lack keys')
+    // The code stops calling the key, which the code itself proves, so the finding closes.
+    await edit(w, $, 'src/Cart.vue', "{{ $t('checkout.total') }}", '<p />')
+    expect(w.logs.at(-1)).toBe('src/Cart.vue no longer uses: checkout.total')
+    expect((await bash($, 'git commit -m x')).result).toBe('ok')
+  })
+
   test('a broken locale file is skipped and logged once', async ($, on) => {
     const w = world(on, { ...LOCALES, 'locales/fr.json': '{' })
     await started($)

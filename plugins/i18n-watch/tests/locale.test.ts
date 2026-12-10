@@ -1,7 +1,7 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 
 import { callKeys, newKeys } from '../hooks/keys'
-import { addFile, bareError, denyText, doneLines, fileLang, isGuarded, jsonKeys, missingKeys, modeOf, noteText, phpKeys, poKeys, sidebarLines, yamlKeys, type Catalog } from '../hooks/locale'
+import { addFile, bareError, denyText, doneLines, fileLang, heldKeys, isGuarded, jsonKeys, missingKeys, modeOf, noteText, phpKeys, poKeys, sidebarLines, verdict, yamlKeys, type Catalog } from '../hooks/locale'
 
 tier('user')
 
@@ -98,6 +98,18 @@ describe('locale files', () => {
     ])
   })
 
+  // README item 7: a file that is there and cannot be read proves nothing, so while a locale file is unread
+  // the catalog proves no key present, and only a key the code stopped calling leaves the finding.
+  test('while a locale file is unread no key counts as added, and only a key the code dropped leaves the finding', () => {
+    const catalog: Catalog = new Map([['en', new Set(['a', 'b'])]])
+    const unread = verdict(catalog, ['a', 'b', 'c'], new Set(['a', 'c']), false)
+    expect(unread).toEqual({ missing: [{ key: 'c', langs: 'all' }], gone: ['b'], added: [] })
+    expect(heldKeys(unread, ['a', 'b'], false)).toEqual(['c', 'a'])
+    // With every locale file read, a key every locale has leaves the finding.
+    const read = verdict(catalog, ['a', 'b', 'c'], new Set(['a', 'c']), true)
+    expect(read.added).toEqual(['a'])
+    expect(heldKeys(read, ['a', 'b'], true)).toEqual(['c'])
+  })
 })
 
 describe('the gate', () => {
