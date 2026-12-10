@@ -356,6 +356,35 @@ describe('storage-guard', () => {
     expect(notes).toEqual([[], [], ['storage-guard: 1 place(s) still store data in localStorage or sessionStorage: src/auth.ts:1. Move the data to a cookie, or take the lines out.']])
   })
 
+  // A check that fails must not take the edit with it: the edit already ran, so it stands and the person
+  // reads once that it went unchecked.
+  test('an edit whose check fails stands, and the person reads once that it was not checked', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.file = `${SAVE}\n`
+    w.storeFails = true
+    expect(((await edit($, 'src/auth.ts', 'save(token)', SAVE)) as { result?: string }).result).toBe('ok')
+    expect(w.logs).toEqual([expect.stringMatching(/^the edit was not checked: .+/)])
+    // The engine words the same store failure apart under a Write and an Edit; neither writes a new line.
+    const write = () => $.tool.call({ tool: 'Write', file_path: `${ROOT}/src/other.ts`, content: SAVE } as never)
+    expect(((await write()) as { result?: string }).result).toBe('ok')
+    await edit($, 'src/auth.ts', 'save(token)', SAVE)
+    expect(w.logs).toHaveLength(1)
+    w.storeFails = undefined
+    expect((await $.command.run(run(''))).text).toBe('on · mode note · no file is open')
+  })
+
+  // The Write hook answers for itself: a first failure under a Write is said, not left to an Edit's line.
+  test('a Write whose check fails stands, and the person reads that it was not checked', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.file = `${SAVE}\n`
+    w.storeFails = true
+    const r = await $.tool.call({ tool: 'Write', file_path: `${ROOT}/src/auth.ts`, content: SAVE } as never)
+    expect((r as { result?: string }).result).toBe('ok')
+    expect(w.logs).toEqual([expect.stringMatching(/^the edit was not checked: .+/)])
+  })
+
   // `mode` is a word of its own, and every word after it is the mode: neither `modedeny` nor `mode deny now`
   // names deny, so the store keeps what it held.
   test('a mode word joined to the next or with more after it is no mode, and the store keeps what it held', async ($, on) => {
