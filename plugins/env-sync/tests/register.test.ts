@@ -188,6 +188,43 @@ describe('env-sync', () => {
     expect(w.logs).toEqual(['env variables .env.example lacks: STRIPE_KEY (src/pay.ts:1)'])
   })
 
+  // README item 1: every commit the model runs is checked, also one the gate finds only inside quotes, a
+  // backquote or a word bash builds; a live `bash -c "git commit"` was stopped in deny mode and left unread in note mode.
+  test('a commit run through bash -c, a backquote or a built word is checked like any other', async ($, on) => {
+    const w = world(on)
+    const commands = ['bash -c "git commit -m pay"', '`git commit -m pay`', 'g"i"t commit -m pay', 'git commit -m "explain --dry-run mode"']
+    for (const [i, command] of commands.entries()) {
+      w.next = `c${i}`
+      expect((await $.tool.call({ tool: 'Bash', command })).context, command).toEqual([NOTE])
+    }
+    w.next = 'd0'
+    await $.tool.call({ tool: 'Bash', command: 'cd sub && bash -c "git commit -m pay"' })
+    expect(w.argv.at(-3)).toBe(`git -C ${ROOT}/src/sub rev-parse --show-toplevel --verify -q HEAD`)
+  })
+
+  // README item 10: in deny mode a finding stops the next push, also one a commit hidden in quotes opened.
+  test('in deny mode a commit run through bash -c opens the finding, and the next push stops', async ($, on) => {
+    const w = world(on)
+    await $.command.run(run('mode deny'))
+    expect((await $.tool.call({ tool: 'Bash', command: 'bash -c "git commit -m pay"' })).context).toEqual([NOTE])
+    w.next = w.head
+    const r = await $.tool.call({ tool: 'Bash', command: 'git push' })
+    expect(r.deny).toBe('stopped: .env.example still lacks 1 variable(s): STRIPE_KEY. Add them with a placeholder value and run the command again; there is no way around this gate.')
+  })
+
+  // Whether a commit was made is HEAD's to say: a text that only names one, or a dry run, moves nothing.
+  test('a command that only names a commit says nothing, and one whose directory is unknown says it went unchecked', async ($, on) => {
+    const w = world(on)
+    w.next = w.head
+    for (const command of ['rg "git commit" .', 'git commit --dry-run', 'git log --grep "git commit"']) {
+      expect((await $.tool.call({ tool: 'Bash', command })).context, command).toBe(undefined)
+    }
+    expect(w.argv.filter(a => a.startsWith('git show'))).toEqual([])
+    expect(w.logs).toEqual([])
+    await $.tool.call({ tool: 'Bash', command: 'cd "$D" && bash -c "git commit -m pay"' })
+    expect(w.logs).toEqual(['the commit\'s env reads were not checked: the commit\'s directory is not known: cd "$D"'])
+  })
+
   // README item 1: a commit whose message names `--dry-run` or `-h` was left unchecked; HEAD tells a real dry run.
   test('a commit with a flag in its message is checked, and a dry run that moves no HEAD says nothing', async ($, on) => {
     const w = world(on)

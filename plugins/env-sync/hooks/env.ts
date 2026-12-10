@@ -1,18 +1,5 @@
 /** Which commands commit, the env variables a commit's added lines read, and which of them the reference file lacks. */
 
-/** The global flags git takes before the subcommand, so `git -c user.name=x commit` is still a commit. */
-const GIT_FLAG = String.raw`(?:\s+-[cC]\s+\S+|\s+--(?:git-dir|work-tree|namespace)=\S+|\s+--(?:no-pager|no-replace-objects|bare|literal-pathspecs|paginate))`
-
-/**
- * A `git commit` the model runs. A flag is not read here, because the commit's message or another command can
- * hold `--dry-run` or `-h`; whether a commit was made is HEAD's to say. The gate reads `isGuarded`, not this.
- */
-const COMMIT = new RegExp(String.raw`(^|[\s;&|(])git(?:${GIT_FLAG})*\s+commit\b`)
-
-export function isCommit(command: string): boolean {
-  return COMMIT.test(command)
-}
-
 /** One shell word, a quoted run counted with it, so `user.name="A B"` is one word. */
 const WORD = String.raw`(?:"[^"]*"|'[^']*'|[^\s"'])+`
 
@@ -88,6 +75,72 @@ export function failsClosed(enabled: boolean, mode: Mode, openCount: number): bo
   return enabled && mode === 'deny' && openCount > 0
 }
 
+/** A `git commit` found where the gate finds git, so the check after a commit reads every commit the gate stops. */
+const COMMIT_CALL = new RegExp(String.raw`(?<![\w.-])git(?:${GIT_OPTION})*\s+commit(?![\w-])`)
+
+/**
+ * Whether the command may make a commit: `git commit` read the three ways `isGuarded` reads git. A dry run, a
+ * flag in the message or a text that only names a commit counts too, because the check after the command reads
+ * HEAD, and a command that made no commit leaves HEAD where it was.
+ */
+export function isCommit(command: string): boolean {
+  return COMMIT_CALL.test(command) || COMMIT_CALL.test(shellWords(command)) || quotedRuns(command).some(isCommit)
+}
+
+/** A quoted run or a backquote, which `bash -c`, `sh -c`, `eval` and command substitution run as a command of its own. */
+type Run = { start: number; end: number; text: string }
+
+function runsOf(line: string): Run[] {
+  const quoted = [...line.matchAll(SHELL_PIECE)].filter(m => m[3] === undefined)
+    .map(m => ({ start: m.index, end: m.index + m[0].length, text: quotedText(m[1], m[2]) }))
+  const backquoted = [...line.matchAll(/`([^`]*)`/g)].map(m => ({ start: m.index, end: m.index + m[0].length, text: m[1] ?? '' }))
+  return [...quoted, ...backquoted].sort((a, b) => a.start - b.start)
+}
+
+/** The directory each `cd` in the text leaves the shell in, in turn (`cd -` back to the directory before it). */
+function afterCds(text: string, cwd: string): string {
+  const cds = [...text.matchAll(/(?:^|[;&|(]\s*)cd\s+("[^"]*"|'[^']*'|[^\s;&|)]+)/g)]
+  return cds.reduce(
+    (at, cd) => (cd[1] === '-' ? { dir: at.prev, prev: at.dir } : { dir: joinDir(at.dir, cd[1] ?? '.', 'cd'), prev: at.dir }),
+    { dir: cwd, prev: cwd },
+  ).dir
+}
+
+/**
+ * The directory of a commit whose git only bash's own words name (`g"i"t commit`). A blank inside a quoted `cd`
+ * or `-C` word cannot be told apart in those words, so a directory there is not guessed, and a commit no
+ * reading finds is not given the session's directory either.
+ */
+function builtCommitDir(line: string, cwd: string): string {
+  const words = shellWords(line)
+  const commit = COMMIT_CALL.exec(words)
+  if (commit === null || /(?:^|[;&|(]\s*)cd\s|\s-C\s/.test(words.slice(0, commit.index + commit[0].length))) {
+    throw new Error("the commit's directory is not known: git is named by quoted words")
+  }
+  return cwd
+}
+
+/** `git -C <dir>` in the commit's own call, each a quoted word or a plain one, joined in turn. */
+const DIR_OPTION = new RegExp(String.raw`-C\s+(${WORD})`, 'g')
+
+/**
+ * The directory the commit runs in: the session's directory, moved by each `cd` before the commit in turn and by
+ * its `git -C`, because the hook reads the repository before the command's own `cd` has run. The first commit
+ * outside every quoted run counts, so a text that only names one before it does not take its place; with none
+ * there, a commit inside a quoted run or a backquote starts where the text before it left the shell.
+ */
+export function commitDir(command: string, cwd: string): string {
+  const line = joinedLines(command)
+  const runs = runsOf(line)
+  const commit = [...line.matchAll(new RegExp(COMMIT_CALL.source, 'g'))].find(m => !runs.some(r => r.start < m.index && m.index < r.end))
+  if (commit !== undefined) {
+    return [...commit[0].matchAll(DIR_OPTION)].reduce((dir, c) => joinDir(dir, c[1] ?? '.', 'git -C'), afterCds(line.slice(0, commit.index), cwd))
+  }
+  const run = runs.find(r => isCommit(r.text))
+  if (run !== undefined) return commitDir(run.text, afterCds(line.slice(0, run.start), cwd))
+  return builtCommitDir(line, cwd)
+}
+
 /**
  * A failure as the person reads it: the engine words one failure apart in different hooks, with and without a
  * `HooksError: ` prefix and the mod's name, and dropping both lets the mod say a repeated failure once.
@@ -126,22 +179,6 @@ function joinDir(base: string, word: string, how: string): string {
   if (expands) throw new Error(`the commit's directory is not known: ${how} ${word}`)
   const dir = unquote(word)
   return dir.startsWith('/') ? dir : `${base.replace(/\/+$/, '')}/${dir}`
-}
-
-/**
- * The directory the commit runs in: the session's directory, moved by each `cd` before the commit in turn (`cd -`
- * back to the directory before it) and by its `git -C`, because the hook reads the repository before the
- * command's own `cd` has run.
- */
-export function commitDir(command: string, cwd: string): string {
-  const commit = COMMIT.exec(command)
-  if (commit === null) return cwd
-  const cds = [...command.slice(0, commit.index).matchAll(/(?:^|[;&|(]\s*)cd\s+("[^"]*"|'[^']*'|[^\s;&|)]+)/g)]
-  const afterCd = cds.reduce(
-    (at, cd) => (cd[1] === '-' ? { dir: at.prev, prev: at.dir } : { dir: joinDir(at.dir, cd[1] ?? '.', 'cd'), prev: at.dir }),
-    { dir: cwd, prev: cwd },
-  ).dir
-  return [...commit[0].matchAll(/-C\s+(\S+)/g)].reduce((dir, c) => joinDir(dir, c[1] ?? '.', 'git -C'), afterCd)
 }
 
 /** A repository and its HEAD, empty before the first commit. */

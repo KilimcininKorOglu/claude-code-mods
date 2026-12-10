@@ -90,14 +90,39 @@ describe('commits', () => {
     expect(isCommit('git -c user.email=k@x -c user.name=d commit -m x')).toBe(true)
     expect(commitDir('cd sub && git -c user.name=d -C deep commit -m x', '/src/app')).toBe('/src/app/sub/deep')
     expect(isCommit('git log')).toBe(false)
-    // README item 1: a flag in the message or in another command leaves the commit a commit; HEAD tells a dry run.
-    for (const command of ['git commit -m "explain --dry-run mode"', 'git commit -m "fix -h"', 'git commit -m x && git push --dry-run', 'git commit --dry-run']) {
-      expect(isCommit(command), command).toBe(true)
-    }
     expect(commitDir('cd sub && git -C inner commit -m x', '/r')).toBe('/r/sub/inner')
     // `cd -` goes back to the directory before, and each `cd` starts where the one before it ended.
     expect(commitDir('cd internal/web && git add a.go && cd - >/dev/null && git commit -m x', '/r')).toBe('/r')
     expect(commitDir('cd a && cd b && git commit -m x', '/r')).toBe('/r/a/b')
+  })
+
+  // README item 1: every commit the model runs is checked. The gate finds git three ways (as written, as bash
+  // builds its words, each quoted run as a command), so a commit it stops in deny mode is one the check reads in
+  // note mode too; whether one was made is HEAD's to say, so a dry run or a text that only names a commit says nothing.
+  test('a commit is read the three ways the gate reads git, a flag in its message included', () => {
+    for (const command of [
+      'bash -c "git commit -m x"', '`git commit -m x`', 'g"i"t commit -m x', 'git c\\ommit -m x',
+      'git commit -m "explain --dry-run mode"', 'git commit -m "fix -h"', 'git commit -m x && git push --dry-run', 'git commit --dry-run',
+    ]) {
+      expect(isCommit(command), command).toBe(true)
+    }
+    for (const command of ['git status', 'git commit-tree HEAD^{tree}', 'mygit commit -m x', 'echo "gitcommit"', 'git push']) {
+      expect(isCommit(command), command).toBe(false)
+    }
+  })
+
+  test('the directory of a commit inside a quoted run or a backquote comes from its own cd and -C', () => {
+    expect(commitDir('cd sub && bash -c "git commit -m x"', '/r')).toBe('/r/sub')
+    expect(commitDir('bash -c "cd sub && git commit -m x"', '/r')).toBe('/r/sub')
+    expect(commitDir("bash -c 'git -C sub commit -m x'", '/r')).toBe('/r/sub')
+    expect(commitDir('cd a; `cd b && git commit -m x`', '/r')).toBe('/r/a/b')
+    expect(commitDir('g"i"t commit -m x', '/r')).toBe('/r')
+    expect(commitDir('cd sub && bash -c "g\\"i\\"t commit -m x"', '/r')).toBe('/r/sub')
+    // A text that only names a commit before the real one does not take its place.
+    expect(commitDir('rg "git commit" . ; cd sub && git commit -m x', '/r')).toBe('/r/sub')
+    expect(commitDir('git -C "my dir" commit -m x', '/r')).toBe('/r/my dir')
+    // A blank inside a quoted word cannot be told from the word bash builds, so the directory is not guessed.
+    expect(() => commitDir('cd "my dir" && g"i"t commit -m x', '/r')).toThrow("the commit's directory is not known")
   })
 
   test('a directory the shell expands first is named, never joined as text', () => {
