@@ -612,6 +612,15 @@ describe('lockfile-sync', () => {
     ])
   })
 
+  test('a commit in a directory the command makes from the shell\'s own directory is checked there', async ($, on) => {
+    const w = world(on)
+    w.makes = [`${ROOT}/pkg`]
+    w.commits = [ROOT]
+    const r = await $.tool.call({ tool: 'Bash', command: 'mkdir -p pkg && cd pkg && git commit -m bump' })
+    expect(r.context).toEqual([NOTE])
+    expect(w.logs).toEqual(['this commit changes package.json but not package-lock.json'])
+  })
+
   // bash(1) runs the command's own mkdir before its cd: the directory is not there when the hook reads it, and
   // belongs to the repository around it, whose HEAD the commit moves. The shell starts outside every repository,
   // so only the made directory leads to the one the commit is in.
