@@ -353,6 +353,24 @@ describe('sql-concat-watch', () => {
     expect(notes).toEqual([[], [], ['sql-concat-watch: 1 place(s) still build SQL from strings: src/users.ts:1. Pass the values as query parameters (?, $1, :name), or take the lines out.']])
   })
 
+  // A check that fails must not take the edit with it: the edit already ran, so it stands and the person
+  // reads once that it went unchecked.
+  test('an edit whose check fails stands, and the person reads once that it was not checked', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.file = `${QUERY}\n`
+    w.storeFails = true
+    expect(((await edit($, 'src/users.ts', 'const q = ""', QUERY)) as { result?: string }).result).toBe('ok')
+    expect(w.logs).toEqual([expect.stringMatching(/^the edit was not checked: .+/)])
+    // The engine words the same store failure apart under a Write and an Edit; neither writes a new line.
+    const write = () => $.tool.call({ tool: 'Write', file_path: `${ROOT}/src/other.ts`, content: QUERY } as never)
+    expect(((await write()) as { result?: string }).result).toBe('ok')
+    await edit($, 'src/users.ts', 'const q = ""', QUERY)
+    expect(w.logs).toHaveLength(1)
+    w.storeFails = undefined
+    expect((await $.command.run(run(''))).text).toBe('on · mode note · no file is open')
+  })
+
   // `mode` is a word of its own, and every word after it is the mode: neither `modedeny` nor `mode deny now`
   // names deny, so the store keeps what it held.
   test('a mode word joined to the next or with more after it is no mode, and the store keeps what it held', async ($, on) => {
