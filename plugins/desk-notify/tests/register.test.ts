@@ -21,6 +21,25 @@ type World = {
   logs: string[]
   clock: MockClock
   store: Map<string, unknown>
+  /** The directory the session started in, `START` when unset. */
+  root?: string
+  /** The shell's directory, which a Bash `cd` moves. */
+  cwd?: string
+  /** When set, git answers by the directory it is asked from: the deepest of these top levels that holds it. */
+  tops?: string[]
+}
+
+const START = '/Users/u/app/sub'
+
+const answer = (exitCode: number, stdout: string, stderr: string) => ({ value: { exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false } })
+
+/** What git answers in `dir`: the world's fixed repository, or the deepest of `tops` that holds `dir`. */
+function gitAnswer(w: World, rest: readonly string[], dir: string) {
+  const asked = rest.includes('--git-common-dir')
+  if (w.tops === undefined) return answer(0, `${asked ? w.commonDir : w.top}\n`, '')
+  const top = w.tops.filter(t => `${dir}/`.startsWith(`${t}/`)).sort((a, b) => b.length - a.length)[0]
+  if (top === undefined) return answer(128, '', 'fatal: not a git repository')
+  return answer(0, `${asked ? `${top}/.git` : top}\n`, '')
 }
 
 function world(on: On, env: Record<string, string> = {}, store: Record<string, unknown> = {}): World {
@@ -32,17 +51,18 @@ function world(on: On, env: Record<string, string> = {}, store: Record<string, u
   })
   mock.env(on, env)
   on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('session.cwd', () => ({ value: '/Users/u/app/sub' }))
+  on('session.root', () => ({ value: w.root ?? START }))
+  // A Bash `cd` moves the shell's directory; the directory the session started in stays.
+  on('session.cwd', () => ({ value: w.cwd ?? w.root ?? START }))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
-  const ran = (exitCode: number, stdout: string, stderr: string) => ({ value: { exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false } })
   on('process.run', (_, e) => {
     const [cmd, ...rest] = e.argv
-    if (cmd === 'uname') return ran(0, `${w.uname}\n`, '')
-    if (cmd === 'git') return ran(0, `${rest.includes('--git-common-dir') ? w.commonDir : w.top}\n`, '')
+    if (cmd === 'uname') return answer(0, `${w.uname}\n`, '')
+    if (cmd === 'git') return gitAnswer(w, rest, (e as unknown as { init?: { cwd?: string } }).init?.cwd ?? w.cwd ?? w.root ?? START)
     if (w.notifyExit === 'throw') throw new Error(`${cmd}: not found`)
     w.sent.push([...e.argv])
-    return ran(w.notifyExit, '', w.notifyExit === 0 ? '' : 'daemon down')
+    return answer(w.notifyExit, '', w.notifyExit === 0 ? '' : 'daemon down')
   })
   on('tool.call', { tool: /^(AskUserQuestion|ExitPlanMode)$/ }, () => ({ result: 'answered' }) as never)
   on('classic.Stop', () => ({}))
@@ -51,7 +71,7 @@ function world(on: On, env: Record<string, string> = {}, store: Record<string, u
 }
 
 async function started($: Engine): Promise<void> {
-  await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/Users/u/app/sub' })
+  await $.session.start({ surface: 'terminal', isInteractive: true, cwd: START })
 }
 
 const ask = ($: Engine) => $.tool.call({ tool: 'AskUserQuestion', questions: [] } as never)
@@ -70,6 +90,33 @@ describe('desk-notify', () => {
       ['osascript', '-e', 'display notification "app" with title "Plan awaiting your approval" subtitle "Claude Code"'],
       ['osascript', '-e', 'display notification "app" with title "Turn finished" subtitle "Claude Code"'],
     ])
+  })
+
+  test('a reload after a cd keeps naming the project the session started in', async ($, on) => {
+    const w = world(on)
+    const nested = `${START}/vendor/lib`
+    w.tops = ['/Users/u/app', nested]
+    // A reload runs the session start again at the shell's directory: once a nested repository, once a
+    // folder outside any.
+    for (const cwd of [nested, '/Users/other']) {
+      w.cwd = cwd
+      w.sent.length = 0
+      await $.session.start({ surface: 'terminal', isInteractive: true, cwd })
+      await ask($)
+      await w.clock.settle()
+      expect(w.sent, cwd).toEqual([['osascript', '-e', 'display notification "app" with title "Question awaiting your answer" subtitle "Claude Code"']])
+    }
+  })
+
+  test('a session started outside any repository keeps its folder name after a cd into one', async ($, on) => {
+    const w = world(on)
+    w.root = '/Users/u/notes'
+    w.tops = ['/Users/u/app']
+    w.cwd = '/Users/u/app/src'
+    await $.session.start({ surface: 'terminal', isInteractive: true, cwd: w.cwd })
+    await ask($)
+    await w.clock.settle()
+    expect(w.sent).toEqual([['osascript', '-e', 'display notification "notes" with title "Question awaiting your answer" subtitle "Claude Code"']])
   })
 
   test('a failed turn names the first line of its error, and a worktree names its primary repository', async ($, on) => {

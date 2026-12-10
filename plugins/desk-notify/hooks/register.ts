@@ -53,12 +53,16 @@ async function gitOut($: EngineInterface, cwd: string, args: string[]): Promise<
   }
 }
 
-/** The project name, read once at the start, so a shell `cd` later does not rename it. */
+/**
+ * The name of the project the session started in. Git is asked from `$.session.root()`, never from
+ * `$.session.cwd()`: a Bash `cd` moves the shell's directory, and a reload runs the session start again
+ * there, which would name another project.
+ */
 async function readProject($: EngineInterface): Promise<string> {
-  const cwd = await $.session.cwd()
-  const commonDir = await gitOut($, cwd, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
-  const top = commonDir === '' ? '' : await gitOut($, cwd, ['rev-parse', '--show-toplevel'])
-  return projectNameOf(commonDir, top, cwd)
+  const root = await $.session.root()
+  const commonDir = await gitOut($, root, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
+  const top = commonDir === '' ? '' : await gitOut($, root, ['rev-parse', '--show-toplevel'])
+  return projectNameOf(commonDir, top, root)
 }
 
 /** The desktop this session runs on; `uname` is asked only where the Windows variable is absent. */
