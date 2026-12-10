@@ -1,4 +1,4 @@
-import { describe, expect, test, tier, type Engine, type Plugin, type TestBody } from 'claude-code/testing'
+import { describe, expect, mock, test, tier, type Engine, type Plugin, type TestBody } from 'claude-code/testing'
 import type { CommandRunInput, On, PromptSubmitInput, TurnCompleteInput } from 'claude-code'
 
 import { bareError, logText, noteText, openOf, pathsOf, statusText } from '../hooks/cadence'
@@ -51,20 +51,35 @@ type World = {
   cwd?: string
   /** The directory each `git status` ran in. */
   dirs: (string | undefined)[]
+  /** Makes `$.session.root()` fail, so the start directory cannot be read. */
+  rootFails?: true
+  /** The store keys whose read fails while the others answer. */
+  unreadable?: string[]
+  /** How many times the start directory was read. */
+  roots: number
+  /** A store read held until the test releases it. */
+  park?: { at: string; arrive: () => void; gate: Promise<void> }
+  /** Lets an unawaited dispatch run until it waits on a held read. */
+  clock: ReturnType<typeof mock.clock>
 }
 
 /** `store` is what an earlier module of the same repository left in `$.store`. */
 function world(on: On, store: Record<string, unknown> = {}): World {
-  const w: World = { logs: [], status: '', exitCode: 0, contexts: [], commands: [], dirs: [] }
-  on('store.get', (_, e) => {
-    if (w.storeFails) throw new Error('the store is not readable')
+  const w: World = { logs: [], status: '', exitCode: 0, contexts: [], commands: [], dirs: [], roots: 0, clock: mock.clock(on, { now: new Date(2026, 11, 10, 9, 0).getTime() }) }
+  on('store.get', async (_, e) => {
+    await passPark(w, e.key)
+    if (w.storeFails || w.unreadable?.includes(e.key)) throw new Error('the store is not readable')
     return { value: store[e.key] }
   })
   on('store.set', (_, e) => { store[e.key] = JSON.parse(JSON.stringify(e.value)); return { value: undefined } })
   on('store.delete', (_, e) => { delete store[e.key]; return { value: undefined } })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.cwd', () => ({ value: w.cwd ?? '/work' }))
-  on('session.root', () => ({ value: '/work' }))
+  on('session.root', () => {
+    w.roots++
+    if (w.rootFails) throw new Error('the start directory is not readable')
+    return { value: '/work' }
+  })
   on('command.register', (_, e) => { w.commands.push(e.name); return { value: { command: e.name } } })
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('turn.complete', (_, e) => {
@@ -82,6 +97,28 @@ function world(on: On, store: Record<string, unknown> = {}): World {
   })
   return w
 }
+
+/** Keeps the next read of `at` waiting until the test releases it; `reached` settles once a hook is held there. */
+function park(w: World, at: string): { reached: Promise<void>; release: () => void } {
+  let arrive = (): void => undefined
+  let release = (): void => undefined
+  const reached = new Promise<void>(r => { arrive = r })
+  const gate = new Promise<void>(r => { release = r })
+  w.park = { at, arrive, gate }
+  return { reached, release }
+}
+
+/** Holds a read at the parked key once; every other read passes at once. */
+async function passPark(w: World, at: string): Promise<void> {
+  const p = w.park
+  if (p === undefined || p.at !== at) return
+  w.park = undefined
+  p.arrive()
+  await p.gate
+}
+
+/** The line a start directory or stored finding that could not be read writes. */
+const loadLine = (why: string): string => `the start directory or its stored finding was not read, ${why}; the next turn or command reads them again`
 
 const started = ($: Engine): Promise<unknown> => $.session.start({ surface: null, isInteractive: true, cwd: '/work' })
 
@@ -339,7 +376,8 @@ describe('commit-cadence', () => {
 
   test('a turn end or a session start whose step fails goes on, with one line each', async ($, on) => {
     const w = world(on)
-    w.storeFails = true
+    // The setting alone cannot be read: the start directory and the stored finding read, so the step itself fails.
+    w.unreadable = ['enabled']
     await started($)
     w.status = DIRTY
     expect((await $.turn.complete(turn())).text).toBe('done')
@@ -349,9 +387,103 @@ describe('commit-cadence', () => {
       'the session start step failed, no implementation for store.get',
       'the turn end step failed, no implementation for store.get',
     ])
-    w.storeFails = undefined
+    w.unreadable = undefined
     await $.turn.complete(turn())
     expect(w.logs.at(-1)).toBe('2 uncommitted file(s): src/app.ts, src/new.ts')
+  })
+
+  test('a session start whose start directory cannot be read keeps the command, measures and writes nothing, and reads it again at the next turn', async ($, on) => {
+    const store: Record<string, unknown> = { 'open:/work': { paths: ['src/app.ts', 'src/new.ts'], keys: ['dirty-2'] } }
+    const w = world(on, store)
+    w.rootFails = true
+    await started($)
+    expect((await $.turn.complete(turn())).text).toBe('done')
+    expect(w.commands).toEqual(['commit-cadence'])
+    // No git ran with an unread directory, and no store key was named after one.
+    expect(w.dirs).toEqual([])
+    expect(store).toEqual({ 'open:/work': { paths: ['src/app.ts', 'src/new.ts'], keys: ['dirty-2'] } })
+    // The turn end failed the same way, so it said nothing new.
+    expect(w.logs).toEqual([loadLine('no implementation for session.root')])
+    w.rootFails = undefined
+    await $.turn.complete(turn())
+    // The stored finding was read at last, so the clean tree closes it.
+    expect(w.dirs).toEqual(['/work'])
+    expect(store['open:/work']).toBe(undefined)
+    expect(w.logs.at(-1)).toBe('the working tree is clean again')
+  })
+
+  test('a load that fails another way says so again, and the same way again stays quiet', async ($, on) => {
+    const w = world(on)
+    w.rootFails = true
+    await started($)
+    await $.turn.complete(turn())
+    w.rootFails = undefined
+    w.unreadable = ['open:/work']
+    await $.turn.complete(turn())
+    await $.turn.complete(turn())
+    expect(w.logs).toEqual([loadLine('no implementation for session.root'), loadLine('no implementation for store.get')])
+  })
+
+  test('a stored finding that cannot be read at the session start keeps the keys of its red entries once it reads', async ($, on) => {
+    const store: Record<string, unknown> = { 'open:/work': { paths: ['src/app.ts', 'src/new.ts'], keys: ['dirty-2'] } }
+    const w = world(on, store)
+    w.unreadable = ['open:/work']
+    await started($)
+    w.status = ' M src/app.ts\0'
+    await $.turn.complete(turn())
+    // Nothing measured is written over a finding that was not read.
+    expect(store['open:/work']).toEqual({ paths: ['src/app.ts', 'src/new.ts'], keys: ['dirty-2'] })
+    w.unreadable = undefined
+    await $.turn.complete(turn())
+    expect(store['open:/work']).toEqual({ paths: ['src/app.ts'], keys: ['dirty-2', 'dirty-1'] })
+    expect(w.logs).toEqual([loadLine('no implementation for store.get'), '1 uncommitted file(s): src/app.ts'])
+  })
+
+  test('a command whose start directory or stored finding cannot be read fails, and writes nothing', async ($, on) => {
+    const store: Record<string, unknown> = { 'open:/work': { paths: ['src/app.ts', 'src/new.ts'], keys: ['dirty-2'] } }
+    const before = JSON.parse(JSON.stringify(store)) as unknown
+    const w = world(on, store)
+    w.unreadable = ['open:/work']
+    await started($)
+    for (const args of ['off', 'on', '']) await expect($.command.run(run(args))).rejects.toThrow(/^no implementation for command\.run/)
+    w.unreadable = undefined
+    w.rootFails = true
+    for (const args of ['off', 'on', '']) await expect($.command.run(run(args))).rejects.toThrow(/^no implementation for command\.run/)
+    expect(store).toEqual(before)
+    expect(w.dirs).toEqual([])
+  })
+
+  test('a mod that is off forgets the stored paths once they read, also when they could not be read at the session start', async ($, on) => {
+    const store: Record<string, unknown> = { enabled: false, 'open:/work': { paths: ['src/app.ts', 'src/new.ts'], keys: ['dirty-2'] } }
+    const w = world(on, store)
+    w.unreadable = ['open:/work']
+    await started($)
+    // A turn that still cannot read the finding reads no setting either, so the off is not taken as seen.
+    await $.turn.complete(turn())
+    w.unreadable = undefined
+    w.status = DIRTY
+    await $.turn.complete(turn())
+    expect(store['open:/work']).toEqual({ paths: [], keys: ['dirty-2'] })
+    expect(w.dirs).toEqual([])
+  })
+
+  test('a turn end that comes while the session start reads the stored finding waits for that read, so the finding it measured stands', async ($, on) => {
+    const store: Record<string, unknown> = { 'open:/work': { paths: ['src/old.ts'], keys: ['dirty-1'] } }
+    const w = world(on, store)
+    w.status = DIRTY
+    const read = park(w, 'open:/work')
+    const start = started($)
+    await read.reached
+    const end = $.turn.complete(turn())
+    // The turn end has every other answer at once, so settling lets it reach the load while the read is held.
+    await w.clock.settle()
+    read.release()
+    await Promise.all([start, end])
+    await $.turn.complete(turn())
+    // A second read finishing late would put src/old.ts back, and the same tree would be reported again.
+    expect(w.logs).toEqual(['2 uncommitted file(s): src/app.ts, src/new.ts'])
+    // The start directory and the stored finding are read once.
+    expect(w.roots).toBe(1)
   })
 
   test('a turn end or a prompt that fails beneath the mod reaches the caller as it came, with no line from the mod', async ($, on) => {

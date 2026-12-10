@@ -12,9 +12,13 @@ const CONSUMER = 'commit-cadence'
 /**
  * The on/off setting, the directory the session started in, the paths last reported, whether the model
  * still owes a note for them, the sidebar keys of the red entries written since the tree was last clean,
- * and the last failure line written for each step.
+ * the last failure line written for each step, whether the start directory and its stored finding are
+ * read, and the read in flight.
  */
-type State = { enabled: boolean; root: string; open: string[]; owed: boolean; keys: Set<string>; lastErrors: Map<string, string> }
+type State = {
+  enabled: boolean; root: string; open: string[]; owed: boolean; keys: Set<string>; lastErrors: Map<string, string>
+  loaded: boolean; loading?: Promise<void>
+}
 
 /**
  * Logs a step's line once until that step writes a different one, so a failure at every turn writes one
@@ -28,6 +32,10 @@ function logOnce($: EngineInterface, state: State, step: string, text: string): 
 /** A hook failure as one line: what was thrown, or the time limit when nothing was. */
 function failureText(error: { message?: string }): string {
   return error.message === undefined ? 'it took too long' : bareError(error.message)
+}
+
+function errorText(err: unknown): string {
+  return bareError(err instanceof Error ? err.message : String(err))
 }
 
 /**
@@ -96,12 +104,42 @@ async function saveOpen($: EngineInterface, state: State): Promise<void> {
   else await $.store.set(openKey(state.root), { paths: state.open, keys: [...state.keys] })
 }
 
-/** Takes back the open finding an earlier module or session of this repository left. The note was already owed once. */
-async function loadOpen($: EngineInterface, state: State): Promise<void> {
-  const open = openOf(await $.store.get(openKey(state.root)))
-  if (open === undefined) return
-  state.open = open.paths
-  for (const key of open.keys) state.keys.add(key)
+/**
+ * Reads the start directory and the open finding an earlier module or session of this repository left,
+ * once. A hook that comes while the read is in flight waits for that same read, so a later read cannot put
+ * back a finding a turn measured in between; a read that failed is tried again by the next hook. The note
+ * of a stored finding was already owed once.
+ */
+async function loadStored($: EngineInterface, state: State): Promise<void> {
+  if (state.loaded) return
+  state.loading ??= readStored($, state).finally(() => { state.loading = undefined })
+  await state.loading
+}
+
+async function readStored($: EngineInterface, state: State): Promise<void> {
+  const root = await $.session.root()
+  const open = openOf(await $.store.get(openKey(root)))
+  state.root = root
+  if (open !== undefined) {
+    state.open = open.paths
+    for (const key of open.keys) state.keys.add(key)
+  }
+  state.loaded = true
+}
+
+/**
+ * Whether the start directory and its stored finding are read. Until they are, a hook measures nothing and
+ * writes nothing, so a store key is never named after an unread root and a finding is never written over
+ * one that was not read; the failure is said once.
+ */
+async function isLoaded($: EngineInterface, state: State): Promise<boolean> {
+  try {
+    await loadStored($, state)
+    return true
+  } catch (err) {
+    logOnce($, state, 'load', `the start directory or its stored finding was not read, ${errorText(err)}; the next turn or command reads them again`)
+    return false
+  }
 }
 
 /** The uncommitted paths of the session's repository, or undefined when it is not one. */
@@ -158,29 +196,29 @@ async function setEnabled($: EngineInterface, state: State, on: boolean): Promis
 
 async function runCommand($: EngineInterface, state: State, args: string): Promise<string> {
   const arg = args.trim()
+  if (arg !== '' && arg !== 'status' && arg !== 'on' && arg !== 'off') return USAGE
+  // A command reaches the person, so a read that fails fails the command, and nothing is written.
+  await loadStored($, state)
   if (arg === 'on' || arg === 'off') return setEnabled($, state, arg === 'on')
-  if (arg !== '' && arg !== 'status') return USAGE
   await readSettings($, state)
   return statusText(state.enabled, await readTree($, state))
 }
 
 export const register: Register = on => {
-  const state: State = { enabled: true, root: '', open: [], owed: false, keys: new Set(), lastErrors: new Map() }
+  const state: State = { enabled: true, root: '', open: [], owed: false, keys: new Set(), lastErrors: new Map(), loaded: false }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
-    // The start directory: a Bash cd moves $.session.cwd(), and a reload after it starts the session there.
-    state.root = await $.session.root()
-    // The command comes before the store reads, so a store that cannot be read still leaves it in place.
+    // The command comes before every read, so a start directory or a store that cannot be read leaves it in place.
     await $.command.register({
       name: 'commit-cadence',
       description: 'What the working tree holds uncommitted: status, on, off (commit-cadence)',
       argumentHint: '[on | off]',
       immediate: true,
     })
-    // The stored finding comes first, so a mod that is off forgets its paths and keeps the keys of its red entries.
-    await loadOpen($, state)
-    await readSettings($, state)
+    // The stored finding comes before the setting, so a mod that is off forgets its paths and keeps the keys
+    // of its red entries; a setting read before it would leave paths read later unforgotten.
+    if (await isLoaded($, state)) await readSettings($, state)
     return r
   }).catch(($, e, next) => goOn($, state, 'session start', next, () => next(e)))
 
@@ -191,6 +229,7 @@ export const register: Register = on => {
     const r = await next(e)
     // A subagent's turn is its own loop's; only the main loop's end is the person's moment to commit.
     if (e.agentId !== undefined) return r
+    if (!(await isLoaded($, state))) return r
     await readSettings($, state)
     if (state.enabled) await afterTurn($, state)
     return r
