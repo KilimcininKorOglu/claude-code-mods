@@ -40,7 +40,7 @@ Hiçbir şey kaybolmaz: fork bütün konuşmayı okur. Bu yüzden bir sonraki ka
 
 Bu kontrol eklenmeden önce ölçüldü: iki arka plan agent'ını bekleyen bir session art arda üç devam prompt'u aldı ve her birine tek bir cümleyle cevap verdi. Her biri için bir kayıt çalıştı. Bu kayıtlardan biri MEMORY.md dosyasından beş maddeyi dışarı taşıdı.
 
-Proje adı, bir git worktree içinde de birincil repository'nin adıdır. Bu yoksa git top level dizinidir, o da yoksa çalışma dizinidir.
+Proje adı, bir git worktree içinde de birincil repository'nin adıdır. Bu yoksa git top level dizinidir, o da yoksa session'ın başladığı dizindir. Git'e bu dizinden sorulur. Bu yüzden Bash'te çalışan bir `cd` komutu ve ondan sonraki bir yeniden yükleme adı değiştirmez.
 
 ## Ne gösterir
 
@@ -145,7 +145,7 @@ Modun bir komutu yoktur. Kayıtları durdurmak için modu devre dışı bırakı
 `claude plugin validate` ile doğrulandı:
 
     ❯ ./register.ts hooks: session.start, classic.SessionStart, prompt.submit, tool.call, turn.complete
-    ❯ ./register.ts calls: $.clock.after, $.clock.now (via report), $.env.get (via locate), $.fs.exists (via readFile), $.fs.list (via memoryContext), $.fs.read (via readFile), $.fs.write (via ask, save, templated, writeTopics), $.model.fork (via ask), $.process.run (via git), $.sidebar.clear (via clearReport), $.sidebar.set (via report), $.ui.log (via ask, git, logEvent), $.ui.status (via clearReport, report)
+    ❯ ./register.ts calls: $.clock.after, $.clock.now (via report), $.env.get (via locate), $.fs.exists (via readFile), $.fs.list (via memoryContext), $.fs.read (via readFile), $.fs.write (via ask, save, templated, writeTopics), $.model.fork (via ask), $.process.run (via git), $.session.root (via locate), $.sidebar.clear (via clearReport), $.sidebar.set (via report), $.ui.log (via ask, git, logEvent), $.ui.status (via clearReport, report)
     ❯ ./register.ts env writes: nothing
     ❯ ./register.ts env reads: HOME
 
