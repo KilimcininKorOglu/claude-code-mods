@@ -177,6 +177,20 @@ describe('i18n-watch', () => {
     expect(w.logs).toEqual(['keys src/Cart.vue uses that the locale files lack: checkout.vat:1 (missing in de, tr)'])
   })
 
+  test('a commit before any session start reads the index of the directory the session started in, not of the shell', async ($, on) => {
+    const w = world(on, LOCALES)
+    w.root = ROOT
+    // The shell moved outside the repository, where git has no index to answer with.
+    w.cwd = '/Users/other'
+    await $.turn.start({ text: 'go', turnId: 't1' } as never)
+    await edit(w, $, 'src/Cart.vue', "{{ $t('checkout.title') }}", "{{ $t('checkout.vat') }}")
+    await $.command.run(run('mode deny'))
+    w.staged = ['README.md']
+    expect((await bash($, 'git commit -m x')).deny).toBeUndefined()
+    w.staged = ['src/Cart.vue']
+    expect((await bash($, 'git commit -m x')).deny).toContain('src/Cart.vue (checkout.vat:1)')
+  })
+
   withSidebar('a key the next edit deletes closes the finding, and the commit runs', async ($, on) => {
     const w = world(on, LOCALES)
     const bar: Bar = { open: true, sections: [], cleared: [] }
