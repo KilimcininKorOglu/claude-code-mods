@@ -109,7 +109,7 @@ Model `package.json` dosyasına bir dependency ekler ve sadece bu dosyayı commi
 
     Gate'i atlamanın bir yolu yoktur. Gate'i sadece siz `/lockfile-sync mode note` ile kapatabilirsiniz. Varsayılan mod `note` modudur ve hiçbir işlemi durdurmaz.
 
-Bir git hatası sarı bir kayıt olarak yazılır (sidebar kapalıysa transcript'e). Kayıt, farklı bir hata gelene kadar sadece bir kez yazılır ve commit'in sonucu değiştirilmez. Aynı komut birkaç repository'de commit yaptıysa, birindeki git hatası diğerlerinin notlarını silmez. Modun bir adımı başarısız olursa (session başlangıcı, turn sonu, bir prompt) olay, mod hiç yokmuş gibi devam eder. Tek bir satır adımın adını yazar, örneğin `the turn end step failed, ...`. Bu satır, adım başka bir şekilde başarısız olana kadar bir kez yazılır.
+Bir git hatası sarı bir kayıt olarak yazılır (sidebar kapalıysa transcript'e). Kayıt, farklı bir hata gelene kadar sadece bir kez yazılır ve commit'in sonucu değiştirilmez. Aynı komut birkaç repository'de commit yaptıysa, birindeki git hatası diğerlerinin notlarını silmez. Turn sonunda da diğer repository'lerin sorunları yine ölçülür. Modun bir adımı başarısız olursa (session başlangıcı, turn sonu, bir prompt) olay, mod hiç yokmuş gibi devam eder. Tek bir satır adımın adını yazar, örneğin `the turn end step failed, ...`. Bu satır, adım başka bir şekilde başarısız olana kadar bir kez yazılır.
 
 Canlı testte model bir `package.json` dependency'sinin sürümünü yükseltti, sadece bu dosyayı commit etti ve notu kelimesi kelimesine aktardı.
 
