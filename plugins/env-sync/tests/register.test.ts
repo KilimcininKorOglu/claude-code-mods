@@ -506,6 +506,22 @@ describe('env-sync', () => {
     expect((await $.tool.call({ tool: 'Bash', command: 'git status' })).result).toBe('ok')
   })
 
+  // README item 10: the gate measures every finding before it stops a command. A repository it cannot measure
+  // keeps the gate shut, and the others are still measured and closed.
+  test('a gate that cannot read one repository stops the command and still closes the other', async ($, on) => {
+    const w = world(on)
+    twoRepos(w, [ROOT, OTHER])
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m a; cd ../../other && git commit -m b' })
+    await $.command.run(run('mode deny'))
+    w.readFails.add(`${ROOT}/.env.example`)
+    w.files.set(`${OTHER}/.env.example`, 'DB_URL=\nSTRIPE_KEY=\n')
+    const denied = await $.tool.call({ tool: 'Bash', command: 'git push' })
+    expect(denied.deny).toMatch(/^stopped: the gate could not measure the open variables \(.+\)\. Run the command again; there is no way around this gate\.$/)
+    expect(w.logs).toContain(`${OTHER}/.env.example now lists the variables it lacked: STRIPE_KEY`)
+    w.readFails.clear()
+    expect((await $.command.run(run(''))).text).toBe('on · mode deny · .env.example lacks STRIPE_KEY')
+  })
+
   test('the turn end measures the open variable again and the next prompt carries the note', async ($, on) => {
     const w = world(on)
     const notes: string[][] = []
