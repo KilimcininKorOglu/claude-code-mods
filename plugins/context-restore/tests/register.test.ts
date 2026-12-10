@@ -376,6 +376,66 @@ describe('context-restore', () => {
     expect(w.notes[2]).toHaveLength(1)
   })
 
+  test('global rules the session read before the config directory read are recorded once it reads, and a rules file recorded before keeps its record', async ($, on) => {
+    const w = world(on)
+    const global = '/Users/u/.claude/CLAUDE.md'
+    const gone = '/Users/u/.claude/topics/gone.md'
+    w.files.set(global, { text: 'Be brief.', mtimeMs: T0 - 5 })
+    w.fail.add('env.get')
+    await started($)
+    const headers = [`Contents of ${global} (user's private global instructions for all projects):\n\nBe brief.`, `Contents of ${gone} (user's private global instructions for all projects):\n\nGone.`]
+    await $.prompt.attachment({ type: 'instructions', text: [RULES_ATTACHMENT, ...headers].join('\n\n'), origin: { kind: 'engine' } })
+    w.files.set(RULES_FILE, { text: 'Use parameters, always.', mtimeMs: T0 + 10 })
+    w.fail.delete('env.get')
+    await prompt($)
+    w.files.set(global, { text: 'Be brief, always.', mtimeMs: T0 + 20 })
+    await prompt($)
+    await prompt($)
+    expect(w.notes.map(n => n.length)).toEqual([1, 1, 0])
+    expect(w.notes[0]?.[0]).toContain(`(${RULES_FILE})`)
+    expect(w.notes[1]?.[0]).toContain(`(${global})`)
+    // A stashed file that is gone is looked for once, when the config directory reads, and never again.
+    expect(w.probed.filter(p => p === gone)).toHaveLength(1)
+    expect(w.logs[0]).toBe(CONFIG_LINE)
+  })
+
+  test('global rules alone, read before the config directory read, are recorded once it reads, also after a prompt it still did not read at', async ($, on) => {
+    const w = world(on)
+    const global = '/Users/u/.claude/CLAUDE.md'
+    w.files.set(global, { text: 'Be brief.', mtimeMs: T0 - 5 })
+    w.fail.add('env.get')
+    await started($)
+    await $.prompt.attachment({ type: 'instructions', text: `Contents of ${global} (user's private global instructions for all projects):\n\nBe brief.`, origin: { kind: 'engine' } })
+    await prompt($)
+    w.fail.delete('env.get')
+    await prompt($)
+    w.files.set(global, { text: 'Be brief, always.', mtimeMs: T0 + 20 })
+    await prompt($)
+    expect(w.notes.map(n => n.length)).toEqual([0, 0, 1])
+    expect(w.notes[2]?.[0]).toContain(`(${global})`)
+    expect(w.logs).toEqual([CONFIG_LINE, 'changed on disk, the new text went to the model: CLAUDE.md'])
+  })
+
+  test('global rules read before the config directory read are not recorded while the mod is off, and are once it is on', async ($, on) => {
+    const w = world(on)
+    const global = '/Users/u/.claude/CLAUDE.md'
+    w.files.set(global, { text: 'Be brief.', mtimeMs: T0 - 5 })
+    w.fail.add('env.get')
+    await started($)
+    await $.prompt.attachment({ type: 'instructions', text: `Contents of ${global} (user's private global instructions for all projects):\n\nBe brief.`, origin: { kind: 'engine' } })
+    w.fail.delete('env.get')
+    w.store.set('enabled', false)
+    await prompt($)
+    w.files.set(global, { text: 'Be brief, always.', mtimeMs: T0 + 20 })
+    w.store.set('enabled', true)
+    await prompt($)
+    w.files.set(global, { text: 'Be brief, always, in English.', mtimeMs: T0 + 30 })
+    await prompt($)
+    // The change made while the mod was off is not sent; the one after it is.
+    expect(w.notes.map(n => n.length)).toEqual([0, 0, 1])
+    expect(w.notes[2]?.[0]).toContain('Be brief, always, in English.')
+  })
+
   test('a rules file that cannot be read as the session reads it leaves the others recorded, and is recorded once it reads', async ($, on) => {
     const w = world(on)
     const api = '/Users/u/.claude/rules/api.md'

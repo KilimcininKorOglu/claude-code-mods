@@ -13,7 +13,7 @@ const USAGE = 'expects nothing (the status), on or off'
  * loop's Read tool read with the time it was last written then, the last thing the mod did, and the last
  * failure line of each step.
  */
-type State = { enabled: boolean; root?: string; config?: string; startedAt?: number; rules: Map<string, { at: number; text: string }>; pending: Set<string>; reads: Map<string, number>; last?: string; lastErrors: Map<string, string> }
+type State = { enabled: boolean; root?: string; config?: string; startedAt?: number; rules: Map<string, { at: number; text: string }>; pending: Set<string>; stashed: string[]; reads: Map<string, number>; last?: string; lastErrors: Map<string, string> }
 
 const UNSEEN = 'a personal or plugin command and the global rules are not checked'
 
@@ -233,7 +233,28 @@ async function recordRead($: EngineInterface, state: State, path: string): Promi
  * time each was last written and its text.
  */
 async function recordRules($: EngineInterface, state: State, text: string): Promise<void> {
-  for (const path of rulePathsOf(text, (await configDir($, state)) ?? '')) await recordRule($, state, path)
+  const config = await configDir($, state)
+  // Without the config directory only the rules files are known; the text waits for the global ones.
+  if (config === undefined) state.stashed.push(text)
+  for (const path of rulePathsOf(text, config ?? '')) await recordRule($, state, path)
+}
+
+/**
+ * Records the global files of the attachments read before the config directory was known, once it is. A file
+ * recorded or waiting already keeps what it has. The texts are dropped once read, also when a file fails,
+ * because a failed file waits on its own.
+ */
+async function recordStashed($: EngineInterface, state: State): Promise<void> {
+  if (state.stashed.length === 0) return
+  const config = await configDir($, state)
+  if (config === undefined) return
+  const texts = state.stashed
+  state.stashed = []
+  for (const text of texts) {
+    for (const path of rulePathsOf(text, config)) {
+      if (!state.rules.has(path) && !state.pending.has(path)) await recordRule($, state, path)
+    }
+  }
 }
 
 /**
@@ -316,7 +337,7 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
 }
 
 export const register: Register = on => {
-  const state: State = { enabled: true, rules: new Map(), pending: new Set(), reads: new Map(), lastErrors: new Map() }
+  const state: State = { enabled: true, rules: new Map(), pending: new Set(), stashed: [], reads: new Map(), lastErrors: new Map() }
 
   // The command comes first, so a place read that fails or runs out of time leaves it registered; each place
   // is read here and again at the first hook that needs it, and the setting at each hook that acts on it.
@@ -371,9 +392,12 @@ export const register: Register = on => {
   on('prompt.submit', async ($, e, next) => {
     await startTime($, state)
     // No rules file was recorded or waits to be, so there is nothing to compare.
-    if (state.rules.size === 0 && state.pending.size === 0) return next(e)
+    if (state.rules.size === 0 && state.pending.size === 0 && state.stashed.length === 0) return next(e)
     const setting = await settingOf($, state)
-    if (setting !== false) await recordPending($, state)
+    if (setting !== false) {
+      await recordPending($, state)
+      await recordStashed($, state)
+    }
     if (setting !== true) return next(e)
     const changes = await changedRules($, state)
     if (changes.length === 0) return next(e)
