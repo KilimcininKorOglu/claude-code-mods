@@ -185,19 +185,57 @@ const TAKES_VALUE = String.raw`(?:-[cC]|--(?:git-dir|work-tree|namespace|attr-so
 const GIT_OPTION = String.raw`(?:\s+${TAKES_VALUE}\s+${WORD}|\s+(?!${TAKES_VALUE}\s)-${WORD})`
 
 /**
- * A `git commit`, `git push` or `git merge` anywhere in the command, git also named by a path. The
- * subcommand ends there, so `git merge-base` and `git commit-tree` are not read as a merge or a commit.
+ * A `git commit`, `git push` or `git merge` anywhere in the command: git counts wherever it is not the tail of
+ * a longer name (`mygit`, `repo.git`), so git named by a path, after a quote (`bash -c "git commit"`), a
+ * backquote or a backslash is guarded too. The subcommand ends there, so `git merge-base` and
+ * `git commit-tree` are not read as a merge or a commit.
  */
-const GUARDED = new RegExp(String.raw`(^|[\s;&|(])(?:\S*/)?git(?:${GIT_OPTION})*\s+(commit|push|merge)(?![\w-])`)
+const GUARDED = new RegExp(String.raw`(?<![\w.-])git(?:${GIT_OPTION})*\s+(commit|push|merge)(?![\w-])`)
+
+/** A double-quoted run, a single-quoted run (each with an optional `$`) or one backslash-escaped character. */
+const SHELL_PIECE = /\$?"((?:\\[\s\S]|[^"\\])*)"|\$?'([^']*)'|\\([\s\S])/g
+
+/** A line a backslash ends is one line to bash(1). */
+function joinedLines(command: string): string {
+  return command.replace(/\\\n/g, '')
+}
+
+/**
+ * The text of a quoted run with its quotes gone. A double-quoted run also loses the backslash of every
+ * escape, where bash(1) keeps the one before an ordinary character, so the text holds no more than bash runs
+ * and the gate stops no less. A `$'...'` run is read as a single-quoted one: its `\x67` escapes stay as written.
+ */
+function quotedText(double: string | undefined, single: string | undefined): string {
+  return double !== undefined ? double.replace(/\\([\s\S])/g, '$1') : (single ?? '')
+}
+
+/**
+ * The words bash(1) builds once it removes quotes and backslashes: `g"i"t 'commit'` and `git c\ommit` run
+ * git as plainly as `git commit` does. A blank inside a quoted run stays inside its word, so
+ * `user.name="A B"` is still one option value.
+ */
+function shellWords(command: string): string {
+  return joinedLines(command).replace(SHELL_PIECE, (_piece: string, double?: string, single?: string, escaped?: string) =>
+    (escaped ?? quotedText(double, single)).replace(/\s/g, '_'))
+}
+
+/** The text of each quoted run, which `bash -c`, `sh -c` and `eval` run as a command of its own. */
+function quotedRuns(command: string): string[] {
+  return [...joinedLines(command).matchAll(SHELL_PIECE)].filter(m => m[3] === undefined).map(m => quotedText(m[1], m[2]))
+}
 
 /**
  * Whether the gate stops this command while a finding is open: every commit, push and merge, also one that
- * only asks git (`--dry-run`, `--help`). Telling an asking call apart means reading the words as the shell
- * would, and a comment (`git commit # --dry-run`), braces, backquotes and backslashes each turned such a
- * call into a real commit.
+ * only asks git (`--dry-run`, `--help`) and a text that only names one (`rg "git commit" .`). Telling those
+ * apart means reading the words as the shell would, and a comment (`git commit # --dry-run`), quotes, braces,
+ * backquotes and backslashes each turned such a call into a real commit. The gate reads the text three ways
+ * and stops when any one finds git: as written, as bash builds its words, and each quoted run as a command
+ * of its own, so a quote one reading pairs wrongly (an apostrophe in a comment) does not hide the call.
+ * No reading sees a name the shell builds at run time (`$g commit`, `$(...)`, `eval` of built text), a
+ * script file or a git alias (`git ci`).
  */
 export function isGuarded(command: string): boolean {
-  return GUARDED.test(command)
+  return GUARDED.test(command) || GUARDED.test(shellWords(command)) || quotedRuns(command).some(isGuarded)
 }
 
 /** The mode of the mod: a note only, or a note and a gate on git commit, push and merge. */
