@@ -94,17 +94,23 @@ type World = {
   usageFails?: true
   /** Whether the temporary directory cannot be read from the environment. */
   tmpdirFails?: true
+  /** The start value the engine cannot read: the session's root, its id, HOME from the environment, or an unset HOME. */
+  startFails?: 'root' | 'id' | 'home' | 'unset'
 }
 
-/** `on` with the `env.get` answers guarded, so a test can make the read of TMPDIR fail. */
-function failingTmpdir(on: On, fails: () => boolean): On {
+/**
+ * `on` with the `env.get` answers guarded, so a test can make the read of TMPDIR or of HOME fail, or leave a
+ * variable unset.
+ */
+function failingEnv(on: On, fails: (name: string) => boolean, unset: (name: string) => boolean): On {
   const register = on as unknown as (...args: unknown[]) => unknown
   return ((event: string, ...rest: unknown[]) => {
     if (event !== 'env.get') return register(event, ...rest)
     const answer = rest.at(-1) as (...args: unknown[]) => unknown
     const guarded = (...args: unknown[]): unknown => {
-      if (fails() && (args[1] as { name: string }).name === 'TMPDIR') throw new Error('the environment is not readable')
-      return answer(...args)
+      const { name } = args[1] as { name: string }
+      if (fails(name)) throw new Error('the environment is not readable')
+      return unset(name) ? { value: undefined } : answer(...args)
     }
     return register(event, ...rest.slice(0, -1), guarded)
   }) as unknown as On
@@ -122,7 +128,10 @@ function world(on: On): World {
     w.store.set(e.key, e.value)
     return { value: undefined }
   })
-  mock.env(failingTmpdir(on, () => w.tmpdirFails === true), { TMPDIR: `${TMP}/`, HOME: '/Users/u' })
+  const envOn = failingEnv(on,
+    name => (name === 'TMPDIR' && w.tmpdirFails === true) || (name === 'HOME' && w.startFails === 'home'),
+    name => name === 'HOME' && w.startFails === 'unset')
+  mock.env(envOn, { TMPDIR: `${TMP}/`, HOME: '/Users/u' })
   on('session.start', (_, e) => {
     if (w.failsBeneath === true) throw new Error('the session start failed beneath')
     return { cwd: e.cwd }
@@ -134,8 +143,15 @@ function world(on: On): World {
   })
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('ui.status', (_, e) => { w.statuses.push(e.text); return { value: undefined } })
-  on('session.root', () => ({ value: '/Users/u/app' }))
-  on('session.id', () => ({ value: 's1' }))
+  on('session.root', async () => {
+    if (w.startFails === 'root') throw new Error('the session root is not readable')
+    await passPark(w, 'root')
+    return { value: '/Users/u/app' }
+  })
+  on('session.id', () => {
+    if (w.startFails === 'id') throw new Error('the session id is not readable')
+    return { value: 's1' }
+  })
   on('session.model', () => ({ value: 'claude-opus-5-5' }))
   on('session.usage', () => {
     if (w.usageFails === true) throw new Error('the spend is not readable')
@@ -264,6 +280,19 @@ function put(w: World, path: string, text: string): void {
 const GAIN_DIR = '/Users/u/.claude/bash-diet/gain'
 const PROJECT_RULES = '/Users/u/app/.bash-diet/filters.json'
 const GLOBAL_RULES = '/Users/u/.claude/bash-diet/filters.json'
+const PROJECTS = '/Users/u/.claude/projects'
+
+/** The start values the engine may fail to read, with the event each failure is reported by. */
+/** Each start value that cannot be read, what the test title calls it, and the reason the line gives. */
+const UNREAD_AT_START = [
+  ['root', 'the session root', 'no implementation for session.root'],
+  ['id', 'the session id', 'no implementation for session.id'],
+  ['home', 'HOME', 'no implementation for env.get'],
+  ['unset', 'an unset HOME', 'neither CLAUDE_CONFIG_DIR nor HOME is set'],
+] as const
+
+/** The line a session start writes while the project root, HOME or the session id cannot be read. */
+const UNREAD_LINE = 'the project, HOME or session id was not read, so only the built-in filters run and no saving is recorded'
 
 /** A rule file that keeps only the lines holding `keep` from the output of commands starting with `pattern`. */
 const ruleFile = (pattern: string, keep: string) => JSON.stringify({ filters: { mine: { match_command: pattern, keep_lines_matching: [keep] } } })
@@ -841,6 +870,86 @@ describe('bash-diet', () => {
     expect(w.logs.filter(l => l.includes('step failed'))).toEqual(['the startup step failed, no implementation for command.register'])
     w.stdout = NOISY
     expect(stdoutOf(await bash($, './build.sh'))).toBe('step\nretrying (×40)\ndone')
+  })
+
+  // The rule files, the saving records and the transcripts are all found from the project root, HOME and the
+  // session id: while one of them cannot be read, a path built from the others points at the wrong place.
+  for (const [source, what, reason] of UNREAD_AT_START) {
+    test(`a session start that cannot read ${what} registers the command, says so once, and reads and writes nothing of the project until it can`, async ($, on) => {
+      const w = world(on)
+      w.startFails = source
+      put(w, GLOBAL_RULES, ruleFile('^./build.sh', 'done'))
+      put(w, PROJECT_RULES, ruleFile('^./build.sh', 'done'))
+      put(w, `${PROJECTS}/-Users-u-app/s1.jsonl`, [
+        ...callRows('a', 'git log --onelin -5', 'Exit code 128\nfatal: unrecognized argument: --onelin', true),
+        ...callRows('b', 'git log --oneline -5', 'abc fix'),
+      ].join('\n'))
+      await started($)
+      expect(w.registered).toBe(true)
+      w.stdout = NOISY
+      expect(stdoutOf(await bash($, './build.sh'))).toBe('step\nretrying (×40)\ndone')
+      const stored = JSON.stringify([...w.store])
+      const refused = []
+      for (const args of ['trust', 'untrust', 'filters', 'gain', 'discover', 'discover all', 'learn', 'learn write']) refused.push(String(await outcomeOf($, args)))
+      // The kit hands the caller no reason of a refused command, only that nothing answered it.
+      expect(refused).toEqual(Array(8).fill(expect.stringMatching(/no implementation for command\.run/)))
+      expect(JSON.stringify([...w.store])).toBe(stored)
+      const answered = []
+      for (const args of ['', 'excludes', 'cost', 'off', 'on']) answered.push(String(await outcomeOf($, args)))
+      expect(answered.filter(t => t.includes('no implementation for'))).toEqual([])
+      expect(w.writes.filter(p => !p.startsWith(`${DIR}/`))).toEqual([])
+      expect(w.stats.filter(p => p.endsWith('filters.json'))).toEqual([])
+      // The session id is read before git, so a start that cannot know its records runs no process for them.
+      expect(w.procs.filter(a => a[0] === 'git')).toEqual([])
+      expect(w.logs).toEqual([`${UNREAD_LINE}: ${reason}`])
+    })
+  }
+
+  test('a session start that could not read its places reads them at the next Bash call, and the rules and savings run from there', async ($, on) => {
+    const w = world(on)
+    w.startFails = 'root'
+    await started($)
+    w.startFails = undefined
+    put(w, GLOBAL_RULES, ruleFile('^./build.sh', 'done'))
+    w.stdout = NOISY
+    expect(stdoutOf(await bash($, './build.sh'))).toMatch(/^done(\n\[full output: .*\])?$/)
+    expect([...w.files.keys()].filter(k => k.startsWith(`${GAIN_DIR}/`))).toEqual([expect.stringMatching(/-s1\.jsonl$/)])
+    expect(w.logs).toEqual([`${UNREAD_LINE}: no implementation for session.root`])
+  })
+
+  test('a session start that could not read its places reads them at the next command that needs them', async ($, on) => {
+    const w = world(on)
+    w.startFails = 'id'
+    await started($)
+    w.startFails = undefined
+    put(w, PROJECT_RULES, ruleFile('^./build.sh', 'done'))
+    expect((await $.command.run(run('trust'))).text).toMatch(/^trusted: 1 rule\(s\) of \.bash-diet\/filters\.json run until the file changes/)
+    w.stdout = NOISY
+    expect(stdoutOf(await bash($, './build.sh'))).toMatch(/^done(\n\[full output: .*\])?$/)
+    // trust reads the rule files before it stores the hash, as it does in a session whose places read at once.
+    expect(w.logs).toEqual([
+      `${UNREAD_LINE}: no implementation for session.id`,
+      '.bash-diet/filters.json: 1 filter rule(s) are not trusted and do not run; /bash-diet trust runs them',
+    ])
+  })
+
+  // Two reads would each build the rule files anew, and the second would forget that the first already said
+  // the project file is not trusted.
+  test('a Bash call that comes while the session start still reads its places waits for that one read', async ($, on) => {
+    const w = world(on)
+    put(w, PROJECT_RULES, ruleFile('^./build.sh', 'done'))
+    const held = park(w, 'root')
+    const start = started($)
+    await held.reached
+    w.stdout = NOISY
+    const first = bash($, './build.sh')
+    await w.clock.settle()
+    held.release()
+    await start
+    expect(stdoutOf(await first)).toBe('step\nretrying (×40)\ndone')
+    await bash($, './build.sh')
+    expect(w.procs.filter(a => a.includes('--show-toplevel'))).toHaveLength(1)
+    expect(w.logs).toEqual(['.bash-diet/filters.json: 1 filter rule(s) are not trusted and do not run; /bash-diet trust runs them'])
   })
 
   test('a setting the store refuses to write fails the command and leaves the store as it was', async ($, on) => {

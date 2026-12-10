@@ -34,17 +34,27 @@ type State = {
   files: RuleFile[]
   trusted: Record<string, string>
   /** Where the saving records go, this session's id and project, and its records so far. */
-  gain?: { dir: string; sessionId: string; project: string }
+  gain?: Gain
   records: GainRecord[]
   /** Whether this session's gain files were read, so a record may be written over them. */
   seeded: boolean
   /** The read of the gain files in flight, which a second caller waits for instead of reading again. */
   seeding?: Promise<void>
   places?: Places
+  /** The read of the places in flight, which a second caller waits for instead of reading again. */
+  locating?: Promise<Located>
 }
 
 /** The places the mod reads and writes: the repository the session runs in, and the config directory. */
 type Places = { repo: string; config: string; home: string }
+
+type Gain = { dir: string; sessionId: string; project: string }
+
+/** The places and the saving records, both known once the project root, HOME and the session id were read. */
+type Located = { places: Places; gain: Gain }
+
+/** The line said while the project root, HOME or the session id cannot be read. */
+const UNREAD_PLACES = 'the project, HOME or session id was not read, so only the built-in filters run and no saving is recorded'
 
 /** One `filters.json` file as last read: its rules, and the hash trust is checked against. */
 type RuleFile = {
@@ -310,9 +320,43 @@ async function withPlanFlags($: EngineInterface, command: string, plan: Plan): P
 /** The repository the session started in (its root where git does not answer) and the config directory. */
 async function locate($: EngineInterface): Promise<Places> {
   const root = await $.session.root()
-  const home = (await $.env.get('HOME')) ?? ''
-  const config = ((await $.env.get('CLAUDE_CONFIG_DIR')) ?? `${home}/.claude`).replace(/\/+$/, '')
-  return { repo: await topLevelOf($, root), config, home }
+  const home = await $.env.get('HOME')
+  const configDir = await $.env.get('CLAUDE_CONFIG_DIR')
+  if (configDir === undefined && home === undefined) throw new Error('neither CLAUDE_CONFIG_DIR nor HOME is set')
+  const config = (configDir ?? `${home}/.claude`).replace(/\/+$/, '')
+  return { repo: await topLevelOf($, root), config, home: home ?? '' }
+}
+
+/**
+ * The places, read once they can be: until the project root, HOME and the session id all read, no rule file
+ * is read and no file built from them is written, because a path built from the others points at the wrong
+ * place. They are set together, so no hook sees the rule files without the saving records. A caller that
+ * comes while a read is in flight waits for it, so the rule files are built once and keep what they said.
+ */
+function placesOf($: EngineInterface, state: State): Promise<Located> {
+  if (state.places !== undefined && state.gain !== undefined) return Promise.resolve({ places: state.places, gain: state.gain })
+  state.locating ??= readPlaces($, state).finally(() => { state.locating = undefined })
+  return state.locating
+}
+
+/** Reads the session id before the places, so a session that cannot know its records runs no git for them. */
+async function readPlaces($: EngineInterface, state: State): Promise<Located> {
+  const sessionId = await $.session.id()
+  const places = await locate($)
+  const gain = { dir: `${places.config}/bash-diet/gain`, sessionId, project: places.repo.split('/').pop() ?? places.repo }
+  Object.assign(state, { places, files: ruleFilesOf(places), gain })
+  return { places, gain }
+}
+
+/** Whether the places are known; a read that fails is said once, and the next hook that needs them tries again. */
+async function located($: EngineInterface, state: State): Promise<boolean> {
+  try {
+    await placesOf($, state)
+    return true
+  } catch (err) {
+    logOnce($, state, 'places', `${UNREAD_PLACES}: ${errorText(err)}`)
+    return false
+  }
 }
 
 /** git's top level of `root`, or `root` itself where git fails or does not finish in time, so session.start goes on. */
@@ -399,8 +443,7 @@ async function pruneGain($: EngineInterface, state: State): Promise<void> {
 
 /** `/bash-diet gain [project | daily | graph | history]` over every kept record. */
 async function gainCommand($: EngineInterface, state: State, view: string): Promise<string> {
-  if (state.gain === undefined) return 'the saving records are not known yet'
-  const dir = state.gain.dir
+  const { dir } = (await placesOf($, state)).gain
   let bad = 0
   const records: GainRecord[] = []
   for (const name of await gainFiles($, dir)) {
@@ -414,12 +457,12 @@ async function gainCommand($: EngineInterface, state: State, view: string): Prom
 }
 
 /** The transcript directories: the one holding this session's transcript, or every project's. */
-async function transcriptDirs($: EngineInterface, state: State, all: boolean): Promise<string[]> {
-  const root = `${state.places?.config ?? ''}/projects`
+async function transcriptDirs($: EngineInterface, { places, gain }: Located, all: boolean): Promise<string[]> {
+  const root = `${places.config}/projects`
   if (!(await $.fs.exists(root))) return []
   const dirs = (await $.fs.list(root)).filter(f => f.kind === 'dir').map(f => `${root}/${f.name}`)
   if (all) return dirs
-  for (const dir of dirs) if (await $.fs.exists(`${dir}/${state.gain?.sessionId ?? ''}.jsonl`)) return [dir]
+  for (const dir of dirs) if (await $.fs.exists(`${dir}/${gain.sessionId}.jsonl`)) return [dir]
   return []
 }
 
@@ -476,10 +519,10 @@ const withUnread = (text: string, reading: Reading): string =>
   reading.firstError === undefined ? text : `${text}\n${unreadText(reading.unread, reading.firstError)}`
 
 /** `/bash-diet learn write`: the corrections as a rules file the model reads in later sessions. */
-async function writeLearned($: EngineInterface, state: State, calls: BashCall[]): Promise<string> {
+async function writeLearned($: EngineInterface, places: Places, calls: BashCall[]): Promise<string> {
   const corrections = correctionsOf(calls)
   if (corrections.length === 0) return 'no corrected command to write'
-  const path = `${state.places?.repo ?? ''}/.claude/rules/cli-corrections.md`
+  const path = `${places.repo}/.claude/rules/cli-corrections.md`
   try {
     await writeWhole($, path, learnFile(corrections))
   } catch (err) {
@@ -492,11 +535,12 @@ async function writeLearned($: EngineInterface, state: State, calls: BashCall[])
 async function historyCommand($: EngineInterface, state: State, word: string, rest: string[]): Promise<string> {
   const days = Number(rest.find(w => /^\d+$/.test(w)) ?? 30)
   if (days < 1 || days > 365) return `${word} expects a number of days from 1 to 365`
-  if (word === 'discover' && rest.includes('all')) return discoverAll($, state, days)
-  const files = await transcriptsOf($, await transcriptDirs($, state, false), days)
+  const located = await placesOf($, state)
+  if (word === 'discover' && rest.includes('all')) return discoverAll($, located, days)
+  const files = await transcriptsOf($, await transcriptDirs($, located, false), days)
   const reading = await callsIn($, files)
   if (word === 'discover') return withUnread(discoverText(reading.calls, reading.read, days), reading)
-  if (rest.includes('write')) return withUnread(await writeLearned($, state, reading.calls), reading)
+  if (rest.includes('write')) return withUnread(await writeLearned($, located.places, reading.calls), reading)
   return withUnread(learnText(correctionsOf(reading.calls), reading.read, days), reading)
 }
 
@@ -508,8 +552,8 @@ async function historyCommand($: EngineInterface, state: State, word: string, re
  * dispatch closes is aborted or left hanging. Its failure is logged at every run, because the command's
  * answer promised a report there.
  */
-async function discoverAll($: EngineInterface, state: State, days: number): Promise<string> {
-  const files = await transcriptsOf($, await transcriptDirs($, state, true), days)
+async function discoverAll($: EngineInterface, located: Located, days: number): Promise<string> {
+  const files = await transcriptsOf($, await transcriptDirs($, located, true), days)
   $.clock.after(0, async () => {
     try {
       const reading = await callsIn($, files)
@@ -548,8 +592,12 @@ async function refreshFile($: EngineInterface, f: RuleFile): Promise<void> {
 
 const isTrusted = (state: State, f: RuleFile): boolean => f.source === 'global' || (f.hash !== undefined && state.trusted[f.path] === f.hash)
 
-/** The person's rules that may run: a project file's only while its content is the trusted one. */
+/**
+ * The person's rules that may run: a project file's only while its content is the trusted one. None run
+ * while the places cannot be read, so the call gets the built-in filters alone.
+ */
 async function activeRules($: EngineInterface, state: State): Promise<Rule[]> {
+  if (!(await located($, state))) return []
   try {
     for (const f of state.files) await refreshFile($, f)
   } catch (err) {
@@ -589,9 +637,10 @@ async function setTrusted($: EngineInterface, state: State, trusted: Record<stri
 
 /** `/bash-diet trust`, `untrust` and `filters`. */
 async function ruleCommand($: EngineInterface, state: State, word: string): Promise<string> {
-  const project = state.files.find(f => f.source === 'project')
-  if (project === undefined) return 'the rule files are not known yet'
+  await placesOf($, state)
   await activeRules($, state)
+  const project = state.files.find(f => f.source === 'project')
+  if (project === undefined) throw new Error('the rule files are not known')
   if (word === 'filters') {
     return filtersText(state.files.map(f => ({ shown: f.shown, source: f.source, exists: f.hash !== undefined, trusted: isTrusted(state, f), names: f.rules.map(r => r.name) })), BUILTIN_RULES.map(r => r.name))
   }
@@ -684,19 +733,17 @@ export const register: Register = on => {
   const state: State = { enabled: true, excludes: [], calls: 0, rawChars: 0, shownChars: 0, lastErrors: new Map(), files: [], trusted: {}, records: [], seeded: false }
 
   // Reads no setting: each step that acts on one reads the store itself, so a store that does not answer
-  // here does not keep the command from being registered.
+  // here does not keep the command from being registered. The command is registered before the places are
+  // read for the same reason; places that cannot be read are said once and read again by the next hook.
   on('session.start', async ($, e, next) => {
     const r = await next(e)
-    const places = await locate($)
-    state.places = places
-    state.files = ruleFilesOf(places)
-    state.gain = { dir: `${places.config}/bash-diet/gain`, sessionId: await $.session.id(), project: places.repo.split('/').pop() ?? places.repo }
     await $.command.register({
       name: 'bash-diet',
       description: 'Filters Bash results: status, on, off, exclude, include, filters, trust, gain, discover, learn, cost (bash-diet)',
       argumentHint: '[on | off | exclude <p> | include <p> | excludes | filters | trust | untrust | gain [project | daily | graph | history] | discover [days] [all] | learn [days] [write] | cost]',
       immediate: true,
     })
+    await located($, state)
     await Promise.all([pruneRecall($, state), pruneGain($, state), seedGain($, state)])
     await showGain($, state)
     return r
