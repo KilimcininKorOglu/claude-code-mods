@@ -136,13 +136,13 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 
     ❯ types ./types/index.d.ts declares on $: $.sidebar
     ❯ ./register.tsx hooks: engine.create, session.start, tool.describe{tool=/"^mcp__sidebar__read$"/}, tool.call{tool=/"^mcp__sidebar__read$"/}, command.run{command=sidebar}, ui.render{component=Pane} (default matcher key: plugin), ui.scroll{component=Pane, requestId=sidebar}, ui.close, turn.start, turn.complete
-    ❯ ./register.tsx calls: $.clock.after (via setOpen), $.clock.now, $.command.list (via dropOff), $.command.register, $.command.run (via pressButton, switchToFullscreen), $.env.get (via openLog), $.fs.exists, $.fs.list (via logFiles), $.fs.read, $.fs.write, $.session.cwd (via openLog), $.settings.read (via dropOff), $.store.get, $.store.set (via setOpen), $.tool.register, $.ui.close (via closePane), $.ui.invalidate, $.ui.log (via switchToFullscreen), $.ui.open (via showPane), $.ui.panes (via closePane), $.ui.resolve
+    ❯ ./register.tsx calls: $.clock.after (via setOpen), $.clock.now, $.command.list (via dropOff), $.command.register, $.command.run (via pressButton, switchToFullscreen), $.env.get (via openLog), $.fs.exists, $.fs.list (via logFiles), $.fs.read, $.fs.write, $.session.root (via openLog), $.settings.read (via dropOff), $.store.get, $.store.set (via setOpen), $.tool.register, $.ui.close (via closePane), $.ui.invalidate, $.ui.log (via switchToFullscreen), $.ui.open (via showPane), $.ui.panes (via closePane), $.ui.resolve
     ❯ ./register.tsx env writes: nothing
     ❯ ./register.tsx env reads: HOME
 
 Reach L2: mod bir dosya yazar.
 
-    1. Okur:         diğer modların verdiği section'ları; bir stream kaydının saati için saati; HOME'u; session'ın dizinini ve ~/.claude/sidebar altındaki bu projenin kendi log dosyalarını
+    1. Okur:         diğer modların verdiği section'ları; bir stream kaydının saati için saati; HOME'u; session'ın başladığı dizini ve ~/.claude/sidebar altındaki bu projenin kendi log dosyalarını
     2. Çalıştırır:   bir button'ın adlandırdığı slash komutunu, $.command.run ile, sadece siz bastığınızda
     3. Gönderir:     makineden dışarı hiçbir şey çıkmaz; model mcp__sidebar__read çağırdığında ya da siz /sidebar snapshot çalıştırdığınızda pane'in metni modelin context'ine girer
     4. Saklar:       sidebar'ın açık olup olmadığını $.store içinde; ~/.claude/sidebar içinde her proje ve gün için bir log dosyası; bu dosya diğer modların yazdığı stream kayıtlarını ve kayıt kaldıran her clear için bir satırı tutar
