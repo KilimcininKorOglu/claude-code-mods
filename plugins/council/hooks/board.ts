@@ -32,9 +32,25 @@ function secs(ms: number): string {
   return `${Math.round(ms / 1000)}s`
 }
 
-function cut(text: string, max: number): string {
+const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+
+/**
+ * The first `count` characters of `text` as the screen draws them: a flag, a joined emoji or a letter
+ * with a separate accent is one, so a cut never splits one. It reads no further than it keeps.
+ */
+function headOf(text: string, count: number): string {
+  let seen = 0
+  for (const { index } of GRAPHEMES.segment(text)) {
+    if (seen === count) return text.slice(0, index)
+    seen++
+  }
+  return text
+}
+
+/** A text on one line, cut to `max` characters with the last one `…`. */
+export function cut(text: string, max: number): string {
   const flat = text.replace(/\s+/g, ' ').trim()
-  return flat.length <= max ? flat : `${flat.slice(0, max - 1)}…`
+  return headOf(flat, max) === flat ? flat : `${headOf(flat, max - 1)}…`
 }
 
 const SEAT_KIND: Record<SeatState, Kind> = { running: 'warn', answered: 'ok', failed: 'error', skipped: 'dim' }
