@@ -32,19 +32,22 @@ const run = (args: string): CommandRunInput => ({
 
 /**
  * `file` is the edited file's text after the edit; `readFails` makes the read fail, `gone` deletes it;
+ * `cwd` is the shell's directory, which a Bash `cd` moves, `root` the directory the session started in;
  * `store` is the store every window shares, which a test writes as another window.
  */
-type World = { file: string; readFails: boolean; gone: boolean; reads: number; logs: string[]; store: Map<string, unknown> }
+type World = { file: string; readFails: boolean; gone: boolean; reads: number; logs: string[]; cwd: string; root?: string; store: Map<string, unknown> }
 
 function world(on: On): World {
-  const w: World = { file: '', readFails: false, gone: false, reads: 0, logs: [], store: new Map() }
+  const w: World = { file: '', readFails: false, gone: false, reads: 0, logs: [], cwd: ROOT, store: new Map() }
   on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
   on('store.set', (_, e) => {
     w.store.set(e.key, e.value)
     return { value: undefined }
   })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('session.cwd', () => ({ value: ROOT }))
+  on('session.root', () => ({ value: w.root ?? w.cwd }))
+  // The shell's directory, which a Bash `cd` moves; the mod must not take its root from it.
+  on('session.cwd', () => ({ value: w.cwd }))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('fs.exists', () => ({ value: !w.gone }))
@@ -64,6 +67,13 @@ async function started($: Engine): Promise<void> {
 }
 
 const QUERY = 'const q = "SELECT * FROM users WHERE id = " + id'
+
+/** `git rev-parse --show-toplevel` as git answers it in `dir`: `top` when `dir` lies in it, else exit 128. */
+function topAnswer(top: string, dir: string) {
+  return `${dir}/`.startsWith(`${top}/`)
+    ? { exitCode: 0, stdout: `${top}\n`, stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+    : { exitCode: 128, stdout: '', stderr: 'fatal: not a git repository', isStdoutTruncated: false, isStderrTruncated: false }
+}
 
 const edit = ($: Engine, file: string, before: string, after: string) =>
   $.tool.call({ tool: 'Edit', file_path: `${ROOT}/${file}`, old_string: before, new_string: after } as never)
@@ -99,6 +109,33 @@ describe('sql-concat-watch', () => {
     w.file = `${QUERY}\n`
     await $.tool.call({ tool: 'Edit', file_path: '/Users/u/lib/q.ts', old_string: 'const q = ""', new_string: QUERY } as never)
     expect(w.logs).toEqual(['SQL built from strings: lib/q.ts:1'])
+  })
+
+  test('a reload after a cd keeps showing paths against the directory the session started in', async ($, on) => {
+    const w = world(on)
+    const nested = `${ROOT}/vendor/lib`
+    let top = ROOT
+    on('process.run', (_, e) => ({ value: topAnswer(top, (e as unknown as { init?: { cwd?: string } }).init?.cwd ?? w.cwd) }))
+    w.root = ROOT
+    w.cwd = nested
+    w.file = `${QUERY}\n`
+    // A reload runs the session start again at the shell's directory: once a nested repository, once a
+    // folder outside any.
+    for (const [repo, name] of [[nested, 'a'], ['/Users/other', 'b']] as const) {
+      top = repo
+      await $.session.start({ surface: null, isInteractive: true, cwd: nested })
+      await edit($, `src/${name}.ts`, 'const q = ""', QUERY)
+      expect(w.logs.at(-1), repo).toBe(`SQL built from strings: src/${name}.ts:1`)
+    }
+  })
+
+  test('an edit before any session start shows its path against the directory the session started in', async ($, on) => {
+    const w = world(on)
+    w.root = ROOT
+    w.cwd = `${ROOT}/vendor/lib`
+    w.file = `${QUERY}\n`
+    await edit($, 'src/users.ts', 'const q = ""', QUERY)
+    expect(w.logs).toEqual(['SQL built from strings: src/users.ts:1'])
   })
 
   test('a Write is numbered from its own content, without a read', async ($, on) => {
