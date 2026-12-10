@@ -1762,6 +1762,20 @@ describe('a store that refuses part of a change', () => {
     expect(w.forks).toBe(1)
   })
 
+  test('an off whose store cannot be read fails, and the window keeps pinging as the store still holds it', async ($, on) => {
+    const w = world(on, [warm])
+    await $.session.start(session)
+    await $.command.run(run('cache-warm', '6h'))
+    await $.turn.complete(turn())
+    const before = [...w.store.entries()]
+    w.failStore = true
+    await expect($.command.run(run('cache-warm', 'off'))).rejects.toThrow(/no implementation for /)
+    w.failStore = undefined
+    expect([...w.store.entries()]).toEqual(before)
+    await w.clock.advance(50 * MIN)
+    expect(w.forks).toBe(1)
+  })
+
   test('an off the store takes only part of keeps the window end until the last, so the window still runs', async ($, on) => {
     const w = world(on, [warm])
     await $.session.start(session)
