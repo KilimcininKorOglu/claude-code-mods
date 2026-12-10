@@ -241,7 +241,7 @@ describe('env-sync', () => {
     expect(denied.deny).toContain('stopped: .env.example still lacks 1 variable(s): STRIPE_KEY')
     expect(denied.result).toBe(undefined)
     expect((await $.tool.call({ tool: 'Bash', command: 'git status' })).result).toBe('ok')
-    expect((await $.command.run(run(''))).text).toBe('on · mode deny · STRIPE_KEY still missing')
+    expect((await $.command.run(run(''))).text).toBe('on · mode deny · .env.example lacks STRIPE_KEY')
     w.files.set(`${ROOT}/.env.example`, 'DB_URL=\nSTRIPE_KEY=\n')
     expect((await $.tool.call({ tool: 'Bash', command: 'git merge main' })).result).toBe('ok')
     expect(w.logs.at(-1)).toBe('.env.example now lists the variables it lacked: STRIPE_KEY')
@@ -260,7 +260,7 @@ describe('env-sync', () => {
     w.next = 'ccc'
     expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m more' })).context).toBe(undefined)
     expect(w.argv.length).toBe(before)
-    expect((await $.command.run(run(''))).text).toBe('off · mode deny · STRIPE_KEY still missing')
+    expect((await $.command.run(run(''))).text).toBe('off · mode deny · .env.example lacks STRIPE_KEY')
   })
 
   // README item 10: there is no bypass. Which files a commit holds is read from a command the shell runs
@@ -363,7 +363,7 @@ describe('env-sync', () => {
     expect(w.logs).toEqual(['env variables .env.example lacks: STRIPE_KEY (src/pay.ts:1)'])
     await $.command.run(run('mode deny'))
     expect((await $.tool.call({ tool: 'Bash', command: 'git push' })).deny).toContain('STRIPE_KEY')
-    expect((await $.command.run(run(''))).text).toBe('on · mode deny · STRIPE_KEY still missing')
+    expect((await $.command.run(run(''))).text).toBe('on · mode deny · .env.example lacks STRIPE_KEY')
   })
 
   // README item 8: the texts name a reference file bare only in the repository the session started in. A lone
@@ -424,6 +424,8 @@ describe('env-sync', () => {
     expect(r.context).toEqual([`env-sync: this commit reads env variables ${other}/.env.example lacks: STRIPE_KEY (src/pay.ts:1) · DB_URL (src/pay.ts:2). Add them to ${other}/.env.example with a placeholder value, never a real secret.`])
     const [first, second] = bar.sections.map(s => s.key)
     expect(first).not.toBe(second)
+    // README item 8: every text names the reference file, so the status says which file lacks which variable.
+    expect((await $.command.run(run(''))).text).toBe(`on · mode note · .env.example lacks STRIPE_KEY; ${other}/.env.example lacks STRIPE_KEY · DB_URL`)
     await $.command.run(run('mode deny'))
     w.files.set(`${ROOT}/.env.example`, 'DB_URL=\nSTRIPE_KEY=\n')
     expect((await $.tool.call({ tool: 'Bash', command: 'git push' })).deny).toBe(`stopped: ${other}/.env.example still lacks 2 variable(s): STRIPE_KEY · DB_URL. Add them with a placeholder value and run the command again; there is no way around this gate.`)
@@ -432,7 +434,7 @@ describe('env-sync', () => {
       { key: second, title: `env variables ${other}/.env.example lacks`, lines: ['STRIPE_KEY (src/pay.ts:1)', 'DB_URL (src/pay.ts:2)'] },
       { key: first, title: 'env variables .env.example gained', lines: ['STRIPE_KEY'] },
     ])
-    expect((await $.command.run(run(''))).text).toBe('on · mode deny · STRIPE_KEY · DB_URL still missing')
+    expect((await $.command.run(run(''))).text).toBe(`on · mode deny · ${other}/.env.example lacks STRIPE_KEY · DB_URL`)
   })
 
   // A step of the mod's own that failed lets the event go on as it would without the mod, with one line per

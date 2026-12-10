@@ -145,13 +145,9 @@ async function stillRead($: EngineInterface, root: string, open: Open): Promise<
   }
 }
 
-/** Every open variable in every repository, as the status names them. */
-function openNames(state: State): string[] {
-  return [...state.findings.values()].flatMap(f => f.open.map(o => o.name))
-}
-
+/** How many variables stand open across every repository. */
 function openCount(state: State): number {
-  return openNames(state).length
+  return [...state.findings.values()].reduce((n, f) => n + f.open.length, 0)
 }
 
 /** The name the texts give this repository's reference file: bare only in the session's own repository. */
@@ -328,9 +324,19 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
   }
   if (word !== '') return USAGE
   await readSettings($, state)
-  const names = openNames(state)
-  const open = names.length === 0 ? 'no variable is open' : `${names.join(' · ')} still missing`
-  return `${state.enabled ? 'on' : 'off'} · mode ${state.mode} · ${open}`
+  return `${state.enabled ? 'on' : 'off'} · mode ${state.mode} · ${await openStatus($, state)}`
+}
+
+/**
+ * What the status says is open: each repository's reference file and the variables it lacks, so two
+ * repositories that miss one name are told apart, as every other text tells them.
+ */
+async function openStatus($: EngineInterface, state: State): Promise<string> {
+  const parts: string[] = []
+  for (const [root, f] of state.findings) {
+    if (f.open.length > 0) parts.push(`${await labelOf($, state, root, f.reference)} lacks ${f.open.map(o => o.name).join(' · ')}`)
+  }
+  return parts.length === 0 ? 'no variable is open' : parts.join('; ')
 }
 
 /** One note per repository that holds a finding, so the model reads which reference file lacks what. */
