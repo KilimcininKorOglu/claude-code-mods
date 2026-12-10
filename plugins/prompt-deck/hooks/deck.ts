@@ -70,10 +70,25 @@ export function band(counts: Counts, pins: readonly string[] = []): string[] {
   return [...kept, ...counted].slice(0, BAND_SIZE)
 }
 
+const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+
+/**
+ * The first `count` characters of `text` as the screen draws them: a flag, a joined emoji or a letter
+ * with a separate accent is one, so a cut never splits one. It reads no further than it keeps.
+ */
+function headOf(text: string, count: number): string {
+  let seen = 0
+  for (const { index } of GRAPHEMES.segment(text)) {
+    if (seen === count) return text.slice(0, index)
+    seen++
+  }
+  return text
+}
+
 /** One band label cut to fit `count` buttons across `columns` cells; `N: ` and a gap take 5 cells each. */
 export function fit(text: string, count: number, columns: number): string {
   const width = Math.max(8, Math.floor(columns / Math.max(count, 1)) - 5)
-  return text.length <= width ? text : `${text.slice(0, width - 1).trimEnd()}…`
+  return headOf(text, width) === text ? text : `${headOf(text, width - 1).trimEnd()}…`
 }
 
 /** The prompts of the `/prompt-deck` list in order: the pinned ones, then the counted ones. */

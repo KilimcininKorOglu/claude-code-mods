@@ -37,6 +37,11 @@ describe('deck', () => {
     expect(removeAt(c, [], 3)).toBe(undefined)
     expect(fit('run the tests for the area I changed', 5, 100)).toBe('run the tests…')
     expect(fit('short', 5, 100)).toBe('short')
+    // One button on 13 cells keeps 8 characters as the screen draws them: a flag, a joined emoji or an accented letter is one.
+    expect(fit('abcdef🇹🇷xyz', 1, 13)).toBe('abcdef🇹🇷…')
+    expect(fit('abcdef👨‍👩‍👧xyz', 1, 13)).toBe('abcdef👨‍👩‍👧…')
+    expect(fit('abcdeféxyz', 1, 13)).toBe('abcdefé…')
+    expect(fit('abcdef🇹🇷x', 1, 13)).toBe('abcdef🇹🇷x')
     expect(listText({})).toBe('no prompt counted yet; a prompt reaches the band after 3 uses, or add one with /prompt-deck add <text>')
   })
 
