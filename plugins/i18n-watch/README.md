@@ -40,7 +40,7 @@ The model adds `t('checkout.total')` to a component, and the key exists in no lo
        i18n-watch: every locale now has the keys src/Cart.vue lacked: checkout.total · checkout.vat
        i18n-watch: index.php no longer uses: Unauthorized Access
 
-   With the sidebar closed the same text is one transcript line. The model reads nothing of this: the finding closed by its own work, so a note would only repeat what it just did. A file that is there and cannot be read keeps its finding, because an unread file proves nothing.
+   With the sidebar closed the same text is one transcript line. The model reads nothing of this: the finding closed by its own work, so a note would only repeat what it just did. A file that is there and cannot be read keeps its finding, because an unread file proves nothing. The same holds for a locale file that is there and cannot be read or parsed: while one is unread, no key counts as added, so only a key the code stopped calling leaves the finding, and the note and the deny text name the unread files.
 
 8. A finding the model did not close is measured again at the end of each main-loop turn, and what is left reaches the model as one note with its next prompt:
 
@@ -48,9 +48,13 @@ The model adds `t('checkout.total')` to a component, and the key exists in no lo
 
    One note per turn, not one per prompt. Without this the finding would be said once, at the edit, and then stand in the pane while the model forgot it. You read nothing new: the pane already carries the same finding.
 
-9. In `deny` mode the mod also stops `git commit`, `git push` and `git merge` while a file still uses keys the locale files lack; a command with `--dry-run`, `--help` or `-h` is not stopped. A `git commit` answers for its own files alone: the mod reads the index (`git diff --cached --name-only -z`) and lets the commit run when it holds none of the open files, with one line to you naming how many still stand. A `push` and a `merge` hold no index to read, so every finding stands there. There is no bypass; only you turn the gate off, with `/i18n-watch mode note`. `note` mode is the default and stops nothing, but it measures the findings at a git command all the same, so a settled one does not stay in the pane.
+9. In `deny` mode the mod also stops `git commit`, `git push` and `git merge` while a file still uses keys the locale files lack. Before it stops one it measures every finding again, so a commit that added the keys, or one that took the calls out, opens the gate by itself. It stops every commit, push and merge alike: also `git add x && git commit`, a `--dry-run` or a `--help`, and a git call written in quotes or after a backslash (`bash -c "git push"`, `\git commit`). Telling those apart means reading the command as the shell would, and quotes, backquotes and backslashes each turned such a call into a real commit. A gate that cannot measure, for example because the store cannot be read, stops the command too:
 
-The locale files are read at the first edit of a turn that needs them, and again after an Edit or Write of a locale file. A project without these directories gets nothing. A locale file that cannot be read or parsed is skipped and logged once per session.
+        stopped: the gate could not measure the files that lack translation keys (<reason>). Run the command again; there is no way around this gate.
+
+   There is no bypass; only you turn the gate off, with `/i18n-watch mode note`. `note` mode is the default and stops nothing, but it measures the findings at a git command all the same, so a settled one does not stay in the pane.
+
+The locale files are read at the first edit of a turn that needs them, and again after an Edit or Write of a locale file. A project without these directories gets nothing. A locale file that cannot be read or parsed is skipped, keeps every finding open as item 7 says, and is logged once until a different error comes. A step of the mod that fails (the session start, an edit's check, the turn end, a prompt) lets the event go on as it would without the mod, and one line names the step, for example `the turn end step failed, ...` or `the edit was not checked: ...`, once until it fails another way.
 
 In the live check the model added `t('cart.total')` to a file of a project with `locales/en.json` and `locales/tr.json`, read the note after the Edit, and quoted it word for word.
 
@@ -77,12 +81,12 @@ Function hooks are early access. Claude Code loads them by default, so there is 
 Validated with `claude plugin validate`:
 
     ❯ ./register.ts hooks: session.start, command.run{command=i18n-watch}, turn.start, tool.call{tool=Bash}, turn.complete, prompt.submit, tool.call{tool=Edit}, tool.call{tool=Write}
-    ❯ ./register.ts calls: $.command.register, $.fs.exists (via isDir, usedNow), $.fs.list (via walkLocales), $.fs.read (via loadCatalog, usedNow), $.fs.stat (via isDir), $.process.run (via shownRootOf, stagedPaths), $.session.root, $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via catalogOf, gate, toPerson)
+    ❯ ./register.ts calls: $.command.register (via startSteps), $.fs.exists (via isDir, usedNow), $.fs.list (via walkLocales), $.fs.read (via loadCatalog, usedNow), $.fs.stat (via isDir), $.process.run (via shownRootOf), $.session.root (via rootOf, startSteps), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via logOnce, toPerson)
 
-Reach L2, it runs git to read the index.
+Reach L2: it runs git once at the session's start.
 
     1. Reads:    the text of each Edit and Write call; the Bash command text; each reported source file again; the locale directories under the session directory and their files
-    2. Runs:     git rev-parse --show-toplevel once at the session's start, to name files against the repository root; git rev-parse --show-toplevel and git diff --cached --name-only -z, at a guarded command in deny mode, to read which files the commit holds
+    2. Runs:     git rev-parse --show-toplevel once at the session's start, read-only, by argv, to name files against the repository root; nothing at an edit, the turn's end or the gate
     3. Sends:    a note to the model after an edit that uses missing keys, one more with the next prompt while a finding stands, and one line to the transcript; nothing leaves the machine
     4. Persists: in $.store, the on/off setting and the mode; the locale keys live in memory for one turn
     5. Hostile input: locale files are only parsed as data (JSON.parse and line regexes), never run; PHP files are not executed
@@ -96,9 +100,8 @@ Reach L2, it runs git to read the index.
 - A language code is two letters with an optional region or script (`tr`, `pt_BR`, `zh-Hant`); a three-letter code such as `fil` is not recognised.
 - A key the edit only moves (it was in `old_string` too) is not checked, and neither is an edit through Bash.
 - The `deny` mode has no bypass. When a finding cannot be fixed, you turn the gate off with `/i18n-watch mode note`.
-- The gate reads the command text. A commit through a script or an alias that hides `git commit` is not stopped.
-- A `git commit -a`, a `-am` and a commit with a pathspec after `--` are not narrowed to the index, because they commit files the index does not hold yet. Every open finding stands for those.
-- The index is read before the command runs. A commit whose files change between the read and the run (another process staging meanwhile) is measured against what the index held at the read.
+- The gate reads the command as text, three ways (as written, with quotes and backslashes removed, and each quoted run as a command of its own). A name the shell builds at run time (`$g commit`, `$(...)`), a script and a git alias (`git ci`) are not seen and pass the gate.
+- While a locale file is unread, a new key that only that file lacks is not reported, because the mod cannot see that file's keys. The keys a finding already held stay open until the file is repaired.
 - A finding is closed by the calls the file makes, not by the locale files' own use. A key the code stopped calling is dropped from the finding even when the locale files still lack it, because nothing calls it any more.
 
 ## Development
