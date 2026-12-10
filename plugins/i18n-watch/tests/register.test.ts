@@ -494,4 +494,11 @@ describe('i18n-watch', () => {
       'i18n-watch: 1 file(s) still use translation keys the locale files lack: index.php (Unauthorized Access:1). Add the keys to every locale file, or take the calls out.',
     ])
   })
+
+  test('only the word mode is the mode command, and the store keeps what it held', async ($, on) => {
+    const w = world(on, LOCALES)
+    expect((await $.command.run(run('modedeny'))).text).toBe('expects nothing (the status), on, off or mode note | deny')
+    expect((await $.command.run(run('mode deny now'))).text).toBe('mode expects note or deny')
+    expect(w.store.has('mode')).toBe(false)
+  })
 })

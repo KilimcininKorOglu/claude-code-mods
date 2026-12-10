@@ -312,13 +312,15 @@ function statusText(state: State): string {
 }
 
 async function runCommand($: EngineInterface, state: State, args: string): Promise<string> {
+  // Every word after `mode` is the mode, so `mode deny now` is no mode, and `modedeny` is no command.
+  const [head = '', ...rest] = args.trim().split(/\s+/)
+  if (head === 'mode') return setMode($, state, rest.join(' '))
   const word = args.trim()
   if (word === 'on' || word === 'off') {
     await $.store.set(ENABLED_KEY, word === 'on')
     state.enabled = word === 'on'
     return word === 'on' ? 'on: each edit is checked for translation keys the locale files lack' : 'off: edits are not checked'
   }
-  if (word.startsWith('mode')) return setMode($, state, word.slice(4).trim())
   if (word !== '') return USAGE
   await readSettings($, state)
   return statusText(state)
