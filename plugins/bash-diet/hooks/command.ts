@@ -1,4 +1,4 @@
-import { asksVerbose } from './filters/common'
+import { asksVerbose, ENV_OPTIONS, optionWords } from './filters/common'
 import { hidesStdout, isAssignment, parse, type Segment, type Stage, type Token } from './shell'
 
 /** The variable that leaves one call's output as it is: `BASH_DIET_RAW=1 git diff`. */
@@ -68,8 +68,9 @@ function wrapperLength(words: Token[], at: number): number {
   const name = words[at]?.text ?? ''
   if (PLAIN_WRAPPERS.has(name)) return 1
   if (name === 'env') {
-    const n = optionsLength(words, at + 1, /^-/) + 1
-    return words.slice(at + n).some(w => !isAssignment(w.text)) ? n : 0
+    const options = optionWords(words.slice(at + 1).map(w => w.text), ENV_OPTIONS)
+    if (options === undefined) return 0
+    return words.slice(at + 1 + options).some(w => !isAssignment(w.text)) ? options + 1 : 0
   }
   if (name === 'nice') return optionsLength(words, at + 1, /^-(n)?\d*$|^--adjustment=/) + 1
   if (name === 'timeout') return optionsLength(words, at + 1, /^-/) + 2

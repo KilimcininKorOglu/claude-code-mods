@@ -62,6 +62,31 @@ describe('files', () => {
     expect(run('env', 'A=1\nB=2\n').redacted).toBe(undefined)
   })
 
+  // The options that take a value come from macOS env(1) (-C, -P, -S, -u) and GNU `env --help` (-a, -C, -S, -u
+  // and their long forms): the value is the option's, never the command, so the listing stays masked.
+  test('an env option that takes a value is read with its value, so the environment it prints stays masked', () => {
+    const listings = ['env -u FOO', 'env -uFOO', 'env --unset FOO', 'env --unset=FOO', 'env -iu FOO', 'env -i -u FOO BAR=1', 'env -C /tmp', 'env -P /bin', 'env --chdir /tmp', 'env - PATH=/bin']
+    for (const cmd of listings) {
+      const plan = planFor(cmd)
+      if (plan === undefined) throw new Error(`no plan for ${cmd}`)
+      expect(plan.family, cmd).toBe('env')
+      const r = runFilter(plan, 'GITHUB_TOKEN=ghp_abc\nA=1\n', 0, false)
+      expect([r.text, r.redacted], cmd).toEqual(['A=1\nGITHUB_TOKEN=***', true])
+    }
+    for (const cmd of ['env -u FOO git status', 'env --unset FOO git status', 'env -iu FOO git status', 'env -C /tmp git status', 'env -a name git status', 'env -u FOO -- git status']) {
+      expect(planFor(cmd)?.family, cmd).toBe('git status')
+    }
+  })
+
+  test('env -S runs the command its string holds, so its output is never read as an environment listing', () => {
+    const status = 'On branch main\nnothing to commit, working tree clean\n'
+    for (const cmd of ['env -S "git status"', 'env --split-string="git status"', 'env -iS "git status"']) {
+      const plan = planFor(cmd)
+      if (plan === undefined) throw new Error(`no plan for ${cmd}`)
+      expect(runFilter(plan, status, 0, false).text, cmd).toBe(status.trimEnd())
+    }
+  })
+
   // Captured from macOS ls -R and GNU gls -R over a small tree with a node_modules directory.
   const LS_R_BSD = 'a\nf1.txt\nf2.txt\nnode_modules\n\nsrc/a:\nb\ng1.ts\ng2.ts\n\nsrc/a/b:\nh1.md\nh2.md\n\nsrc/node_modules:\nx\n\nsrc/node_modules/x:\nn1.js\nn2.js\nn3.js\n'
   const LS_R_GNU = `src:\n${LS_R_BSD}`

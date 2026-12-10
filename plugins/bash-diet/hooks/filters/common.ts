@@ -140,3 +140,60 @@ export function whole(lines: string[]): FilterResult {
 export function orOk(lines: string[], ok: string): string {
   return lines.length === 0 ? ok : lines.join('\n')
 }
+
+/**
+ * The options of a command that reads them as getopt does and stops at its first operand. `values` take the
+ * next word unless the value is attached (`-uNAME`, `--unset=NAME`); `stops` turn the command into something
+ * other than what its caller reads it as; `loneDash` reads `-` as an option.
+ */
+export type OptionSpec = { values: readonly string[]; stops?: readonly string[]; loneDash?: boolean }
+
+/**
+ * `env`'s options, from macOS env(1) (`-C`, `-P`, `-S`, `-u`) and GNU `env --help` (`-a`, `-C`, `-S`, `-u`
+ * and their long forms). `-S` runs the command its string holds, so env neither wraps a following word nor
+ * prints the environment.
+ */
+export const ENV_OPTIONS: OptionSpec = {
+  values: ['-a', '-C', '-P', '-S', '-u', '--argv0', '--chdir', '--split-string', '--unset'],
+  stops: ['-S', '--split-string'],
+  loneDash: true,
+}
+
+/** How many words one option takes: 0 when the word is no option, undefined when it is one of `stops`. */
+function optionStep(word: string, spec: OptionSpec): number | undefined {
+  if (word === '-') return spec.loneDash === true ? 1 : 0
+  if (!word.startsWith('-')) return 0
+  if (word.startsWith('--')) {
+    const name = word.split('=')[0] ?? word
+    if (spec.stops?.includes(name)) return undefined
+    return spec.values.includes(name) && !word.includes('=') ? 2 : 1
+  }
+  return bundleStep(word, spec)
+}
+
+/** A bundle of short options (`-iu`): a value option ends it, taking the rest of the word or the next one. */
+function bundleStep(word: string, spec: OptionSpec): number | undefined {
+  for (let k = 1; k < word.length; k += 1) {
+    const flag = `-${word[k]}`
+    if (spec.stops?.includes(flag)) return undefined
+    if (spec.values.includes(flag)) return k === word.length - 1 ? 2 : 1
+  }
+  return 1
+}
+
+/**
+ * How many of `words` are options, a closing `--` included, or undefined when one of them is in `stops`.
+ * A value option at the end counts only the words there are.
+ */
+export function optionWords(words: readonly string[], spec: OptionSpec): number | undefined {
+  let i = 0
+  while (i < words.length) {
+    const word = words[i] ?? ''
+    if (word === '--') return i + 1
+    const step = optionStep(word, spec)
+    if (step === undefined) return undefined
+    if (step === 0) break
+    i += step
+  }
+  return Math.min(i, words.length)
+}

@@ -1,5 +1,5 @@
 import { plural } from './blocks'
-import { anyLonger, asksVerbose, CAP_ERRORS, CAP_INVENTORY, capped, cutLine, hasArg, linesOf, type FilterInput, type FilterResult, type FilterTable } from './common'
+import { anyLonger, asksVerbose, CAP_ERRORS, CAP_INVENTORY, capped, cutLine, ENV_OPTIONS, hasArg, linesOf, optionWords, type FilterInput, type FilterResult, type FilterTable } from './common'
 import { cleanup } from './generic'
 
 /** Directories whose contents are generated or vendored; a listing names them without their size or rows. */
@@ -190,11 +190,13 @@ function envRow(row: string): string {
 }
 
 /**
- * `env` and `printenv`: sorted, credentials masked, long values cut. `env FOO=1` lists the whole
- * environment too; a name (`printenv HOME`) prints one value, which is left to the cleanup.
+ * `env` and `printenv`: sorted, credentials masked, long values cut. `env FOO=1` and `env -u FOO` list the
+ * whole environment too; a name (`printenv HOME`) prints one value and `env -S 'cmd'` runs a command, both
+ * left to the cleanup.
  */
 function env(input: { args: string[]; text: string }): FilterResult {
-  if (input.args.some(a => !a.startsWith('-') && !ASSIGNMENT.test(a))) return cleanup(input.text)
+  const options = optionWords(input.args, ENV_OPTIONS)
+  if (options === undefined || input.args.slice(options).some(a => !ASSIGNMENT.test(a))) return cleanup(input.text)
   const rows = linesOf(input.text).filter(l => ASSIGNMENT.test(l)).sort()
   const shown = rows.map(envRow)
   const masked = shown.some(s => s.endsWith('=***'))
