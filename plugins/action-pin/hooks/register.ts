@@ -331,8 +331,14 @@ export const register: Register = on => {
   }).catch(($, e, next) => goOn($, state, 'turn end', `the turn end step failed, ${failureText(next.error)}`, () => next(e)))
 
   // The note goes to the model alone; the person reads the pane, which carries the same finding.
-  on('prompt.submit', async (_, e, next) => {
+  on('prompt.submit', async ($, e, next) => {
     if (state.owed.length === 0) return next(e)
+    await readSettings($, state)
+    // A mod turned off since the turn ended owes nothing.
+    if (!state.enabled) {
+      state.owed = []
+      return next(e)
+    }
     const r = await next({ ...e, context: [...(e.context ?? []), openNote(state.owed)] })
     // Only a prompt that went through carried the note: one that failed beneath leaves it owed.
     state.owed = []

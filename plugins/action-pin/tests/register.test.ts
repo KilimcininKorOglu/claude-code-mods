@@ -833,6 +833,23 @@ describe('action-pin', () => {
     expect(w.logs).toEqual(['the edit was not checked: no implementation for fs.exists'])
   })
 
+  test('a note owed while on is not sent once the mod is off', async ($, on) => {
+    const w = world(on)
+    const notes: string[][] = []
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    on('prompt.submit', (_, e) => {
+      notes.push([...(e.context ?? [])])
+      return { text: e.text }
+    })
+    await started($)
+    await edit($, WORKFLOW, '', '  - uses: actions/checkout@v4')
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+    // Another window turned the mod off after this turn ended.
+    w.store.set('enabled', false)
+    await $.prompt.submit({ text: 'next', origin: { kind: 'composer' }, wait: false })
+    expect(notes).toEqual([[]])
+  })
+
   test('a session start whose store read fails still shows workflows against the repository root', async ($, on) => {
     const w = world(on)
     w.storeFails = true
