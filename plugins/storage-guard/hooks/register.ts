@@ -1,6 +1,6 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
-import { denyText, doneLines, doneLog, isGuarded, isSource, logText, modeOf, noteText, openNote, placesOf, sectionKey, shownPath, sidebarLines, stillUsed, storageLines, type Line, type Mode } from './storage'
+import { bareError, denyText, doneLines, doneLog, failsClosed, isGuarded, isSource, logText, modeOf, noteText, openNote, placesOf, sectionKey, shownPath, sidebarLines, stillUsed, storageLines, type Line, type Mode } from './storage'
 
 const ENABLED_KEY = 'enabled'
 const MODE_KEY = 'mode'
@@ -154,6 +154,14 @@ async function gate($: EngineInterface, state: State, command: string): Promise<
   return denyText([...state.open.values()].flatMap(f => f.places))
 }
 
+/**
+ * The failure as the person reads it. The engine hands the same failure to the Edit hook bare and to the
+ * Write hook behind a `HooksError: ` prefix; dropping it lets one failure read as one.
+ */
+function failureText(error: { message?: string }): string {
+  return bareError(error.message ?? 'it took too long')
+}
+
 async function setMode($: EngineInterface, state: State, word: string): Promise<string> {
   const mode = modeOf(word)
   if (mode === undefined) return 'mode expects note or deny'
@@ -216,9 +224,17 @@ export const register: Register = on => {
     return next({ ...e, context: [...(e.context ?? []), note] })
   })
 
+  /*
+   * The engine skips a failed hook and runs the command, so a failed gate answers in its `.catch`: closed in
+   * deny mode.
+   */
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     const stop = await gate($, state, e.command)
     return stop === undefined ? next(e) : { deny: stop }
+  }).catch((_, e, next) => {
+    // A guarded command fails the gate before `next`; one it does not guard goes on at once.
+    if (next.called || !failsClosed(state.enabled, state.mode, state.open.size)) return next(e)
+    return { deny: `stopped: the gate could not measure the open files (${failureText(next.error)}). Run the command again; there is no way around this gate.` }
   })
 
   on('tool.call', { tool: 'Edit' }, async ($, e, next) => afterEdit($, state, e.file_path, e.old_string, e.new_string, await next(e)))

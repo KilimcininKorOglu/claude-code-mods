@@ -87,6 +87,7 @@ Reach L2, it runs git to find the repository root.
 - A finding closes when the reported lines are gone from the file or commented out. A line moved to another file keeps it open.
 - The `deny` mode has no bypass. When a finding cannot be fixed, you turn the gate off with `/storage-guard mode note`.
 - While a finding stands in `deny` mode, no commit, push or merge runs, even one that does not hold the file or only asks git. Telling those apart means reading the command as the shell would, and braces, globs, `$X`, backquotes and backslashes each turned such a command into a real commit.
+- A gate that fails (an error, or its hook runs out of time) stops the command in `deny` mode with `stopped: the gate could not measure the open files (<reason>)` while a finding is open; running the command again measures again. A gate that runs out of time after it closed the last open finding lets the command run, because no finding is left to stop it for.
 - The gate reads the command text only, so it does not see a name the shell builds while it runs (`$g commit`, `$(...)`, `eval` of built text), a script file, or a git alias (`git ci`).
 
 ## Development

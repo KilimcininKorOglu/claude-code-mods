@@ -112,6 +112,7 @@ Reach L2: mod repository kökünü bulmak için git çalıştırır.
 - Gösterilen satırlar dosyadan silindiğinde ya da yorum satırına alındığında sorun kapanır. Başka bir dosyaya taşınan bir satır sorunu açık tutar.
 - `deny` modunu atlamanın bir yolu yoktur. Bir sorun düzeltilemiyorsa gate'i `/storage-guard mode note` ile siz kapatırsınız.
 - `deny` modunda bir sorun açık kaldığı sürece hiçbir commit, push veya merge çalışmaz. Dosyayı içermeyen ya da git'ten sadece bilgi isteyen bir komut da durdurulur. Bu komutları ayırt etmek için komutu shell'in okuduğu gibi okumak gerekir. Süslü parantez, glob, `$X`, backquote ve backslash, böyle bir komutu her seferinde gerçek bir commit'e çevirdi.
+- Gate'in kendisi hata verirse ya da hook'un süresi dolarsa, açık bir sorun varken komut `deny` modunda `stopped: the gate could not measure the open files (<neden>)` metniyle durdurulur. Komut yeniden çalıştırılınca ölçüm tekrarlanır. Gate son açık sorunu kapattıktan sonra süresi dolarsa komut çalışır, çünkü durdurmak için bir sorun kalmamıştır.
 - Gate yalnızca komutun metnini okur. Bu yüzden shell'in çalışırken kurduğu bir adı (`$g commit`, `$(...)`, kurulmuş metni çalıştıran `eval`), bir script dosyasını ve bir git alias'ını (`git ci`) görmez.
 
 ## Geliştirme
