@@ -6,9 +6,9 @@ The model adds a dependency to `package.json`, commits that file alone, and the 
 
 ## What it does
 
-1. The mod hooks the Bash tool. A command that runs `git commit` (also `git -C <dir> commit` and the forms with git's global flags in front, not `--dry-run`, `--help` or `-h`) is checked.
-2. Before the command runs, it finds the repository root from the session's directory, the last `cd` before the commit and the commit's `git -C`, and records `HEAD`.
-3. After a successful command that moved `HEAD`, it lists the commit's added and modified files with `git show --name-status HEAD`, and pairs each manifest with its lockfile:
+1. The mod hooks the Bash tool. A command that runs `git commit` is checked, also `git -C <dir> commit`, with git's global options in front, or inside quotes, a backquote or a word bash builds (`bash -c "git commit"`, `g"i"t commit`): the check reads git the three ways the gate does. A `--dry-run`, a `--help` or a text that only names a commit is read too and says nothing, because `HEAD` does not move.
+2. Before the command runs, it lists every directory the commit may run in: the session's directory, and each directory a `cd`, `pushd` or the commit's `git -C` in the text leads to from one already listed, taken in the order the text gives them, also inside quotes, backquotes and an `eval`. A `cd` counts only where bash reads a command name (`git add ci/cd` and `echo cd` move nothing), and each directory word is read as bash reads it (`"my dir"/sub`, `my\ dir`). Text alone cannot tell which `cd` the shell runs or where (a subshell, `$(...)`, a heredoc, an `if` branch), so every one is followed, and the directory the shell commits in is always on the list. It records the repository and `HEAD` of each listed directory; a directory that is not there yet is read through the nearest one above it that is, so a directory the command makes inside a repository belongs to that repository. A directory that is no repository yet is no failure: the command may make it.
+3. After a successful command it asks git about each listed directory again. A commit counts in each repository whose `HEAD` moved, or, in a repository the command made or cloned, whose last move of `HEAD` was a commit; commits in two repositories are both checked. For each such commit it lists the added and modified files with `git show --name-status HEAD`, and pairs each manifest with its lockfile:
 
    | Manifest | Lockfile |
    |---|---|
@@ -71,6 +71,8 @@ The model adds a dependency to `package.json`, commits that file alone, and the 
 
 8. Each commit that leaves a lockfile out opens its own finding, with its own sidebar entry keyed by its manifests. A later commit adds its finding beside the open ones and never writes over one; a pair an open finding already names is not opened twice. Every finding closes on its own measure.
 
+   Each finding belongs to the repository its commit was made in and is measured there, wherever the shell went since: a `cd` into another repository neither closes it nor measures it there. Its sidebar entry is keyed by that repository too, so two repositories never share one. Every text names the files of the repository the session started in by their bare name, and those of any other repository by their full path (`/Users/you/lib/package-lock.json`), so neither you nor the model installs in the wrong directory.
+
    A finding is never a remembered answer. Each measure, after every later commit, at the end of each main-loop turn and before a guarded git command in `deny` mode, asks git and the package manager again, so a finding closes three ways:
 
    - the lockfile was written: a later commit changed it, or `git status --porcelain` shows it changed in the working tree;
@@ -89,11 +91,15 @@ The model adds a dependency to `package.json`, commits that file alone, and the 
 
        lockfile-sync: 1 lockfile(s) are still behind their manifest: package-lock.json behind package.json. Run the package manager's install so the lockfile is written, or take the dependency change back.
 
-   One note per turn, not one per prompt. Without this the finding would be said once, at the commit, and then stand in the pane while the model forgot it. You read nothing new: the pane already carries the same finding.
+   One note per turn, not one per prompt, and one note for every repository's pairs together. Without this the finding would be said once, at the commit, and then stand in the pane while the model forgot it. You read nothing new: the pane already carries the same finding. A mod turned off since the turn ended sends nothing.
 
-10. In `deny` mode the mod also stops `git commit`, `git push` and `git merge` while a lockfile is behind. Before it stops one it runs both measures, so a lockfile the package manager just wrote, and a dependency change that was taken back, each open the gate themselves. A `git commit` answers for its own files alone: the mod reads the index (`git diff --cached --name-only -z`) and lets the commit run when it holds none of the open manifests, with one line to you naming how many still stand. A `push` and a `merge` hold no index to read, so every pair stands there. There is no bypass; only you turn the gate off, with `/lockfile-sync mode note`. `note` mode is the default and stops nothing.
+10. In `deny` mode the mod also stops `git commit`, `git push` and `git merge` while a lockfile is behind in any repository. Before it stops one it runs both measures for every finding, each in its own repository, so a lockfile the package manager just wrote, and a dependency change that was taken back, each open the gate themselves. It stops every commit, push and merge alike: also `git add x && git commit`, a `--dry-run` or a `--help`, a git call written in quotes or after a backslash (`bash -c "git push"`, `\git commit`), and one whose directory the mod cannot read (`cd $D && git commit`). Telling those apart means reading the command as the shell would, and quotes, backquotes and backslashes each turned such a call into a real commit. A gate that cannot measure stops the command too: the store cannot be read, or git fails in a repository that is still on disk:
 
-A git error is written as a yellow entry (the transcript line with the sidebar closed), once until a different one comes, and the commit's result stays as it was.
+        stopped: the gate could not measure the open lockfiles (<reason>). Run the command again; there is no way around this gate.
+
+    There is no bypass; only you turn the gate off, with `/lockfile-sync mode note`. `note` mode is the default and stops nothing.
+
+A git error is written as a yellow entry (the transcript line with the sidebar closed), once until a different one comes, and the commit's result stays as it was. A step of the mod that fails (the session start, the turn end, a prompt) lets the event go on as if the mod were not there, and one line names the step, for example `the turn end step failed, ...`, once until the step fails another way.
 
 In the live check the model raised a `package.json` dependency, committed only that file, and quoted the note word for word.
 
@@ -120,12 +126,12 @@ Function hooks are early access. Claude Code loads them by default, so there is 
 Validated with `claude plugin validate`:
 
     ❯ ./register.ts hooks: session.start, command.run{command=lockfile-sync}, turn.complete, prompt.submit, tool.call{tool=Bash}
-    ❯ ./register.ts calls: $.command.register, $.env.get (via tmpDir), $.fs.exists (via lockOnDisk), $.fs.read (via treeText), $.process.run (via git, lockVerdict), $.session.cwd (via beforeCommit), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via denyFor, toPerson, toolFailed)
+    ❯ ./register.ts calls: $.command.register (via startSteps), $.env.get (via tmpDir), $.fs.exists (via isRepo, lockOnDisk, standingDir), $.fs.read (via treeText), $.process.run (via git, homeRootOf, lockVerdict, repoAt), $.session.cwd (via beforeCommit), $.session.root (via isHome, repoAt, startSteps), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via logOnce, toPerson, toolFailed)
 
 Reach L3, runs processes that reach the network.
 
-    1. Reads:    the Bash command text; whether lockfiles exist in the repository; each open finding's manifest and lockfile in the working tree; through git, the commit's file list, manifest diffs and each manifest at HEAD; TMPDIR
-    2. Runs:     git rev-parse, git show, git status, git log and git diff, read-only, by argv; and the lockfile's package manager check of step 4, once per manifest without its lockfile at a commit and once per open pair at each measure, also at the turn's end
+    1. Reads:    the Bash command text; whether lockfiles exist in the repository; each open finding's manifest and lockfile in the working tree of its own repository; through git, the commit's file list, manifest diffs and each manifest at HEAD; TMPDIR
+    2. Runs:     git rev-parse, git reflog, git show, git status, git log and git diff, read-only, by argv; and the lockfile's package manager check of step 4, once per manifest without its lockfile at a commit and once per open pair at each measure, also at the turn's end
     3. Sends:    a note to the model after the commit's result, one more with the next prompt while a finding stands, and one line to the transcript; the package manager may ask its registry for the package metadata it resolves against
     4. Persists: in $.store, the on/off setting and the mode; the package managers keep their own caches, and mix fetches into $TMPDIR/lockfile-sync/mix-deps
     5. Hostile input: the directory comes from the command text and reaches git and the package manager only as the working directory, never through a shell; manifest paths reach them as one argv entry. The check runs code the project holds: a Gemfile is Ruby and a mix.exs is Elixir, and both are evaluated. npm, pnpm and bun run with --ignore-scripts, pnpm with --ignore-pnpmfile, and composer with --no-plugins, so their project scripts and plugins do not run
@@ -138,12 +144,15 @@ Reach L3, runs processes that reach the network.
 - While a finding stands, its check runs again at every main-loop turn's end, up to 60 s per pair.
 - A lockfile no commit ever wrote has nothing to compare the manifest against, so only the first measure can close its finding.
 - Two lockfiles of one manager in one directory (a `yarn.lock` beside a `package-lock.json`) pair with the first in the table.
-- A commit through a script or an alias that hides `git commit` is not seen.
-- A `cd` or `git -C` whose directory the shell expands first (`cd $D`, `cd ~/x`, a backquote) names no directory the mod can tell. That commit is not checked, and the yellow line names the word, for example `the commit's directory is not known: cd $D`. A word in single quotes stays as written.
+- The mod reads the command as text. The gate reads it three ways: as written, with its quotes and backslashes removed, and each quoted run as a command of its own. A name the shell builds at run time (`$g commit`, `$(...)`), a script and a git alias (`git ci`) are still not seen and pass the gate; the check after a commit does not see them either.
+- A `cd` or `git -C` whose directory the shell rewrites first (`cd $D`, `cd ~/x`, `cd pkg-*`, `cd {a,b}`, a backquote), and a bare `cd` that goes home, name no directory the mod can tell. That commit is not checked, and the yellow line names the word, for example `the commit's directory is not known: cd $D`. A single-quoted word stays literal. A text that only names a commit after such a `cd` (`cd $D && echo "git commit"`) writes the same yellow line, because it cannot be told from one. Such a word in a quoted text that runs no commit (a commit message, an `echo`) is not read as a directory.
+- A command that names more than 16 directories is not checked, and the yellow line says `the command names more than 16 directories`.
+- A commit that `--git-dir`, `--work-tree`, `GIT_DIR=` or `GIT_WORK_TREE=` sends to another repository is not checked, and the yellow line says `git --git-dir or --work-tree` or `GIT_DIR`. A `-C` that only the text with its quotes removed shows (`g"i"t -C sub commit`) is not checked either, and the yellow line says `git -C in quoted words`.
+- A `cd` the text does not hold (one run by `source`, a script, a shell function, an alias or an `eval` of a variable) is not seen, so a commit made after it in another repository is not checked. A `cd` the shell runs more than once (in a loop, or a function called twice) is followed once.
 - A merge commit's combined diff is not read.
 - The `deny` mode has no bypass. When a finding cannot be fixed, you turn the gate off with `/lockfile-sync mode note`.
 - The gate reads any change to the lockfile in the working tree as the fix; it does not check what that change holds.
-- A `git commit -a`, a `-am` and a commit with a pathspec after `--` are not narrowed to the index, because they commit files the index does not hold yet. Every open pair stands for those.
+- Findings live in the session's memory. A restart or a hooks reload drops them; the next commit that leaves the lockfile out shows them again.
 
 ## Development
 

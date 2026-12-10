@@ -6,9 +6,9 @@ Model `package.json` dosyasına bir dependency ekler ve sadece bu dosyayı commi
 
 ## Ne yapar
 
-1. Mod Bash tool'unu izler. `git commit` çalıştıran komutlar kontrol edilir. `git -C <dizin> commit` ve önünde git'in global flag'leri olan biçimler de kontrol edilir. `--dry-run`, `--help` ya da `-h` içeren komutlar kontrol edilmez.
-2. Komut çalışmadan önce mod repository kökünü bulur. Bunun için session'ın dizinini, commit'ten önceki son `cd` komutunu ve commit'in `git -C` değerini kullanır. Ardından `HEAD` değerini kaydeder.
-3. `HEAD` değerini ilerleten başarılı bir komuttan sonra mod, commit'in eklediği ve değiştirdiği dosyaları `git show --name-status HEAD` ile listeler. Ardından her manifest'i lockfile'ıyla eşleştirir:
+1. Mod Bash tool'unu izler. `git commit` çalıştıran komutlar kontrol edilir. `git -C <dizin> commit`, önünde git'in global seçenekleri olan biçimler ve tırnak, backquote ya da bash'in kurduğu bir kelime içindeki commit'ler de kontrol edilir (`bash -c "git commit"`, `g"i"t commit`). Kontrol git'i gate ile aynı üç şekilde okur. `--dry-run`, `--help` ya da commit'in yalnızca adını geçiren bir metin de okunur, ama bir şey söylemez, çünkü `HEAD` ilerlemez.
+2. Komut çalışmadan önce mod, commit'in çalışabileceği bütün dizinleri listeler. Liste session'ın diziniyle başlar. Metindeki her `cd`, `pushd` ve commit'in `git -C` değeri, listedeki her dizinden yeni bir dizine götürür ve bu dizin de listeye eklenir. Mod bunları metindeki sırayla uygular. Tırnak, backquote ve `eval` içindekiler de okunur. Bir `cd` yalnızca bash'in komut adı okuduğu yerde sayılır: `git add ci/cd` ve `echo cd` dizin değiştirmez. Her dizin kelimesi bash'in okuduğu gibi okunur (`"my dir"/sub`, `my\ dir`). Shell'in hangi `cd` komutunu nerede çalıştıracağı metinden anlaşılmaz (subshell, `$(...)`, heredoc, bir `if` dalı). Bu yüzden mod her `cd` komutunu izler ve shell'in commit yaptığı dizin her zaman listede olur. Mod listedeki her dizinin repository'sini ve `HEAD` değerini kaydeder. Henüz olmayan bir dizin, üstündeki ilk mevcut dizinden okunur. Böylece komutun bir repository içinde oluşturduğu dizin o repository'ye ait sayılır. Dizin henüz bir repository değilse bu bir hata sayılmaz, çünkü komut onu oluşturabilir.
+3. Başarılı bir komuttan sonra mod listedeki her dizini git'e tekrar sorar. `HEAD` değeri ilerleyen her repository'de commit yapılmış sayılır. Komutun oluşturduğu ya da clone ettiği bir repository'de ise `HEAD`'in son hareketi bir commit olmalıdır. İki repository'deki commit'lerin ikisi de kontrol edilir. Mod böyle her commit'in eklediği ve değiştirdiği dosyaları `git show --name-status HEAD` ile listeler. Ardından her manifest'i lockfile'ıyla eşleştirir:
 
    | Manifest | Lockfile |
    |---|---|
@@ -81,6 +81,8 @@ Model `package.json` dosyasına bir dependency ekler ve sadece bu dosyayı commi
 
 8. Bir lockfile'ı dışarıda bırakan her commit, kendi sorununu açar. Bu sorunun, manifest'lerine göre key'lenen kendi sidebar kaydı vardır. Sonraki bir commit kendi sorununu açık sorunların yanına ekler ve hiçbirinin üzerine yazmaz. Açık bir sorunun zaten içerdiği bir çift ikinci kez açılmaz. Her sorun kendi ölçümüyle kapanır.
 
+   Her sorun, commit'inin yapıldığı repository'ye aittir ve shell sonradan nereye giderse gitsin orada ölçülür. Başka bir repository'ye giden bir `cd` sorunu kapatmaz ve onu orada ölçmez. Sorunun sidebar kaydı da bu repository'ye göre key'lenir. Bu yüzden iki repository hiçbir zaman aynı kaydı paylaşmaz. Her metin, session'ın başladığı repository'nin dosyalarını sadece adıyla yazar. Başka bir repository'nin dosyaları tam yoluyla yazılır (`/Users/you/lib/package-lock.json`). Böylece ne siz ne de model yanlış dizinde install çalıştırırsınız.
+
    Mod sorunu bellekteki eski bir cevaba göre tutmaz. Her ölçüm git'e ve package manager'a yeniden sorar. Ölçüm şu anlarda yapılır: sonraki her commit'ten sonra, her ana loop turn'ünün sonunda ve `deny` modunda korunan bir git komutundan önce. Sorun üç yoldan kapanır:
 
    - Lockfile yazılmıştır: sonraki bir commit lockfile'ı değiştirmiştir ya da `git status --porcelain` lockfile'ı working tree'de değişmiş olarak gösterir.
@@ -99,15 +101,15 @@ Model `package.json` dosyasına bir dependency ekler ve sadece bu dosyayı commi
 
        lockfile-sync: 1 lockfile(s) are still behind their manifest: package-lock.json behind package.json. Run the package manager's install so the lockfile is written, or take the dependency change back.
 
-   Bu not her turn için bir kez gönderilir, her prompt için değil. Bu not olmasaydı model sorunu sadece commit anında bir kez duyar ve ardından unuturdu. Sorun da pane'de kalırdı. Size yeni bir satır gösterilmez, çünkü pane aynı sorunu zaten gösterir.
+   Bu not her turn için bir kez gönderilir, her prompt için değil. Bütün repository'lerin çiftleri tek bir notta gider. Bu not olmasaydı model sorunu sadece commit anında bir kez duyar ve ardından unuturdu. Sorun da pane'de kalırdı. Size yeni bir satır gösterilmez, çünkü pane aynı sorunu zaten gösterir. Turn bittikten sonra mod kapatıldıysa hiçbir not gönderilmez.
 
-10. `deny` modunda bir lockfile geride kaldığı sürece mod `git commit`, `git push` ve `git merge` komutlarını da durdurur. Mod bir komutu durdurmadan önce iki ölçümü de çalıştırır. Böylece package manager'ın az önce yazdığı bir lockfile ya da geri alınmış bir dependency değişikliği gate'i otomatik olarak açar.
+10. `deny` modunda herhangi bir repository'de bir lockfile geride kaldığı sürece mod `git commit`, `git push` ve `git merge` komutlarını da durdurur. Mod bir komutu durdurmadan önce her sorun için iki ölçümü de, sorunun kendi repository'sinde çalıştırır. Böylece package manager'ın az önce yazdığı bir lockfile ya da geri alınmış bir dependency değişikliği gate'i otomatik olarak açar. Mod her commit'i, push'u ve merge'ü aynı şekilde durdurur. Şunlar da durdurulur: `git add x && git commit`, bir `--dry-run` ya da `--help`, tırnak içinde ya da ters eğik çizgiden sonra yazılan bir git çağrısı (`bash -c "git push"`, `\git commit`) ve dizinini modun okuyamadığı bir komut (`cd $D && git commit`). Bunları birbirinden ayırmak için komutu shell gibi okumak gerekir. Tırnaklar, backquote'lar ve ters eğik çizgiler böyle bir çağrıyı her seferinde gerçek bir commit'e çevirdi. Ölçüm yapamayan bir gate de komutu durdurur. Örneğin store okunamaz ya da diskte duran bir repository'de git başarısız olur:
 
-    Bir `git commit` sadece kendi dosyalarından sorumludur: mod index'i okur (`git diff --cached --name-only -z`). Commit açık manifest'lerin hiçbirini içermiyorsa çalışır ve kaç sorunun hâlâ açık olduğu size tek bir satırla gösterilir. `push` ve `merge` için okunacak bir index yoktur. Bu yüzden bu komutlarda bütün çiftler geçerlidir.
+        stopped: the gate could not measure the open lockfiles (<neden>). Run the command again; there is no way around this gate.
 
     Gate'i atlamanın bir yolu yoktur. Gate'i sadece siz `/lockfile-sync mode note` ile kapatabilirsiniz. Varsayılan mod `note` modudur ve hiçbir işlemi durdurmaz.
 
-Bir git hatası sarı bir kayıt olarak yazılır (sidebar kapalıysa transcript'e). Kayıt, farklı bir hata gelene kadar sadece bir kez yazılır ve commit'in sonucu değiştirilmez.
+Bir git hatası sarı bir kayıt olarak yazılır (sidebar kapalıysa transcript'e). Kayıt, farklı bir hata gelene kadar sadece bir kez yazılır ve commit'in sonucu değiştirilmez. Modun bir adımı başarısız olursa (session başlangıcı, turn sonu, bir prompt) olay, mod hiç yokmuş gibi devam eder. Tek bir satır adımın adını yazar, örneğin `the turn end step failed, ...`. Bu satır, adım başka bir şekilde başarısız olana kadar bir kez yazılır.
 
 Canlı testte model bir `package.json` dependency'sinin sürümünü yükseltti, sadece bu dosyayı commit etti ve notu kelimesi kelimesine aktardı.
 
@@ -134,12 +136,12 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 `claude plugin validate` ile doğrulandı:
 
     ❯ ./register.ts hooks: session.start, command.run{command=lockfile-sync}, turn.complete, prompt.submit, tool.call{tool=Bash}
-    ❯ ./register.ts calls: $.command.register, $.env.get (via tmpDir), $.fs.exists (via lockOnDisk), $.fs.read (via treeText), $.process.run (via git, lockVerdict), $.session.cwd (via beforeCommit), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via denyFor, toPerson, toolFailed)
+    ❯ ./register.ts calls: $.command.register (via startSteps), $.env.get (via tmpDir), $.fs.exists (via isRepo, lockOnDisk, standingDir), $.fs.read (via treeText), $.process.run (via git, homeRootOf, lockVerdict, repoAt), $.session.cwd (via beforeCommit), $.session.root (via isHome, repoAt, startSteps), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via logOnce, toPerson, toolFailed)
 
 Reach L3: mod network'e erişen process'ler çalıştırır.
 
-    1. Okur:         Bash komutunun metnini; repository'de lockfile'ların olup olmadığını; açık her sorunun manifest'ini ve lockfile'ını working tree'de; git ile commit'in dosya listesini, manifest diff'lerini ve HEAD'deki her manifest'i; TMPDIR'i
-    2. Çalıştırır:   argv ile salt okunur git rev-parse, git show, git status, git log ve git diff; 4. adımdaki package manager kontrolünü, commit sırasında lockfile'ı dışarıda kalan her manifest için bir kez ve her ölçümde, turn sonunda da, açık her çift için bir kez
+    1. Okur:         Bash komutunun metnini; repository'de lockfile'ların olup olmadığını; açık her sorunun manifest'ini ve lockfile'ını kendi repository'sinin working tree'sinde; git ile commit'in dosya listesini, manifest diff'lerini ve HEAD'deki her manifest'i; TMPDIR'i
+    2. Çalıştırır:   argv ile salt okunur git rev-parse, git reflog, git show, git status, git log ve git diff; 4. adımdaki package manager kontrolünü, commit sırasında lockfile'ı dışarıda kalan her manifest için bir kez ve her ölçümde, turn sonunda da, açık her çift için bir kez
     3. Gönderir:     commit'in sonucundan sonra modele bir not; sorun açık kaldığı sürece bir sonraki prompt'la bir not daha; transcript'e bir satır; package manager, çözümlediği paketlerin metadata'sı için kendi registry'sine istek gönderebilir
     4. Saklar:       açık/kapalı ayarını ve modu $.store içinde; package manager'lar kendi cache'lerini tutar ve mix $TMPDIR/lockfile-sync/mix-deps altına indirir
     5. Düşman girdi: dizin komutun metninden gelir ve git'e ve package manager'a hiçbir zaman bir shell üzerinden değil, sadece çalışma dizini olarak verilir; manifest path'leri tek bir argv öğesi olarak verilir. Kontrol, projenin içerdiği kodu çalıştırır: Gemfile Ruby, mix.exs Elixir kodudur ve ikisi de çalıştırılır. npm, pnpm ve bun --ignore-scripts ile, pnpm ayrıca --ignore-pnpmfile ile, composer --no-plugins ile çalışır; böylece projenin script'leri ve plugin'leri çalışmaz
@@ -152,12 +154,15 @@ Reach L3: mod network'e erişen process'ler çalıştırır.
 - Bir sorun açık kaldığı sürece kontrolü her ana loop turn'ünün sonunda, her çift için en fazla 60 saniye olmak üzere yeniden çalışır.
 - Hiçbir commit'in yazmadığı bir lockfile için manifest'in karşılaştırılacağı bir commit yoktur. Bu yüzden bu sorunu sadece ilk ölçüm kapatabilir.
 - Aynı dizinde aynı package manager ekosistemine ait iki lockfile (bir `package-lock.json` yanında bir `yarn.lock`), tablodaki ilk lockfile ile eşleşir.
-- `git commit` komutunu gizleyen bir script ya da alias ile yapılan bir commit fark edilmez.
-- Dizinini shell'in genişlettiği bir `cd` ya da `git -C` (`cd $D`, `cd ~/x`, bir backquote) moda gerçek dizini vermez. Bu commit kontrol edilmez ve sarı satır bu kelimeyi gösterir, örneğin `the commit's directory is not known: cd $D`. Tek tırnak içindeki bir kelime olduğu gibi okunur.
+- Mod komutu metin olarak okur. Gate metni üç şekilde okur: yazıldığı gibi, tırnaklar ve ters eğik çizgiler çıkarılmış olarak ve her tırnak içindeki parçayı ayrı bir komut olarak. Ancak shell'in çalışma anında oluşturduğu bir ad (`$g commit`, `$(...)`), bir script ve bir git alias'ı (`git ci`) fark edilmez ve gate'ten geçer. Commit'ten sonraki kontrol de bunları görmez.
+- Dizinini shell'in önce değiştirdiği bir `cd` ya da `git -C` (`cd $D`, `cd ~/x`, `cd pkg-*`, `cd {a,b}`, bir backquote) moda gerçek dizini vermez. Home dizinine giden yalın bir `cd` de aynıdır. Bu commit kontrol edilmez ve sarı satır bu kelimeyi gösterir, örneğin `the commit's directory is not known: cd $D`. Tek tırnak içindeki bir kelime olduğu gibi okunur. Böyle bir `cd`'den sonra commit'in yalnızca adını geçiren bir metin (`cd $D && echo "git commit"`) de aynı sarı satırı yazar, çünkü bu metin bir commit'ten ayırt edilemez. Commit çalıştırmayan tırnaklı bir metindeki (commit mesajı, `echo`) böyle bir kelime dizin olarak okunmaz.
+- 16'dan fazla dizin adı geçen bir komut kontrol edilmez ve sarı satır `the command names more than 16 directories` der.
+- `--git-dir`, `--work-tree`, `GIT_DIR=` ya da `GIT_WORK_TREE=` ile başka bir repository'ye gönderilen commit kontrol edilmez. Sarı satır `git --git-dir or --work-tree` ya da `GIT_DIR` der. Yalnızca tırnakları çıkarılmış metinde görünen bir `-C` (`g"i"t -C sub commit`) da kontrol edilmez. Sarı satır `git -C in quoted words` der.
+- Metinde olmayan bir `cd` görülmez. Örneğin `source`, bir script, bir shell fonksiyonu, bir alias ya da bir değişkenin `eval` ile çalıştırılması. Böyle bir `cd`'den sonra başka bir repository'de yapılan commit kontrol edilmez. Shell'in birden çok kez çalıştırdığı bir `cd` (bir döngüde ya da iki kez çağrılan bir fonksiyonda) bir kez izlenir.
 - Bir merge commit'inin birleşik diff'i okunmaz.
 - `deny` modunu atlamanın bir yolu yoktur. Bir sorun düzeltilemiyorsa gate'i `/lockfile-sync mode note` ile siz kapatırsınız.
 - Gate, lockfile'daki herhangi bir working tree değişikliğini düzeltme sayar. Değişikliğin içeriğini kontrol etmez.
-- `git commit -a`, `-am` ve `--` işaretinden sonra pathspec verilen commit'ler index'e göre daraltılmaz, çünkü bu komutlar index'te henüz olmayan dosyaları da commit eder. Bu commit'lerde açık çiftlerin hepsi geçerlidir.
+- Sorunlar session'ın belleğinde durur. Yeniden başlatma ya da hook'ların yeniden yüklenmesi onları siler. Lockfile'ı dışarıda bırakan bir sonraki commit onları yeniden gösterir.
 
 ## Geliştirme
 
