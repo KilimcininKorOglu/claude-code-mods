@@ -179,14 +179,15 @@ describe('lockfile-sync', () => {
     const deny = (await $.tool.call({ tool: 'Bash', command: 'git push' })).deny ?? ''
     expect(deny).toContain('package-lock.json behind package.json')
     expect(deny).toContain('Cargo.lock behind Cargo.toml')
-    // The third commit brings package-lock.json: the first finding closes alone, the second stands.
+    // The third commit brings package-lock.json: the first finding closes alone, the second stands. In deny mode
+    // the open Cargo.lock would stop that commit, so it runs in note mode.
+    await $.command.run(run('mode note'))
     w.names = 'M\tpackage-lock.json\n'
     w.next = 'ddd'
-    w.staged = ['package-lock.json']
     await $.tool.call({ tool: 'Bash', command: 'git commit -m lock' })
     expect(bar.cleared).toEqual(['package.json'])
     expect(bar.sections.at(-1)).toEqual({ key: 'package.json', title: 'lockfiles updated', lines: ['package-lock.json now matches package.json'] })
-    expect((await $.command.run(run(''))).text).toBe('on · mode deny · Cargo.lock still behind')
+    expect((await $.command.run(run(''))).text).toBe('on · mode note · Cargo.lock still behind')
   })
 
   test('the transcript reads the closed finding when the sidebar is not there', async ($, on) => {
@@ -287,24 +288,21 @@ describe('lockfile-sync', () => {
     expect((await $.command.run(run(''))).text).toBe('off · mode deny · package-lock.json still behind')
   })
 
-  test('a commit that holds none of the open manifests runs, and a push still stops', async ($, on) => {
+  // README item 10: there is no bypass. Which files a commit holds is read from a command the shell runs
+  // (`git add x && git commit`), so the gate does not read the index and every commit stops alike.
+  test('every commit stops while a lockfile is behind, whatever the index holds before the command', async ($, on) => {
     const w = world(on)
     await $.tool.call({ tool: 'Bash', command: 'git commit -m bump' })
     await $.command.run(run('mode deny'))
-    // The index holds another file: the pair stands, and the commit runs.
+    // The index holds another file before each command runs.
     w.staged = ['README.md']
-    w.names = 'M\tREADME.md\n'
     w.next = 'ccc'
-    expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m docs' })).deny).toBe(undefined)
-    expect(w.logs).toContain('1 lockfile(s) are still behind their manifest, and this command holds none of those manifests')
-    // A push holds no index, so every pair stands there.
-    expect((await $.tool.call({ tool: 'Bash', command: 'git push' })).deny).toContain('package-lock.json behind package.json')
-    // The index holds the manifest now: the commit stops.
-    w.staged = ['package.json']
-    expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m bump' })).deny).toContain('package-lock.json behind package.json')
-    // A `git commit -a` stages as it runs, so the index does not say what it holds and nothing is narrowed.
-    w.staged = ['README.md']
-    expect((await $.tool.call({ tool: 'Bash', command: 'git commit -am wip' })).deny).toContain('package-lock.json behind package.json')
+    for (const command of ['git commit -m docs', 'git add package.json && git commit -m bump', 'git commit -am wip', 'git push']) {
+      expect((await $.tool.call({ tool: 'Bash', command })).deny, command).toContain('package-lock.json behind package.json')
+    }
+    // No stopped commit ran, and the finding still stands.
+    expect(w.head).toBe('bbb')
+    expect((await $.command.run(run(''))).text).toBe('on · mode deny · package-lock.json still behind')
   })
 
   test('the turn end measures the open pair again and the next prompt carries the note', async ($, on) => {

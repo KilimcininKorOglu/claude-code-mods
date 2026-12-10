@@ -1,7 +1,7 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
 import { checkFor, lockDir, type Verdict } from './checks'
-import { changedFiles, commitDir, denyText, doneLines, doneLog, doneTitle, isCommit, isGuarded, isManifest, isNarrowable, lockCandidates, logText, modeOf, noteText, openNote, sectionKey, sidebarLines, touchesDependencies, type Line, type Mode, type Settled, type Stale } from './pairs'
+import { changedFiles, commitDir, denyText, doneLines, doneLog, doneTitle, isCommit, isGuarded, isManifest, lockCandidates, logText, modeOf, noteText, openNote, sectionKey, sidebarLines, touchesDependencies, type Line, type Mode, type Settled, type Stale } from './pairs'
 
 const ENABLED_KEY = 'enabled'
 const MODE_KEY = 'mode'
@@ -280,34 +280,10 @@ async function recheckNow($: EngineInterface, state: State): Promise<boolean> {
 }
 
 /**
- * The pairs this command answers for. A `git commit` answers for its own files alone, so a manifest the
- * commit does not hold lets it run. A `push` or a `merge` holds no index to read, so every pair stands
- * there. The index is read before the command runs, as the commit will take it.
- */
-async function scopeOf($: EngineInterface, stale: readonly Stale[], root: string, command: string): Promise<Stale[]> {
-  if (!isCommit(command) || !isNarrowable(command)) return [...stale]
-  try {
-    const staged = await git($, root, ['diff', '--cached', '--name-only', '-z'])
-    if (!staged.ok) return [...stale]
-    const held = new Set(staged.out.split('\0').filter(Boolean))
-    return stale.filter(s => held.has(s.manifest))
-  } catch {
-    // git did not run: the pairs are not narrowed.
-    return [...stale]
-  }
-}
-
-/** The deny of the pairs this command answers for, or undefined when it holds none of their manifests. */
-async function denyFor($: EngineInterface, stale: readonly Stale[], root: string, command: string): Promise<{ deny: string } | undefined> {
-  const scoped = await scopeOf($, stale, root, command)
-  if (scoped.length > 0) return { deny: denyText(scoped) }
-  $.ui.log(`${stale.length} lockfile(s) are still behind their manifest, and this command holds none of those manifests`)
-  return undefined
-}
-
-/**
  * The gate: in deny mode a commit, push or merge waits while a lockfile is still behind its manifest.
- * The working tree is read again first, so a lockfile the model updated opens the gate itself.
+ * The working tree is read again first, so a lockfile the model updated opens the gate itself. Every
+ * command waits alike: which files a commit holds is read from a command the shell runs (`git add x &&
+ * git commit`), which the index before the command does not show.
  */
 async function gate($: EngineInterface, state: State, command: string): Promise<{ deny: string } | undefined> {
   const stale = pairsOf(state)
@@ -316,7 +292,7 @@ async function gate($: EngineInterface, state: State, command: string): Promise<
     const before = await beforeCommit($, state, command)
     if (before === undefined) return undefined
     await closeResolved($, state, await caughtUp($, before.root, stale), await settled($, state, before.root, stale))
-    return state.open.length === 0 ? undefined : denyFor($, pairsOf(state), before.root, command)
+    return state.open.length === 0 ? undefined : { deny: denyText(pairsOf(state)) }
   } catch (err) {
     await report($, state, err)
     return undefined
