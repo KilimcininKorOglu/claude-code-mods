@@ -74,6 +74,19 @@ describe('renderTranscript', () => {
     expect(clip('abcdefghij', 4)).toBe('ab\n[… 6 chars omitted …]\nij')
     expect(clip('abc', 4)).toBe('abc')
   })
+
+  test('a clipped text keeps its head and tail whole and counts what it left out', () => {
+    const text = `${'a'.repeat(9)}🇹🇷${'b'.repeat(20)}🇹🇷${'c'.repeat(9)}`
+    const out = clip(text, 20)
+    // No half of a two-part character is left without its other half.
+    expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(out)).toBe(false)
+    const [head, note, tail] = out.split('\n')
+    expect(text.startsWith(head ?? '')).toBe(true)
+    expect(text.endsWith(tail ?? '')).toBe(true)
+    expect((head ?? '').length).toBeLessThanOrEqual(10)
+    expect((tail ?? '').length).toBeLessThanOrEqual(10)
+    expect(note).toBe(`[… ${text.length - (head ?? '').length - (tail ?? '').length} chars omitted …]`)
+  })
 })
 
 describe('parseDecisions', () => {
