@@ -1,7 +1,7 @@
 import { describe, expect, test, tier, type Engine, type Plugin, type TestBody } from 'claude-code/testing'
 import type { CommandRunInput, On } from 'claude-code'
 
-import { isCommit, isNarrowable, verdict } from '../hooks/locale'
+import { verdict } from '../hooks/locale'
 import { keyLines } from '../hooks/keys'
 
 tier('user')
@@ -40,21 +40,26 @@ const run = (args: string): CommandRunInput => ({
 })
 
 /**
- * Files by absolute path; `staged` is the index git answers with, `logs` the logged lines, `top` the
- * repository git answers for a directory inside it, `cwd` the shell's directory, which a Bash `cd` moves,
- * `root` the directory the session started in, `topFails` makes the root lookup not run at all, `store` the
- * store every window shares, which a test writes as another window.
+ * Files by absolute path; `logs` the logged lines, `top` the repository git answers for a directory inside it,
+ * `cwd` the shell's directory, which a Bash `cd` moves, `root` the directory the session started in, `topFails`
+ * makes the root lookup not run at all, `store` the store every window shares, which a test writes as another
+ * window; `storeFails` makes it unreadable, as when another window holds its file; `registerFails` makes the
+ * command table refuse the mod's command. `index` is what `git diff --cached` answers, a file none of the
+ * tests open a finding in, and `git` records every git argv the mod ran, so a test proves the index unread.
  */
 type World = {
   files: Map<string, string>
-  staged: string[]
   reads: number
   logs: string[]
+  index: string[]
+  git: string[]
   top: string
   topFails?: true
   cwd: string
   root?: string
   store: Map<string, unknown>
+  storeFails?: true
+  registerFails?: true
 }
 
 function isDirPath(w: World, path: string): boolean {
@@ -69,8 +74,11 @@ function topAnswer(w: World, dir: string) {
 }
 
 function world(on: On, files: Record<string, string>): World {
-  const w: World = { files: new Map(Object.entries(files).map(([p, t]) => [`${ROOT}/${p}`, t])), staged: [], reads: 0, logs: [], top: ROOT, cwd: ROOT, store: new Map() }
-  on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
+  const w: World = { files: new Map(Object.entries(files).map(([p, t]) => [`${ROOT}/${p}`, t])), reads: 0, logs: [], index: ['README.md'], git: [], top: ROOT, cwd: ROOT, store: new Map() }
+  on('store.get', (_, e) => {
+    if (w.storeFails === true) throw new Error('the store file is locked')
+    return { value: w.store.get(e.key) }
+  })
   on('store.set', (_, e) => {
     w.store.set(e.key, e.value)
     return { value: undefined }
@@ -79,7 +87,10 @@ function world(on: On, files: Record<string, string>): World {
   on('session.root', () => ({ value: w.root ?? w.cwd }))
   // The shell's directory, which a Bash `cd` moves; the mod must not take its roots from it.
   on('session.cwd', () => ({ value: w.cwd }))
-  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('command.register', (_, e) => {
+    if (w.registerFails === true) throw new Error('the command table is locked')
+    return { value: { command: e.name } }
+  })
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('fs.exists', (_, e) => ({ value: w.files.has(e.path) || isDirPath(w, e.path) }))
@@ -95,13 +106,15 @@ function world(on: On, files: Record<string, string>): World {
     if (text === undefined) throw new Error('ENOENT')
     return { value: text } as never
   })
+  // The mod runs git only to find the repository. The index answers too, so a gate that read it would act on
+  // the answer, and `w.git` shows whether it asked.
   on('process.run', (_, e) => {
     const { argv, init } = e as unknown as { argv: string[]; init?: { cwd?: string } }
-    if (argv.includes('--show-toplevel')) {
-      if (w.topFails === true) throw new Error('git did not run')
-      return { value: topAnswer(w, init?.cwd ?? w.cwd) }
-    }
-    return { value: { exitCode: 0, stdout: w.staged.map(p => `${p}\0`).join(''), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    w.git.push(argv.join(' '))
+    if (argv.includes('--cached')) return { value: { exitCode: 0, stdout: w.index.map(p => `${p}\0`).join(''), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    if (!argv.includes('--show-toplevel')) throw new Error(`unexpected git call: ${argv.join(' ')}`)
+    if (w.topFails === true) throw new Error('git did not run')
+    return { value: topAnswer(w, init?.cwd ?? w.cwd) }
   })
   on('tool.call', { tool: 'Bash' }, () => ({ result: 'ok' }))
   on('tool.call', { tool: 'Edit' }, () => ({ result: 'ok' }))
@@ -132,17 +145,13 @@ const LOCALES = {
 const bash = ($: Engine, command: string) => $.tool.call({ tool: 'Bash', command } as never)
 
 describe('i18n-watch', () => {
-  test('the pure measures: the line of a key, what a claim reads as, and which commit is narrowed', () => {
+  test('the pure measures: the line of a key and what a claim reads as', () => {
     expect(keyLines("t('a')\n\nt('b')")).toEqual({ a: 1, b: 3 })
     const catalog = new Map([['en', new Set(['a'])]])
     // The code dropped `b`, `a` is in every locale, so nothing is missing and the finding closes.
     expect(verdict(catalog, ['a', 'b'], new Set(['a']))).toEqual({ missing: [], gone: ['b'], added: ['a'] })
     // A file that could not be read drops no key.
     expect(verdict(catalog, ['b'], undefined).missing).toEqual([{ key: 'b', langs: 'all' }])
-    expect(isCommit('git commit -m x')).toBe(true)
-    expect(isCommit('git push')).toBe(false)
-    expect(isNarrowable('git commit -m x')).toBe(true)
-    for (const bad of ['git commit -am x', 'git commit -a', 'git commit --all', 'git commit -m x -- index.php']) expect(isNarrowable(bad), bad).toBe(false)
   })
 
   test('an edit that calls keys some locales lack gets the note, and the person sees one line', async ($, on) => {
@@ -196,20 +205,6 @@ describe('i18n-watch', () => {
     expect(w.logs).toEqual(['keys src/Cart.vue uses that the locale files lack: checkout.vat:1 (missing in de, tr)'])
   })
 
-  test('a commit before any session start reads the index of the directory the session started in, not of the shell', async ($, on) => {
-    const w = world(on, LOCALES)
-    w.root = ROOT
-    // The shell moved outside the repository, where git has no index to answer with.
-    w.cwd = '/Users/other'
-    await $.turn.start({ text: 'go', turnId: 't1' } as never)
-    await edit(w, $, 'src/Cart.vue', "{{ $t('checkout.title') }}", "{{ $t('checkout.vat') }}")
-    await $.command.run(run('mode deny'))
-    w.staged = ['README.md']
-    expect((await bash($, 'git commit -m x')).deny).toBeUndefined()
-    w.staged = ['src/Cart.vue']
-    expect((await bash($, 'git commit -m x')).deny).toContain('src/Cart.vue (checkout.vat:1)')
-  })
-
   withSidebar('a key the next edit deletes closes the finding, and the commit runs', async ($, on) => {
     const w = world(on, LOCALES)
     const bar: Bar = { open: true, sections: [], cleared: [] }
@@ -217,7 +212,6 @@ describe('i18n-watch', () => {
     await started($)
     await edit(w, $, 'index.php', '', "__('Unauthorized Access')")
     await $.command.run(run('mode deny'))
-    w.staged = ['index.php']
     expect((await bash($, 'git commit -m x')).deny).toContain('index.php (Unauthorized Access:1)')
     // The same turn takes the string out again: the text is gone and the call moved to another file.
     await edit(w, $, 'index.php', "__('Unauthorized Access')", 'modalUnauthorized()', 'modalUnauthorized()')
@@ -233,7 +227,6 @@ describe('i18n-watch', () => {
     await edit(w, $, 'index.php', '', "__('You are not authorized to open this.')")
     await edit(w, $, 'index.php', "__('You are not authorized to open this.')", "__('You are not authorized to access this page.')")
     await $.command.run(run('mode deny'))
-    w.staged = ['index.php']
     const denied = await bash($, 'git commit -m x')
     expect(denied.deny).toContain('index.php (You are not authorized to access this page.:1)')
     expect(denied.deny).not.toContain('to open this.')
@@ -249,21 +242,18 @@ describe('i18n-watch', () => {
     expect(w.logs.at(-1)).toBe('index.php no longer uses: Unauthorized Access')
   })
 
-  test('a commit that holds none of the open files runs, and one that holds one stops', async ($, on) => {
+  // README item 9: there is no bypass. Which files a commit holds is read from a command the shell runs
+  // (`git add x && git commit`), so the gate does not read the index and every commit stops alike.
+  test('every commit, push and merge stops while a finding stands, whatever the index holds', async ($, on) => {
     const w = world(on, LOCALES)
     await started($)
     await edit(w, $, 'index.php', '', "__('Unauthorized Access')")
     await $.command.run(run('mode deny'))
-    w.staged = ['includes/controllers/actions.php']
-    expect((await bash($, 'git commit -m x')).result).toBe('ok')
-    expect(w.logs.at(-1)).toBe('1 file(s) still lack translation keys, and this command holds none of them')
-    // The finding stands: a push holds no index, and a commit of that file stops.
-    expect((await bash($, 'git push')).deny).toContain('index.php (Unauthorized Access:1)')
-    w.staged = ['index.php']
-    expect((await bash($, 'git commit -m x')).deny).toContain('index.php')
-    // A commit that stages the tracked files as it runs is not narrowed.
-    w.staged = []
-    expect((await bash($, 'git commit -am x')).deny).toContain('index.php')
+    for (const command of ['git commit -m docs', 'git add index.php && git commit -m x', 'git commit -am wip', 'git push', 'git merge main']) {
+      expect((await bash($, command)).deny, command).toContain('index.php (Unauthorized Access:1)')
+    }
+    // The index holds only README.md, and the gate never asked git for it.
+    expect(w.git.filter(c => c.includes('--cached'))).toEqual([])
   })
 
   test("the turn's end owes the model a note, and the next prompt carries it once", async ($, on) => {
@@ -364,7 +354,6 @@ describe('i18n-watch', () => {
     await started($)
     await edit(w, $, 'src/Cart.vue', '', "{{ $t('checkout.fee') }}")
     expect((await $.command.run(run('mode deny'))).text).toBe('mode deny: git commit, push and merge stop while a file lacks translation keys')
-    w.staged = ['src/Cart.vue']
     const denied = await bash($, 'git commit -m x')
     expect(denied.deny).toContain('stopped: 1 file(s) use translation keys the locale files lack: src/Cart.vue (checkout.fee:1)')
     expect(denied.result).toBe(undefined)

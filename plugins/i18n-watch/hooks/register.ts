@@ -1,7 +1,7 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
 import { callKeys, isSource, keyLines, newKeys } from './keys'
-import { addFile, denyText, doneLines, doneLog, doneTitle, isCommit, isGuarded, isLocalePath, isNarrowable, LOCALE_DIRS, LOCALE_EXT, logText, modeOf, noteText, openNote, sectionKey, shownPath, sidebarLines, verdict, type Catalog, type Line, type Lines, type Mode } from './locale'
+import { addFile, denyText, doneLines, doneLog, doneTitle, isGuarded, isLocalePath, LOCALE_DIRS, LOCALE_EXT, logText, modeOf, noteText, openNote, sectionKey, shownPath, sidebarLines, verdict, type Catalog, type Line, type Lines, type Mode } from './locale'
 
 const ENABLED_KEY = 'enabled'
 const MODE_KEY = 'mode'
@@ -228,39 +228,10 @@ async function noteFor($: EngineInterface, state: State, shown: string, path: st
 }
 
 /**
- * The files this commit holds, by absolute path, or undefined when git did not answer. Read before the
- * command runs, so it is the index as the commit will take it.
- */
-async function stagedPaths($: EngineInterface, state: State): Promise<Set<string> | undefined> {
-  try {
-    const cwd = await rootOf($, state)
-    const top = await $.process.run(['git', 'rev-parse', '--show-toplevel'], { cwd })
-    const staged = await $.process.run(['git', 'diff', '--cached', '--name-only', '-z'], { cwd })
-    if (top.exitCode !== 0 || staged.exitCode !== 0) return undefined
-    const base = top.stdout.trim()
-    return new Set(staged.stdout.split('\0').filter(Boolean).map(p => `${base}/${p}`))
-  } catch {
-    // No git here, or the command did not run: the findings are not narrowed.
-    return undefined
-  }
-}
-
-/**
- * The findings this command answers for. A `git commit` answers for its own files alone, so a finding of
- * a file the commit does not hold lets it run. A `push` or a `merge` holds no index to read, so every
- * finding stands there.
- */
-async function scopeOf($: EngineInterface, state: State, command: string): Promise<{ file: string; keys: string[]; lines: Lines }[]> {
-  const all = [...state.open].map(([file, open]) => ({ file, keys: open.keys, lines: open.lines, path: open.path }))
-  if (!isCommit(command) || !isNarrowable(command)) return all
-  const staged = await stagedPaths($, state)
-  return staged === undefined ? all : all.filter(o => staged.has(o.path))
-}
-
-/**
  * The gate of the `deny` mode: it measures every open finding again, so a key the model added and a key
- * the code stopped calling both close it and the command runs. A file this command holds that still lacks
- * a key stops it, and there is no bypass.
+ * the code stopped calling both close it and the command runs. Any finding left stops every commit, push
+ * and merge alike: which files a commit holds is set by commands the shell runs first (`git add x &&
+ * git commit`), so the index read before the command proves nothing, and there is no bypass.
  */
 async function gate($: EngineInterface, state: State, command: string): Promise<string | undefined> {
   if (state.open.size === 0 || !isGuarded(command)) return undefined
@@ -270,12 +241,7 @@ async function gate($: EngineInterface, state: State, command: string): Promise<
   state.catalog = undefined
   await recheckOpen($, state)
   if (state.mode !== 'deny' || state.open.size === 0) return undefined
-  const scoped = await scopeOf($, state, command)
-  if (scoped.length === 0) {
-    $.ui.log(`${state.open.size} file(s) still lack translation keys, and this command holds none of them`)
-    return undefined
-  }
-  return denyText(scoped)
+  return denyText([...state.open].map(([file, open]) => ({ file, keys: open.keys, lines: open.lines })))
 }
 
 async function setMode($: EngineInterface, state: State, word: string): Promise<string> {
