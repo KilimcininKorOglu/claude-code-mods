@@ -217,7 +217,7 @@ Reach L3, starts a long-lived local process, sends turns to a model, and downloa
 - Claude Code's LSP tool has no rename, so a renamed symbol does not move its anchor.
 - A project store whose `project.json` cannot be read, or describes another store, is left out until the file is fixed: its memories are not reminded, nothing merges it, and one red line per session says why.
 - A window whose mod speaks an older protocol than the daemon another window started cannot use it: its line shows `daemon failed: the daemon of pid ... is newer ...`, each command that needs the daemon answers with that reason, and no memory is reminded or saved there until `/reload-plugins`. A newer daemon of the same protocol is used.
-- Stopping a tool call with Escape cuts every daemon request of that moment, so the rules `tool_error` triggers for it are not shown. A cut is no failure: it writes no red line, starts no daemon and leaves the daemon link as it was. A refused question writes no red line either. A request that waited on a relaunch the stop cut launches the daemon itself, and a connection cut at the session start connects again at the next prompt.
+- Stopping a tool call with Escape cuts every daemon request of that moment, so the rules `tool_error` triggers for it are not shown. A cut is no failure: it writes no red line, starts no daemon and leaves the daemon link as it was. A request that waited on a relaunch the stop cut launches the daemon itself, and a connection cut at the session start connects again at the next prompt.
 
 ## Development
 
