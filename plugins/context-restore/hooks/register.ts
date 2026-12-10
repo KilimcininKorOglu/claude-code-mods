@@ -185,7 +185,8 @@ export const register: Register = on => {
     const r = await next(e)
     state.startedAt = await $.clock.now()
     await readSettings($, state)
-    state.root = e.cwd
+    // The start directory: a reload after a Bash cd starts the session in the shell's directory.
+    state.root = await $.session.root()
     state.config = (await $.env.get('CLAUDE_CONFIG_DIR')) || `${(await $.env.get('HOME')) ?? ''}/.claude`
     await $.command.register({ name: 'context-restore', description: 'The current text of a changed skill, command or rules file: status, on, off (context-restore)', argumentHint: '[on | off]', immediate: true })
     return r

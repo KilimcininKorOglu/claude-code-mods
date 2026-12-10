@@ -51,6 +51,8 @@ function world(on: On): World {
   mock.env(on, { HOME: '/Users/u' })
   mock.clock(on, { now: T0 })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
+  // The directory the session started in, which a Bash cd does not move.
+  on('session.root', () => ({ value: '/work' }))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('fs.exists', (_, e) => ({ value: w.files.has(e.path) }))
@@ -108,6 +110,16 @@ describe('context-restore', () => {
     const text = await call($, 'review', 'Review src/a.ts and report.\n')
     expect(text.startsWith('Review src/a.ts and report.\n\ncontext-restore: /Users/u/.claude/commands/review.md changed on disk after this session loaded it.')).toBe(true)
     expect(text.endsWith('Review $ARGUMENTS and list every risk.\n')).toBe(true)
+  })
+
+  test('a reload after a cd still finds the project command of the directory the session started in', async ($, on) => {
+    const w = world(on)
+    // A Bash cd moved the shell, then the module loaded again: the engine starts the session in the shell's directory.
+    await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work/sub' })
+    w.files.set('/work/.claude/commands/deploy.md', { text: 'Deploy $ARGUMENTS and list every risk.\n', mtimeMs: T0 + 10 })
+    const text = await call($, 'deploy', 'Deploy web and report.\n')
+    expect(text.startsWith('Deploy web and report.\n\ncontext-restore: /work/.claude/commands/deploy.md changed on disk after this session loaded it.')).toBe(true)
+    expect(text.endsWith('Deploy $ARGUMENTS and list every risk.\n')).toBe(true)
   })
 
   test('a skill call names the files of its directory the model read and that changed since, until they are read again', async ($, on) => {
