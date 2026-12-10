@@ -56,8 +56,11 @@ function errorText(err: unknown): string {
   return bareError(err instanceof Error ? err.message : String(err))
 }
 
-/** The commit a ref points at, or undefined when GitHub does not answer it. */
-async function resolveSha($: EngineInterface, state: State, use: Unpinned): Promise<string | undefined> {
+/**
+ * The commit a ref points at. Only an answer is kept, so a lookup that failed is asked again at the next edit
+ * that adds the ref; it throws when the action names no GitHub repository or GitHub answers no commit.
+ */
+async function resolveSha($: EngineInterface, state: State, use: Unpinned): Promise<string> {
   const key = `${use.action}@${use.ref}`
   const known = state.shas.get(key)
   if (known !== undefined) return known
