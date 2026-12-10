@@ -17,7 +17,7 @@ Bir düzeltme işe yaramayınca model aynı dosyayı tekrar tekrar düzenlemeye 
 
        edit-loop: this turn edited hooks/a.ts 5 times. Stop editing it, re-read the code path and state the root cause before the next edit.
 
-   Dosya, session'ın başladığı git repository'sinin içindeyse path o repository'nin köküne göre yazılır. Örneğin `plugins/a` içinde açılmış bir session, `plugins/b` altındaki bir dosyayı `plugins/b/x.ts` olarak gösterir. Git repository'sinin dışında path, session'ın başladığı dizine göre yazılır. Bu kök dizin session başında bir kez okunur, çünkü Bash'te çalışan bir `cd` session'ın dizinini değiştirir. Not her dosya ve her turn için bir kez gönderilir. Altıncı ve sonraki düzenlemelerde not gönderilmez.
+   Dosya, session'ın başladığı git repository'sinin içindeyse path o repository'nin köküne göre yazılır. Örneğin `plugins/a` içinde açılmış bir session, `plugins/b` altındaki bir dosyayı `plugins/b/x.ts` olarak gösterir. Git repository'sinin dışında path, session'ın başladığı dizine göre yazılır. Bu kök dizin session'ın başladığı dizinden alınır. Bu yüzden Bash'te çalışan bir `cd` komutu ve ondan sonraki bir yeniden yükleme onu değiştirmez. Not her dosya ve her turn için bir kez gönderilir. Altıncı ve sonraki düzenlemelerde not gönderilmez.
 5. Aynı anda transcript'e tek bir satır yazılır. Bu sayede modele ne söylendiğini görürsünüz. Satırda talimat yoktur, sadece sorun vardır:
 
        edit-loop: 5th edit of hooks/a.ts in this turn

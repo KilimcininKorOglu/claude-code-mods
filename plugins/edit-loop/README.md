@@ -17,7 +17,7 @@ When a fix does not work, the model tends to edit the same file again, and again
 
        edit-loop: this turn edited hooks/a.ts 5 times. Stop editing it, re-read the code path and state the root cause before the next edit.
 
-   The path is relative to the git repository the session started in when the file is inside it, so a session opened in `plugins/a` shows a file of `plugins/b` as `plugins/b/x.ts`. Outside a git repository the path is relative to the directory the session started in. That root is read once at the session's start, because a Bash `cd` moves the session's own directory. The note comes once per file and turn; the sixth and later edits get none.
+   The path is relative to the git repository the session started in when the file is inside it, so a session opened in `plugins/a` shows a file of `plugins/b` as `plugins/b/x.ts`. Outside a git repository the path is relative to the directory the session started in. That root comes from the directory the session started in, so neither a Bash `cd` nor a hooks reload after it moves it. The note comes once per file and turn; the sixth and later edits get none.
 5. At the same moment you get one line in the transcript, so you see what the model was told. It holds the finding alone, without the instruction:
 
        edit-loop: 5th edit of hooks/a.ts in this turn
