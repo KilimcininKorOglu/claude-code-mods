@@ -2,6 +2,7 @@ import type { Memory } from '../hooks/shared/model.ts'
 import { attributionsOf, personWordsIn } from '../hooks/shared/attribution.ts'
 import { writeDays, type RecordDates } from '../hooks/shared/days.ts'
 import { namesOf } from '../hooks/shared/names.ts'
+import { cutAt } from '../hooks/shared/text.ts'
 import { refused } from './errors.ts'
 import type { Op } from './op.ts'
 import { audit, readMemory, selectMemories, sql } from './rows.ts'
@@ -56,7 +57,7 @@ export function datedMemories(op: Op, limit: number, version: string, skip: (id:
 /** Records a failed rewrite under `version`, with what the answer lacked. */
 export function redateFailed(op: Op, request: { id: string; reason: string; version: string; sessionId?: string }): void {
   if (readMemory(op.store.db, request.id) === undefined) throw refused(`${request.id} is not a memory of this store`)
-  audit(op.store, op.now, 'memory.redate_failed', { memoryId: request.id, sessionId: request.sessionId, detail: { reason: request.reason.slice(0, 500), version: request.version } })
+  audit(op.store, op.now, 'memory.redate_failed', { memoryId: request.id, sessionId: request.sessionId, detail: { reason: cutAt(request.reason, 500), version: request.version } })
 }
 
 /** What is wrong with `text` as the old memory without its write days, or undefined when nothing is. */

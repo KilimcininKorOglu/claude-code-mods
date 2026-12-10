@@ -3,6 +3,17 @@
  * because both the hooks environment and Node import this file.
  */
 
+const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+
+/**
+ * The start of a text within `max` UTF-16 code units, ended where a character ends: a cut inside
+ * a character would leave half a surrogate pair or half a flag, which reads as a broken glyph.
+ */
+export function cutAt(text: string, max: number): string {
+  if (text.length <= max) return text
+  return text.slice(0, GRAPHEMES.segment(text).containing(max)?.index ?? max)
+}
+
 /** Collapses every run of whitespace to one space and trims the ends. */
 export function collapseSpace(text: string): string {
   return text.replace(/\s+/g, ' ').trim()

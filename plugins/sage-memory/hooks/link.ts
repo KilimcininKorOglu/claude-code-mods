@@ -3,6 +3,7 @@
  * reply envelope and the lines the person reads. Pure code; `register.tsx` makes every call.
  */
 import type { EmbedState, Launch, Reply, SetupJob } from './shared/protocol'
+import { cutAt } from './shared/text'
 
 /** The Node the daemon needs: TypeScript type stripping by default (22.18) and `node:sqlite` without a flag (22.13). */
 export const MIN_NODE = '22.18'
@@ -19,7 +20,7 @@ export function nodeProblem(stdout: string): string | null {
   try {
     facts = JSON.parse(stdout.trim()) as Partial<NodeFacts>
   } catch {
-    return `node printed no facts: ${stdout.trim().slice(0, 120) || 'nothing'}`
+    return `node printed no facts: ${cutAt(stdout.trim(), 120) || 'nothing'}`
   }
   const typed = facts.typescript === 'strip' || facts.typescript === 'transform'
   if (typed && facts.sqlite === true) return null
@@ -35,7 +36,12 @@ export function launchOf(stdout: string): Launch {
   } catch {
     // Not JSON: the launcher failed before it could print its line; the text says why.
   }
-  return { ready: false, error: `the launcher printed no outcome: ${line.slice(0, 200) || 'nothing'}` }
+  return { ready: false, error: `the launcher printed no outcome: ${cutAt(line, 200) || 'nothing'}` }
+}
+
+/** Why a Node probe that exited with an error cannot run the daemon: the start of what it printed. */
+export function nodeFailure(stderr: string): string {
+  return `node did not run: ${cutAt(stderr.trim(), 200)}`
 }
 
 /** The daemon's token from `server.json`. */

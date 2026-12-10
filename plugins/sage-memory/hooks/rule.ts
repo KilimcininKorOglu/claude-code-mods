@@ -1,4 +1,5 @@
 import { MAX_NOTE_CHARS, type Anchor, type Memory, type SimilarMemory } from './shared/model'
+import { cutAt } from './shared/text'
 
 /** The most tokens the rule question's answer may take; a thinking job model spends its reasoning from the same budget. */
 export const RULE_TOKENS = 2048
@@ -71,7 +72,7 @@ export type Settled = { outcome: 'same'; id: string } | { outcome: 'extended'; i
 /** The stream line of a write that wrote no new memory, or undefined for one that did. */
 export function settledLine(settled: Settled): { text: string; kind: 'ok' | 'warn' | 'error' } | undefined {
   if (settled.outcome === 'same') return { text: `not written: ${settled.id} already states it`, kind: 'ok' }
-  if (settled.outcome === 'extended') return { text: `added to ${settled.id}, now ${settled.memory.id}: ${settled.memory.text.slice(0, 80)}`, kind: 'warn' }
+  if (settled.outcome === 'extended') return { text: `added to ${settled.id}, now ${settled.memory.id}: ${cutAt(settled.memory.text, 80)}`, kind: 'warn' }
   return settled.outcome === 'unjudged' ? { text: 'not written: the job model gave no verdict on the related memories', kind: 'error' } : undefined
 }
 

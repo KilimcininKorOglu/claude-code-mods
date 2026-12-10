@@ -2,6 +2,7 @@ import type { Memory, RememberInput } from '../hooks/shared/model.ts'
 import { MAX_NOTE_CHARS } from '../hooks/shared/model.ts'
 import { refused } from './errors.ts'
 import { namesOf } from '../hooks/shared/names.ts'
+import { cutAt } from '../hooks/shared/text.ts'
 import type { Op } from './op.ts'
 import { syncEdges } from './graph.ts'
 import { remember } from './remember.ts'
@@ -64,7 +65,7 @@ export function longMemories(op: Op, limit: number, version: string, skip: (id: 
 /** Records a failed rewrite of a memory under `version`, with what the job model's answer lacked. */
 export function shortenFailed(op: Op, request: { id: string; reason: string; version: string; sessionId?: string }): void {
   if (readMemory(op.store.db, request.id) === undefined) throw refused(`${request.id} is not a memory of this store`)
-  audit(op.store, op.now, 'memory.shorten_failed', { memoryId: request.id, sessionId: request.sessionId, detail: { reason: request.reason.slice(0, 500), version: request.version } })
+  audit(op.store, op.now, 'memory.shorten_failed', { memoryId: request.id, sessionId: request.sessionId, detail: { reason: cutAt(request.reason, 500), version: request.version } })
 }
 
 /** The old memory's fields a part carries, so it is found, reminded and kept as the old one was. */

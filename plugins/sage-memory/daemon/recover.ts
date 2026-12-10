@@ -1,5 +1,5 @@
 import { STATE_DAYS, type BackfillFilter, type BackfillRecord, type BackfillReport, type Memory } from '../hooks/shared/model.ts'
-import { textKey } from '../hooks/shared/text.ts'
+import { cutAt, textKey } from '../hooks/shared/text.ts'
 import { conflict } from './errors.ts'
 import { syncEdges } from './graph.ts'
 import { checkOwner, mustRead, type Op } from './op.ts'
@@ -111,7 +111,7 @@ export function recoverMemory(op: Op, request: { id: string; reason?: string; se
 }
 
 function recordOf(memory: Memory, reason: string): BackfillRecord {
-  return { originalId: memory.id, reason, kind: memory.kind, scope: memory.scope, textPreview: memory.text.slice(0, 200), deletedAt: memory.updatedAt }
+  return { originalId: memory.id, reason, kind: memory.kind, scope: memory.scope, textPreview: cutAt(memory.text, 200), deletedAt: memory.updatedAt }
 }
 
 /** One scope, one owner, one text: the same knowledge. */

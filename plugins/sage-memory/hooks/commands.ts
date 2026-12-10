@@ -27,6 +27,7 @@ import {
   type UpdatePatch,
   type VerifyReport,
 } from './shared/model'
+import { cutAt } from './shared/text'
 
 /** Splits an argument into words; a word in double or single quotes keeps its spaces. */
 export function wordsOf(args: string): string[] {
@@ -212,7 +213,7 @@ export function patchOf(flags: Flags): UpdatePatch {
 // ── Lines ──────────────────────────────────────────────────────────────
 
 export function memoryLine(m: Memory): string {
-  return `${m.id} [${m.kind} · ${m.scope} · ${m.status}] ${m.text.replace(/\s+/g, ' ').slice(0, 160)}`
+  return `${m.id} [${m.kind} · ${m.scope} · ${m.status}] ${cutAt(m.text.replace(/\s+/g, ' '), 160)}`
 }
 
 export function listText(memories: readonly Memory[], empty: string): string {
@@ -281,7 +282,7 @@ export function statsText(stats: { project: StoreStats; global: StoreStats }): s
 
 export function candidatesText(candidates: readonly Candidate[]): string {
   if (candidates.length === 0) return 'no pending candidate'
-  return candidates.map(c => `${c.id} [${c.kind}${c.suggestedAction !== undefined ? ` · ${c.suggestedAction}` : ''}${c.targetMemoryId !== undefined ? ` · for ${c.targetMemoryId}` : ''}] ${c.text.slice(0, 120)}${c.reviewReason !== undefined ? ` (${c.reviewReason})` : ''}`).join('\n')
+  return candidates.map(c => `${c.id} [${c.kind}${c.suggestedAction !== undefined ? ` · ${c.suggestedAction}` : ''}${c.targetMemoryId !== undefined ? ` · for ${c.targetMemoryId}` : ''}] ${cutAt(c.text, 120)}${c.reviewReason !== undefined ? ` (${c.reviewReason})` : ''}`).join('\n')
 }
 
 export function verifyText(report: VerifyReport): string {
@@ -398,8 +399,13 @@ export type ImportTally = { added: number; exact: number; extended: number; cove
 export function tallySettled(tally: ImportTally, text: string, settled: Settled): void {
   if (settled.outcome === 'added') tally.added += 1
   else if (settled.outcome === 'extended') tally.extended += 1
-  else if (settled.outcome === 'same') tally.covered.push(`"${text.slice(0, 60)}" is stated by ${settled.id}`)
-  else tally.similar.push(`"${text.slice(0, 60)}": the job model gave no verdict on its related memories`)
+  else if (settled.outcome === 'same') tally.covered.push(`"${cutAt(text, 60)}" is stated by ${settled.id}`)
+  else tally.similar.push(`"${cutAt(text, 60)}": the job model gave no verdict on its related memories`)
+}
+
+/** The line of an imported bullet the store refused: its start and why. */
+export function refusedLine(text: string, reason: string): string {
+  return `${cutAt(text, 60)}: ${reason}`
 }
 
 /** The report of an import; each bullet that was not written is named. */

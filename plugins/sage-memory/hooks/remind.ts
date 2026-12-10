@@ -5,7 +5,7 @@
  */
 import { wordLine, type Line } from './link'
 import { firesInSubagent, type Anchor, type Memory, type Ranked, type Rejection } from './shared/model'
-import { collapseSpace, textKey } from './shared/text'
+import { collapseSpace, cutAt, textKey } from './shared/text'
 
 /** Tools that read a file; each one's result carries the active memories about it. */
 const READ_TOOLS = new Set(['Read', 'Grep', 'Glob', 'LSP'])
@@ -80,7 +80,7 @@ function ownPath(path: string, root: string): string {
 export function queryOf(calls: readonly ToolCall[], paths: readonly string[], tasks: readonly string[], root: string): string {
   const pathTerms = paths.map(path => ownPath(path, root).split(/[/\\._-]+/).join(' '))
   const patterns = calls.map(patternOf).filter((pattern): pattern is string => pattern !== undefined)
-  return collapseSpace([...pathTerms, ...patterns, ...tasks].join(' ')).slice(0, 2000)
+  return cutAt(collapseSpace([...pathTerms, ...patterns, ...tasks].join(' ')), 2000)
 }
 
 /** The subjects of the tasks a TaskList result holds in progress. */

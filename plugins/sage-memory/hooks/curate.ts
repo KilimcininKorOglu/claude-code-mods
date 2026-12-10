@@ -9,6 +9,7 @@
  */
 import { anchorsOf, confidenceOf, importanceOf, keptKind, kindOf, operationsOf } from './consolidate'
 import { faint, listed, partsLine, type Line } from './link'
+import { cutAt } from './shared/text'
 import { heldStale, isProtected, MAX_NOTE_CHARS, MODEL_KINDS, PERSISTENCES, type Anchor, type Memory, type RememberInput, type UpdatePatch } from './shared/model'
 
 /** 2.1.288 enforces this timeout on a timer-launched call; 30 s cut the curator's answer as aborted. */
@@ -62,7 +63,7 @@ function candidateLine(memory: Memory): string {
 }
 
 export function curatorPrompt(written: readonly string[], summary: string, targets: readonly Memory[]): string {
-  return `Modified files:\n${written.length > 0 ? written.join(', ') : '(none)'}\n\nSession summary:\n${summary.slice(0, SUMMARY_CHARS)}\n\nCandidate memories:\n${targets.map(candidateLine).join('\n')}\n\nReview candidate memories against session changes and return JSON operations.`
+  return `Modified files:\n${written.length > 0 ? written.join(', ') : '(none)'}\n\nSession summary:\n${cutAt(summary, SUMMARY_CHARS)}\n\nCandidate memories:\n${targets.map(candidateLine).join('\n')}\n\nReview candidate memories against session changes and return JSON operations.`
 }
 
 /**

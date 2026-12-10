@@ -8,6 +8,7 @@ import {
   launchOf,
   listed,
   NODE_PROBE,
+  nodeFailure,
   nodeProblem,
   partsLine,
   setupText,
@@ -101,6 +102,7 @@ import {
   type ImportTally,
   listText,
   patchOf as flagPatchOf,
+  refusedLine,
   rememberInputOf,
   statsText,
   verifyText,
@@ -381,7 +383,7 @@ async function layoutFor($: EngineInterface): Promise<Layout> {
 
 async function checkNode($: EngineInterface): Promise<void> {
   const r = await within($, NODE_MS, 'node', $.process.run(['node', '-p', NODE_PROBE], { timeoutMs: NODE_MS }))
-  const problem = r.exitCode === 0 ? nodeProblem(r.stdout) : `node did not run: ${r.stderr.trim().slice(0, 200)}`
+  const problem = r.exitCode === 0 ? nodeProblem(r.stdout) : nodeFailure(r.stderr)
   if (problem !== null) throw new Error(problem)
 }
 
@@ -767,7 +769,7 @@ async function importOne($: EngineInterface, state: State, input: RememberInput,
     else if (r.outcome === 'similar') tallySettled(tally, input.text, await settleRule($, state, input, r.similar, 'author'))
     else tally.exact += 1
   } catch (err) {
-    tally.refused.push(`${input.text.slice(0, 60)}: ${errorText(err)}`)
+    tally.refused.push(refusedLine(input.text, errorText(err)))
   }
 }
 

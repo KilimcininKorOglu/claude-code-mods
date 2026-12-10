@@ -1,5 +1,6 @@
 import type { Op } from './op.ts'
 import { audit, sql } from './rows.ts'
+import { cutAt } from '../hooks/shared/text.ts'
 
 /**
  * Usage counters. They live in the record's JSON alone: the revision, `updated_at` (the content's
@@ -39,7 +40,7 @@ export function recordReminder(op: Op, ids: readonly string[], trigger: string, 
  */
 export function recordJudged(op: Op, judged: readonly string[], followed: readonly string[], sessionId: string | undefined, evidence: Readonly<Record<string, unknown>> = {}): void {
   const kept = [...new Set(followed)]
-  const cited = Object.fromEntries(kept.flatMap(id => (typeof evidence[id] === 'string' ? [[id, (evidence[id] as string).slice(0, MAX_EVIDENCE)]] : [])))
+  const cited = Object.fromEntries(kept.flatMap(id => (typeof evidence[id] === 'string' ? [[id, cutAt(evidence[id] as string, MAX_EVIDENCE)]] : [])))
   audit(op.store, op.now, 'memory.judged', { sessionId, detail: { memoryIds: [...new Set(judged)], followed: kept, evidence: cited } })
 }
 
@@ -51,7 +52,7 @@ export type HeldEntry = { id: string; gate: string; reason: string }
  * so `for_file` can say why a note did not come. No counter changes.
  */
 export function recordHeld(op: Op, held: readonly HeldEntry[], trigger: string, paths: readonly string[], sessionId: string | undefined): void {
-  for (const entry of held) audit(op.store, op.now, 'memory.held', { memoryId: entry.id, sessionId, detail: { gate: entry.gate, reason: entry.reason.slice(0, MAX_EVIDENCE), trigger, paths: paths.slice(0, 8) } })
+  for (const entry of held) audit(op.store, op.now, 'memory.held', { memoryId: entry.id, sessionId, detail: { gate: entry.gate, reason: cutAt(entry.reason, MAX_EVIDENCE), trigger, paths: paths.slice(0, 8) } })
 }
 
 /** The most of one memory's evidence the log keeps. */

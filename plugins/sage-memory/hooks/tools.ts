@@ -5,6 +5,7 @@
  * code; `register.tsx` makes every call.
  */
 import { openingOf, scopeLabel, wordLine, type Line } from './link'
+import { cutAt } from './shared/text'
 import { ANCHOR_TYPES, heldStale, kindGuide, KINDS, MAX_NOTE_CHARS, MODEL_KINDS, MODEL_SOURCES, PERSISTENCES, SCOPES, sourceTypeOf, STATUSES, TRIGGER_EVENTS, VERIFY_DEPTHS, type Memory, type RememberResult, type SimilarMemory } from './shared/model'
 
 type Schema = Record<string, unknown>
@@ -434,7 +435,7 @@ function forgotLine(input: Input, value: unknown): Line | undefined {
 
 const EDIT_LINES: Record<string, (input: Input, value: unknown) => Line | undefined> = {
   remember: rememberedLine,
-  update: input => modelLine('updated', 'warn', ` ${String(input.id)}${typeof input.text === 'string' ? `: "${input.text.slice(0, 80)}"` : ''}`),
+  update: input => modelLine('updated', 'warn', ` ${String(input.id)}${typeof input.text === 'string' ? `: "${cutAt(input.text, 80)}"` : ''}`),
   delete: input => modelLine('deleted', 'error', ` ${String(input.id)}${reasonOf(input)}`),
   forget: forgotLine,
 }
@@ -455,7 +456,7 @@ const MAX_RESULT = 60_000
 /** A daemon answer as the model reads it: JSON, cut with a note past `MAX_RESULT`. */
 export function resultText(value: unknown): string {
   const text = JSON.stringify(value, null, 1) ?? 'null'
-  return text.length <= MAX_RESULT ? text : `${text.slice(0, MAX_RESULT)}\n[cut at ${MAX_RESULT} of ${text.length} characters; narrow the request with limit or a filter]`
+  return text.length <= MAX_RESULT ? text : `${cutAt(text, MAX_RESULT)}\n[cut at ${MAX_RESULT} of ${text.length} characters; narrow the request with limit or a filter]`
 }
 
 /**

@@ -7,6 +7,7 @@
  * digests were most of what triage found as noise. Pure code; `register.tsx` makes every call.
  */
 import { openingOf, scopeLabel, wordLine, type Line } from './link'
+import { cutAt } from './shared/text'
 import { ANCHOR_TYPES, isProtected, KIND_MEANINGS, MAX_NOTE_CHARS, MODEL_KINDS, oneOf, PATH_ANCHOR_TYPES, sourceTypeOf, STATE_DAYS, STRUCTURAL_KINDS, type Anchor, type AnchorType, type Audience, type Kind, type Memory, type RememberInput } from './shared/model'
 
 /** The model the LLM jobs use until the person names another with `/sage-memory model`. */
@@ -54,7 +55,7 @@ const SENSITIVE = /(?:password|passwd|secret|token|api[_-]?key|authorization|bea
 
 /** A command as evidence: one line, cut at 300 characters, and hidden when it carries a credential. */
 export function safeCommand(value: string): string | undefined {
-  const command = value.trim().replace(/\s+/g, ' ').slice(0, 300)
+  const command = cutAt(value.trim().replace(/\s+/g, ' '), 300)
   if (command === '') return undefined
   return SENSITIVE.test(command) ? '[redacted sensitive command]' : command
 }
@@ -81,9 +82,9 @@ export function evidenceText(root: string, turn: TurnEvidence, completed: readon
     readFiles: turn.read.map(path => relativeTo(root, path)),
     writtenFiles: turn.written.map(path => relativeTo(root, path)),
     commands: turn.commands.slice(-10),
-    completedTasks: completed.slice(-10).map(task => task.slice(0, 240)),
+    completedTasks: completed.slice(-10).map(task => cutAt(task, 240)),
   }
-  return JSON.stringify(evidence, null, 2).slice(0, EVIDENCE_CHARS)
+  return cutAt(JSON.stringify(evidence, null, 2), EVIDENCE_CHARS)
 }
 
 /** The kinds the consolidator may write, one `- "kind": meaning` line each, from the meanings the remember tool shows. */
@@ -279,7 +280,7 @@ export const MAX_ASKED = 3
 const ASKED_CHARS = 1500
 
 function askedBlock(asked: readonly string[]): string {
-  return listBlock('What the person wrote in this turn', asked.map(text => text.slice(0, ASKED_CHARS)), '', '\n\n')
+  return listBlock('What the person wrote in this turn', asked.map(text => cutAt(text, ASKED_CHARS)), '', '\n\n')
 }
 
 /** How many memories reminded by relevance the consolidator judges at most, the newest kept. */
@@ -293,7 +294,7 @@ export function judgedNext(judged: readonly Memory[], sent: readonly Memory[]): 
 }
 
 function remindedBlock(reminded: readonly Memory[]): string {
-  return listBlock('Memories the assistant was reminded of in this turn', reminded.map(memory => `${memory.id}: ${memory.text.slice(0, JUDGED_CHARS)}`), '\n\n')
+  return listBlock('Memories the assistant was reminded of in this turn', reminded.map(memory => `${memory.id}: ${cutAt(memory.text, JUDGED_CHARS)}`), '\n\n')
 }
 
 /**
@@ -303,7 +304,7 @@ function remindedBlock(reminded: readonly Memory[]): string {
  */
 export function consolidatorPrompt(asked: readonly string[], answer: string, evidence: string, existing: readonly Memory[], reminded: readonly Memory[] = [], now = Date.now()): string {
   const task = reminded.length === 0 ? 'the candidates' : 'the candidates and the judged memories'
-  const answerBlock = answer.trim() === '' ? '' : `Answer that ended the turn:\n${answer.slice(0, SUMMARY_CHARS)}\n\n`
+  const answerBlock = answer.trim() === '' ? '' : `Answer that ended the turn:\n${cutAt(answer, SUMMARY_CHARS)}\n\n`
   const today = `Today: ${new Date(now).toISOString().slice(0, 10)}\n\n`
   return `${today}${askedBlock(asked)}${answerBlock}Grounding evidence from this turn:\n${evidence}${existingBlock(existing)}${remindedBlock(reminded)}\n\nReview the turn and return ${task} as JSON.`
 }
@@ -385,7 +386,7 @@ export function confidenceOf(value: unknown): number {
 }
 
 function trimmed(value: unknown, max: number): string | undefined {
-  return typeof value === 'string' && value.trim() !== '' ? value.trim().slice(0, max) : undefined
+  return typeof value === 'string' && value.trim() !== '' ? cutAt(value.trim(), max) : undefined
 }
 
 /** A path inside the project, relative to its root, or undefined for one that lies outside it. */
