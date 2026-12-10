@@ -615,7 +615,6 @@ export async function isLiveInLog(q: LogQuestion, id: string): Promise<boolean> 
   return liveIdsOf(text, q.cache.live.ids).has(id)
 }
 
-/** The log's own lines, newest last, cut to what one file keeps. */
 /** The part of the engine's file system a log write needs. */
 export type LogFs = {
   exists(path: string): Promise<boolean>
@@ -638,6 +637,7 @@ export function logLines(text: string): string[] {
   return text.split('\n').filter(line => line.trim() !== '')
 }
 
+/** The log's own lines, newest last, cut to what one file keeps. */
 export function logKept(lines: readonly string[], line: string): string[] {
   return [...lines, line].slice(-LOG_MAX)
 }
