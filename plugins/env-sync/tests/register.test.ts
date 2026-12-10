@@ -326,4 +326,45 @@ describe('env-sync', () => {
     await end('t2')
     expect(w.logs.slice(1)).toEqual(['the turn end step failed, no implementation for store.get'])
   })
+
+  // A note is owed to the mod as it stands at the prompt: one turned off since the turn ended owes nothing.
+  test('a note owed at the turn end is not sent once another window turned the mod off', async ($, on) => {
+    const w = world(on)
+    const notes: string[][] = []
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    on('prompt.submit', (_, e) => {
+      notes.push([...(e.context ?? [])])
+      return { text: e.text }
+    })
+    const prompt = (text: string) => $.prompt.submit({ text, origin: { kind: 'composer' }, wait: false })
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m pay' })
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+    w.store.set('enabled', false)
+    await prompt('off')
+    // Turned on again, the mod still owes nothing until a turn ends.
+    w.store.set('enabled', true)
+    await prompt('on')
+    expect(notes).toEqual([[], []])
+  })
+
+  // A prompt step that cannot read the settings lets the prompt go on, and the note stays owed.
+  test('a prompt whose step fails goes on without the note and leaves it owed for the next prompt', async ($, on) => {
+    const w = world(on)
+    const notes: string[][] = []
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    on('prompt.submit', (_, e) => {
+      notes.push([...(e.context ?? [])])
+      return { text: e.text }
+    })
+    const prompt = (text: string) => $.prompt.submit({ text, origin: { kind: 'composer' }, wait: false })
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m pay' })
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+    w.storeFails = true
+    await prompt('locked')
+    expect(notes).toEqual([[]])
+    expect(w.logs.slice(1)).toEqual(['the prompt step failed, no implementation for store.get'])
+    w.storeFails = undefined
+    await prompt('free')
+    expect(notes[1]).toEqual(['env-sync: .env.example still lacks 1 env variable(s) the code reads: STRIPE_KEY (src/pay.ts). Add them to .env.example with a placeholder value, or take the reads out.'])
+  })
 })
