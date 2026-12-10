@@ -70,7 +70,7 @@ async function readSettings($: EngineInterface, state: State): Promise<void> {
   if (!was || state.enabled || state.open.length === 0) return
   await mergeStoredKeys($, state)
   forgetOpen(state)
-  await saveOpen($, state)
+  await saveOpen($, state.root, state.open, state.keys)
 }
 
 /** The finding the person reads: the sidebar while it is open, else one transcript line. */
@@ -110,11 +110,13 @@ async function mergeStoredKeys($: EngineInterface, state: State): Promise<void> 
  * Keeps the open finding in `$.store`, so a module loaded again (`/reload-plugins`, an update, a restart)
  * still closes the red entries the one before it wrote. After `off` the paths are gone but the keys stay,
  * so the first clean tree after `on` still clears what was drawn. Every writer runs `mergeStoredKeys` first,
- * so the write keeps the keys another window stored.
+ * so the write keeps the keys another window stored. It takes the values it writes, so a caller can write
+ * before it changes the window and a write the store refuses leaves the window as it was.
  */
-async function saveOpen($: EngineInterface, state: State): Promise<void> {
-  if (state.open.length === 0 && state.keys.size === 0) await $.store.delete(openKey(state.root))
-  else await $.store.set(openKey(state.root), { paths: state.open, keys: [...state.keys] })
+async function saveOpen($: EngineInterface, root: string, paths: string[], keys: Iterable<string>): Promise<void> {
+  const list = [...new Set(keys)]
+  if (paths.length === 0 && list.length === 0) await $.store.delete(openKey(root))
+  else await $.store.set(openKey(root), { paths, keys: list })
 }
 
 /**
@@ -185,16 +187,18 @@ async function afterTurn($: EngineInterface, state: State): Promise<void> {
     state.open = []
     state.owed = false
     await dropEntries($, state)
-    await saveOpen($, state)
+    await saveOpen($, state.root, state.open, state.keys)
     await toPerson($, sectionKey('clean'), doneLines(), doneText())
     return
   }
   if (isSame(state.open, paths)) return
+  const key = sectionKey(`dirty-${paths.length}`)
+  // The store is written first: a write it refuses leaves the window as it was, so the next turn measures
+  // the same tree as new and reports it, and no note or red entry goes out for a finding the store lacks.
+  await saveOpen($, state.root, paths, [...state.keys, key])
   state.open = paths
   state.owed = true
-  const key = sectionKey(`dirty-${paths.length}`)
   state.keys.add(key)
-  await saveOpen($, state)
   await toPerson($, key, sidebarLines(paths), logText(paths))
 }
 
@@ -204,7 +208,7 @@ async function setEnabled($: EngineInterface, state: State, on: boolean): Promis
   await $.store.set(ENABLED_KEY, on)
   if (!on) {
     forgetOpen(state)
-    await saveOpen($, state)
+    await saveOpen($, state.root, state.open, state.keys)
   }
   return on ? 'on: the tree is measured at the end of each turn' : 'off: the tree is not measured'
 }

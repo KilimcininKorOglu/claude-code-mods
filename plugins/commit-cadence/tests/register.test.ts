@@ -55,6 +55,8 @@ type World = {
   rootFails?: true
   /** The store keys whose read fails while the others answer. */
   unreadable?: string[]
+  /** The store keys whose write or delete fails while the others are kept. */
+  unwritable?: string[]
   /** How many times the start directory was read. */
   roots: number
   /** A store read held until the test releases it. */
@@ -71,8 +73,16 @@ function world(on: On, store: Record<string, unknown> = {}): World {
     if (w.storeFails || w.unreadable?.includes(e.key)) throw new Error('the store is not readable')
     return { value: store[e.key] }
   })
-  on('store.set', (_, e) => { store[e.key] = JSON.parse(JSON.stringify(e.value)); return { value: undefined } })
-  on('store.delete', (_, e) => { delete store[e.key]; return { value: undefined } })
+  on('store.set', (_, e) => {
+    refuseWrite(w, e.key)
+    store[e.key] = JSON.parse(JSON.stringify(e.value))
+    return { value: undefined }
+  })
+  on('store.delete', (_, e) => {
+    refuseWrite(w, e.key)
+    delete store[e.key]
+    return { value: undefined }
+  })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.cwd', () => ({ value: w.cwd ?? '/work' }))
   on('session.root', () => {
@@ -106,6 +116,11 @@ function park(w: World, at: string): { reached: Promise<void>; release: () => vo
   const gate = new Promise<void>(r => { release = r })
   w.park = { at, arrive, gate }
   return { reached, release }
+}
+
+/** Fails a write or a delete of a key the world holds as unwritable. */
+function refuseWrite(w: World, key: string): void {
+  if (w.unwritable?.includes(key)) throw new Error('the store is not writable')
 }
 
 /** Holds a read at the parked key once; every other read passes at once. */
@@ -427,6 +442,82 @@ describe('commit-cadence', () => {
     await $.turn.complete(turn())
     expect(w.logs.at(-1)).toBe('2 uncommitted file(s): src/app.ts, src/new.ts')
     expect([...(openOf(store['open:/work'])?.keys ?? [])].sort()).toEqual(['dirty-2', 'dirty-3'])
+  })
+
+  // The person's decision on a turn end the store refuses to keep: nothing changes, the failure is said once,
+  // and the next turn measures the tree again and reports it.
+  test('a dirty tree the store refuses to keep reports nothing, says so once, and the next turn reports it once the store answers', async ($, on) => {
+    const store: Record<string, unknown> = {}
+    const w = world(on, store)
+    await started($)
+    w.unwritable = ['open:/work']
+    w.status = DIRTY
+    await $.turn.complete(turn())
+    await $.turn.complete(turn())
+    expect(w.logs).toEqual(['the turn end step failed, no implementation for store.set'])
+    expect(store['open:/work']).toBe(undefined)
+    await $.prompt.submit(prompt())
+    expect(w.contexts.at(-1)).toBe(undefined)
+    w.unwritable = undefined
+    await $.turn.complete(turn())
+    expect(w.logs.at(-1)).toBe('2 uncommitted file(s): src/app.ts, src/new.ts')
+    expect(store['open:/work']).toEqual({ paths: ['src/app.ts', 'src/new.ts'], keys: ['dirty-2'] })
+    await $.prompt.submit(prompt())
+    expect(w.contexts.at(-1)).toEqual([noteText(['src/app.ts', 'src/new.ts'])])
+  })
+
+  test('a dirty tree the store refuses to keep leaves the finding another window stored as it was', async ($, on) => {
+    const store: Record<string, unknown> = {}
+    const w = world(on, store)
+    await started($)
+    store['open:/work'] = { paths: ['src/other.ts'], keys: ['dirty-3'] }
+    w.unwritable = ['open:/work']
+    w.status = DIRTY
+    await $.turn.complete(turn())
+    expect(store['open:/work']).toEqual({ paths: ['src/other.ts'], keys: ['dirty-3'] })
+  })
+
+  test('a changed tree the store refuses to keep sends no note, after the note of the tree before it went', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.status = DIRTY
+    await $.turn.complete(turn())
+    await $.prompt.submit(prompt())
+    expect(w.contexts.at(-1)).toEqual([noteText(['src/app.ts', 'src/new.ts'])])
+    w.status = ' M src/app.ts\0'
+    w.unwritable = ['open:/work']
+    await $.turn.complete(turn())
+    await $.prompt.submit(prompt())
+    expect(w.contexts.at(-1)).toBe(undefined)
+  })
+
+  test('a clean tree after a dirty one the store refused to keep says nothing, as nobody read a finding', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.unwritable = ['open:/work']
+    w.status = DIRTY
+    await $.turn.complete(turn())
+    w.unwritable = undefined
+    w.status = ''
+    await $.turn.complete(turn())
+    expect(w.logs).toEqual(['the turn end step failed, no implementation for store.set'])
+  })
+
+  test('a clean tree the store refuses to forget keeps the stored finding, and the next turn closes it once the store answers', async ($, on) => {
+    const store: Record<string, unknown> = {}
+    const w = world(on, store)
+    await started($)
+    w.status = DIRTY
+    await $.turn.complete(turn())
+    w.status = ''
+    w.unwritable = ['open:/work']
+    await $.turn.complete(turn())
+    expect(w.logs.at(-1)).toBe('the turn end step failed, no implementation for store.delete')
+    expect(store['open:/work']).toEqual({ paths: ['src/app.ts', 'src/new.ts'], keys: ['dirty-2'] })
+    w.unwritable = undefined
+    await $.turn.complete(turn())
+    expect(w.logs.at(-1)).toBe('the working tree is clean again')
+    expect(store['open:/work']).toBe(undefined)
   })
 
   test('a prompt whose step fails goes on as typed, writes one line, and the note waits for the next prompt', async ($, on) => {
