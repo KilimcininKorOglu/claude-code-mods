@@ -61,6 +61,8 @@ type World = {
   /** When set, each directory belongs to the repository whose root holds it, and a commit moves the HEAD of those in `moves`. */
   repos?: { root: string; head: string; next: string }[]
   moves: Set<string>
+  /** Files that are there and cannot be read, as when another process holds them. */
+  readFails: Set<string>
 }
 
 function answer(exitCode: number, stdout: string) {
@@ -93,7 +95,7 @@ function world(on: On): World {
   const w: World = {
     head: 'aaa', next: 'bbb', files: new Map([[`${ROOT}/.env.example`, 'DB_URL=postgres://localhost/app\n'], [PAY, SOURCE]]),
     argv: [], ran: [], logs: [], commitFails: false, showFails: false, notRepo: false, reflog: 'commit: pay', store: new Map(), top: ROOT,
-    outside: new Set(), moves: new Set(),
+    outside: new Set(), moves: new Set(), readFails: new Set(),
   }
   on('store.get', (_, e) => {
     if (w.storeFails === true) throw new Error('the store file is locked')
@@ -113,7 +115,10 @@ function world(on: On): World {
   // The session started in the repository's subdirectory, so the repository it belongs to is ROOT.
   on('session.root', () => ({ value: `${ROOT}/src` }))
   on('fs.exists', (_, e) => ({ value: exists(w, e.path) }))
-  on('fs.read', (_, e) => ({ value: w.files.get(e.path) ?? '' }) as never)
+  on('fs.read', (_, e) => {
+    if (w.readFails.has(e.path)) throw new Error('the file is locked')
+    return { value: w.files.get(e.path) ?? '' } as never
+  })
   on('process.run', (_, e) => {
     const cmd = e.argv.join(' ')
     w.argv.push(cmd)
@@ -255,6 +260,17 @@ describe('env-sync', () => {
     expect(r.context?.length).toBe(2)
     expect(r.context).toContain(NOTE)
     expect(r.context?.some(note => note.includes(`${OTHER}/.env.example`))).toBe(true)
+  })
+
+  // README item 2: each repository a command committed in gets its note. The unreadable one comes first, so a
+  // loop that stops at the first failure loses the note after it.
+  test('a reference file that cannot be read in one repository keeps the note of the other', async ($, on) => {
+    const w = world(on)
+    twoRepos(w, [ROOT, OTHER])
+    w.readFails.add(`${ROOT}/.env.example`)
+    const r = await $.tool.call({ tool: 'Bash', command: 'git commit -m a; cd ../../other && git commit -m b' })
+    expect(r.context).toEqual([`env-sync: this commit reads env variables ${OTHER}/.env.example lacks: STRIPE_KEY (src/pay.ts:1). Add them to ${OTHER}/.env.example with a placeholder value, never a real secret.`])
+    expect(w.logs.filter(l => l.startsWith("the commit's env reads were not checked"))).toHaveLength(1)
   })
 
   test('two directories of one repository give one note', async ($, on) => {

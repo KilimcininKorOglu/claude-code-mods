@@ -272,20 +272,35 @@ async function commitNote($: EngineInterface, state: State, root: string): Promi
   return noteText(missing, label)
 }
 
-async function afterCommit($: EngineInterface, state: State, before: Before, r: ToolCallResult): Promise<ToolCallResult> {
-  if (r.deny !== undefined || r.isError === true) return r
+/**
+ * One repository's commit note. A failure is reported and leaves the other repositories' notes standing,
+ * because their findings already reached the person.
+ */
+async function noteIn($: EngineInterface, state: State, root: string): Promise<{ ok: boolean; note?: string }> {
   try {
-    const notes: string[] = []
-    for (const root of await committedRoots($, before)) {
-      const note = await commitNote($, state, root)
-      if (note !== undefined) notes.push(note)
-    }
-    state.lastError = undefined
-    return notes.length === 0 ? r : { ...r, context: [...(r.context ?? []), ...notes] }
+    return { ok: true, note: await commitNote($, state, root) }
   } catch (err) {
     await report($, state, err)
-    return r
+    return { ok: false }
   }
+}
+
+async function afterCommit($: EngineInterface, state: State, before: Before, r: ToolCallResult): Promise<ToolCallResult> {
+  if (r.deny !== undefined || r.isError === true) return r
+  const notes: string[] = []
+  let ok = true
+  try {
+    for (const root of await committedRoots($, before)) {
+      const done = await noteIn($, state, root)
+      ok &&= done.ok
+      if (done.note !== undefined) notes.push(done.note)
+    }
+  } catch (err) {
+    ok = false
+    await report($, state, err)
+  }
+  if (ok) state.lastError = undefined
+  return notes.length === 0 ? r : { ...r, context: [...(r.context ?? []), ...notes] }
 }
 
 /**
