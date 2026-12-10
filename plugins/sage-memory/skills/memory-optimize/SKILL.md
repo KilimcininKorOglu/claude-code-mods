@@ -18,7 +18,7 @@ Apply the changes directly. Do not show a plan for approval first. Every deleted
 The stores live in `$CLAUDE_CONFIG_DIR/sage-memory`, or `~/.claude/sage-memory` when `CLAUDE_CONFIG_DIR` is not set; `<stores>` below means that directory.
 
 - Global scope: `<stores>/global.db`, rows with `scope='global'`.
-- Project scope: the directory under `<stores>/` whose `project.json` root equals the session's working directory (or its git root). When a store's root is a folder above it, other than the home directory or a folder above home, the outermost such store is the session's store instead, if that folder is a git repository or holds at most 10 stores below it. Find them with:
+- Project scope: the directory under `<stores>/` whose `project.json` root equals the directory the session started in (or its git root; a Bash `cd` does not change it). When a store's root is a folder above it, other than the home directory or a folder above home, the outermost such store is the session's store instead, if that folder is a git repository or holds at most 10 stores below it. Find them with:
   `cd "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/sage-memory" && for f in */project.json; do jq -r --arg d "${f%/project.json}" '"\($d) \(.root // .path)"' "$f"; done`
   The store file is `<dir>/sage.db`.
 - Count before you change anything and keep the numbers for the report:
