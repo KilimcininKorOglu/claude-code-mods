@@ -314,6 +314,28 @@ describe('env-sync', () => {
     expect(w.logs.filter(l => l.startsWith("the commit's env reads were not checked"))).toHaveLength(1)
   })
 
+  // The failure line is said once until another comes: a git failure that repeats at the next commit command,
+  // before the commit or after it, writes no second line.
+  test('git that fails the same way before two commit commands says so once', async ($, on) => {
+    const w = world(on)
+    twoRepos(w, [ROOT, OTHER])
+    w.gitFailsBefore.add(`${ROOT}/src`)
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m a; cd ../../other && git commit -m b' })
+    w.committed = false
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m c; cd ../../other && git commit -m d' })
+    expect(w.logs.filter(l => l.startsWith("the commit's env reads were not checked"))).toHaveLength(1)
+  })
+
+  test('git that fails the same way after two commit commands says so once', async ($, on) => {
+    const w = world(on)
+    twoRepos(w, [ROOT, OTHER])
+    w.gitFailsAfter.add(`${ROOT}/src`)
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m a; cd ../../other && git commit -m b' })
+    w.committed = false
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m c; cd ../../other && git commit -m d' })
+    expect(w.logs.filter(l => l.startsWith("the commit's env reads were not checked"))).toHaveLength(1)
+  })
+
   test('git that cannot read the reflog of a repository the command made keeps the note of the other', async ($, on) => {
     const w = world(on)
     twoRepos(w, [ROOT, OTHER])
