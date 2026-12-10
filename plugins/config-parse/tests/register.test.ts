@@ -673,6 +673,28 @@ describe('config-parse', () => {
     expect(w.logs.at(-1)).toMatch(/^lib\/a\.json does not parse as JSON: /)
   })
 
+  // A note is owed to the mod as it stands at the prompt: one turned off since the turn ended owes nothing.
+  test('a note owed at the turn end is not sent once another window turned the mod off', async ($, on) => {
+    const w = world(on)
+    const notes: string[][] = []
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    on('prompt.submit', (_, e) => {
+      notes.push([...(e.context ?? [])])
+      return { text: e.text }
+    })
+    const prompt = (text: string) => $.prompt.submit({ text, origin: { kind: 'composer' }, wait: false })
+    await started($)
+    w.file = '{"a": 1,}'
+    await edit($, 'package.json')
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+    w.store.set('enabled', false)
+    await prompt('off')
+    // Turned on again, the mod still owes nothing until a turn ends.
+    w.store.set('enabled', true)
+    await prompt('on')
+    expect(notes).toEqual([[], []])
+  })
+
   test('a turn end whose step fails keeps its answer, says so once, and measures again once the store answers', async ($, on) => {
     const w = world(on)
     const notes: string[][] = []
