@@ -51,11 +51,13 @@ const SOURCE = 'const k = process.env.STRIPE_KEY\nconst d = process.env.DB_URL\n
  * `notRepo` makes the directory no repository until a command runs `git init` or `git clone` in it; `reflog` is
  * the last move of HEAD git names; `top` is the root git names for it; `store` is the store every
  * window shares, which a test writes as another window; `storeFails` makes it unreadable, as when another
- * window holds its file; `registerFails` makes the command table refuse the mod's command.
+ * window holds its file; `registerFails` makes the command table refuse the mod's command; `startFails` makes
+ * the session start beneath the mod fail, `bashFails` a Bash command.
  */
 type World = {
   head: string; next: string; files: Map<string, string>; argv: string[]; ran: string[]; logs: string[]; commitFails: boolean; showFails: boolean
   notRepo: boolean; reflog: string; store: Map<string, unknown>; top: string; storeFails?: true; registerFails?: true
+  startFails?: true; bashFails?: true
   /** Directories that are in no repository until a command runs `mkdir`; every other one is in the repository at `top`. */
   outside: Set<string>
   /** When set, each directory belongs to the repository whose root holds it, and a commit moves the HEAD of those in `moves`. */
@@ -111,7 +113,10 @@ function world(on: On): World {
     if (w.storeFails === true) throw new Error('the store file is locked')
     return { value: w.store.get(e.key) }
   })
-  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.start', (_, e) => {
+    if (w.startFails === true) throw new Error('the session start failed beneath')
+    return { cwd: e.cwd }
+  })
   on('command.register', (_, e) => {
     if (w.registerFails === true) throw new Error('the command table is locked')
     return { value: { command: e.name } }
@@ -140,6 +145,7 @@ function world(on: On): World {
     return { value: w.showFails ? { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 128, stdout: '', stderr: 'bad' } : { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: DIFF, stderr: '' } }
   })
   on('tool.call', { tool: 'Bash' }, (_, e) => {
+    if (w.bashFails === true) throw new Error('the command failed beneath')
     w.ran.push(e.command)
     if (w.commitFails) return { result: 'Error: Exit code 1', text: 'Exit code 1', isError: true } as never
     if (/git (init|clone)/.test(e.command)) w.notRepo = false
@@ -825,6 +831,64 @@ describe('env-sync', () => {
     w.storeFails = undefined
     await prompt('free')
     expect(notes[1]).toEqual(['env-sync: .env.example still lacks 1 env variable(s) the code reads: STRIPE_KEY (src/pay.ts). Add them to .env.example with a placeholder value, or take the reads out.'])
+  })
+
+  // A failure beneath the mod is the caller's to see; the mod adds no line of its own to it.
+  test('a session start, a turn end or a prompt that fails beneath the mod reaches the caller as it came, with no line', async ($, on) => {
+    const w = world(on)
+    let beneath = false
+    on('turn.complete', (_, e) => {
+      if (beneath) throw new Error('the turn end failed beneath')
+      return { text: e.answer ?? '' }
+    })
+    on('prompt.submit', (_, e) => {
+      if (beneath) throw new Error('the prompt failed beneath')
+      return { text: e.text }
+    })
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m pay' })
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+    const said = w.logs.length
+    beneath = true
+    w.startFails = true
+    await expect($.session.start({ surface: null, isInteractive: true, cwd: '/Users/u' })).rejects.toThrow(/^no implementation for session\.start/)
+    await expect($.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't2', reason: 'answer' })).rejects.toThrow(/^no implementation for turn\.complete/)
+    await expect($.prompt.submit({ text: 'x', origin: { kind: 'composer' }, wait: false })).rejects.toThrow(/^no implementation for prompt\.submit/)
+    expect(w.logs).toHaveLength(said)
+  })
+
+  // The note is owed until a prompt carries it to the model; one that failed beneath never got there.
+  test('a prompt that fails beneath the mod leaves the note owed, so the next prompt carries it, and only that one', async ($, on) => {
+    const w = world(on)
+    let beneath = false
+    const notes: string[][] = []
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    on('prompt.submit', (_, e) => {
+      if (beneath) throw new Error('the prompt failed beneath')
+      notes.push([...(e.context ?? [])])
+      return { text: e.text }
+    })
+    const prompt = (text: string) => $.prompt.submit({ text, origin: { kind: 'composer' }, wait: false })
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m pay' })
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+    beneath = true
+    await expect(prompt('lost')).rejects.toThrow(/^no implementation for prompt\.submit/)
+    beneath = false
+    await prompt('again')
+    expect(notes).toEqual([['env-sync: .env.example still lacks 1 env variable(s) the code reads: STRIPE_KEY (src/pay.ts). Add them to .env.example with a placeholder value, or take the reads out.']])
+    await prompt('after')
+    expect(notes.at(-1)).toEqual([])
+    expect(w.logs).toHaveLength(1)
+  })
+
+  // The gate let the command through, so a failure beneath it is the command's own, not a gate that could not measure.
+  test('a command the gate let through that fails beneath the mod reaches the caller as it came, in deny mode with a finding open', async ($, on) => {
+    const w = world(on)
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m pay' })
+    await $.command.run(run('mode deny'))
+    const said = w.logs.length
+    w.bashFails = true
+    await expect($.tool.call({ tool: 'Bash', command: 'ls' })).rejects.toThrow(/^no implementation for tool\.call/)
+    expect(w.logs).toHaveLength(said)
   })
 
   test('only the word mode is the mode command, and the store keeps what it held', async ($, on) => {
