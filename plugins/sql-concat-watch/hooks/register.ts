@@ -248,12 +248,20 @@ export const register: Register = on => {
   })
 
   // The note goes to the model alone; the person reads the pane, which carries the same finding.
-  on('prompt.submit', async (_, e, next) => {
+  on('prompt.submit', async ($, e, next) => {
     if (!state.owed || state.open.size === 0) return next(e)
-    state.owed = false
+    // Another window may have turned the mod off since the turn ended: an off mod owes nothing.
+    await readSettings($, state)
+    if (!state.enabled) {
+      state.owed = false
+      return next(e)
+    }
     const note = openNote([...state.open.values()].flatMap(f => f.places))
-    return next({ ...e, context: [...(e.context ?? []), note] })
-  })
+    const r = await next({ ...e, context: [...(e.context ?? []), note] })
+    // Only a prompt that went through carried the note: one that failed beneath leaves it owed.
+    state.owed = false
+    return r
+  }).catch(($, e, next) => goOn($, state, 'prompt', `the prompt step failed, ${failureText(next.error)}`, () => next(e)))
 
   /*
    * The engine skips a failed hook and runs the command, so a failed gate answers in its `.catch`: closed in
