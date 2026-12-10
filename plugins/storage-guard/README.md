@@ -21,7 +21,7 @@ The model keeps a login token in `localStorage` because it is the shortest way, 
 
        storage-guard: this edit stores data in the browser with localStorage or sessionStorage: src/auth.ts:12. Store it in a cookie instead (document.cookie, or the server's Set-Cookie).
 
-   The line number comes from the file after the edit; a Write is numbered from its own content. At most 8 places are named, the rest counted. When the file cannot be read, the path stands without a line and the error is logged once. The path is written against the git repository the session started in when the file is inside it, so a session opened in `api/` names a file of `web/` as `web/auth.ts`. Outside a git repository it is written against the directory the session started in. That root is read once at the session's start, because a Bash `cd` moves the session's own directory.
+   The line number comes from the file after the edit; a Write is numbered from its own content. At most 8 places are named, the rest counted. When the file cannot be read, the path stands without a line and the error is logged once. The path is written against the git repository the session started in when the file is inside it, so a session opened in `api/` names a file of `web/` as `web/auth.ts`. Outside a git repository it is written against the directory the session started in. That root comes from the directory the session started in, so neither a Bash `cd` nor a hooks reload after it moves it.
 4. At the same moment one line reaches the transcript, so you see what the model was told. The line holds the places alone, without the instruction:
 
        storage-guard: browser storage instead of a cookie: src/auth.ts:12
