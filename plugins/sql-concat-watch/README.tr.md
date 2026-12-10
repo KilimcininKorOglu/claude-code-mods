@@ -91,7 +91,7 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 `claude plugin validate` ile doğrulandı:
 
     ❯ ./register.ts hooks: session.start, command.run{command=sql-concat-watch}, turn.complete, prompt.submit, tool.call{tool=Bash}, tool.call{tool=Edit}, tool.call{tool=Write}
-    ❯ ./register.ts calls: $.command.register, $.fs.exists (via isGone), $.fs.read (via fileText), $.process.run (via shownRootOf, stagedPaths), $.session.cwd (via stagedPaths), $.session.root (via noteFor, shownRootOf), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via fileText, gate, toPerson)
+    ❯ ./register.ts calls: $.command.register (via startSteps), $.fs.exists (via isGone), $.fs.read (via fileText), $.process.run (via shownRootOf), $.session.root (via noteFor, shownRootOf), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via fileText, logOnce, toPerson)
 
 Reach L2: mod repository kökünü bulmak için git çalıştırır.
 
@@ -111,6 +111,7 @@ Reach L2: mod repository kökünü bulmak için git çalıştırır.
 - `deny` modunu atlamanın bir yolu yoktur. Bir sorun düzeltilemiyorsa gate'i `/sql-concat-watch mode note` ile siz kapatırsınız.
 - `deny` modunda bir sorun açık kaldığı sürece hiçbir commit, push veya merge çalışmaz. Dosyayı içermeyen ya da git'ten sadece bilgi isteyen bir komut da durdurulur. Bu komutları ayırt etmek için komutu shell'in okuduğu gibi okumak gerekir. Süslü parantez, glob, `$X`, backquote ve backslash, böyle bir komutu her seferinde gerçek bir commit'e çevirdi.
 - Gate'in kendisi hata verirse ya da hook'un süresi dolarsa, açık bir bulgu varken komut `deny` modunda `stopped: the gate could not measure the open files (<neden>)` metniyle durdurulur. Komut yeniden çalıştırılınca ölçüm tekrarlanır. Gate son açık bulguyu kapattıktan sonra süresi dolarsa komut çalışır, çünkü durdurmak için bir bulgu kalmamıştır.
+- Modun bir adımı hata verirse (session başı, bir düzenlemeden sonraki kontrol, turn sonu, prompt'la giden not) düzenleme, cevap ya da prompt bundan etkilenmez. Adımın adını taşıyan bir satır görürsünüz (`the edit was not checked: <neden>`). Aynı hata tekrar olursa yeni satır yazılmaz. Turn sonunda ölçüm yapılamazsa açık bulgular ve notları bir sonraki prompt için korunur.
 - Gate yalnızca komutun metnini okur. Bu yüzden shell'in çalışırken kurduğu bir adı (`$g commit`, `$(...)`, kurulmuş metni çalıştıran `eval`), bir script dosyasını ve bir git alias'ını (`git ci`) görmez.
 
 ## Geliştirme
