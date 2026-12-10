@@ -53,7 +53,11 @@ export type SidebarSection = {
 export type Sidebar = {
   /** Writes the section and draws it. `false`: the sidebar is closed and nothing was kept. */
   set(section: SidebarSection): Promise<boolean>
-  /** Drops one section, and every stream entry of that key; an unknown key is left alone. */
+  /**
+   * Drops one section, and every stream entry of that key. A key this window does not hold writes a
+   * cleared line only while the project's log still holds a live entry of it, such as one another
+   * window wrote; otherwise it is left alone.
+   */
   clear(input: { consumer: string; key: string }): Promise<void>
   /** Whether the pane is open now. */
   isOpen(): Promise<boolean>
