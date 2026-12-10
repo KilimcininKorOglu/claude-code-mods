@@ -1,6 +1,6 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 
-import { commitDir, denyText, diffReads, doneLines, errorText, repoOf, isCommit, isGuarded, isHomeRoot, lineReads, listedNames, modeOf, noteText, referenceLabel, rootKey, sidebarLines } from '../hooks/env'
+import { commitDir, denyText, diffReads, doneLines, errorText, repoOf, isCommit, isGuarded, isHomeRoot, lineReads, listedNames, modeOf, noteText, openReads, referenceLabel, rootKey, sidebarLines } from '../hooks/env'
 
 tier('user')
 
@@ -208,5 +208,14 @@ describe('commits', () => {
     expect(isHomeRoot('/Users/u/app/lib', '/Users/u/app/lib', '/Users/u/app/lib')).toBe(true)
     expect(referenceLabel('/Users/u/lib', '.env.example', false)).toBe('/Users/u/lib/.env.example')
     expect(referenceLabel('/Users/u/app', '.env.example', true)).toBe('.env.example')
+  })
+
+  // README item 5: each variable is named once. A later commit that reads an open variable in another file adds
+  // no second entry, so the status, the note and the gate never name it twice; the first file stays the one measured.
+  test('a finding holds each variable once, at the file that first read it', () => {
+    const before = [{ name: 'STRIPE_KEY', file: 'src/pay.ts' }]
+    const missing = [{ name: 'STRIPE_KEY', file: 'src/refund.ts', line: 3 }, { name: 'DB_URL', file: 'src/db.ts', line: 1 }]
+    expect(openReads(before, missing)).toEqual([{ name: 'STRIPE_KEY', file: 'src/pay.ts' }, { name: 'DB_URL', file: 'src/db.ts' }])
+    expect(openReads([], [{ name: 'DB_URL', file: 'a.ts', line: 1 }, { name: 'DB_URL', file: 'b.ts', line: 9 }])).toEqual([{ name: 'DB_URL', file: 'a.ts' }])
   })
 })
