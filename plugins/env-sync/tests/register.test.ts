@@ -631,6 +631,43 @@ describe('env-sync', () => {
     expect(w.logs.filter(l => l.startsWith('the turn end step failed'))).toHaveLength(1)
   })
 
+  // README item 9: what is left after the turn's end reaches the model with the next prompt, also when one
+  // repository could not be measured: its finding still stands.
+  test('a turn end that fails in one repository still owes the model the notes of what stands', async ($, on) => {
+    const w = world(on)
+    const notes: string[][] = []
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    on('prompt.submit', (_, e) => {
+      notes.push([...(e.context ?? [])])
+      return { text: e.text }
+    })
+    twoRepos(w, [ROOT, OTHER])
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m a; cd ../../other && git commit -m b' })
+    w.readFails.add(`${ROOT}/.env.example`)
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+    await $.prompt.submit({ text: 'next', origin: { kind: 'composer' }, wait: false })
+    expect(notes[0]).toHaveLength(2)
+    expect(notes[0]?.[0]).toContain('.env.example still lacks 1 env variable(s) the code reads: STRIPE_KEY')
+    expect(notes[0]?.[1]).toContain(`${OTHER}/.env.example still lacks 1 env variable(s) the code reads: STRIPE_KEY`)
+  })
+
+  // A store that cannot be read at the turn's end leaves the finding standing, and the prompt reads it again.
+  test('a turn end that cannot read its settings still owes the note', async ($, on) => {
+    const w = world(on)
+    const notes: string[][] = []
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    on('prompt.submit', (_, e) => {
+      notes.push([...(e.context ?? [])])
+      return { text: e.text }
+    })
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m pay' })
+    w.storeFails = true
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+    w.storeFails = undefined
+    await $.prompt.submit({ text: 'next', origin: { kind: 'composer' }, wait: false })
+    expect(notes).toEqual([['env-sync: .env.example still lacks 1 env variable(s) the code reads: STRIPE_KEY (src/pay.ts). Add them to .env.example with a placeholder value, or take the reads out.']])
+  })
+
   // A note is owed to the mod as it stands at the prompt: one turned off since the turn ended owes nothing.
   test('a note owed at the turn end is not sent once another window turned the mod off', async ($, on) => {
     const w = world(on)

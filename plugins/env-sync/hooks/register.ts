@@ -245,6 +245,21 @@ async function measureAll($: EngineInterface, state: State): Promise<void> {
 }
 
 /**
+ * The turn end's measure: it owes the model a note while a finding stands, also when the store or a repository
+ * could not be read, because the prompt reads the settings again and an unmeasured finding still stands. The
+ * failure throws to the turn end's `.catch` only after the note is owed.
+ */
+async function recheckNow($: EngineInterface, state: State): Promise<void> {
+  try {
+    if (openCount(state) === 0) return
+    await readSettings($, state)
+    if (state.enabled) await measureAll($, state)
+  } finally {
+    state.owed = state.enabled && openCount(state) > 0
+  }
+}
+
+/**
  * Whether the command left a new commit. In the repository it was in before, HEAD moved; in a repository it
  * reached anew (made, or cloned) HEAD says nothing, so the last move HEAD's reflog names must be a commit.
  */
@@ -423,11 +438,8 @@ export const register: Register = on => {
    */
   on('turn.complete', async ($, e, next) => {
     const r = await next(e)
-    if (e.agentId !== undefined || openCount(state) === 0) return r
-    await readSettings($, state)
-    if (!state.enabled) return r
-    await measureAll($, state)
-    state.owed = openCount(state) > 0
+    if (e.agentId !== undefined) return r
+    await recheckNow($, state)
     return r
   }).catch(($, e, next) => goOn($, state, 'turn end', `the turn end step failed, ${failureLine(next.error)}`, () => next(e)))
 
