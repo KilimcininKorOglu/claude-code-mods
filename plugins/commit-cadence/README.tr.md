@@ -44,7 +44,7 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
     ❯ ./register.ts hooks: session.start, command.run{command=commit-cadence}, turn.complete, prompt.submit
     ❯ ./register.ts answers its own command: command.run{command=commit-cadence}
     ❯ ./register.ts gating hook with .catch: prompt.submit
-    ❯ ./register.ts calls: $.command.register, $.process.run (via readTree), $.session.cwd, $.sidebar.clear (via dropEntries), $.sidebar.set (via toPerson), $.store.delete (via saveOpen), $.store.get (via loadOpen, readSettings), $.store.set (via saveOpen, setEnabled), $.ui.log (via logOnce, toPerson)
+    ❯ ./register.ts calls: $.command.register, $.process.run (via readTree), $.session.root, $.sidebar.clear (via dropEntries), $.sidebar.set (via toPerson), $.store.delete (via saveOpen), $.store.get (via loadOpen, readSettings), $.store.set (via saveOpen, setEnabled), $.ui.log (via logOnce, toPerson)
 
 Reach L2: mod bir process çalıştırır.
 
