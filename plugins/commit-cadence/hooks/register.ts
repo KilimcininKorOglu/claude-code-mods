@@ -62,15 +62,20 @@ function forgetOpen(state: State): void {
 /**
  * Reads the on/off setting from the store, which every window shares, so a change made in another
  * window applies here at the next hook that acts on it. A mod turned off there forgets its paths here
- * too, as `off` does, in the store as well, so a module loaded later does not take them back.
+ * too, as `off` does, in the store as well, so a module loaded later does not take them back. The store
+ * forgets them first and the setting changes here only then, so a write the store refuses is tried again
+ * at the next hook.
  */
 async function readSettings($: EngineInterface, state: State): Promise<void> {
-  const was = state.enabled
-  state.enabled = (await $.store.get(ENABLED_KEY)) !== false
-  if (!was || state.enabled || state.open.length === 0) return
+  const enabled = (await $.store.get(ENABLED_KEY)) !== false
+  if (enabled || !state.enabled || state.open.length === 0) {
+    state.enabled = enabled
+    return
+  }
   await mergeStoredKeys($, state)
+  await saveOpen($, state.root, [], state.keys)
   forgetOpen(state)
-  await saveOpen($, state.root, state.open, state.keys)
+  state.enabled = false
 }
 
 /** The finding the person reads: the sidebar while it is open, else one transcript line. */

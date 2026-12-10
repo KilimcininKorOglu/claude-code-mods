@@ -325,6 +325,24 @@ describe('commit-cadence', () => {
     expect(w.logs).toEqual(['2 uncommitted file(s): src/app.ts, src/new.ts'])
   })
 
+  // The person's decision on an off from another window whose forget the store refuses: the next hook tries it again.
+  test('off in another window whose forget the store refuses says so once, and the next hook forgets the paths once the store answers', async ($, on) => {
+    const store: Record<string, unknown> = {}
+    const w = world(on, store)
+    await started($)
+    w.status = DIRTY
+    await $.turn.complete(turn())
+    store.enabled = false
+    w.unwritable = ['open:/work']
+    await $.turn.complete(turn())
+    await $.turn.complete(turn())
+    expect(w.logs).toEqual(['2 uncommitted file(s): src/app.ts, src/new.ts', 'the turn end step failed, no implementation for store.set'])
+    expect(store['open:/work']).toEqual({ paths: ['src/app.ts', 'src/new.ts'], keys: ['dirty-2'] })
+    w.unwritable = undefined
+    await $.turn.complete(turn())
+    expect(store['open:/work']).toEqual({ paths: [], keys: ['dirty-2'] })
+  })
+
   test('a module loaded while off forgets the stored paths and keeps the keys', async ($, on) => {
     const store: Record<string, unknown> = { enabled: false, 'open:/work': { paths: ['src/app.ts', 'src/new.ts'], keys: ['dirty-2'] } }
     const w = world(on, store)
