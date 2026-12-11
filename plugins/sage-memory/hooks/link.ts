@@ -123,7 +123,7 @@ function embeddingText(e: EmbedState, setup: SetupJob | undefined): string {
 /** The sidebar's first line: whether the mod is on and the daemon answers, and the embeddings. */
 export function stateLine(link: LinkView, project: string): Line {
   if (link.state === 'off') return { text: 'off · /sage-memory on turns it on', kind: 'dim' }
-  if (link.state === 'starting') return { text: `starting the daemon · ${project}`, kind: 'dim' }
+  if (link.state === 'starting') return { text: project === '' ? 'starting the daemon' : `starting the daemon · ${project}`, kind: 'dim' }
   if (link.state === 'failed') return { text: `daemon failed: ${link.error}`, kind: 'error' }
   return { text: `daemon ready · ${project} · ${embeddingText(link.embedding, link.setup)}`, kind: link.embedding.state === 'failed' ? 'warn' : 'ok' }
 }

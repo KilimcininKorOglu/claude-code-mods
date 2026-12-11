@@ -3,7 +3,7 @@ import type { CommandRunInput, On, UiPane } from 'claude-code'
 import type { Memory } from '../hooks/shared/model'
 import { TOOLS } from '../hooks/tools'
 import { captureOf } from '../hooks/capture'
-import { countsLine, stateLines, storedLine } from '../hooks/link'
+import { countsLine, stateLine, stateLines, storedLine } from '../hooks/link'
 
 tier('user')
 
@@ -300,6 +300,11 @@ describe('sage-memory', () => {
     const lines = stateLines({ state: 'ready', pid: 1, embedding: { state: 'failed', error: 'no model' } }, 'my app')
     expect(lines.map(line => `${line.kind}:${line.text}`)).toEqual(['ok:daemon ready · my app', 'warn:embeddings failed: no model'])
     expect(stateLines({ state: 'starting' }, 'my app')).toHaveLength(1)
+  })
+
+  test('the starting line names no empty project while the project is not known yet', () => {
+    expect(stateLine({ state: 'starting' }, '').text).toBe('starting the daemon')
+    expect(stateLine({ state: 'starting' }, 'my app').text).toBe('starting the daemon · my app')
   })
 
   withSidebar('with the pane closed, the daemon state goes to the transcript only when it changes, never while off', async ($, on) => {
