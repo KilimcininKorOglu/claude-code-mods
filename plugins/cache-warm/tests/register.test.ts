@@ -51,6 +51,16 @@ async function step($: Engine, index = 0): Promise<void> {
   for await (const chunk of stream) void chunk
 }
 
+/** A main-loop turn as the engine runs it: one model request that reports `u`, then the turn's end with the same usage. */
+async function talk($: Engine, w: World, u: TurnUsage = usage()): Promise<void> {
+  w.steps.push(u)
+  await step($)
+  await $.turn.complete(turn({ usage: u }))
+}
+
+/** The usage of a request that read nothing of the cache and re-wrote the whole context. */
+const coldUsage = () => usage({ cache_read_input_tokens: 0, cache_creation_input_tokens: 200_502 })
+
 const run = (command: 'cache-warm' | 'cache-status', args = ''): CommandRunInput => ({
   command, args, origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 },
 })
@@ -103,6 +113,8 @@ type World = {
   park?: { key: string; arrive: () => void; gate: Promise<void> }
   /** How many model requests reached the engine beneath the mod. */
   requests: number
+  /** What each next main-loop request reports, in order; a request past the list reports `usage()`. */
+  steps: TurnUsage[]
 }
 
 /** Keeps the next read of `key` waiting until the test releases it; `reached` settles once a hook is held there. */
@@ -173,6 +185,7 @@ function world(on: On, answers: ForkAnswer[], opts: { store?: [string, unknown][
     sid: opts.sid ?? 'S1',
     writes: [],
     requests: 0,
+    steps: [],
   }
   on('session.info', () => ({ value: { transcriptPath: w.transcriptPath } }))
   on('settings.read', () => ({ value: w.settings }))
@@ -214,7 +227,7 @@ function world(on: On, answers: ForkAnswer[], opts: { store?: [string, unknown][
   on('turn.step', async function* (_, e) {
     w.requests++
     if (w.failBeneath === true) throw new Error('the request failed beneath')
-    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn' as const, usage: usage() }
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn' as const, usage: w.steps.shift() ?? usage() }
   })
   on('prompt.submit', (_, e) => {
     if (w.failBeneath === true) throw new Error('the message failed beneath')
@@ -229,8 +242,9 @@ function world(on: On, answers: ForkAnswer[], opts: { store?: [string, unknown][
   })
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('ui.status', (_, e) => { w.statuses.push(e.text); return { value: undefined } })
-  on('model.fork', () => {
+  on('model.fork', async () => {
     w.forks++
+    await passPark(w, 'fork')
     const a = answers.shift()
     if (a instanceof Error) throw a
     if (a === undefined) return { value: NOTHING_TO_FORK }
@@ -364,9 +378,9 @@ describe('keep warm', () => {
     const bar: Bar = { open: true, sections: [] }
     seatSidebar(on, bar)
     await $.session.start(session)
-    await $.turn.complete(turn())
+    await talk($, w)
     await w.clock.advance(3 * HOUR)
-    await $.turn.complete(turn({ usage: usage({ cache_read_input_tokens: 0, cache_creation_input_tokens: 200_502 }) }))
+    await talk($, w, coldUsage())
     expect(bar.sections.at(-1)?.lines).toEqual([expect.stringMatching(/^6h left · ping in 50m · last turn read 0 \$4\.01 /), 'cold write 201k tokens paid ($4.01)'])
   })
 
@@ -620,7 +634,7 @@ describe('keep warm', () => {
     const w = world(on, [warm, warm, warm])
     await $.session.start(session)
     await $.command.run(run('cache-warm', '3m every 1m'))
-    await $.turn.complete(turn())
+    await talk($, w)
     await w.clock.advance(6 * MIN)
     expect(w.statuses.at(-1)).toBe(undefined)
     expect((await $.command.run(run('cache-warm', 'status'))).text).toBe('off · 3m again at your next message · no cold write · context 201k tokens')
@@ -651,7 +665,7 @@ describe('keep warm', () => {
     const w = world(on, [warm])
     await $.session.start(session)
     await $.command.run(run('cache-warm', '6h'))
-    await $.turn.complete(turn())
+    await talk($, w)
     const off = await $.command.run(run('cache-warm', 'off'))
     expect(off.text).toBe('off')
     expect(w.statuses.at(-1)).toBe(undefined)
@@ -976,10 +990,11 @@ describe('always', () => {
   test('a cold write under always keeps the endless loop instead of arming a six-hour window', async ($, on) => {
     const w = world(on, [NOTHING_TO_FORK], { store: [['always', true]] })
     await $.session.start(session)
-    await $.turn.complete(turn())
+    await talk($, w)
     await w.clock.advance(50 * MIN)
-    await $.turn.complete(turn({ usage: usage({ cache_read_input_tokens: 0, cache_creation_input_tokens: 200_502 }) }))
+    await talk($, w, coldUsage())
     const status = await $.command.run(run('cache-status'))
+    expect(status.text).toMatch(/session     1 cold write paid/)
     expect(status.text).toMatch(/keep warm   on, always · /)
     expect(w.store.has('deadline:S1')).toBe(false)
   })
@@ -1002,7 +1017,7 @@ describe('always', () => {
   test("another session's off ends this session's endless loop within the minute, and no ping is paid", async ($, on) => {
     const w = world(on, [warm, warm], { store: [['always', true]] })
     await $.session.start(session)
-    await $.turn.complete(turn())
+    await talk($, w)
     // Another session ran /cache-warm off: the switch is gone from the store every session shares.
     w.store.delete('always')
     await w.clock.advance(MIN)
@@ -1042,9 +1057,9 @@ describe('cold writes', () => {
   test('a paid cold write is scored and keeps the cache warm for six hours', async ($, on) => {
     const w = world(on, [warm])
     await $.session.start(session)
-    await $.turn.complete(turn())
+    await talk($, w)
     await w.clock.advance(3 * HOUR)
-    await $.turn.complete(turn({ usage: usage({ cache_read_input_tokens: 0, cache_creation_input_tokens: 200_502 }) }))
+    await talk($, w, coldUsage())
     // The auto-arm line is written before the window starts, so the watcher is off at that moment:
     // with no sidebar installed the line is dropped, and no transcript line is written.
     expect(w.logs.some(l => l.startsWith('cold write of'))).toBe(false)
@@ -1060,8 +1075,9 @@ describe('cold writes', () => {
     const w = world(on, [])
     await $.session.start(session)
     await $.command.run(run('cache-warm', '8h'))
-    await $.turn.complete(turn())
-    await $.turn.complete(turn({ usage: usage({ cache_read_input_tokens: 0, cache_creation_input_tokens: 200_502 }) }))
+    await talk($, w)
+    await talk($, w, coldUsage())
+    expect((await $.command.run(run('cache-status'))).text).toMatch(/session     1 cold write paid/)
     expect(w.store.get('deadline:S1')).toBe(START + 8 * HOUR)
     expect(w.logs).toEqual([])
   })
@@ -1069,7 +1085,7 @@ describe('cold writes', () => {
   test('the context comes from the live window, not the turn\'s summed usage', async ($, on) => {
     const w = world(on, [])
     await $.session.start(session)
-    await $.turn.complete(turn())
+    await talk($, w)
     w.live.tokens = 100_000
     await $.turn.complete(turn({ usage: usage({ cache_read_input_tokens: 500_000, cache_creation_input_tokens: 2_000 }) }))
     const status = await $.command.run(run('cache-status'))
@@ -1077,10 +1093,55 @@ describe('cold writes', () => {
     expect(status.text).toMatch(/0 cold writes paid/)
   })
 
-  test('the card states the break-even and the cold price', async ($, on) => {
-    world(on, [])
+  // A turn's usage sums its requests: ten warm requests over a 200k context sum to a write no single request paid.
+  test('a warm turn of many requests is no cold write, whatever its summed usage', async ($, on) => {
+    const w = world(on, [])
     await $.session.start(session)
-    await $.turn.complete(turn())
+    await talk($, w)
+    w.steps.push(usage({ cache_read_input_tokens: 200_000, cache_creation_input_tokens: 5_000 }))
+    await step($)
+    await $.turn.complete(turn({ usage: usage({ cache_read_input_tokens: 2_000_000, cache_creation_input_tokens: 120_000 }) }))
+    expect((await $.command.run(run('cache-status'))).text).toMatch(/session     0 cold writes paid/)
+    expect(w.store.has('deadline:S1')).toBe(false)
+  })
+
+  test('each request that re-wrote the context is a cold write of its own', async ($, on) => {
+    const w = world(on, [])
+    await $.session.start(session)
+    await talk($, w)
+    w.steps.push(coldUsage(), coldUsage())
+    await step($, 0)
+    await step($, 1)
+    await $.turn.complete(turn({ usage: usage({ cache_read_input_tokens: 0, cache_creation_input_tokens: 401_004 }) }))
+    expect((await $.command.run(run('cache-status'))).text).toMatch(/session     2 cold writes paid, \$8\.02/)
+  })
+
+  // A reload or an update mid-session has seen no request yet: the live context stands for the one before.
+  test('the first request a reloaded module sees is scored against the live context', async ($, on) => {
+    const w = world(on, [])
+    w.live.tokens = 200_000
+    await $.session.start(session)
+    w.steps.push(coldUsage())
+    await step($)
+    await $.turn.complete(turn({ usage: coldUsage() }))
+    expect((await $.command.run(run('cache-status'))).text).toMatch(/session     1 cold write paid/)
+    expect(w.store.has('deadline:S1')).toBe(true)
+  })
+
+  test('a request after a small context is no cold write, whatever it wrote', async ($, on) => {
+    const w = world(on, [])
+    await $.session.start(session)
+    await talk($, w, usage({ cache_read_input_tokens: 0, cache_creation_input_tokens: 10_000 }))
+    w.steps.push(coldUsage())
+    await step($)
+    await $.turn.complete(turn({ usage: coldUsage() }))
+    expect((await $.command.run(run('cache-status'))).text).toMatch(/session     0 cold writes paid/)
+  })
+
+  test('the card states the break-even and the cold price', async ($, on) => {
+    const w = world(on, [])
+    await $.session.start(session)
+    await talk($, w)
     const status = (await $.command.run(run('cache-status'))).text
     expect(status).toMatch(/^claude-fable-5-1\nstate       warm, 1h left/)
     expect(status).toMatch(/cold cost   \$4\.01 to re-write it \(warm turn \$0\.05\)/)
@@ -1088,14 +1149,152 @@ describe('cold writes', () => {
   })
 })
 
+// A ping's fork takes seconds; what the person did meanwhile decides, not the answer that comes after it.
+/**
+ * A stale answer is not a request of the new window, so the cache counts as unread since the last turn:
+ * the next ping goes within a minute, and the loop runs one period apart after it.
+ */
+async function expectPingsResume(w: World): Promise<void> {
+  expect(w.forks).toBe(1)
+  await w.clock.advance(MIN)
+  expect(w.forks).toBe(2)
+  await w.clock.advance(49 * MIN)
+  expect(w.forks).toBe(2)
+  await w.clock.advance(MIN)
+  expect(w.forks).toBe(3)
+}
+
+describe('a ping whose window changed while its fork was out', () => {
+  test('off during the fork: the cold answer neither stops a window nor counts', async ($, on) => {
+    const w = world(on, [{ read: 0, write: 200_000 }])
+    await $.session.start(session)
+    await $.command.run(run('cache-warm', '6h'))
+    await talk($, w)
+    const kept = w.store.get('last:S1')
+    const held = park(w, 'fork')
+    const moved = w.clock.advance(50 * MIN)
+    await held.reached
+    await $.command.run(run('cache-warm', 'off'))
+    held.release()
+    await moved
+    expect((await $.command.run(run('cache-warm', 'status'))).text).toMatch(/^off · no cold write/)
+    expect(w.store.get('last:S1')).toEqual(kept)
+    // An off watcher writes nothing to the transcript, its late ping included.
+    expect(w.logs.filter(l => l.startsWith('ping'))).toEqual([])
+    await w.clock.advance(2 * HOUR)
+    expect(w.forks).toBe(1)
+  })
+
+  withSidebar('off during the fork: the late ping is still on record in the sidebar stream', async ($, on) => {
+    const bar: Bar = { open: true, sections: [] }
+    seatSidebar(on, bar)
+    const w = world(on, [{ read: 0, write: 200_000 }])
+    await $.session.start(session)
+    await $.command.run(run('cache-warm', '6h'))
+    await talk($, w)
+    const held = park(w, 'fork')
+    const moved = w.clock.advance(50 * MIN)
+    await held.reached
+    await $.command.run(run('cache-warm', 'off'))
+    held.release()
+    await moved
+    const pings = bar.sections.filter(s => s.key === 'ping')
+    expect(pings.at(-1)?.lines[0]).toMatch(/^ping found the cache gone · read 0 · wrote 200k/)
+  })
+
+  test('always during the fork: the cold answer neither stops the loop nor counts', async ($, on) => {
+    const w = world(on, [{ read: 0, write: 200_000 }, warm])
+    await $.session.start(session)
+    await $.command.run(run('cache-warm', '6h'))
+    await talk($, w)
+    const held = park(w, 'fork')
+    const moved = w.clock.advance(50 * MIN)
+    await held.reached
+    await $.command.run(run('cache-warm', 'always'))
+    await w.clock.settle()
+    // The endless loop sends no second fork beside the one still out.
+    expect(w.forks).toBe(1)
+    held.release()
+    await moved
+    expect((await $.command.run(run('cache-warm', 'status'))).text).toMatch(/^always/)
+    expect((await $.command.run(run('cache-status'))).text).toMatch(/session     0 cold writes paid/)
+    await expectPingsResume(w)
+  })
+
+  test('a compaction during the fork: the warm answer is no read of the compacted conversation', async ($, on) => {
+    const w = world(on, [warm], { store: [['always', true]] })
+    await $.session.start(session)
+    await talk($, w)
+    const kept = w.store.get('last:S1')
+    const held = park(w, 'fork')
+    const moved = w.clock.advance(50 * MIN)
+    await held.reached
+    await $.session.compact({ trigger: 'auto', messages: [{ role: 'user', text: 'old', toolUses: [] }] })
+    held.release()
+    await moved
+    expect(w.store.get('last:S1')).toEqual(kept)
+    expect(w.statuses.at(-1)).toMatch(/^always · waiting for the first turn/)
+  })
+
+  // The fork takes seconds; the cache was read when its answer came, not when it was sent.
+  test('the ping record is dated when the fork answered', async ($, on) => {
+    const w = world(on, [warm], { store: [['always', true]] })
+    await $.session.start(session)
+    await talk($, w)
+    const held = park(w, 'fork')
+    const moved = w.clock.advance(50 * MIN)
+    await held.reached
+    const sent = w.clock.now()
+    await w.clock.set(sent + 20_000)
+    held.release()
+    await moved
+    expect(w.store.get('last:S1')).toMatchObject({ kind: 'ping', at: sent + 20_000 })
+  })
+
+  test('a new window during the fork: the cold answer does not stop it', async ($, on) => {
+    const w = world(on, [{ read: 0, write: 200_000 }, warm])
+    await $.session.start(session)
+    await $.command.run(run('cache-warm', '6h'))
+    await talk($, w)
+    const held = park(w, 'fork')
+    const moved = w.clock.advance(50 * MIN)
+    await held.reached
+    await $.command.run(run('cache-warm', '3h'))
+    await w.clock.settle()
+    // The new window sends no second fork beside the one still out.
+    expect(w.forks).toBe(1)
+    held.release()
+    await moved
+    expect((await $.command.run(run('cache-warm', 'status'))).text).toMatch(/^3h left/)
+    expect((await $.command.run(run('cache-status'))).text).toMatch(/session     0 cold writes paid/)
+    await expectPingsResume(w)
+  })
+
+  test('/clear during the fork: the warm answer is kept for no conversation', async ($, on) => {
+    const w = world(on, [warm], { store: [['always', true]] })
+    on('classic.SessionStart', () => ({}))
+    await $.session.start(session)
+    await talk($, w)
+    const held = park(w, 'fork')
+    const moved = w.clock.advance(50 * MIN)
+    await held.reached
+    w.sid = 'B'
+    await $.classic.SessionStart(cleared('B'))
+    held.release()
+    await moved
+    expect(w.store.has('last:B')).toBe(false)
+    expect(w.store.has('request:B')).toBe(false)
+  })
+})
+
 describe('fast mode', () => {
-  const opus55 = () => turn({ usage: usage({ model: 'claude-opus-5-5' }) })
+  const opus55 = () => usage({ model: 'claude-opus-5-5' })
 
   test('the fastMode setting prices Opus 5.5 at its fast rates, and the card says where the rates come from', async ($, on) => {
     const w = world(on, [])
     w.settings = { fastMode: true }
     await $.session.start(session)
-    await $.turn.complete(opus55())
+    await talk($, w, opus55())
     const status = (await $.command.run(run('cache-status'))).text
     expect(status).toMatch(/^claude-opus-5-5 · fast mode rates \(the fastMode setting\)\n/)
     // 200,502 tokens at $16 a 1-hour write and $0.40 a read.
@@ -1107,7 +1306,7 @@ describe('fast mode', () => {
     const w = world(on, [])
     w.settings = { fastMode: true, fastModePerSessionOptIn: true }
     await $.session.start(session)
-    await $.turn.complete(opus55())
+    await talk($, w, opus55())
     const status = (await $.command.run(run('cache-status'))).text
     expect(status).toMatch(/^claude-opus-5-5\n/)
     expect(status).toMatch(/cold cost   \$1\.60 to re-write it \(warm turn \$0\.04\)/)
@@ -1117,7 +1316,7 @@ describe('fast mode', () => {
     const w = world(on, [])
     w.settings = { fastMode: true }
     await $.session.start(session)
-    await $.turn.complete(turn({ usage: usage({ model: 'claude-sonnet-5' }) }))
+    await talk($, w, usage({ model: 'claude-sonnet-5' }))
     const status = (await $.command.run(run('cache-status'))).text
     expect(status).toMatch(/^claude-sonnet-5\n/)
     expect(status).toMatch(/cold cost   \$0\.80 to re-write it/)
@@ -1126,10 +1325,10 @@ describe('fast mode', () => {
   test('a /fast during the session takes effect at the next turn', async ($, on) => {
     const w = world(on, [])
     await $.session.start(session)
-    await $.turn.complete(opus55())
+    await talk($, w, opus55())
     expect((await $.command.run(run('cache-status'))).text).toMatch(/cold cost   \$1\.60/)
     w.settings = { fastMode: true }
-    await $.turn.complete(opus55())
+    await talk($, w, opus55())
     expect((await $.command.run(run('cache-status'))).text).toMatch(/cold cost   \$3\.21/)
   })
 })
@@ -1217,10 +1416,10 @@ describe('store per session', () => {
   test('a stored period with no window left of it does not set the period of the next window', async ($, on) => {
     const w = world(on, [warm], { store: [['every:S1', 20 * MIN], ['window:S1', 2 * HOUR]] })
     await $.session.start(session)
-    await $.turn.complete(turn())
+    await talk($, w)
     await w.clock.advance(3 * HOUR)
     // A cold write arms the 6h window with the default period, not the one a window that is gone left behind.
-    await $.turn.complete(turn({ usage: usage({ cache_read_input_tokens: 0, cache_creation_input_tokens: 200_502 }) }))
+    await talk($, w, coldUsage())
     expect(w.statuses.at(-1)).toMatch(/^6h left · ping in 50m · /)
     await w.clock.advance(49 * MIN)
     expect(w.forks).toBe(0)
@@ -1228,10 +1427,41 @@ describe('store per session', () => {
     expect(w.forks).toBe(1)
   })
 
+  // A period of an hour or more pings after the one-hour cache is gone, so `every` never writes one.
+  test('a stored period past 55 minutes reads as absent, and the window pings at the default 50m', async ($, on) => {
+    const w = world(on, [warm], { store: [['deadline:S1', START + 3 * HOUR], ['window:S1', 3 * HOUR], ['every:S1', 56 * MIN]] })
+    await $.session.start(session)
+    await talk($, w)
+    await w.clock.advance(49 * MIN)
+    expect(w.forks).toBe(0)
+    await w.clock.advance(MIN)
+    expect(w.forks).toBe(1)
+  })
+
+  test('a stored period of 55 minutes is kept', async ($, on) => {
+    const w = world(on, [warm], { store: [['deadline:S1', START + 3 * HOUR], ['window:S1', 3 * HOUR], ['every:S1', 55 * MIN]] })
+    await $.session.start(session)
+    await talk($, w)
+    await w.clock.advance(54 * MIN)
+    expect(w.forks).toBe(0)
+    await w.clock.advance(MIN)
+    expect(w.forks).toBe(1)
+  })
+
+  test('every past 55 minutes is refused and stores nothing; 55 minutes is armed', async ($, on) => {
+    const w = world(on, [])
+    await $.session.start(session)
+    const refused = await $.command.run(run('cache-warm', '6h every 56m'))
+    expect(refused.text).toBe('every takes a period from 1m to 55m, as in 6h every 2m')
+    expect([...w.store.keys()].filter(k => k.endsWith(':S1') && k !== 'request:S1')).toEqual([])
+    await $.command.run(run('cache-warm', '6h every 55m'))
+    expect(w.store.get('every:S1')).toBe(55 * MIN)
+  })
+
   test('a window restored from the store keeps its length, so the next message arms it again as long', async ($, on) => {
     const w = world(on, [warm, warm, warm], { store: [['deadline:S1', START + 2 * HOUR], ['window:S1', 2 * HOUR]] })
     await $.session.start(session)
-    await $.turn.complete(turn())
+    await talk($, w)
     await w.clock.advance(3 * HOUR)
     expect((await $.command.run(run('cache-warm', 'status'))).text).toBe('off · 2h again at your next message · no cold write · context 201k tokens')
     await $.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'composer' } })
@@ -1298,7 +1528,7 @@ describe('store per session', () => {
   test('a window stored without its length ends without coming back', async ($, on) => {
     const w = world(on, [warm, warm, warm], { store: [['deadline:S1', START + 2 * HOUR]] })
     await $.session.start(session)
-    await $.turn.complete(turn())
+    await talk($, w)
     await w.clock.advance(3 * HOUR)
     expect((await $.command.run(run('cache-warm', 'status'))).text).toBe('off · no cold write · context 201k tokens')
     await $.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'composer' } })
@@ -1372,6 +1602,8 @@ describe('store per session', () => {
 /** The fields Claude Code computes for a resume, `seconds` after the last reply. */
 const resumed = (seconds: number, tokens = 300_000) =>
   ({ session_id: 'S1', transcript_path: '/t', cwd: '/work', hook_event_name: 'SessionStart', source: 'resume', context_tokens: tokens, seconds_since_last_response: seconds, prompt_cache_likely_expired: seconds >= 3600 }) as never
+const forked = (seconds: number, tokens = 300_000) =>
+  ({ session_id: 'F', transcript_path: '/t', cwd: '/work', hook_event_name: 'SessionStart', source: 'fork', context_tokens: tokens, seconds_since_last_response: seconds, prompt_cache_likely_expired: seconds >= 3600 }) as never
 
 /** A world for a resumed session with a context worth keeping. */
 function resumeWorld(on: On, store: [string, unknown][]): World {
@@ -1395,9 +1627,10 @@ describe('clear', () => {
     on('classic.SessionStart', () => ({}))
     w.live.tokens = 200_000
     await $.session.start(session)
-    await $.turn.complete(turn())
+    await talk($, w)
     await w.clock.advance(3 * HOUR)
-    await $.turn.complete(turn({ usage: usage({ cache_read_input_tokens: 0, cache_creation_input_tokens: 200_502 }) }))
+    await talk($, w, coldUsage())
+    expect(w.store.has('deadline:S1')).toBe(true)
     await $.classic.SessionStart(cleared())
     expect(bar.sections.filter(s => s.key === 'window').at(-1)?.lines).toEqual(['off · no cold write'])
     expect(w.store.has('deadline:S1')).toBe(false)
@@ -1440,6 +1673,18 @@ describe('keep warm after a resume', () => {
     await w.clock.advance(50 * MIN)
     expect(w.forks).toBe(1)
     expect(w.statuses.at(-1)).toMatch(/^always · ping in 50m · last ping read 200k/)
+  })
+
+  // A --fork-session start has no reply of its own to fork either, so it keeps its cache the way a resume does.
+  // A fork gets a new session id, so no window or request of the session it came from is stored under it.
+  test('a forked session under always with the cache still warm sends the keep-warm message too', async ($, on) => {
+    const w = resumeWorld(on, [])
+    w.sid = 'F'
+    await $.session.start(session)
+    await $.classic.SessionStart(forked(30 * 60))
+    await w.clock.advance(3000)
+    expect(w.sent).toEqual([KEEP_WARM_TEXT])
+    expect(w.forks).toBe(0)
   })
 
   test('a resumed window with no always sends the keep-warm message before any ping, and pings one period after its turn', async ($, on) => {
@@ -1829,10 +2074,11 @@ describe('a store that refuses part of a change', () => {
     const w = world(on, [])
     await $.session.start(session)
     await $.command.run(run('cache-warm', '90m'))
-    await $.turn.complete(turn())
+    await talk($, w)
     w.refuse = (op, key) => op === 'set' && key === 'deadline:S1'
-    await $.turn.complete(turn({ usage: usage({ cache_read_input_tokens: 0, cache_creation_input_tokens: 200_502 }) }))
+    await talk($, w, coldUsage())
     w.refuse = undefined
+    expect((await $.command.run(run('cache-status'))).text).toMatch(/session     1 cold write paid/)
     expect(w.logs.some(l => l.startsWith('cold write of'))).toBe(false)
     expect((await $.command.run(run('cache-warm', 'status'))).text).toMatch(/^1h 30m left/)
   })

@@ -4,7 +4,6 @@ import { responseUsd, writeUsd, type Usage } from './pricing'
 import {
   AUTO_WARM_MS,
   KEEP_WARM_TEXT,
-  MIN_PING_MS,
   PING_AFTER_MS,
   bareError,
   card,
@@ -18,9 +17,9 @@ import {
   hasWindow,
   idleText,
   isAhead,
-  isColdWrite,
   isDroppedRecord,
   isOver,
+  isPingPeriod,
   isWarmPing,
   keepWarmLine,
   noReplyText,
@@ -29,6 +28,7 @@ import {
   pingRecordOf,
   priceNow,
   resetForClear,
+  scoreRequest,
   seedFromResume,
   statusText,
   TTL_MS,
@@ -36,6 +36,7 @@ import {
   wantsKeepWarm,
   windowLine,
   type Line,
+  type PingOutcome,
   type PingRecord,
   type State,
 } from './warm'
@@ -143,15 +144,16 @@ async function logEvent($: EngineInterface, s: State, text: string, short: Line)
 
 /**
  * One entry in the sidebar's stream, which the sidebar keeps in its log file, so every ping attempt can be
- * read back later; the transcript line while the pane is closed or the sidebar mod is missing.
+ * read back later; the transcript line while the pane is closed or the sidebar mod is missing. A ping that
+ * comes back after /cache-warm off follows logEvent's rule: an off watcher writes nothing to the transcript.
  */
-async function toStream($: EngineInterface, line: Line): Promise<void> {
+async function toStream($: EngineInterface, s: State, line: Line): Promise<void> {
   try {
     if (await $.sidebar.set({ ...SECTION, key: 'ping', title: 'ping', lines: [line], until: 'stream' })) return
   } catch {
     // The sidebar mod is not installed; the log line carries the entry.
   }
-  $.ui.log(line.text)
+  if (hasWindow(s) || (await readAlways($, s))) $.ui.log(line.text)
 }
 
 /**
@@ -233,7 +235,7 @@ async function restore($: EngineInterface, s: State, now: number): Promise<void>
   s.deadline = typeof deadline === 'number' && deadline > now ? deadline : 0
   // A period belongs to the window it was armed with: one left behind by a window that is gone (a delete
   // the store refused) would otherwise set the period of the next window a cold write arms.
-  s.every = s.deadline > 0 && typeof every === 'number' && every >= MIN_PING_MS ? every : PING_AFTER_MS
+  s.every = s.deadline > 0 && isPingPeriod(every) ? every : PING_AFTER_MS
   // A window stored without its length (0.9.0 kept none) runs out without coming back.
   s.window = s.deadline > 0 && typeof length === 'number' && length > 0 ? length : 0
   await readAlways($, s)
@@ -242,6 +244,7 @@ async function restore($: EngineInterface, s: State, now: number): Promise<void>
 
 /** Ends the window in this session only: no ping goes out from here on. */
 function endWindow(s: State, why: string | null): void {
+  s.epoch++
   s.deadline = 0
   s.endless = false
   s.every = PING_AFTER_MS
@@ -369,12 +372,10 @@ async function arm($: EngineInterface, s: State): Promise<void> {
  * with an end, because the write it paid for is the last thing that window wanted. The endless loop of
  * `always` carries on instead: that write is the new cache, and the next ping keeps it.
  */
-async function settlePing($: EngineInterface, s: State, usage: Usage, now: number): Promise<void> {
-  const price = priceNow(s)
-  const usd = price ? responseUsd(usage, price) : null
+async function settlePing($: EngineInterface, s: State, o: Scored, now: number): Promise<void> {
+  const { usage, usd } = o
   await keepLastRead($, s, { kind: 'ping', read: usage.cache_read_input_tokens, write: usage.cache_creation_input_tokens, usd, at: now })
-  await toStream($, pingLine({ kind: isWarmPing(usage) ? 'sent' : 'cold', usage, usd }))
-  if (!isWarmPing(usage)) {
+  if (o.kind === 'cold') {
     // The write this ping paid is a cold write of the session, whether the window stops or runs on.
     const write = usage.cache_creation_input_tokens
     s.coldWrites.push({ tokens: write, usd })
@@ -398,21 +399,19 @@ async function forkPing($: EngineInterface, s: State): Promise<ModelForkResult |
   }
 }
 
-/**
- * A ping the engine could not send because this process has no reply to fork (a resume, or a module
- * loaded into one): the window waits for the next reply, whose turn arms the ping again, and says until
- * when the cache holds.
- */
-async function waitForReply($: EngineInterface, s: State, now: number): Promise<void> {
-  s.waitingReply = true
-  await toStream($, pingLine({ kind: 'unsent', reason: noReplyText(s, now) }))
-  await showStatusAt($, s, now)
-}
+/** A ping whose reply read the cache: warm, or a write of the context the cache no longer held. */
+type Scored = Extract<PingOutcome, { usage: Usage }>
 
-/** A ping that failed: one stream entry, and the window stops with the reason. */
-async function pingFailed($: EngineInterface, s: State, why: string): Promise<void> {
-  await toStream($, pingLine({ kind: 'failed', reason: why }))
-  await stop($, s, why)
+/**
+ * What the fork answered, as its stream entry says it: a ping, no reply to fork (a resume, or a module
+ * loaded into one), or a failure. A reply without text still read the cache, so it is scored as a ping.
+ */
+function outcomeOf(s: State, reply: ModelForkResult | Error, now: number): PingOutcome {
+  if (reply instanceof Error) return { kind: 'failed', reason: `the ping failed, ${errorText(reply)}` }
+  if (!reply.isAnswered && reply.reason === 'nothing-to-fork') return { kind: 'unsent', reason: noReplyText(s, now) }
+  if (!reply.isAnswered && reply.reason !== 'empty-reply') return { kind: 'failed', reason: unsentText(reply) }
+  const price = priceNow(s)
+  return { kind: isWarmPing(reply.usage) ? 'sent' : 'cold', usage: reply.usage, usd: price ? responseUsd(reply.usage, price) : null }
 }
 
 async function ping($: EngineInterface, s: State): Promise<void> {
@@ -423,16 +422,27 @@ async function ping($: EngineInterface, s: State): Promise<void> {
   if (isOver(s, now) || now - s.lastRequestAt < s.every - 1000) return arm($, s)
   // Known before any fork: a resumed process has no reply to fork (measured: `nothing-to-fork`).
   if (s.waitingReply) return showStatusAt($, s, now)
-  await settleReply($, s, await forkPing($, s), now)
+  const epoch = s.epoch
+  const reply = await forkPing($, s)
+  // The fork takes seconds: its answer is dated when it came, which is when the cache was last read.
+  const at = await $.clock.now()
+  const outcome = outcomeOf(s, reply, at)
+  await toStream($, s, pingLine(outcome))
+  // A window armed or stopped, the endless loop started, a compaction or a /clear while the fork was out:
+  // the answer belongs to what was there before, so it only keeps its stream entry.
+  if (s.epoch !== epoch) return showStatusAt($, s, at)
+  await settleReply($, s, outcome, at)
 }
 
-/** What the fork answered, scored: a ping, a wait for the next reply, or a failure that stops the window. */
-async function settleReply($: EngineInterface, s: State, reply: ModelForkResult | Error, now: number): Promise<void> {
-  if (reply instanceof Error) return pingFailed($, s, `the ping failed, ${errorText(reply)}`)
-  if (!reply.isAnswered && reply.reason === 'nothing-to-fork') return waitForReply($, s, now)
-  // A reply without text still read the cache, so it is scored as a ping; every other unanswered fork stops.
-  if (!reply.isAnswered && reply.reason !== 'empty-reply') return pingFailed($, s, unsentText(reply))
-  await settlePing($, s, reply.usage, now)
+/**
+ * Acts on a ping's answer: a ping is scored; no reply to fork waits for the next reply, whose turn arms the
+ * ping again; a failure stops the window with its reason.
+ */
+async function settleReply($: EngineInterface, s: State, o: PingOutcome, now: number): Promise<void> {
+  if (!('reason' in o)) return settlePing($, s, o, now)
+  if (o.kind === 'failed') return stop($, s, o.reason)
+  s.waitingReply = true
+  await showStatusAt($, s, now)
 }
 
 async function runPing($: EngineInterface, s: State): Promise<void> {
@@ -458,6 +468,7 @@ async function storeWindow($: EngineInterface, s: State, windowMs: number, every
 
 /** Opens in this session the window the store now holds, and arms its ping. */
 async function openWindow($: EngineInterface, s: State, windowMs: number, every: number, deadline: number): Promise<void> {
+  s.epoch++
   // A window armed under always replaces the endless loop until it runs out, so it has an end.
   s.endless = false
   s.every = every
@@ -498,6 +509,7 @@ async function forgetOldWindow($: EngineInterface, s: State): Promise<string | n
  * project reads at its start. Answers what the store kept of the old window, or null.
  */
 async function openEndless($: EngineInterface, s: State): Promise<string | null> {
+  s.epoch++
   s.every = PING_AFTER_MS
   s.window = 0
   s.renew = null
@@ -593,22 +605,24 @@ async function renewWindow($: EngineInterface, s: State, kind: string | undefine
   await openWindow($, s, again.window, again.every, deadline)
 }
 
-/** Scores a turn that re-wrote the context, and keeps the cache warm after it. */
+/** Keeps what the turn read and cost, and the context it left. */
 async function measure($: EngineInterface, s: State, u: TurnUsage, now: number): Promise<void> {
   if (u.model) s.model = u.model
   // A turn's usage sums its requests, so this is what the whole turn read and cost.
   const price = priceNow(s)
-  const previous = s.ctx
-  const write = u.cache_creation_input_tokens
-  // A turn's usage sums its responses, so a ten-step turn counts the context ten
-  // times; the engine's live window figure is the context, the sum only a fallback.
+  // The engine's live window figure is the context; without it the last request's prompt stands.
   const live = (await $.session.usage()).context.tokens
-  s.ctx = live && live > 0 ? live : u.input_tokens + u.cache_read_input_tokens + write
+  if (live && live > 0) s.ctx = live
   // The context is one request's prompt, which decides a long-prompt rate; the summed usage is not.
-  await keepLastRead($, s, { kind: 'turn', read: u.cache_read_input_tokens, write, usd: price ? responseUsd(u, price, s.ctx) : null, at: now })
-  if (!isColdWrite(previous, write)) return
+  await keepLastRead($, s, { kind: 'turn', read: u.cache_read_input_tokens, write: u.cache_creation_input_tokens, usd: price ? responseUsd(u, price, s.ctx) : null, at: now })
+}
+
+/** Counts the turn's requests that re-wrote the context as cold writes, and keeps the cache warm after them. */
+async function scoreColdWrites($: EngineInterface, s: State, writes: readonly number[], now: number): Promise<void> {
+  if (writes.length === 0) return
+  for (const tokens of writes) s.coldWrites.push({ tokens, usd: writeUsd(tokens, priceNow(s), s.ctx) })
+  const write = writes.reduce((sum, tokens) => sum + tokens, 0)
   const usd = writeUsd(write, priceNow(s), s.ctx)
-  s.coldWrites.push({ tokens: write, usd })
   // The endless loop already keeps this cache; a window with an end would only shorten it.
   if (s.endless || s.deadline >= now + AUTO_WARM_MS) return
   const deadline = await storeWindow($, s, AUTO_WARM_MS, s.every)
@@ -648,7 +662,10 @@ async function afterTurn($: EngineInterface, s: State, durationMs: number, usage
   // holds, because it is a window of its own. The switch is read from the store, so another session's
   // /cache-warm always or off applies here too.
   await followAlways($, s)
+  const cold = s.turnCold
+  s.turnCold = []
   if (usage) await measure($, s, usage, now)
+  await scoreColdWrites($, s, cold, now)
   await arm($, s)
 }
 
@@ -743,12 +760,12 @@ async function keepWarmAfterResume($: EngineInterface, s: State): Promise<void> 
   await followAlways($, s)
   const now = await $.clock.now()
   if (!wantsKeepWarm(s, now)) return
-  await toStream($, keepWarmLine(s, now))
+  await toStream($, s, keepWarmLine(s, now))
   try {
     const res = await $.prompt.submit({ text: KEEP_WARM_TEXT, asUser: true })
-    if (res.drop !== undefined) await toStream($, pingLine({ kind: 'failed', reason: `the keep-warm message was dropped: ${res.drop}` }))
+    if (res.drop !== undefined) await toStream($, s, pingLine({ kind: 'failed', reason: `the keep-warm message was dropped: ${res.drop}` }))
   } catch (err) {
-    await toStream($, pingLine({ kind: 'failed', reason: `the keep-warm message was not sent: ${errorText(err)}` }))
+    await toStream($, s, pingLine({ kind: 'failed', reason: `the keep-warm message was not sent: ${errorText(err)}` }))
   }
 }
 
@@ -817,7 +834,8 @@ export const register: Register = on => {
       return r
     }
     // The conditions are read when the timer fires, which scheduleKeepWarm starts after session.start too.
-    if (e.source === 'resume') s.keepWarmDue = true
+    // A forked session (--fork-session) has no reply of its own to fork either, so it waits like a resume.
+    if (e.source === 'resume' || e.source === 'fork') s.keepWarmDue = true
     // The last ping this session kept, also when this seam runs before session.start read it.
     const ready = await isLoaded($, s)
     const line = seedFromResume(s, e, await $.clock.now())
@@ -844,14 +862,18 @@ export const register: Register = on => {
   on('turn.step', async function* ($, e, next) {
     // A .catch here would replay next and send the request twice, so the step
     // catches its own failure and the request goes out once either way.
-    if (!e.agentId && (await isLoaded($, s))) {
+    const main = !e.agentId && (await isLoaded($, s))
+    if (main) {
       try {
         await stampRequest($, s)
       } catch (err) {
         logOnce($, s, 'request', `the request step failed, ${errorText(err)}`)
       }
     }
-    yield* next(e)
+    const r = yield* next(e)
+    // Each request is scored on its own: a turn's summed usage counts a warm turn of many steps as a re-write.
+    if (main && r.usage) scoreRequest(s, r.usage)
+    return r
   })
 
   on('turn.complete', async ($, e, next) => {
@@ -863,6 +885,7 @@ export const register: Register = on => {
   on('session.compact', async ($, e, next) => {
     const r = await next(e)
     if (e.agentId) return r
+    s.epoch++
     s.compacted = true
     s.ctx = 0
     disarm(s)

@@ -8,6 +8,7 @@ import {
   clockText,
   eventShort,
   fmtDuration,
+  fmtTok,
   freshState,
   isAhead,
   isColdWrite,
@@ -53,6 +54,14 @@ describe('durations', () => {
     expect(parseDuration('')).toBe(null)
   })
 
+  // A count past the safe integers cannot be added to a clock or stored exactly; one past Number's range is Infinity.
+  test('refuse a duration whose milliseconds are no safe integer', () => {
+    expect(parseDuration('2000000000h')).toBe(2_000_000_000 * HOUR)
+    expect(parseDuration('3000000000h')).toBe(null)
+    expect(parseDuration(`${'9'.repeat(400)}h`)).toBe(null)
+    expect(parseWarmArgs(`${'9'.repeat(400)}m`).kind).toBe('error')
+  })
+
   test('format minutes, hours and days', async () => {
     expect(fmtDuration(7 * MIN)).toBe('7m')
     expect(fmtDuration(150 * MIN)).toBe('2h 30m')
@@ -87,6 +96,14 @@ describe('parseWarmArgs', () => {
     expect(parseWarmArgs('6h every').kind).toBe('error')
     expect(parseWarmArgs('6h sometimes 2m').kind).toBe('error')
   })
+
+  // The ping has to land while the one-hour cache holds; the period is a test setting of 1m to 55m.
+  test('every takes a period from 1m to 55m', () => {
+    expect(parseWarmArgs('6h every 55m')).toEqual({ kind: 'arm', window: 6 * HOUR, every: 55 * MIN })
+    expect(parseWarmArgs('6h every 56m')).toEqual({ kind: 'error', text: 'every takes a period from 1m to 55m, as in 6h every 2m' })
+    expect(parseWarmArgs('6h every 1h').kind).toBe('error')
+    expect(parseWarmArgs('6h every 0m')).toEqual({ kind: 'error', text: 'every takes a period from 1m to 55m, as in 6h every 2m' })
+  })
 })
 
 describe('cache checks', () => {
@@ -97,10 +114,17 @@ describe('cache checks', () => {
     expect(isWarmPing(usage(0, 180_000))).toBe(false)
   })
 
-  test('a cold write re-writes at least half of a sizeable context', async () => {
-    expect(isColdWrite(200_000, 200_502)).toBe(true)
-    expect(isColdWrite(200_000, 2_000)).toBe(false)
-    expect(isColdWrite(10_000, 10_000)).toBe(false)
+  test('a cold write is a request that read less than half of a sizeable context and wrote at least half of it', async () => {
+    expect(isColdWrite(200_000, usage(0, 200_502))).toBe(true)
+    expect(isColdWrite(200_000, usage(20_000, 180_000))).toBe(true)
+    expect(isColdWrite(200_000, usage(200_000, 2_000))).toBe(false)
+    expect(isColdWrite(10_000, usage(0, 10_000))).toBe(false)
+  })
+
+  // A request that read the cache wrote only what the turn added, however much that is: no cold write.
+  test('a request that read the cache is no cold write, however much it wrote', async () => {
+    expect(isColdWrite(30_000, usage(30_000, 20_000))).toBe(false)
+    expect(isColdWrite(200_000, usage(199_000, 150_000))).toBe(false)
   })
 })
 
@@ -248,6 +272,14 @@ describe('text', () => {
     expect(text).toMatch(/state       COLD, last request 2h ago/)
     expect(text).toMatch(/cold cost   \$4\.00 to re-write it \(warm turn \$0\.05\)/)
     expect(text).toMatch(/session     0 cold writes paid, \$0\.00/)
+  })
+})
+
+describe('fmtTok', () => {
+  // A count that rounds to a thousand thousands is a million, never `1000k`.
+  test('writes thousands as k and millions as M with one decimal, at the boundary too', () => {
+    expect([830, 1_000, 245_400, 999_499].map(fmtTok)).toEqual(['830', '1k', '245k', '999k'])
+    expect([999_500, 999_999, 1_000_000, 1_240_000].map(fmtTok)).toEqual(['1.0M', '1.0M', '1.0M', '1.2M'])
   })
 })
 

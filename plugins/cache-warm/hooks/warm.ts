@@ -9,13 +9,15 @@ export const TTL_MS = HOUR
 export const PING_AFTER_MS = 50 * MIN
 /** The floor of the `every` test setting. */
 export const MIN_PING_MS = MIN
+/** The ceiling of the `every` test setting: a later ping would come after the one-hour cache is gone. */
+export const MAX_PING_MS = 55 * MIN
 /** The window armed after a paid cold write. */
 export const AUTO_WARM_MS = 6 * HOUR
-/** The window of a bare /cache-warm and of `always`. */
+/** The window of a bare /cache-warm; `always` runs with no window. */
 export const DEFAULT_WINDOW_MS = 6 * HOUR
 /** Below this context a cold resume is not worth a line. */
 export const BIG_TOKENS = 50_000
-/** A turn is a cold write only when the context before it was at least this large. */
+/** A request is a cold write only when the prompt before it was larger than this. */
 const COLD_WRITE_MIN_CONTEXT = 20_000
 /** A warm ping writes only its own message; a write of this share of the read or more means the prefix broke. */
 const WARM_WRITE_RATIO = 0.1
@@ -88,6 +90,13 @@ export interface State {
   ctx: number
   compacted: boolean
   coldWrites: ColdWrite[]
+  /** The writes of this turn's requests that re-wrote the context, scored when the turn ends. */
+  turnCold: number[]
+  /**
+   * Counts every change of what a ping is sent for: a window armed or stopped, the endless loop started,
+   * a compaction, a /clear. A ping whose fork comes back under another count only writes its stream entry.
+   */
+  epoch: number
   pending: { cancel: () => void } | null
   lastRead: PingRecord | null
   stopped: string | null
@@ -127,15 +136,17 @@ export function priceNow(s: State): Price | null {
 export function freshState(): State {
   return {
     sid: '', deadline: 0, endless: false, window: 0, renew: null, every: PING_AFTER_MS, always: false, lastRequestAt: 0, model: null, fast: false, ctx: 0,
-    compacted: false, coldWrites: [], pending: null, lastRead: null, stopped: null, pinging: false, waitingReply: false, interactive: false, resumedAt: 0,
+    compacted: false, coldWrites: [], turnCold: [], epoch: 0, pending: null, lastRead: null, stopped: null, pinging: false, waitingReply: false, interactive: false, resumedAt: 0,
     started: false, keepWarmDue: false, lastErrors: new Map(), loaded: false,
   }
 }
 
+/** A duration such as `6h`, `90m` or `2h30m` in ms; null for any other text and for one no clock can add exactly. */
 export function parseDuration(text: string): number | null {
   const m = /^(?:(\d+)h)?(?:(\d+)m)?$/.exec(text.trim())
   if (!m || (m[1] === undefined && m[2] === undefined)) return null
-  return (Number(m[1] ?? 0) * 60 + Number(m[2] ?? 0)) * MIN
+  const ms = (Number(m[1] ?? 0) * 60 + Number(m[2] ?? 0)) * MIN
+  return Number.isSafeInteger(ms) ? ms : null
 }
 
 export function fmtDuration(ms: number): string {
@@ -152,9 +163,11 @@ export function fmtUsd(usd: number | null): string {
   return '$' + (usd >= 100 ? usd.toFixed(0) : usd.toFixed(2))
 }
 
+/** A token count as `830`, `245k` or `1.2M`; one that rounds to a thousand thousands is a million. */
 export function fmtTok(n: number): string {
-  if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M'
-  return n >= 1000 ? Math.round(n / 1000) + 'k' : String(n)
+  if (n < 1000) return String(n)
+  const k = Math.round(n / 1000)
+  return k < 1000 ? `${k}k` : `${(n / 1e6).toFixed(1)}M`
 }
 
 function fmtCount(n: number): string {
@@ -168,11 +181,16 @@ export type WarmCommand =
 
 const USAGE = 'expects a window such as 6h or 90m, or always, off, or status'
 
+/** Whether a value is a ping period the `every` setting takes, also when it comes back from the store. */
+export function isPingPeriod(v: unknown): v is number {
+  return typeof v === 'number' && v >= MIN_PING_MS && v <= MAX_PING_MS
+}
+
 function parseEvery(words: readonly string[]): number | null {
   if (words[0] === undefined) return PING_AFTER_MS
   if (words[0] !== 'every' || words.length !== 2) return null
   const period = parseDuration(words[1] ?? '')
-  return period != null && period >= MIN_PING_MS ? period : null
+  return isPingPeriod(period) ? period : null
 }
 
 /** Reads the argument of /cache-warm. */
@@ -184,7 +202,7 @@ export function parseWarmArgs(args: string): WarmCommand {
   const window = parseDuration(first)
   if (window == null || window === 0) return { kind: 'error', text: USAGE }
   const every = parseEvery(rest)
-  if (every == null) return { kind: 'error', text: 'every takes a period of at least 1m, as in 6h every 2m' }
+  if (every == null) return { kind: 'error', text: `every takes a period from ${fmtDuration(MIN_PING_MS)} to ${fmtDuration(MAX_PING_MS)}, as in 6h every 2m` }
   return { kind: 'arm', window, every }
 }
 
@@ -206,9 +224,18 @@ export function isWarmPing(u: Usage): boolean {
   return u.cache_read_input_tokens > 0 && u.cache_creation_input_tokens < WARM_WRITE_RATIO * u.cache_read_input_tokens
 }
 
-/** A turn re-wrote the context when it wrote at least half of a sizeable context. */
-export function isColdWrite(previousContext: number, write: number): boolean {
-  return previousContext > COLD_WRITE_MIN_CONTEXT && write >= 0.5 * previousContext
+/**
+ * A request re-wrote the context when it read less than half of a sizeable prompt before it and wrote at
+ * least half of it. A request that read the cache wrote only what the conversation added since, however
+ * much that is, so a turn's summed write is no measure: a warm turn of many steps sums past half its context.
+ */
+export function isColdWrite(previousPrompt: number, u: Usage): boolean {
+  return previousPrompt > COLD_WRITE_MIN_CONTEXT && u.cache_read_input_tokens < 0.5 * previousPrompt && u.cache_creation_input_tokens >= 0.5 * previousPrompt
+}
+
+/** The prompt a request sent: what it read from the cache, what it wrote to it, and the rest. */
+export function promptOf(u: Usage): number {
+  return u.input_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens
 }
 
 export function coldPingText(u: Usage, usd: number | null): string {
@@ -432,12 +459,24 @@ export function resetForClear(s: State): void {
   s.lastRequestAt = 0
   s.compacted = false
   s.coldWrites = []
+  s.turnCold = []
+  s.epoch++
   s.lastRead = null
   s.stopped = null
   s.event = undefined
   s.renew = null
   s.waitingReply = false
   s.resumedAt = 0
+}
+
+/**
+ * Scores one main-loop request against the prompt before it, and keeps its prompt as the one the next
+ * request is scored against. A compaction or a /clear sets the context to 0, so the first request after
+ * either writes a new context without counting as a re-write.
+ */
+export function scoreRequest(s: State, u: Usage): void {
+  if (isColdWrite(s.ctx, u)) s.turnCold.push(u.cache_creation_input_tokens)
+  s.ctx = promptOf(u)
 }
 
 function stateLine(s: State, now: number): string {
