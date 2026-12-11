@@ -1,6 +1,6 @@
 {
   "name": "action-pin",
-  "version": "0.7.4",
+  "version": "0.7.5",
   "description": "After an edit that adds a GitHub Actions step pinned to a tag or a branch, names the commit SHA to write instead, from the GitHub API.",
   "author": {
     "name": "Kerem Gok",
