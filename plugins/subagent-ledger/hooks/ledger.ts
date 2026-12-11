@@ -176,13 +176,36 @@ export function sidebarLines(runs: readonly Run[], limitK: number): Line[] {
   return lines
 }
 
-/** The totals in one line, written to the transcript while the sidebar does not take the ledger. */
+/** The totals in one line, as the `/subagent-ledger` answer and the transcript line read them. */
 export function totalText(runs: readonly Run[]): string | undefined {
   if (runs.length === 0) return undefined
   const turns = runs.reduce((sum, r) => sum + r.turns, 0)
   const ms = runs.reduce((sum, r) => sum + r.ms, 0)
   const tokens = runs.reduce((sum, r) => sum + r.tokens, 0)
   return `${runs.length} subagent · ${turns} turn · ${fmtDuration(ms)} · ${fmtTok(tokens)}`
+}
+
+const isOver = (run: Run, limitK: number): boolean => run.tokens >= limitK * 1000
+
+/**
+ * What the transcript line stands for: each subagent's status and whether it passed the limit. A new
+ * subagent, an answer, a stop, a resume or a passed limit changes it; turns and tokens alone do not.
+ */
+export function stateKey(runs: readonly Run[], limitK: number): string {
+  return runs.map(r => `${r.status}${isOver(r, limitK) ? '!' : ''}`).join(',')
+}
+
+/** The transcript line while the sidebar does not take the ledger: the totals, the states, the clock time. */
+export function loggedTotals(runs: readonly Run[], limitK: number, nowMs: number): string {
+  const count = (test: (r: Run) => boolean): number => runs.filter(test).length
+  const states = [
+    [count(r => r.status === 'running'), 'running'],
+    [count(r => r.status === 'stopped'), 'stopped'],
+    [count(r => isOver(r, limitK)), `over ${limitK}k`],
+  ] as const
+  const named = states.filter(([n]) => n > 0).map(([n, word]) => ` · ${n} ${word}`).join('')
+  const d = new Date(nowMs)
+  return `${totalText(runs) ?? ''}${named} · ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
 }
 
 /** The limit a `/subagent-ledger limit <word>` argument names, or undefined when it is not one. */

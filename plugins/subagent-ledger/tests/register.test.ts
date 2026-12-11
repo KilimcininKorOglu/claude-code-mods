@@ -1,4 +1,4 @@
-import { describe, expect, test, tier, type Engine, type Plugin, type TestBody } from 'claude-code/testing'
+import { describe, expect, mock, test, tier, type Engine, type Plugin, type TestBody } from 'claude-code/testing'
 import type { CommandRunInput, On, TurnCompleteInput, TurnUsage } from 'claude-code'
 
 import { addSplit, fmtDuration, fmtTok, limitOf, modelTone, NO_SPLIT, rowText, shortModel, sidebarLines, statusAfter, tokensOf, totalText, type Run } from '../hooks/ledger'
@@ -69,6 +69,7 @@ type World = { statuses: (string | undefined)[]; logs: string[]; store: Map<stri
 
 function world(on: On): World {
   const w: World = { statuses: [], logs: [], store: new Map() }
+  mock.clock(on, { now: Date.UTC(2026, 0, 1) })
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
   on('store.set', (_, e) => {
@@ -177,21 +178,30 @@ describe('subagent-ledger', () => {
     expect([modelTone('claude-fable-5-1'), modelTone('claude-sonnet-5'), modelTone('claude-haiku-4-5'), modelTone('gpt-x')]).toEqual(['warn', 'ok', 'dim', undefined])
   })
 
-  // AGENTS.md rule 2: with no sidebar the totals go to the transcript, one line per change, never to the status line.
-  test('a subagent turn is counted, a main-loop turn is not, and each new total is one transcript line', async ($, on) => {
+  // AGENTS.md rule 2: with no sidebar a transcript line comes only when a subagent starts, answers, stops,
+  // resumes or passes the limit, with the clock time; totals that drift write none, and the status line stays clear.
+  test('a subagent turn is counted, a main-loop turn is not, and only a new state is a transcript line', async ($, on) => {
     const w = world(on)
     await started($)
+    await $.command.run(run('limit 25'))
     await spawn($, 'Explore', 'find the parser')
     await $.turn.complete(turn({ agentId: 'a-Explore' }))
+    // A second answer only adds to the totals, and a main-loop turn is not the subagent's.
     await $.turn.complete(turn({ agentId: 'a-Explore', durationMs: 2000 }))
     await $.turn.complete(turn())
-    // A redraw whose totals did not change writes nothing.
-    await $.command.run(run('limit 50'))
-    expect(w.logs).toEqual(['1 subagent · 0 turn · 0s · 0', '1 subagent · 1 turn · 1s · 10k', '1 subagent · 2 turn · 3s · 20k'])
+    await step($, 'a-Explore')
+    await $.turn.complete(aborted('a-Explore'))
+    expect(w.logs.every(l => / · \d\d:\d\d$/.test(l))).toBe(true)
+    expect(w.logs.map(l => l.replace(/ · \d\d:\d\d$/, ''))).toEqual([
+      '1 subagent · 0 turn · 0s · 0 · 1 running',
+      '1 subagent · 1 turn · 1s · 10k',
+      '1 subagent · 2 turn · 3s · 20k · 1 running',
+      '1 subagent · 3 turn · 4s · 30k · 1 stopped · 1 over 25k',
+    ])
     expect(w.statuses).toEqual([])
     const text = (await $.command.run(run(''))).text
-    expect(text).toContain('on · limit 50k · 1 subagent · 2 turn · 3s · 20k')
-    expect(text).toContain('find the parser · fable-5-1 · 2 turn · 3s · T 20k · I 2k · O 1k · CR 16k · CW 1k')
+    expect(text).toContain('on · limit 25k · 1 subagent · 3 turn · 4s · 30k')
+    expect(text).toContain('find the parser · fable-5-1 · 3 turn · 4s · T 30k · I 3k · O 2k · CR 24k · CW 2k · stopped')
   })
 
   test('the limit the person sets holds, and off counts nothing', async ($, on) => {

@@ -1,6 +1,6 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register } from 'claude-code'
-import { addSplit, DEFAULT_LIMIT_K, limitOf, limitText, NO_SPLIT, sidebarLines, statusAfter, statusText, tokensOf, totalText, type Run, type Usage } from './ledger'
+import { addSplit, DEFAULT_LIMIT_K, limitOf, limitText, loggedTotals, NO_SPLIT, sidebarLines, stateKey, statusAfter, statusText, tokensOf, type Run, type Usage } from './ledger'
 
 const ENABLED_KEY = 'enabled'
 const LIMIT_KEY = 'limit'
@@ -12,8 +12,8 @@ const SECTION = { consumer: 'subagent-ledger', key: 'subagents' }
 
 /**
  * The on/off setting, the limit in thousands of tokens, one run per subagent of this conversation, the
- * subagents of earlier conversations, and the last totals written to the transcript while the sidebar did
- * not take the ledger.
+ * subagents of earlier conversations, and the state (`stateKey`) of the last line written to the
+ * transcript while the sidebar did not take the ledger.
  */
 type State = { enabled: boolean; limitK: number; runs: Map<string, Run>; dropped: Set<string>; shown?: string }
 
@@ -22,20 +22,24 @@ const NEW_CONVERSATION: readonly string[] = ['clear', 'resume', 'fork']
 
 /**
  * The ledger the person watches: a section of the shared sidebar, rewritten at each subagent turn. With
- * the sidebar closed, and without that mod installed, the totals go to the transcript instead, only when
- * they changed since the last line written there, so a redraw with the same totals adds nothing.
+ * the sidebar closed, and without that mod installed, the transcript gets a line instead, only when a
+ * subagent started, answered, stopped, resumed or passed the limit: totals that drift add nothing.
  */
 async function show($: EngineInterface, state: State): Promise<void> {
   const runs = [...state.runs.values()]
   try {
-    if (await $.sidebar.set({ ...SECTION, title: 'subagents', lines: sidebarLines(runs, state.limitK), until: 'session', order: 20 })) return
+    if (await $.sidebar.set({ ...SECTION, title: 'subagents', lines: sidebarLines(runs, state.limitK), until: 'session', order: 20 })) {
+      // A pane closed later gets the state again.
+      state.shown = undefined
+      return
+    }
   } catch {
     // The sidebar mod is not installed.
   }
-  const text = totalText(runs)
-  if (text === undefined || text === state.shown) return
-  state.shown = text
-  $.ui.log(text)
+  const key = stateKey(runs, state.limitK)
+  if (runs.length === 0 || key === state.shown) return
+  state.shown = key
+  $.ui.log(loggedTotals(runs, state.limitK, await $.clock.now()))
 }
 
 /** Takes the ledger down, because a session with no subagent has nothing to show. */
