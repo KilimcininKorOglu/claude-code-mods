@@ -92,6 +92,8 @@ type World = {
   buttons: unknown[]
   /** The lines the sidebar was given under each key, in order, as written. */
   byKey: Map<string, Drawn[]>
+  /** When true, the sidebar takes no section, as with its pane closed. */
+  paneClosed?: boolean
 }
 
 type Drawn = { text: string; kind?: string; parts?: { text: string; kind?: string }[] }
@@ -186,6 +188,7 @@ function world(on: On): World {
   on('ui.open', (_, e) => { w.panes.push({ id: e.id, title: e.title ?? e.id, isShown: true, isFocused: true, isPlaced: true }); return { value: { isPlaced: true as const } } })
   on('ui.close', (_, e) => { w.panes = w.panes.filter(p => p.id !== e.id); return { value: undefined } })
   on('sidebar.set', (_, e) => {
+    if (w.paneClosed === true) return { value: false }
     const s = e as unknown as { key: string; lines: Drawn[]; buttons?: unknown }
     if (s.buttons !== undefined) w.buttons.push(s.buttons)
     w.lines.push(s.lines.map(l => l.text).join(' / '))
@@ -264,6 +267,9 @@ function daemonAnswer(w: World, path: string): unknown {
 
 const START = { surface: 'terminal', isInteractive: true, cwd: '/src/my app/sub' } as const
 
+/** A daemon state line the transcript gets while the sidebar does not take the section. */
+const STATE_LINE = /^daemon .* · \d\d:\d\d$/
+
 /** A Bash command another mod's gate denies beneath this mod, and the text it denies with. */
 const GATED = 'git push --force'
 const GATE_TEXT = 'A force push is refused by the push gate.'
@@ -285,6 +291,28 @@ describe('sage-memory', () => {
     const lines = stateLines({ state: 'ready', pid: 1, embedding: { state: 'failed', error: 'no model' } }, 'my app')
     expect(lines.map(line => `${line.kind}:${line.text}`)).toEqual(['ok:daemon ready · my app', 'warn:embeddings failed: no model'])
     expect(stateLines({ state: 'starting' }, 'my app')).toHaveLength(1)
+  })
+
+  withSidebar('with the pane closed, the daemon state goes to the transcript only when it changes, never while off', async ($, on) => {
+    const w = world(on)
+    w.paneClosed = true
+    const states = () => w.logs.filter(line => STATE_LINE.test(line))
+    await $.session.start(START)
+    for (let i = 0; i < 3; i++) await w.clock.advance(60_000)
+    expect(states()).toEqual([expect.stringMatching(/^daemon ready · my app · embeddings off · \/sage-memory setup · \d\d:\d\d$/)])
+    await $.command.run(run('off'))
+    expect(states()).toHaveLength(1)
+    await $.command.run(run('on'))
+    expect(states()).toHaveLength(2)
+    expect(states()[1]).toMatch(/^daemon ready · my app · /)
+  })
+
+  withSidebar('with the pane closed, a clear, a resume and a fork write the state into the new transcript, a compaction does not', async ($, on) => {
+    const w = world(on)
+    w.paneClosed = true
+    await $.session.start(START)
+    for (const source of ['compact', 'clear', 'resume', 'fork']) await $.classic.SessionStart({ source } as never)
+    expect(w.logs.filter(line => STATE_LINE.test(line))).toHaveLength(4)
   })
 
   withSidebar('starts the daemon, asks it with the token over the socket, and shows it ready', async ($, on) => {

@@ -12,6 +12,8 @@ import {
   nodeProblem,
   partsLine,
   setupText,
+  loggedState,
+  stateKey,
   stateLine,
   stateLines,
   statusText,
@@ -251,6 +253,8 @@ type State = {
   redrawing: boolean
   /** The job under way after the main-loop turn (consolidating, saving, curating), shown as the section's last line. */
   working?: string
+  /** The daemon state the transcript last got while the sidebar did not take the section; '' once the sidebar takes it. */
+  logged: string
 }
 
 /**
@@ -292,17 +296,26 @@ async function within<T>($: EngineInterface, ms: number, what: string, work: Pro
   }
 }
 
-/** The sidebar section, or the status line while the sidebar does not take it. */
-async function toPerson($: EngineInterface, lines: Line[]): Promise<void> {
+/** Whether the sidebar took the section; a missing sidebar mod takes nothing. */
+async function toSidebar($: EngineInterface, lines: Line[]): Promise<boolean> {
   try {
-    if (await $.sidebar.set({ ...SECTION, title: 'memory', lines, buttons: [{ label: 'manage', command: 'sage-memory', args: 'webui' }], until: 'session', order: 23 })) {
-      $.ui.status(undefined)
-      return
-    }
+    return await $.sidebar.set({ ...SECTION, title: 'memory', lines, buttons: [{ label: 'manage', command: 'sage-memory', args: 'webui' }], until: 'session', order: 23 })
   } catch {
-    // The sidebar mod is not installed; the status line carries the state.
+    // The sidebar mod is not installed; the transcript carries the state.
+    return false
   }
-  $.ui.status(lines[0]?.text)
+}
+
+/** The sidebar section, or one transcript line when the daemon's state changed while the sidebar does not take it; none while off. */
+async function toPerson($: EngineInterface, state: State, lines: Line[]): Promise<void> {
+  if (await toSidebar($, lines)) {
+    state.logged = ''
+    return
+  }
+  const key = state.enabled ? stateKey(state.link) : 'off'
+  if (key === state.logged) return
+  state.logged = key
+  if (state.enabled) $.ui.log(loggedState(state.link, state.project?.name ?? '', await $.clock.now()))
 }
 
 /** The active memories of the project's store and the global one, read again at each draw; a failed read keeps the last counts. */
@@ -322,10 +335,10 @@ async function readStored($: EngineInterface, state: State): Promise<void> {
 /** The section: the daemon's state; once it answers, what the stores hold and what this session did. */
 async function show($: EngineInterface, state: State): Promise<void> {
   const first = stateLines(state.link, state.project?.name ?? '')
-  if (state.link.state !== 'ready') return toPerson($, first)
+  if (state.link.state !== 'ready') return toPerson($, state, first)
   await readStored($, state)
   const job = state.working === undefined ? [] : [workingLine(state.working)]
-  await toPerson($, [...first, ...(state.stored === undefined ? [] : [storedLine(state.stored)]), countsLine(state.counts), ...job])
+  await toPerson($, state, [...first, ...(state.stored === undefined ? [] : [storedLine(state.stored)]), countsLine(state.counts), ...job])
 }
 
 /** Names the job under way after the turn in the section, or takes its line down with `undefined`. */
@@ -2458,7 +2471,14 @@ async function atSessionStart($: EngineInterface, state: State, source: string):
     state.loops.clear()
   }
   if (source === 'compact') await guarded($, 'starting the context over', () => newContext($, state, MAIN_LOOP))
+  // A new transcript holds none of the old one's lines, so it gets the daemon's state again.
+  if (NEW_TRANSCRIPT.includes(source)) {
+    state.logged = ''
+    await show($, state)
+  }
 }
+
+const NEW_TRANSCRIPT: readonly string[] = ['clear', 'resume', 'fork']
 
 /** A prompt the person typed, not a command: the prompts a reminder goes with. */
 function isTyped(e: { text: string; origin: { kind: string } }): boolean {
@@ -2466,7 +2486,7 @@ function isTyped(e: { text: string; origin: { kind: string } }): boolean {
 }
 
 export const register: Register = on => {
-  const state: State = { enabled: true, ownTaskReads: 0, link: { state: 'off' }, polling: false, guidance: false, loops: new Map(), declared: false, turn: emptyEvidence(), worth: false, turnMid: false, asked: [], relevant: [], skippedSaid: new Set(), captured: new Map(), shortening: false, redating: false, counts: { reminded: 0, rules: 0, used: 0, added: 0 }, redrawing: false }
+  const state: State = { enabled: true, ownTaskReads: 0, link: { state: 'off' }, polling: false, guidance: false, loops: new Map(), declared: false, turn: emptyEvidence(), worth: false, turnMid: false, asked: [], relevant: [], skippedSaid: new Set(), captured: new Map(), shortening: false, redating: false, counts: { reminded: 0, rules: 0, used: 0, added: 0 }, redrawing: false, logged: '' }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)

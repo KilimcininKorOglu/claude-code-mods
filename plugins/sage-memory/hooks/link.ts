@@ -128,6 +128,17 @@ export function stateLine(link: LinkView, project: string): Line {
   return { text: `daemon ready · ${project} · ${embeddingText(link.embedding, link.setup)}`, kind: link.embedding.state === 'failed' ? 'warn' : 'ok' }
 }
 
+/** The daemon's discrete state: a transcript line is written when it changes, never for a drifting setup detail. */
+export function stateKey(link: LinkView): string {
+  return link.state === 'ready' ? `ready ${link.embedding.state} ${link.setup?.state ?? 'idle'}` : link.state
+}
+
+/** The daemon line the transcript gets while the sidebar does not take the section, with the clock time. */
+export function loggedState(link: LinkView, project: string, nowMs: number): string {
+  const d = new Date(nowMs)
+  return `${stateLine(link, project).text} · ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+}
+
 function embeddingKind(e: EmbedState): Tone {
   if (e.state === 'failed') return 'warn'
   return e.state === 'ready' ? 'ok' : 'dim'
