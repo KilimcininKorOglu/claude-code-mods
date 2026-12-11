@@ -507,6 +507,21 @@ describe('sage-memory', () => {
     expect(states()).toEqual([expect.stringMatching(/^daemon ready · my app · /)])
   })
 
+  withSidebar('/sage-memory off stops following a setup job: no daemon call and no line after it', async ($, on) => {
+    const w = world(on)
+    await $.session.start(START)
+    w.routes.set('/embed/setup', { state: 'running', step: 'install', detail: 'npm install', startedAt: '' })
+    await $.command.run(run('setup'))
+    await $.command.run(run('off'))
+    const asked = w.fetches.length
+    const logged = w.logs.length
+    w.routes.set('/embed/status', { embedding: { state: 'ready', modelId: 'paraphrase-multilingual', dims: 384 }, setup: { state: 'done', indexed: 3, startedAt: '', finishedAt: '' } })
+    await w.clock.advance(2000)
+    await w.clock.advance(2000)
+    expect(w.fetches).toHaveLength(asked)
+    expect(w.logs).toHaveLength(logged)
+  })
+
   withSidebar('off stored: nothing runs, and /sage-memory on connects and stores it', async ($, on) => {
     const w = world(on)
     w.store.set('enabled', false)

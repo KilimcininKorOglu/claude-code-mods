@@ -578,8 +578,15 @@ async function pollSetup($: EngineInterface, state: State): Promise<void> {
   if (state.polling) return
   state.polling = true
   const tick = $.clock.every(SETUP_POLL_MS, () => {
+    // An off mod asks the daemon nothing and writes nothing, also about a job it started while on.
+    if (!state.enabled) {
+      tick.cancel()
+      state.polling = false
+      return
+    }
     void ask<EmbedStatus>($, state, '/embed/status', {}).then(
       status => {
+        if (!state.enabled) return
         if (state.link.state === 'ready') state.link = { ...state.link, embedding: status.embedding, setup: status.setup }
         if (status.setup.state !== 'running') {
           tick.cancel()
