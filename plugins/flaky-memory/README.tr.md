@@ -74,7 +74,7 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 `claude plugin validate` ile doğrulandı:
 
     ❯ ./register.ts hooks: session.start, command.run{command=flaky-memory}, tool.call{tool=Bash}
-    ❯ ./register.ts calls: $.clock.now (via learn, runCommand), $.command.register, $.process.run (via git), $.session.cwd, $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.delete (via forget), $.store.get (via isEnabled, loadHistory), $.store.set (via forget, learn, runCommand), $.ui.log
+    ❯ ./register.ts calls: $.clock.now (via learn, runCommand), $.command.register, $.process.run (via git), $.session.cwd, $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.delete (via forget), $.store.get (via isEnabled, loadHistory), $.store.set (via forget, learn, runCommand), $.ui.log (via loadHistory, logOnce, toPerson)
 
 Reach L2: mod git çalıştırır.
 
@@ -90,7 +90,10 @@ Reach L2: mod git çalıştırır.
 - 4 MiB'ı aşan bir diff için parmak izi alınmaz ve o çalıştırma kaydedilmez.
 - Parmak izine untracked dosyaların sadece adları girer, içerikleri girmez. Untracked bir dosyanın içindeki değişiklik parmak izini değiştirmez.
 - Tree dışındaki durum (bir veritabanı, bir cache, `/tmp` altındaki bir dosya) parmak izine girmez. Bu duruma bağlı bir test kararsız görünebilir.
-- Yarıda kesilen ya da arka plana gönderilen bir çalıştırma kaydedilmez, çünkü çıktısı eksiktir.
+- Yarıda kesilen, sizin Escape ile durdurduğunuz ya da arka plana gönderilen bir çalıştırma kaydedilmez, çünkü çıktısı eksiktir.
+- Mod kapatıldıktan sonra biten bir çalıştırma kaydedilmez. Mod bu pencerede ya da başka bir pencerede kapatılmış olabilir.
+- Her repository kendi kararsız test kayıtlarını ayrı tutar. Bir repository'de geçen bir çalıştırma başka bir repository'nin kaydını kapatmaz.
+- Her test çalıştırmasında tekrarlanan bir git hatası bir kez gösterilir. Farklı bir hata hemen gösterilir.
 - Id'lerdeki runner ön ekleri (`go:`, `pytest:`, `js:`, `cargo:`, `phpunit:`, `deno:`, `dotnet:`, `rspec:`, `maven:`, `gradle:`) iki runner'ın test adlarını birbirinden ayırır. go id'si paket adını içermez. Bu yüzden aynı test adına sahip iki paket tek bir id'yi paylaşır.
 
 ## Geliştirme

@@ -74,7 +74,7 @@ Function hooks are early access. Claude Code loads them by default, so there is 
 Validated with `claude plugin validate`:
 
     ❯ ./register.ts hooks: session.start, command.run{command=flaky-memory}, tool.call{tool=Bash}
-    ❯ ./register.ts calls: $.clock.now (via learn, runCommand), $.command.register, $.process.run (via git), $.session.cwd, $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.delete (via forget), $.store.get (via isEnabled, loadHistory), $.store.set (via forget, learn, runCommand), $.ui.log
+    ❯ ./register.ts calls: $.clock.now (via learn, runCommand), $.command.register, $.process.run (via git), $.session.cwd, $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.delete (via forget), $.store.get (via isEnabled, loadHistory), $.store.set (via forget, learn, runCommand), $.ui.log (via loadHistory, logOnce, toPerson)
 
 Reach L2: it runs git.
 
@@ -90,7 +90,10 @@ Reach L2: it runs git.
 - A diff over 4 MiB gets no fingerprint, and that run is not recorded.
 - Only the names of untracked files go into the fingerprint, not their content. A change inside an untracked file does not change the fingerprint.
 - State outside the tree (a database, a cache, a file under `/tmp`) is not in the fingerprint. A test that depends on it can look flaky.
-- An interrupted run and a run sent to the background are not recorded, because their output is partial.
+- An interrupted run, a run you stopped with Escape and a run sent to the background are not recorded, because their output is partial.
+- A run that ends after the mod was turned off, in this window or in another, is not recorded.
+- Each repository keeps its own flaky test entries: a passing run in one repository closes no entry of another.
+- A git failure that repeats at every test run is shown once. A different failure is shown at once.
 - The runner prefixes of the ids (`go:`, `pytest:`, `js:`, `cargo:`, `phpunit:`, `deno:`, `dotnet:`, `rspec:`, `maven:`, `gradle:`) keep two runners' test names apart. The go id carries no package name, so two packages with the same test name share one id.
 
 ## Development
