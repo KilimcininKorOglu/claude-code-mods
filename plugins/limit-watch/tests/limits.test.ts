@@ -7,18 +7,28 @@ import {
   markWarned,
   mergeWarned,
   limitPace,
+  logLine,
   newThresholds,
   noteLevels,
   pace,
   profile,
   record,
   scopedLimits,
-  statusLine,
+  sidebarLines,
   toolText,
   type Tracks,
 } from '../hooks/limits'
 
 tier('user')
+
+/** The sidebar section as one line of text. */
+const shown = (limits: SessionRateLimit[], tracks: Tracks, now: number): string =>
+  sidebarLines(limits, tracks, now)
+    .map(l => l.text)
+    .join(' · ')
+
+/** A local clock time, with the weekday in front when it is another day in the test machine's zone. */
+const CLOCK = '(?:\\w{3} )?\\d\\d:\\d\\d'
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -128,7 +138,7 @@ describe('7-day pace', () => {
     const now = T0
     const limit = sevenDay(4, now + 6 * DAY + 18 * HOUR)
     expect(limitPace(limit, busy(now).seven_day, now)).toEqual({ missing: 18 * HOUR })
-    expect(statusLine([limit], busy(now), now)).toBe('7d 4%, reset in 6d 18h · measuring the pace')
+    expect(shown([limit], busy(now), now)).toBe('7d 4%, reset in 6d 18h · measuring the pace')
   })
 
   test('averages over the whole cycle, so busy hours do not read as a full limit days early', async () => {
@@ -234,13 +244,14 @@ describe('text', () => {
     expect(durationText(5 * 24 * HOUR + 11 * HOUR + 59 * MINUTE)).toBe('5d 11h')
   })
 
-  test('the status line names the limit that fills first', async () => {
+  test('the sidebar names the limit that fills first with a countdown, the transcript line with a clock time', async () => {
     const tracks = readings([
       [0, 40],
       [30, 60],
     ])
     const now = T0 + 30 * MINUTE
-    expect(statusLine([fiveHour(60)], tracks, now)).toBe('5h 60%, reset in 2h 30m · 5h hits 100% in ~1h')
+    expect(shown([fiveHour(60)], tracks, now)).toBe('5h 60%, reset in 2h 30m · 5h hits 100% in ~1h')
+    expect(logLine([fiveHour(60)], tracks, now)).toMatch(new RegExp(`^5h 60%, resets ${CLOCK} · 5h hits 100% at ~${CLOCK}$`))
   })
 
   test('the tool text gives each limit its use, reset, pace and forecast on one line', async () => {
@@ -258,8 +269,9 @@ describe('text', () => {
     expect(toolText([], {}, T0)).toBe('No usage limits reported. A session on an API key reports none.')
   })
 
-  test('the status line says so when no limit is reported', async () => {
-    expect(statusLine([], {}, T0)).toBe('no usage limits reported yet')
+  test('the sidebar and the transcript line say so when no limit is reported', async () => {
+    expect(shown([], {}, T0)).toBe('no usage limits reported yet')
+    expect(logLine([], {}, T0)).toBe('no usage limits reported yet')
   })
 
   test('a bar over 100% fills every cell and never overflows', async () => {

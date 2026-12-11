@@ -5,7 +5,10 @@ import {
   barColor,
   clockText,
   durationText,
+  isNewCycle,
   isScopedDue,
+  logKey,
+  logLine,
   markWarned,
   mergeWarned,
   modelNoteText,
@@ -22,10 +25,10 @@ import {
   retryAfterMs,
   scopedLimits,
   sidebarLines,
-  statusLine,
   toolText,
   warningText,
   type Noted,
+  type Track,
   type Tracks,
 } from './limits'
 
@@ -33,6 +36,8 @@ const PANE_ID = 'limit-watch'
 const TRACKS_KEY = 'tracks'
 const ENABLED_KEY = 'enabled'
 const TICK_MS = 60_000
+/** The classic SessionStart sources that begin a new conversation in the same window. */
+const NEW_CONVERSATION: readonly string[] = ['clear', 'resume', 'fork']
 /** Body rows one limit takes in the pane: heading, bar, reset, pace, blank line. */
 const ROWS_PER_LIMIT = 5
 
@@ -69,14 +74,15 @@ type Elements = ReturnType<EngineInterface['ui']['resolve']>
 
 /**
  * What the hooks share: the last reading, the tracks kept in the store, the stored on/off setting with
- * whether a drawing of it stands, the last timer error, and the per-model limits with the time of their
- * last read and its last error.
+ * whether a drawing of it stands, what the last transcript line stood for, the last timer error, and the
+ * per-model limits with the time of their last read and its last error.
  */
 type State = {
   limits: readonly SessionRateLimit[]
   tracks: Tracks
   enabled: boolean
   drawn: boolean
+  logged?: string
   lastError?: string
   scoped: readonly SessionRateLimit[]
   scopedReadAt?: number
@@ -144,14 +150,32 @@ async function readSettings($: EngineInterface, state: State): Promise<void> {
   state.enabled = (await $.store.get(ENABLED_KEY)) !== false
 }
 
-/** Drops everything the mod drew: the sidebar section, the status line and an open pane. */
-async function clearDrawings($: EngineInterface): Promise<void> {
+const isCycleStart = (track: Track | undefined, limit: SessionRateLimit): boolean => track !== undefined && isNewCycle(track, limit)
+
+/**
+ * While the sidebar does not take the section, the reading goes to the transcript, but only when a
+ * limit's colour, the forecast or a cycle changed since the last line there.
+ */
+function logChange($: EngineInterface, state: State, now: number): void {
+  const key = logKey(state.limits, state.tracks, now)
+  if (key === state.logged) return
+  state.logged = key
+  $.ui.log(logLine(state.limits, state.tracks, now))
+}
+
+/**
+ * Drops everything the mod drew: the sidebar section and an open pane. The last transcript line is
+ * forgotten, so turning the watcher on again writes the reading again.
+ */
+async function clearDrawings($: EngineInterface, state: State): Promise<void> {
+  state.logged = undefined
+  if (!state.drawn) return
+  state.drawn = false
   try {
     await $.sidebar.clear({ consumer: 'limit-watch', key: 'limits' })
   } catch {
     // The sidebar mod is not installed.
   }
-  $.ui.status(undefined)
   if ((await $.ui.panes()).some(pane => pane.id === PANE_ID)) await $.ui.close({ id: PANE_ID })
 }
 
@@ -231,21 +255,21 @@ function keptText(state: State, until: number, now: number): string {
 async function sample($: EngineInterface, state: State, read: ScopedRead): Promise<void> {
   await readSettings($, state)
   if (!state.enabled) {
-    if (state.drawn) await clearDrawings($)
-    state.drawn = false
+    await clearDrawings($, state)
     return
   }
   const usage = await $.session.usage()
   const now = await $.clock.now()
   await refreshScoped($, state, now, read)
   state.limits = [...usage.rateLimits, ...state.scoped]
+  // A reset is a new state even when the colour stays, so the next transcript line is due.
+  if (state.limits.some(l => isCycleStart(state.tracks[l.kind], l))) state.logged = undefined
   state.tracks = record(state.tracks, state.limits, now)
   state.tracks = mergeWarned(state.tracks, parseTracks(await $.store.get(TRACKS_KEY)) ?? {})
   warn($, state, now)
   queueNotes(state, now)
   await $.store.set(TRACKS_KEY, state.tracks)
-  // The sidebar takes the reading while it is open; otherwise the status line shows it, as before.
-  $.ui.status((await toSidebar($, state, now)) ? undefined : statusLine(state.limits, state.tracks, now))
+  if (!(await toSidebar($, state, now))) logChange($, state, now)
   $.ui.invalidate('ui.render')
   state.drawn = true
 }
@@ -281,8 +305,7 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
   if (word === 'off') {
     await $.store.set(ENABLED_KEY, false)
     state.enabled = false
-    if (state.drawn) await clearDrawings($)
-    state.drawn = false
+    await clearDrawings($, state)
     return OFF_TEXT
   }
   if (word !== '') return USAGE
@@ -340,6 +363,15 @@ export const register: Register = on => {
   on('turn.complete', async ($, e, next) => {
     const r = await next(e)
     if (e.agentId === undefined) await sample($, state, 'due')
+    return r
+  })
+
+  // A clear, a resume and a fork open a new transcript, which gets the reading again.
+  on('classic.SessionStart', async ($, e, next) => {
+    const r = await next(e)
+    if (e.agent_id !== undefined || !NEW_CONVERSATION.includes(e.source)) return r
+    state.logged = undefined
+    await sampleOrLog($, state, 'none')
     return r
   })
 

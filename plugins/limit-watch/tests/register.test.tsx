@@ -21,9 +21,11 @@ const run: CommandRunInput = {
   presentation: { isFullscreen: false, columns: 100 },
 }
 
+/** A local clock time, with the weekday in front when it is another day in the test machine's zone. */
+const CLOCK = '(?:\\w{3} )?\\d\\d:\\d\\d'
+
 type World = {
   logs: string[]
-  statuses: (string | undefined)[]
   panes: UiPane[]
   /** The tools the mod declared. */
   tools: string[]
@@ -70,7 +72,7 @@ function seatEndpoint(on: On, w: World): void {
 
 function world(on: On, store: Record<string, unknown> = {}): World {
   const endpoint = { auth: null, usage: { status: 200, body: usageBody(25) }, fetches: [] }
-  const w: World = { logs: [], statuses: [], panes: [], tools: [], setLimits: () => undefined, failUsage: 0, clock: mock.clock(on, { now: T0 }), store: { ...store }, ...endpoint }
+  const w: World = { logs: [], panes: [], tools: [], setLimits: () => undefined, failUsage: 0, clock: mock.clock(on, { now: T0 }), store: { ...store }, ...endpoint }
   seatEndpoint(on, w)
   let limits: SessionRateLimit[] = []
   w.setLimits = l => {
@@ -83,6 +85,7 @@ function world(on: On, store: Record<string, unknown> = {}): World {
   })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('turn.complete', (_, e) => ({ text: e.answer }))
+  on('classic.SessionStart', () => ({}))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('tool.register', (_, e) => {
     w.tools.push(e.name)
@@ -98,10 +101,6 @@ function world(on: On, store: Record<string, unknown> = {}): World {
   })
   on('ui.log', (_, e) => {
     w.logs.push(e.text)
-    return { value: undefined }
-  })
-  on('ui.status', (_, e) => {
-    w.statuses.push(e.text)
     return { value: undefined }
   })
   on('ui.invalidate', () => ({ value: undefined }))
@@ -147,18 +146,61 @@ function seatSidebar(on: On, bar: Bar): void {
 }
 
 describe('limit-watch', () => {
-  test('pins a status line with every limit at session start', async ($, on) => {
+  test('with no sidebar, writes every limit to the transcript at session start, resets as clock times', async ($, on) => {
     const w = world(on)
     w.setLimits([fiveHour(23), { kind: 'seven_day', percentUsed: 8, resetsAt: '2026-09-20T00:00:00Z' }])
     await $.session.start(session)
     // The 7-day pace is the cycle's own average, so it needs no samples: 8% in 5.5 days fills after the reset.
-    expect(w.statuses.at(-1)).toBe('5h 23%, reset in 3h · 7d 8%, reset in 1d 12h · no limit fills before its reset')
+    expect(w.logs).toHaveLength(1)
+    expect(w.logs[0]).toMatch(new RegExp(`^5h 23%, resets ${CLOCK} · 7d 8%, resets ${CLOCK} · no limit fills before its reset$`))
+  })
+
+  test("while no sidebar takes it, a transcript line is written when a limit's colour or cycle changes, not when it drifts", async ($, on) => {
+    const w = world(on)
+    w.setLimits([fiveHour(23)])
+    await $.session.start(session)
+    expect(w.logs).toHaveLength(1)
+    w.setLimits([fiveHour(24)])
+    await $.turn.complete(turn())
+    expect(w.logs).toHaveLength(1)
+    // A reset keeps the colour green, but it is a new state.
+    w.setLimits([fiveHour(5, '2026-09-18T20:00:00Z')])
+    await $.turn.complete(turn())
+    expect(w.logs).toHaveLength(2)
+    expect(w.logs[1]).toMatch(/^5h 5%, resets /)
+    w.setLimits([fiveHour(70, '2026-09-18T20:00:00Z')])
+    await $.turn.complete(turn())
+    expect(w.logs).toHaveLength(2)
+    // 85% turns the limit yellow; the threshold warning comes with it.
+    w.setLimits([fiveHour(85, '2026-09-18T20:00:00Z')])
+    await $.turn.complete(turn())
+    expect(w.logs.filter(l => l.startsWith('5h 85%, resets '))).toHaveLength(1)
+  })
+
+  test('a clear, a resume and a fork write the reading into the new transcript, a compaction and a subagent do not', async ($, on) => {
+    const w = world(on)
+    w.setLimits([fiveHour(23)])
+    await $.session.start(session)
+    for (const source of ['clear', 'resume', 'fork']) {
+      const before = w.logs.length
+      await $.classic.SessionStart({ source } as never)
+      expect(w.logs.slice(before)).toHaveLength(1)
+      expect(w.logs.at(-1)).toContain('5h 23%')
+    }
+    const before = w.logs.length
+    await $.classic.SessionStart({ source: 'compact' } as never)
+    await $.classic.SessionStart({ source: 'clear', agent_id: 'a1' } as never)
+    expect(w.logs).toHaveLength(before)
+    // While off, a new conversation gets no line.
+    await $.command.run({ ...run, args: 'off' })
+    await $.classic.SessionStart({ source: 'clear' } as never)
+    expect(w.logs).toHaveLength(before)
   })
 
   test('says so when the account reports no limits', async ($, on) => {
     const w = world(on)
     await $.session.start(session)
-    expect(w.statuses.at(-1)).toBe('no usage limits reported yet')
+    expect(w.logs).toEqual(['no usage limits reported yet'])
   })
 
   test('warns once per cycle when a limit passes a threshold', async ($, on) => {
@@ -206,15 +248,16 @@ describe('limit-watch', () => {
     w.setLimits([fiveHour(10)])
     await $.session.start(session)
     expect(w.logs).toContain('the stored samples have an unknown shape, so the pace starts over')
-    expect(w.statuses.at(-1)).toContain('5h 10%')
+    expect(w.logs.at(-1)).toContain('5h 10%')
   })
 
   test('does not sample on a subagent turn', async ($, on) => {
     const w = world(on)
+    w.setLimits([fiveHour(23)])
     await $.session.start(session)
-    const before = w.statuses.length
+    w.setLimits([fiveHour(85)])
     await $.turn.complete(turn('a1'))
-    expect(w.statuses).toHaveLength(before)
+    expect(w.logs).toHaveLength(1)
   })
 
   test('the pane draws a block per limit with its bar, reset and pace, and no forecast', async ($, on) => {
@@ -267,7 +310,7 @@ describe('limit-watch', () => {
     expect(text).not.toContain('forecast')
   })
 
-  withSidebar('an open sidebar takes the reading and the status line stays empty', async ($, on) => {
+  withSidebar('an open sidebar takes the reading and the transcript gets no line', async ($, on) => {
     const w = world(on)
     const bar: Bar = { open: true, sections: [] }
     seatSidebar(on, bar)
@@ -282,7 +325,7 @@ describe('limit-watch', () => {
         { text: '7d hits 100% in ~18h', parts: [{ text: '7d hits 100% in ' }, { text: '~18h', kind: 'warn' }] },
       ],
     })
-    expect(w.statuses.at(-1)).toBe(undefined)
+    expect(w.logs.filter(l => l.startsWith('5h '))).toEqual([])
   })
 
   withSidebar('a limit over the top threshold is drawn red, and so is a limit already reached', async ($, on) => {
@@ -309,12 +352,12 @@ describe('limit-watch', () => {
     expect(bar.sections.at(-1)?.lines.at(-1)).toEqual({ text: 'no limit fills before its reset', kind: 'ok' })
   })
 
-  withSidebar('a closed sidebar leaves the status line as it was', async ($, on) => {
+  withSidebar('a closed sidebar sends the reading to the transcript', async ($, on) => {
     const w = world(on)
     seatSidebar(on, { open: false, sections: [] })
     w.setLimits([fiveHour(23)])
     await $.session.start(session)
-    expect(w.statuses.at(-1)).toContain('5h 23%')
+    expect(w.logs.at(-1)).toContain('5h 23%')
   })
 
   test('a failed first read still arms the timer, which samples a minute later', async ($, on) => {
@@ -324,7 +367,8 @@ describe('limit-watch', () => {
     await $.session.start({ ...session, isInteractive: true })
     expect(w.logs).toEqual(['cannot read the usage limits: no implementation for session.usage'])
     await w.clock.advance(60_000)
-    expect(w.statuses.at(-1)).toContain('5h 23%')
+    expect(w.logs).toHaveLength(2)
+    expect(w.logs.at(-1)).toContain('5h 23%')
   })
 
   test('/limit-watch opens the pane and closes it on the second run', async ($, on) => {
@@ -341,23 +385,25 @@ describe('limit-watch', () => {
     const w = world(on)
     w.setLimits([fiveHour(23)])
     await $.session.start({ ...session, isInteractive: true })
-    expect(w.statuses.at(-1)).toContain('5h 23%')
+    expect(w.logs).toHaveLength(1)
     expect((await $.command.run({ ...run, args: 'off' })).text).toContain('off')
-    expect(w.statuses.at(-1)).toBe(undefined)
     expect(w.store.enabled).toBe(false)
+    // A limit turning red while off writes nothing.
+    w.setLimits([fiveHour(97)])
     await $.turn.complete(turn())
     await w.clock.advance(60_000)
-    expect(w.statuses.at(-1)).toBe(undefined)
+    expect(w.logs).toHaveLength(1)
   })
 
-  test('on samples again at once and stores the setting', async ($, on) => {
+  test('on samples again at once, writes the reading again and stores the setting', async ($, on) => {
     const w = world(on)
     w.setLimits([fiveHour(23)])
     await $.session.start(session)
     await $.command.run({ ...run, args: 'off' })
     expect((await $.command.run({ ...run, args: 'on' })).text).toContain('on')
     expect(w.store.enabled).toBe(true)
-    expect(w.statuses.at(-1)).toContain('5h 23%')
+    expect(w.logs).toHaveLength(2)
+    expect(w.logs.at(-1)).toContain('5h 23%')
   })
 
   withSidebar('off closes an open pane and drops the sidebar section', async ($, on) => {
@@ -376,13 +422,14 @@ describe('limit-watch', () => {
     const w = world(on)
     w.setLimits([fiveHour(23)])
     await $.session.start(session)
-    expect(w.statuses.at(-1)).toContain('5h 23%')
+    expect(w.logs).toHaveLength(1)
     w.store.enabled = false
+    w.setLimits([fiveHour(97)])
     await $.turn.complete(turn())
-    expect(w.statuses.at(-1)).toBe(undefined)
+    expect(w.logs).toHaveLength(1)
     w.store.enabled = true
     await $.turn.complete(turn())
-    expect(w.statuses.at(-1)).toContain('5h 23%')
+    expect(w.logs.filter(l => l.startsWith('5h 97%'))).toHaveLength(1)
   })
 
   test('the main loop model is told once per level at 80, 90 and 95%, at its next tool result or prompt', async ($, on) => {
@@ -445,7 +492,6 @@ describe('limit-watch', () => {
     w.setLimits([fiveHour(41)])
     const text = String((await $.tool.call({ tool: TOOL } as never)).result)
     expect(text).toContain('5-hour limit: 41% used, resets')
-    expect(w.statuses.at(-1)).toContain('5h 41%')
     await $.command.run({ ...run, args: 'off' })
     expect((await $.tool.call({ tool: TOOL } as never)).result).toContain('limit-watch is off')
   })
@@ -457,7 +503,7 @@ describe('limit-watch', () => {
     await $.session.start(session)
     // The engine sets the credential header from the handle; the mod sends the handle and the beta header only.
     expect(w.fetches).toEqual([{ url: 'https://api.anthropic.com/api/oauth/usage', auth: 'h1', beta: 'oauth-2025-04-20' }])
-    expect(w.statuses.at(-1)).toContain('5h 23%, reset in 3h · 7d Fable 25%, reset in 1d 12h')
+    expect(w.logs.at(-1)).toMatch(new RegExp(`^5h 23%, resets ${CLOCK} · 7d Fable 25%, resets ${CLOCK}`))
     const text = String((await $.tool.call({ tool: 'mcp__limit-watch__limits' } as never)).result)
     expect(text).toContain('- Fable 7-day limit: 25% used, resets')
   })
@@ -472,9 +518,9 @@ describe('limit-watch', () => {
     await w.clock.advance(10 * 60_000)
     expect(w.fetches).toHaveLength(1)
     w.usage.body = usageBody(30)
-    await $.tool.call({ tool: 'mcp__limit-watch__limits' } as never)
+    const text = String((await $.tool.call({ tool: 'mcp__limit-watch__limits' } as never)).result)
     expect(w.fetches).toHaveLength(2)
-    expect(w.statuses.at(-1)).toContain('7d Fable 30%')
+    expect(text).toContain('- Fable 7-day limit: 30% used')
   })
 
   test('every session and a reload share one read of the usage endpoint per five minutes through the store', async ($, on) => {
@@ -484,13 +530,15 @@ describe('limit-watch', () => {
     w.auth = { handle: 'h1', kind: 'bearer' }
     w.setLimits([fiveHour(23)])
     await $.session.start(session)
-    await $.tool.call({ tool: 'mcp__limit-watch__limits' } as never)
+    const before = String((await $.tool.call({ tool: 'mcp__limit-watch__limits' } as never)).result)
     expect(w.fetches).toEqual([])
-    expect(w.statuses.at(-1)).toContain('7d Fable 44%')
+    expect(before).toContain('- Fable 7-day limit: 44% used')
     await w.clock.advance(5 * 60_000)
     await $.turn.complete(turn())
     expect(w.fetches).toHaveLength(1)
-    expect(w.statuses.at(-1)).toContain('7d Fable 25%')
+    const after = String((await $.tool.call({ tool: 'mcp__limit-watch__limits' } as never)).result)
+    expect(w.fetches).toHaveLength(1)
+    expect(after).toContain('- Fable 7-day limit: 25% used')
   })
 
   test('a 429 keeps the last reading with its time and waits as long as Retry-After asks, in every session', async ($, on) => {
@@ -502,9 +550,9 @@ describe('limit-watch', () => {
     w.usage = { status: 429, body: 'rate limited', retryAfter: '1800' }
     await $.turn.complete(turn())
     expect(w.fetches).toHaveLength(2)
-    expect(w.logs).toHaveLength(1)
-    expect(w.logs[0]).toMatch(/^cannot read the per-model limits: HTTP 429; the reading of \S+ stays, and the next read is at \S+$/)
-    expect(w.statuses.at(-1)).toContain('7d Fable 25%')
+    const failures = w.logs.filter(l => l.startsWith('cannot'))
+    expect(failures).toHaveLength(1)
+    expect(failures[0]).toMatch(/^cannot read the per-model limits: HTTP 429; the reading of \S+ stays, and the next read is at \S+$/)
     const text = String((await $.tool.call({ tool: 'mcp__limit-watch__limits' } as never)).result)
     expect(text).toContain('- Fable 7-day limit: 25% used')
     expect(text).toContain('The per-model limits are as read at ')
@@ -518,7 +566,7 @@ describe('limit-watch', () => {
     w.usage = { status: 200, body: usageBody(30) }
     await $.turn.complete(turn())
     expect(w.fetches).toHaveLength(3)
-    expect(w.statuses.at(-1)).toContain('7d Fable 30%')
+    expect(String((await $.tool.call({ tool: 'mcp__limit-watch__limits' } as never)).result)).toContain('- Fable 7-day limit: 30% used')
   })
 
   test('a session with no first-party OAuth credential sends nothing to the usage endpoint', async ($, on) => {
@@ -528,7 +576,7 @@ describe('limit-watch', () => {
     w.auth = { handle: 'k1', kind: 'api-key' }
     await $.tool.call({ tool: 'mcp__limit-watch__limits' } as never)
     expect(w.fetches).toEqual([])
-    expect(w.logs).toEqual([])
+    expect(w.logs.filter(l => l.startsWith('cannot'))).toEqual([])
   })
 
   test('a failed endpoint read other than a 429 is logged once, drops the per-model limit and keeps the others', async ($, on) => {
@@ -536,16 +584,17 @@ describe('limit-watch', () => {
     w.auth = { handle: 'h1', kind: 'bearer' }
     w.setLimits([fiveHour(23)])
     await $.session.start(session)
-    expect(w.statuses.at(-1)).toContain('7d Fable 25%')
+    expect(w.logs.at(-1)).toContain('7d Fable 25%')
     w.usage.status = 500
     await w.clock.advance(5 * 60_000)
     await $.tool.call({ tool: 'mcp__limit-watch__limits' } as never)
     await w.clock.advance(5 * 60_000)
     await $.tool.call({ tool: 'mcp__limit-watch__limits' } as never)
     expect(w.fetches).toHaveLength(3)
-    expect(w.logs).toEqual(['cannot read the per-model limits: HTTP 500'])
-    expect(w.statuses.at(-1)).toContain('5h 23%')
-    expect(w.statuses.at(-1)).not.toContain('Fable')
+    expect(w.logs.filter(l => l.startsWith('cannot'))).toEqual(['cannot read the per-model limits: HTTP 500'])
+    // The dropped limit is a new state, so the transcript gets the reading without it.
+    expect(w.logs.at(-1)).toContain('5h 23%')
+    expect(w.logs.at(-1)).not.toContain('Fable')
     w.usage = { status: 200, body: '{"five_hour":null}' }
     await w.clock.advance(5 * 60_000)
     await $.tool.call({ tool: 'mcp__limit-watch__limits' } as never)
