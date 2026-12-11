@@ -1,6 +1,6 @@
 {
   "name": "bg-tasks",
-  "version": "0.5.7",
+  "version": "0.5.8",
   "description": "Shows the background shell tasks of the session in the shared sidebar with their ages, or in the transcript when the list changes, and stops one from the /bg-tasks pane.",
   "author": {
     "name": "Kerem Gok",
