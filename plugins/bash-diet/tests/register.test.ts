@@ -897,6 +897,19 @@ describe('bash-diet', () => {
     ])
   })
 
+  // AGENTS.md rule 3: a reading started while on that fails after an off writes no line either.
+  test('discover all whose reading fails after the mod was turned off writes no line', async ($, on) => {
+    const w = world(on)
+    await started($)
+    put(w, '/Users/u/.claude/projects/-Users-u-app/s0.jsonl', callRows('a', 'node -e 1', 'x').join('\n'))
+    w.mtimes.set('/Users/u/.claude/projects/-Users-u-app/s0.jsonl', w.clock.now())
+    w.spawnFails = true
+    await $.command.run(run('discover all'))
+    await $.command.run(run('off'))
+    await w.clock.settle()
+    expect(w.logs).toEqual([])
+  })
+
   // A transcript can go or lose its read permission between the listing and the read. The report stands on
   // what was read, keeps nothing of a file cat stopped on, and says how many files it left out and why the
   // first one failed. A path goes after `--`, so cat never reads one as an option.

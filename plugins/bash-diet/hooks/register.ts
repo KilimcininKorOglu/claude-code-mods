@@ -712,15 +712,25 @@ async function historyCommand($: EngineInterface, state: State, word: string, re
 async function discoverAll($: EngineInterface, located: Located, days: number, startedOn: boolean): Promise<string> {
   const files = await transcriptsOf($, await transcriptDirs($, located, true), days)
   $.clock.after(0, async () => {
+    const lines = await discoverLines($, files, days)
     try {
-      const reading = await callsIn($, files)
       if (startedOn && (await $.store.get(ENABLED_KEY)) === false) return
-      for (const line of withUnread(discoverText(reading.calls, reading.read, days), reading).split('\n')) $.ui.log(line)
+      for (const line of lines) $.ui.log(line)
     } catch (err) {
       $.ui.log(`discover all did not finish: ${errorText(err)}`)
     }
   })
   return `reading ${files.length} transcript(s) of every project from the last ${days} days; the report follows in the log`
+}
+
+/** The `discover all` report as log lines, or the one line that says why the reading did not finish. */
+async function discoverLines($: EngineInterface, files: string[], days: number): Promise<string[]> {
+  try {
+    const reading = await callsIn($, files)
+    return withUnread(discoverText(reading.calls, reading.read, days), reading).split('\n')
+  } catch (err) {
+    return [`discover all did not finish: ${errorText(err)}`]
+  }
 }
 
 /** `/bash-diet gain`, `discover` and `learn`: the reports over what earlier sessions left. */
