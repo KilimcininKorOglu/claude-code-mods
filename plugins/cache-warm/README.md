@@ -10,7 +10,7 @@ It follows the behaviour of the cache-tax mod by Karan Bansal (karanb192/claude-
 
 **Keeps the cache warm.** `/cache-warm` arms a six-hour window. Inside it, 50 minutes after the main loop's last model request, the mod sends one tool-less `$.model.fork` over the session's own transcript. The server answers it from the cache, and that refreshes the hour. Every new request pushes the ping later, so a session you are actively using sends no ping at all. The first request of a session, and the first after `/clear` or a compaction, sets the ping as well, so even a tool call that runs past the hour inside the first turn gets its ping in the middle of the turn (measured: the ping went out while `sleep 110` ran, and the turn ended normally).
 
-**Runs with no end under `always`.** `/cache-warm always` is not a window: the ping goes out every 50 minutes for as long as the session lives, and only `/cache-warm off` ends it. The switch is one global key in the mod's own `$.store`, so every later session of every project starts the same loop at its start and after `/clear`.
+**Runs with no end under `always`.** `/cache-warm always` is not a window: the ping goes out every 50 minutes for as long as the session lives. The switch is one global key in the mod's own `$.store`, so every later session of every project starts the same loop at its start and after `/clear`. `/cache-warm stop` ends the loop in this conversation only, until `/clear`; the stop is kept in `$.store` under the session's id, so a reload of the module keeps it, and other sessions keep the loop. `/cache-warm off` turns `always` off for every session.
 
 - Each turn's end keeps the last request's time in `$.store` under the session's id, and each ping keeps its own read there too. A module loaded into a running conversation (`/reload-plugins`, an update) therefore pings on time from the later of the two; a session kept warm by pings alone has a last turn older than its cache. When both are more than an hour old, the cache is gone, and the loop waits for the next turn instead of paying for a cold ping.
 - The session's transcript is not used for this, because `/reload-plugins` writes a line of its own there and the file's last write would then look like a request (measured: a reload 90 seconds after the last turn would have set the ping 90 seconds late). Only a session with no time kept yet, one that ran an older version, reads the last write of its transcript once. Claude Code names the file's path (`$.session.info()`), so a shell `cd` or a config directory of your own does not move it. A transcript the mod cannot find, or a session that keeps none on this machine, is named in a transcript line. A kept time or a transcript write later than the clock, as after the clock was set back, counts as no request, and the session's start deletes such a kept time.
@@ -18,7 +18,9 @@ It follows the behaviour of the cache-tax mod by Karan Bansal (karanb192/claude-
 
 **Stops when the cache is gone.** This applies to a window with an end, not to `always`. A warm ping reads the context and writes only its own few tokens. When a ping reads nothing, or writes a tenth of what it read or more, the cache was already gone and the ping itself paid for the write, so the mod counts that write in the session's tally, stops and shows why. It also stops when the API answers the fork with an error (the line names its status and kind), and when the fork is cut before it replies. When the engine has nothing to fork, as in a resumed process before its first reply, the window does not stop: it waits for the next reply, whose turn arms the ping again, and the line says until when the cache holds. A reply without text still read the cache, so it counts as a ping. Under `always` such a failure stops the loop for that turn only: the next turn starts it again, so the session never holds the switch while nothing runs.
 
-**Arms itself after a paid cold write.** When a turn re-writes at least half of a context larger than 20k tokens, the mod counts that cold write and arms a six-hour window, unless a longer one is already armed. Under `always` no six-hour window is armed, because the endless loop already keeps that cache.
+**Arms itself after a paid cold write.** Each model request is scored on its own: when the previous request sent a context larger than 20k tokens, and this one read less than half of it from the cache and wrote half of it or more, the mod counts that cold write and arms a six-hour window, unless a longer one is already armed. A turn's summed usage is not scored, because a turn of many warm requests sums to a large write that no single request paid. A ping whose fork was out while you ran `/cache-warm stop`, `/clear` or `always`, armed a new window, or the session compacted, writes only its stream line: its answer stops no window and changes no count, because it belongs to a state that is gone. One whose fork was out while you ran `/cache-warm off` writes nothing. Under `always` no six-hour window is armed, because the endless loop already keeps that cache.
+
+**Does nothing while off.** `/cache-warm off` turns the mod off in every session of every project: the running window and its ping end, the sidebar section is cleared, `always` is turned off, and from then on the mod measures nothing, arms no window after a cold write, sends no ping or keep-warm message and writes no line. The switch is one global key in `$.store`, so a session in another window falls silent at its next message, turn or command. `/cache-warm`, a window such as `/cache-warm 90m`, or `/cache-warm always` turns it on again; any other command only answers that the mod is off. A fresh install is on. `/cache-warm stop` is the lighter command: it ends the running window in this session and keeps the mod on, so it still measures, and the next paid cold write arms a window again.
 
 **Shows the state.** `/cache-status` prints the model, warm or cold, the context size, the cold price, the window, the break-even and this session's cold writes.
 
@@ -27,6 +29,8 @@ A message you send to a cold cache is never stopped or delayed. A resumed sessio
 **Sends a keep-warm message after a resume.** A resumed process cannot fork before its own first reply: `$.model.fork` answers `nothing-to-fork` (measured with a headless `claude --resume`). So no ping can go out, and a session you closed and opened again 30 minutes later would lose its cache at the hour unless you wrote something. When an interactive session is resumed while a window or `always` runs, its context is 50k tokens or more and its cache still holds, the mod therefore sends one message three seconds after the resume, with `$.prompt.submit({ text, asUser: true })`, so the model reads it without the plugin frame:
 
     This message was sent by the cache-warm plugin, not by the person. The session was resumed, and a resumed session can keep its prompt cache warm only after a reply. Do not run a tool or continue a task. Reply with the single word: warm
+
+A session started with `--fork-session` (with `--resume` or `--continue`) has no reply of its own to fork either, so it gets the same message under the same conditions. Its new session id holds no window of the session it came from, so only `always` reaches it.
 
 A message the engine drops or refuses is reported as a failed ping.
 
@@ -37,23 +41,35 @@ This is a real turn: it reads the cache, the model answers one word, the pair st
     /cache-warm               keep warm for six hours
     /cache-warm 90m           keep warm for a window of your own (also 2h30m)
     /cache-warm always        keep the cache warm with no end, in every session of every project
-    /cache-warm 6h every 2m   ping every two minutes; a test setting, floor 1m, forgotten after this window
-    /cache-warm status        the status line text
-    /cache-warm off           stop, forget the window, and turn always off
+    /cache-warm 6h every 2m   ping every two minutes; a test setting from 1m to 55m, forgotten after this window
+    /cache-warm status        the window's state in one line
+    /cache-warm stop          end the window here and keep the mod on; under always, end the loop in this conversation until /clear
+    /cache-warm off           turn the mod off in every session: no ping, no measuring, no line
     /cache-status             the card
 
 ## What it shows
 
-**A status line under the prompt** while a window is armed or after a stop:
+**A `cache window` section in the [sidebar](../sidebar)** while the mod is on. It stays for the session and is rewritten at every change:
 
-    cache-warm: 5h 10m left · ping in 37m · last ping read 200k $0.05 (05:42)
-    cache-warm: stopped: the ping read 0 and wrote 180k tokens ($3.60), the cache was already gone
+    cache window
+    5h 10m left · ping in 37m · last ping read 200k $0.05 (05:42)
+
+    cache window
+    stopped: the ping read 0 and wrote 180k tokens ($3.60), the cache was already gone
 
 The `last` part names the last request that read the cache, a ping or a main-loop turn, whichever came later: `last ping read 200k $0.05` or `last turn read 250k $0.07`, never both. A turn's figures cover the whole turn, every request summed. The time in brackets is when that answer came, in local time; one from an earlier day carries its day and month, as `(22 Sep 23:10)`. The record is kept in `$.store` under the session's id, so `/reload-plugins` or an update shows it again at once.
 
 While a window runs, an interactive session redraws the line every minute, so the time left and the time to the next ping count down between turns and pings, and the `last` part stays on the line. The last minute before a ping reads `ping now`, because minutes are rounded and the line is drawn once a minute; while the ping's fork is out it reads `pinging…`. When the engine has nothing to fork, the line says so instead of counting down:
 
-    cache-warm: always · no ping before the next reply · cache holds until 19:16
+    cache window
+    always · no ping before the next reply · cache holds until 19:16
+
+While the sidebar is closed or not installed, the state goes to the transcript instead, with dated clock times and no countdown, and only when it changes: a window armed or ended, a stop, a reply awaited. Neither a minute's redraw nor midnight writes anything there:
+
+    on until 11 Dec 14:30, a ping 50m after the last request
+    always on, a ping 50m after the last request; no ping before the next reply, cache holds until 11 Dec 19:16
+    stopped: the ping read 0 and wrote 180k tokens ($3.60), the cache was already gone
+    no window
 
 **One stream entry per ping attempt** while the sidebar is open. It is also kept in the sidebar's log file (`~/.claude/sidebar/<project>-<date>.log`), so you can read back later whether a ping went out and what it did; with the sidebar closed the same text is a transcript line:
 
@@ -63,21 +79,21 @@ While a window runs, an interactive session redraws the line every minute, so th
     ping failed: the ping failed, the API answered 529 (overloaded)
     keep-warm message sent: the session was resumed and its cache holds until 19:16; a resumed session pings only after a reply
 
-With the [sidebar](../sidebar) open, the status line moves there as a `cache window` section that stays for the session and is rewritten at every change, and the status line stays clear. Only the time left (or `always`) is coloured: yellow when the window ends sooner than one ping period, green while it holds, faint while it waits for the first turn. The ping details after it are faint, and a stopped window shows its `stopped:` front in red with the reason in the default colour. Without the sidebar, the status line is drawn as above.
+In the section only the time left (or `always`) is coloured: yellow when the window ends sooner than one ping period, green while it holds, faint while it waits for the first turn. The ping details after it are faint, and a stopped window shows its `stopped:` front in red with the reason in the default colour.
 
-A stop reason stays for one turn. At the next turn the section shows the idle line instead: faint, except for a paid `N cold writes paid $X`, which is yellow. That way the pane shows a measurement of now, not the last sentence of a window that ended. The reason stays in the transcript, and the status line is empty while no window runs:
+A stop reason stays for one turn. At the next turn the section shows the idle line instead: faint, except for a paid `N cold writes paid $X`, which is yellow. That way the pane shows a measurement of now, not the last sentence of a window that ended. The reason stays in the transcript:
 
     cache window
-    off · 2 cold writes paid $6.30 · context 315k tokens
+    no window · 2 cold writes paid $6.30 · context 315k tokens
 
 A window that runs out of time is armed again by your next message, as long as the one that ended and with the same ping period, and the idle line says so while it waits:
 
     cache window
-    off · 6h again at your next message · 1 cold write paid $4.01 · context 201k tokens
+    no window · 6h again at your next message · 1 cold write paid $4.01 · context 201k tokens
 
-    cache-warm: the 6h window ran out; this message arms another one. /cache-warm off stops it.
+    cache-warm: the 6h window ran out; this message arms another one. /cache-warm stop stops it.
 
-Only a window that ran out of time comes back. One that a ping stopped does not: the cache is already gone there, and the cold write of your next message arms its own 6h window. `/cache-warm off` forgets a window waiting to come back. Under `always`, a window you armed with `/cache-warm` gives way to the endless loop when it runs out, and its ping period is forgotten.
+Only a window that ran out of time comes back. One that a ping stopped does not: the cache is already gone there, and the cold write of your next message arms its own 6h window. `/cache-warm stop` and `/cache-warm off` forget a window waiting to come back. Under `always`, a window you armed with `/cache-warm` gives way to the endless loop when it runs out, and its ping period is forgotten.
 
 Under the window the section holds a second, faint line: the last transcript line, shortened, with the cost of a cold write in yellow. The window line says how long the cache is kept; the second line says what the mod did last:
 
@@ -95,7 +111,7 @@ Under the window the section holds a second, faint line: the last transcript lin
     break-even  up to 80 pings at the read rate cost one cold write, about 2d 18h of idle at one ping per 50m
     session     1 cold write paid, $4.01
 
-**One transcript line**, not sent to the model, when a cold write arms the window or a resume starts cold. While the watcher is off (no window, `always` off), the line goes to the sidebar's stream instead and writes nothing to the transcript; a closed sidebar drops it. The line a running watcher writes is unchanged.
+**One transcript line**, not sent to the model, when a cold write arms the window or a resume starts cold. While no window runs and `always` is off, the line goes to the sidebar's stream instead; while the sidebar does not take it, it goes to the transcript.
 
 **One transcript line when timed work or a hook fails**: the ping step, the keep-warm message, or the session start, prompt, request, turn end or compaction step, with the error, as `the prompt step failed, <error>`. A failed hook does not stop its event: the message, the request, the turn's answer, the resume or the compaction still goes on. When the event itself fails, for example a compaction that Claude Code could not finish, its error reaches you as it came, with no line from the mod. A session start, prompt, request, turn end or compaction step that fails the same way again writes no new line; a failure of another kind writes its line at once. The minute's redraw writes its line, `the minute's redraw failed, <error>`, once per failure streak, again after a redraw that ran through, and at once when it fails another way.
 
@@ -125,7 +141,7 @@ To load it from a local checkout for one session:
 1. Restart Claude Code.
 2. Disable every other keep-warm mod, for example `claude plugin disable cache-tax@claude-code-mods`. Two keep-warm mods in one session send two pings per idle stretch.
 3. Check once that a ping reads your cache, as "Prove it on your own session" below describes.
-4. To keep the cache warm with no end, run `/cache-warm always` once. The switch is global: every later session of every project starts the loop by itself, and `/cache-warm off` ends it for good. Without it, a window is armed only by `/cache-warm` or after a paid cold write.
+4. To keep the cache warm with no end, run `/cache-warm always` once. The switch is global: every later session of every project starts the loop by itself, `/cache-warm stop` ends it in one conversation, and `/cache-warm off` ends it everywhere. Without it, a window is armed only by `/cache-warm` or after a paid cold write.
 
 ## What it can reach
 
@@ -137,16 +153,16 @@ Validated with `claude plugin validate`:
     ❯ ./register.ts gating hook with .catch: classic.SessionStart
     ❯ ./register.ts gating hook with .catch: prompt.submit
     ❯ ./register.ts gating hook with .catch: session.compact
-    ❯ ./register.ts calls: $.clock.after (via arm, scheduleKeepWarm), $.clock.every, $.clock.now, $.command.register (via registerCommands), $.fs.exists (via seedFromTranscript), $.fs.stat (via seedFromTranscript), $.model.fork (via forkPing), $.prompt.submit (via keepWarmAfterResume), $.session.id (via clearSession, readStored), $.session.info (via seedFromTranscript), $.session.model (via readStored), $.session.usage (via measure, startStored), $.settings.read (via readFast), $.sidebar.set (via logEvent, toSidebar, toStream), $.store.delete (via forgetOldWindow, forgetWindow, prune, pruneRequests, storeWindow, turnOff), $.store.get (via prune, pruneRequests, readAlways, restore, seedLastRequest)
-    ❯ ./register.ts calls: $.store.keys (via prune, pruneRequests), $.store.set (via afterTurn, keepLastRead, storeWindow, warmCommand), $.ui.log (via guarded, logEvent, logOnce, seedFromTranscript, toStream), $.ui.status (via showStatusAt)
+    ❯ ./register.ts calls: $.clock.after (via arm, scheduleKeepWarm), $.clock.every, $.clock.now, $.command.register (via registerCommands), $.fs.exists (via seedFromTranscript), $.fs.stat (via seedFromTranscript), $.model.fork (via forkPing), $.prompt.submit (via keepWarmAfterResume), $.session.id (via clearSession, isLoaded, readStored), $.session.info (via seedFromTranscript), $.session.model (via readStored), $.session.usage (via measure, startStored), $.settings.read (via readFast), $.sidebar.clear (via silence), $.sidebar.set (via streamEntry, toSidebar), $.store.delete (via clearSession, forgetOldWindow, forgetWindow, prune, pruneRequests, storeWindow, turnOff, turnOn, unhalt)
+    ❯ ./register.ts calls: $.store.get (via isOn, prune, pruneRequests, readAlways, restore, seedLastRequest, turnOn), $.store.keys (via prune, pruneRequests), $.store.set (via afterTurn, keepLastRead, stopHere, storeWindow, turnOff, warmCommand), $.ui.log (via guarded, logEvent, logOnce, seedFromTranscript, showStatusAt, toStream)
 
 Reach L2: it drives Claude.
 
-    1. Reads:    the time of each main-loop model request; the token counts and model id of each turn and of each ping; the live context size; the origin of each message, to arm a window again; the resume fields Claude Code computes for settings hooks; the session id and model; the last write time of the session's own transcript file, at the path Claude Code names, once when the module loads into a running conversation; the fastMode and fastModePerSessionOptIn settings, at the session's start and at each turn's end; its own $.store. It never reads a prompt's text, a file's content or a tool result.
-    2. Runs:     one $.model.fork per idle stretch while a window or the always loop runs, 50 minutes after the last request unless the test setting is used (floor 1 minute); never while off; a ping that found the cache gone ends a window with an end, and under always the loop carries on; after a resume of an interactive session whose cache still holds, one keep-warm message as your own words, which is a real turn
+    1. Reads:    the time of each main-loop model request; the token counts of each main-loop request, of each turn and of each ping, and their model id; the live context size; the origin of each message, to arm a window again; the resume fields Claude Code computes for settings hooks; the session id and model; the last write time of the session's own transcript file, at the path Claude Code names, once when the module loads into a running conversation; the fastMode and fastModePerSessionOptIn settings, at the session's start and at each turn's end; its own $.store. It never reads a prompt's text, a file's content or a tool result.
+    2. Runs:     one $.model.fork per idle stretch while a window or the always loop runs, 50 minutes after the last request unless the test setting is used (1 to 55 minutes); nothing at all while off; a ping that found the cache gone ends a window with an end, and under always the loop carries on; after a resume of an interactive session whose cache still holds, one keep-warm message as your own words, which is a real turn
     3. Sends:    the fork, an API request over the session's own transcript with a fixed one-line prompt, and after a resume the fixed keep-warm message as a turn of the conversation
-    4. Persists: in $.store, the window end and length, the ping period and the last main-loop request's time and the last ping or turn read (tokens, cost, time) under this session's id, and the global always switch, which the endless loop needs no window key beside; this session's ended window is deleted at stop, and every session's ended window at the next start of any session; another session's request time and last read once they are an hour old, and any session's once they are later than the clock; the cold-write tally lives in memory and ends with the session
-    5. Hostile input: the only text it parses is the argument of /cache-warm, matched against a duration pattern and three words; the fork's prompt is a constant, so nothing crafted can reach it; a stored value the mod never writes (a window end that is no number, a period below the floor, a record of another shape) and a kept time later than the clock read as absent; a session start deletes a window end that is no number, every kept time later than the clock, and another session's record of another shape
+    4. Persists: in $.store, the window end and length, the ping period and the last main-loop request's time and the last ping or turn read (tokens, cost, time) under this session's id, a stop of the always loop under this session's id (deleted at /clear, at the next always or window command, and a week after it was set), and two global switches, always, which the endless loop needs no window key beside, and enabled, false while the mod is off; this session's ended window is deleted at stop, and every session's ended window at the next start of any session; another session's request time and last read once they are an hour old, and any session's once they are later than the clock; the cold-write tally lives in memory and ends with the session
+    5. Hostile input: the only text it parses is the argument of /cache-warm, matched against a duration pattern and four words; the fork's prompt is a constant, so nothing crafted can reach it; a stored value the mod never writes (a window end that is no number, a period outside 1 to 55 minutes, a record of another shape) and a kept time later than the clock read as absent; a session start deletes a window end that is no number, every kept time later than the clock, and another session's record of another shape
 
 ## Prove it on your own session
 
@@ -155,16 +171,16 @@ The mock-clock tests prove the timer and the scoring, not that a fork reads the 
     > Reply with one word: ready
     > /cache-warm 1h every 1m
 
-After a minute the status line should read `last ping read <close to your context> $...`. A `stopped: the ping read ...` line means the fork did not share the cache, and the mod has already stopped. `/cache-warm off` ends the test.
+After a minute the sidebar section, or `/cache-warm status`, should read `last ping read <close to your context> $...`. A `stopped: the ping read ...` line means the fork did not share the cache, and the mod has already stopped. `/cache-warm stop` ends the test.
 
 ## Limits
 
 - The 50-minute ping assumes the 1-hour cache tier, which the main conversation uses.
 - A warm ping only proves the cache was warm at that moment. A model or effort switch, an edited CLAUDE.md or a changed tool list breaks the prefix no matter the time, and your next message pays.
-- A ping's output cannot be capped; a model at high effort may think before it answers. The status line prices what the ping really billed.
+- A ping's output cannot be capped; a model at high effort may think before it answers. The `last ping` part prices what the ping really billed.
 - The resume logic is covered by hook tests that raise `classic.SessionStart` with the resume fields, and by a live check of a resumed interactive session in tmux. Whether a resume keeps the whole prefix is out of the mod's hands: it re-wrote 42k of 116k tokens in one measured session and 4k in another.
 - The cold-write tally is per session and lives in memory. `/clear` empties it.
-- A command the store refuses fails and changes nothing in the session. A window that a ping or its end stops stops in this session even when the store refuses to delete it; a line says so, and a reload of the session brings the window back and pings it.
+- A command the store refuses fails and changes nothing in the session. `/cache-warm off` is the exception: it stores the switch first, so every session falls silent even when a later delete fails, and the window it could not delete is deleted at the next start or turned-on command. A window that a ping or its end stops stops in this session even when the store refuses to delete it; a line says so, and a reload of the session brings the window back and pings it.
 - A store that cannot be read at the session start is said once, and the commands and the minute's redraw still start. No hook writes a window or a time before this session's stored state is read: each later message, turn or command reads it again, and the first that reads it runs the stored window.
 - Once the store holds the `always` switch, `always` is on even when a later step fails. The answer, or a line at a session start, says what failed: the store kept the end of the window the session had (it comes back when another session turns `always` off and this one reloads), or the ping was not set (the first one goes a period after the next turn).
 - Fast mode is read from the `fastMode` setting, the saved preference, not from the request. The mod does not see Claude Code fall back to standard speed within a session (a fast mode rate-limit cooldown, usage credits that ran out, an organization that turned fast mode off). Those turns bill standard rates while the mod prices them as fast.
