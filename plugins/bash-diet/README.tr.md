@@ -216,8 +216,6 @@ Reach L2: dosya yazar ve process çalıştırır.
 - `$(...)`, bir heredoc ya da process substitution içindeki bir komut ve çıktısı bir dosyaya yönlendirilen bir komut filtrelenmez.
 - Çıktı yazdıran birden çok komuttan oluşan bir zincir sadece genel temizlikten geçer (renk kodları, carriage return ile yeniden çizilen satırlar, tekrarlanan satırlar).
 - Bir pipe veya zincir içindeki komut (`npm install | tail -3`, `cd app && npm install`) hiçbir zaman `ok` veya bir kuralın `on_empty` metni gibi bir başarı satırı almaz. Bunun nedeni exit kodunun o komuta değil, son komuta ait olmasıdır. Komutun çıktısı temizlenir ve korunur.
-- `output-flood`'un güncel sürümü, iki mod hangi sırayla yüklenirse yüklensin filtrelenmiş sonucu ölçer. bash-diet'ten sonra yüklenen eski bir `output-flood` sürümü ise çıktıyı filtreden önce ölçer. Bu sürüm notunda modelin hiç okumadığı bir boyutu yazar.
-
 ## Geliştirme
 
     make install     # eslint, typescript-eslint, typescript
