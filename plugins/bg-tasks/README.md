@@ -12,11 +12,12 @@ The model starts a dev server or a file watcher in the background, moves on, and
    - a subagent that ran in the foreground answers. The engine ends that agent's background tasks along with its answer and sends no notification, so the mod closes them as `killed`;
    - the model stops it with the TaskStop tool;
    - you stop it in the pane.
-3. The status line shows how many are running, the age of the oldest one and its command. Every 30 seconds it is redrawn, and an open pane or sidebar section with it:
+3. Without the sidebar, the transcript gets one line each time the list changes: a task starts or ends, another task becomes the oldest, or the oldest one passes an hour. The line names how many run, when the oldest one started and its command. A clock time is used, never an age, because the line stays in the transcript:
 
-       bg-tasks: 2 running · oldest 12m (npm run dev)
+       bg-tasks: 2 running · oldest started 14:05 (npm run dev)
+       bg-tasks: 2 running · oldest started 14:05, running over an hour (npm run dev)
 
-   With nothing running there is no line.
+   When the last task ends, the line says `no background shell task is running`. An age that only grows writes no line. After `/clear`, or a resume or a fork in the same window, the new transcript gets the line again while a listed task runs. Every 30 seconds an open pane and sidebar section are redrawn with the new ages.
 4. `/bg-tasks` opens a pane with one row per task, oldest first:
 
           age  who    command
@@ -24,7 +25,7 @@ The model starts a dev server or a file watcher in the background, moves on, and
        [ stop ]     3m  you    tail -f logs/app.log
 
    Enter on a row stops that task through the engine's TaskStop tool, with your press as the consent. The pane then says `stopped: npm run dev`, or `not stopped: ...` with the reason, in which case the task stays listed. Where no attached screen draws panes (a `-p` run, for one), the engine places none, and `/bg-tasks` says so with the engine's reason; `/bg-tasks list` and `/bg-tasks stop <id>` do the same work without it.
-5. With the [sidebar](../sidebar) open, the list goes there instead and the status line stays empty. It is one section titled with the count (`2 running`), holding the same rows, each with its own `[ stop ]` button in front of it. In a row the age and who started it are faint and the command is in the default colour; an age of an hour or more turns yellow, so a runaway task stands out. A button runs `/bg-tasks stop <id>`, which stops the task the same way. A sidebar from before the line button draws the rows without a button; the pane and `/bg-tasks stop <id>` keep working there. Without the sidebar, everything works as above.
+5. With the [sidebar](../sidebar) open, the list goes there instead and the transcript gets no line. It is one section titled with the count (`2 running`), holding the same rows, each with its own `[ stop ]` button in front of it. In a row the age and who started it are faint and the command is in the default colour; an age of an hour or more turns yellow, so a runaway task stands out. A button runs `/bg-tasks stop <id>`, which stops the task the same way. A sidebar from before the line button draws the rows without a button; the pane and `/bg-tasks stop <id>` keep working there. Without the sidebar, everything works as above.
 6. A task that ends by itself also leaves one entry in the sidebar's stream. That way the pane keeps a record of what ended, while the section above holds only what still runs. The entry says how the task ended, and only that word is coloured: `finished` green for `completed`, `killed` yellow, `failed` (or any other status the engine reports) red:
 
        bg-tasks: task finished
@@ -33,11 +34,11 @@ The model starts a dev server or a file watcher in the background, moves on, and
        bg-tasks: task failed
        npm test · failed after 3m
 
-   A task you or the model stopped writes no such entry; the pane already says `stopped: <task>`. With the sidebar closed nothing is written, because the engine's own task notification already reports the end.
+   A task you or the model stopped writes no such entry; the pane already says `stopped: <task>`. With the sidebar closed no such entry is written, because the engine's own task notification already reports the end and the transcript line of step 3 reports the new list.
 
 In the live check all three subagent paths closed their task: a foreground subagent's `sleep 5` that it waited out, a foreground subagent's `sleep 120` that it left running when it answered, and a background subagent's `sleep 15` that ended after the agent did.
 
-In an earlier live check the model started `sleep 900` in the background. The status line showed `1 running · oldest <1m (sleep 900)`. A press on its row in the pane stopped the process, and both the status line and the engine's `1 shell` footer went away.
+In an earlier live check the model started `sleep 900` in the background. The mod listed it with its age. A press on its row in the pane stopped the process, and the list and the engine's `1 shell` footer went away.
 
 ## Command
 
@@ -63,18 +64,19 @@ Function hooks are early access. Claude Code loads them by default, so there is 
 
 Validated with `claude plugin validate`:
 
-    ❯ ./register.tsx hooks: session.start, command.run{command=bg-tasks}, tool.call{tool=Bash}, tool.call{tool=TaskStop}, prompt.submit{origin has {kind=task-notification}}, prompt.attachment{type=queued_command}, turn.complete, ui.render{component=Pane} (default matcher key: plugin)
+    ❯ ./register.tsx hooks: session.start, command.run{command=bg-tasks}, classic.SessionStart, tool.call{tool=Bash}, tool.call{tool=TaskStop}, prompt.submit{origin has {kind=task-notification}}, prompt.attachment{type=queued_command}, turn.complete, ui.render{component=Pane} (default matcher key: plugin)
     ❯ ./register.tsx answers its own command: command.run{command=bg-tasks}
+    ❯ ./register.tsx gating hook with .catch: classic.SessionStart
     ❯ ./register.tsx gating hook with .catch: tool.call{tool=Bash}
     ❯ ./register.tsx gating hook with .catch: tool.call{tool=TaskStop}
     ❯ ./register.tsx gating hook with .catch: prompt.submit{origin has {kind=task-notification}}
-    ❯ ./register.tsx calls: $.clock.every, $.clock.now, $.command.register, $.session.messages (via afterAgentTurn), $.sidebar.clear (via offSidebar), $.sidebar.set (via toFinished, toSidebar), $.store.get (via readSettings), $.store.set (via setEnabled), $.tool.call (via stopTask), $.ui.close (via togglePane), $.ui.invalidate (via changed), $.ui.log (via logOnce, pressStop), $.ui.open (via togglePane), $.ui.panes (via togglePane), $.ui.resolve, $.ui.status (via showStatus)
+    ❯ ./register.tsx calls: $.clock.every, $.clock.now, $.command.register, $.session.messages (via afterAgentTurn), $.sidebar.clear (via offSidebar), $.sidebar.set (via toFinished, toSidebar), $.store.get (via readSettings), $.store.set (via setEnabled), $.tool.call (via stopTask), $.ui.close (via togglePane), $.ui.invalidate (via changed), $.ui.log (via logChange, logOnce, pressStop), $.ui.open (via togglePane), $.ui.panes (via togglePane), $.ui.resolve
 
 Reach L2: it calls a tool.
 
     1. Reads:    the command and the result of each Bash call; the text of task notifications; the task id of each TaskStop call; at the end of a subagent's turn, the messages of a subagent that started a listed task
     2. Runs:     the engine's TaskStop tool, only on your press in the pane or on the sidebar's button
-    3. Sends:    nothing to the model; the status line and the pane are drawn for you only
+    3. Sends:    nothing to the model; the transcript line, the sidebar section and the pane are for you only
     4. Persists: in $.store, the on/off setting; the task list lives in memory for the session
     5. Hostile input: a task id reaches TaskStop only from the list the engine's own Bash results built; a queued message or a subagent's message closes a task only when its <task-notification> block names the id of the Bash call that started the task, which the engine's own notification carries (2111 of 2111 measured) and typed text does not know; that id is in the session's transcript file, so a writer who reads the file can still take a task off the list, though its process keeps running
 
