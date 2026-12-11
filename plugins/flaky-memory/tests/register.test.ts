@@ -27,6 +27,8 @@ type World = {
   inGit: boolean
   /** The repository's common git dir, as `git rev-parse --git-common-dir` prints it. */
   gitDir: string
+  /** When set, the engine refuses every git command with this text. */
+  gitDenied?: string
 }
 
 function gitAnswer(w: World, argv: readonly string[]): { exitCode: number; stdout: string; stderr: string; isStdoutTruncated: false; isStderrTruncated: false } {
@@ -54,6 +56,7 @@ function world(on: On, store: [string, unknown][] = []): World {
   on('session.cwd', () => ({ value: '/src/app' }))
   on('process.run', (_, e) => {
     w.git.push(e.argv.join(' '))
+    if (w.gitDenied !== undefined) return { deny: w.gitDenied }
     return { value: gitAnswer(w, e.argv) }
   })
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
@@ -202,6 +205,17 @@ describe('flaky-memory', () => {
     expect(r.context).toBe(undefined)
     expect(w.store.get('runs:/src/app/.git')).toEqual(stored)
     expect(w.logs).toEqual([])
+  })
+
+  test('a git failure that repeats at every test run is said once', async ($, on) => {
+    const w = world(on)
+    w.gitDenied = 'git is busy'
+    w.outputs.push({ text: FAIL, failed: true }, { text: FAIL, failed: true })
+    await $.tool.call({ tool: 'Bash', command: 'go test ./...' })
+    await $.tool.call({ tool: 'Bash', command: 'go test ./...' })
+    expect(w.logs).toHaveLength(1)
+    expect(w.logs[0]).toStartWith('this test run is not recorded: ')
+    expect(w.store.size).toBe(0)
   })
 
   test('/flaky-memory lists, forgets one test or all, and refuses other words', async ($, on) => {

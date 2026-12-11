@@ -14,7 +14,16 @@ const CONSUMER = 'flaky-memory'
 type Tree = { project: string; fp: string }
 
 /** Per repository, the tests reported to the person and not yet closed, so each closing is written once. */
-type State = { open: Map<string, Set<string>> }
+type State = { open: Map<string, Set<string>>; lastErrors: Map<string, string> }
+
+/**
+ * Writes a failure line only when it differs from the last one of the same step, so a failure that repeats
+ * at every test run is said once, and a new one is said at once.
+ */
+function logOnce($: EngineInterface, state: State, step: string, text: string): void {
+  if (text !== state.lastErrors.get(step)) $.ui.log(text)
+  state.lastErrors.set(step, text)
+}
 
 function openOf(state: State, project: string): Set<string> {
   let ids = state.open.get(project)
@@ -167,7 +176,7 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
 }
 
 export const register: Register = on => {
-  const state: State = { open: new Map() }
+  const state: State = { open: new Map(), lastErrors: new Map() }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
@@ -187,7 +196,7 @@ export const register: Register = on => {
     try {
       tree = await treeOf($, await $.session.cwd())
     } catch (err) {
-      $.ui.log(`this test run is not recorded: ${errorText(err)}`)
+      logOnce($, state, 'tree', `this test run is not recorded: ${errorText(err)}`)
     }
     const r = await next(e)
     if (tree === undefined || !finished(r)) return r
@@ -196,7 +205,7 @@ export const register: Register = on => {
       if (!(await isEnabled($))) return r
       return withNotes(r, await learn($, state, tree, e.command, r))
     } catch (err) {
-      $.ui.log(`this test run is not recorded: ${errorText(err)}`)
+      logOnce($, state, 'record', `this test run is not recorded: ${errorText(err)}`)
       return r
     }
   })
