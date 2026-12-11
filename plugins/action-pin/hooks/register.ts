@@ -94,6 +94,8 @@ function report($: EngineInterface, state: State, err: unknown): void {
 async function withShas($: EngineInterface, state: State, uses: readonly Unpinned[]): Promise<Unpinned[]> {
   const named = uses.slice(0, MAX_NAMED)
   const settled = await Promise.allSettled(named.map(use => resolveSha($, state, use)))
+  // A mod turned off while the lookups ran reports none of them.
+  if (!state.enabled) return [...uses]
   if (settled.every(r => r.status === 'fulfilled')) state.lookupErrors.clear()
   const out = named.map((use, i) => {
     const r = settled[i]
@@ -164,6 +166,8 @@ async function closeResolved($: EngineInterface, state: State): Promise<Left[]> 
   const left: Left[] = []
   for (const [path, refs] of [...state.open]) {
     const seen = await stillMoving($, path, refs)
+    // A mod turned off during the reads closes nothing and writes no closing line.
+    if (!state.enabled) return [...state.open].map(([p, r]) => ({ path: p, refs: [...r] }))
     if (seen === undefined || seen.refs.length > 0) {
       left.push({ path, refs: [...(seen?.refs ?? refs)] })
       continue
@@ -238,6 +242,8 @@ async function afterEdit($: EngineInterface, state: State, given: string, before
   }
   const path = await landedPath($, given)
   const uses = await withShas($, state, found)
+  // A mod turned off while the edit was measured opens no finding and writes nothing.
+  if (!state.enabled) return r
   state.open.set(path, openRefs(state.open.get(path), uses))
   // The note goes to the model, the finding to the person: neither reads the other's channel.
   const shown = shownPath(path, state.root)
@@ -256,7 +262,8 @@ async function gate($: EngineInterface, state: State, command: string): Promise<
   await readSettings($, state)
   if (!state.enabled || state.mode !== 'deny') return undefined
   const left = await closeResolved($, state)
-  if (left.length === 0) return undefined
+  // A mod turned off while the gate measured denies nothing.
+  if (left.length === 0 || !state.enabled) return undefined
   return denyText(left.flatMap(l => l.refs))
 }
 

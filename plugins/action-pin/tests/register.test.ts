@@ -62,6 +62,8 @@ type World = {
   root?: string; startedIn?: string
   /** How git answers each `$.process.run`; a test that needs another answer replaces it. */
   git: (e: { argv: readonly string[]; init?: { cwd?: string } }) => unknown
+  /** Called when a request to api.github.com waits for its answer. */
+  reached?: () => void
 }
 
 /** macOS reaches /tmp through a link to /private/tmp. */
@@ -138,6 +140,7 @@ async function githubAnswer(w: World, url: string) {
   w.urls.push(url)
   if (w.fetchRejects) throw new Error('ECONNREFUSED')
   const open = new Promise<void>(resolve => w.held.push(resolve))
+  w.reached?.()
   if (w.held.length >= w.holdUntil) for (const go of w.held.splice(0)) go()
   await open
   const answer = w.fails ? { status: 403, ok: false, text: 'rate limit exceeded' } : { status: 200, ok: true, text: w.body ?? `${SHA}\n` }
@@ -694,6 +697,22 @@ describe('action-pin', () => {
     expect(r.context?.[0]).toContain(`actions/cache@v4 → ${SHA}`)
     const failures = w.logs.filter(l => l.startsWith('a commit SHA was not resolved'))
     expect(failures).toEqual(['a commit SHA was not resolved: bad/..@v1 is not a ref of a GitHub repository', 'a commit SHA was not resolved: also/..@v2 is not a ref of a GitHub repository'])
+  })
+
+  test('a lookup that answers after the mod was turned off writes nothing and opens no finding', async ($, on) => {
+    const w = world(on)
+    // The one lookup waits until the test lets it answer.
+    w.holdUntil = 2
+    await started($)
+    const parked = new Promise<void>(resolve => { w.reached = resolve })
+    const pending = edit($, WORKFLOW, '', '  - uses: actions/checkout@v4\n  - uses: bad/..@v1')
+    await parked
+    await $.command.run(run('off'))
+    for (const go of w.held.splice(0)) go()
+    const r = await pending
+    expect(r.context).toBe(undefined)
+    expect(w.logs).toEqual([])
+    expect((await $.command.run(run(''))).text).toBe('off · mode note · no workflow is open')
   })
 
   test('an action that names no GitHub repository is never asked of the API', async ($, on) => {
