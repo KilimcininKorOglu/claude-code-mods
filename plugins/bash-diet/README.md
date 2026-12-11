@@ -27,9 +27,11 @@ Most of what a Bash command prints is noise to the model: progress bars, a hundr
 
        [output cut by Claude Code at 10000 characters; the middle is lost: /var/folders/.../bash-diet/3fa9c1b2d4e5.log]
 7. A failed command stays an error with its exit code: the model reads `Exit code 1` and the filtered text as a tool error.
-8. At the session's start, after `/clear` and after a compaction, the model reads one note: a condensed result is complete, the full output sits at the named path, and `BASH_DIET_RAW=1 <command>` returns the exact bytes.
-9. Playwright MCP repeats the code of every browser call in its result, under `### Ran Playwright code`: the code the model wrote for `browser_run_code_unsafe` and `browser_evaluate`, and the code of each click or navigation. The mod takes that section out of every Playwright browser tool's result, always, with no setting. The page, the snapshot link, the console events and any error stay. In 30 days of this machine's transcripts that section was more than half of all Playwright result text, about 950,000 of 1.8 million characters. Setting `PLAYWRIGHT_MCP_CODEGEN` from the mod does not help, because the MCP server starts before the session start runs. That order was measured.
-10. With the [sidebar](../sidebar) open, the session's saving stands there under "Bash output". Without it, the status line shows it.
+8. At the session's start, after `/clear` and after a compaction, the model reads one note: a condensed result is complete, the full output sits at the named path, and `BASH_DIET_RAW=1 <command>` returns the exact bytes. A conversation that started while the mod was off gets the same note with the first prompt after the mod is turned on.
+9. Playwright MCP repeats the code of every browser call in its result, under `### Ran Playwright code`: the code the model wrote for `browser_run_code_unsafe` and `browser_evaluate`, and the code of each click or navigation. While the mod is on, it takes that section out of every Playwright browser tool's result, with no other setting. The page, the snapshot link, the console events and any error stay. In 30 days of this machine's transcripts that section was more than half of all Playwright result text, about 950,000 of 1.8 million characters. Setting `PLAYWRIGHT_MCP_CODEGEN` from the mod does not help, because the MCP server starts before the session start runs. That order was measured.
+10. With the [sidebar](../sidebar) open, the session's saving stands there under "Bash output". Without it, the saving goes to the transcript as one line, written again only when it changed.
+11. `/bash-diet off` clears that section at once. While off, the mod filters, counts, draws and writes nothing, and a session start runs no git and prunes nothing; only `/bash-diet` itself answers. An off set in another window applies here at the next Bash call. A `discover all` report that was started while on and is still running when the mod is turned off writes nothing.
+12. `/clear`, a resume and a fork start another session id, so the saving count begins again and the new records go into that session's own file. A compaction keeps the session and its count.
 
 ## Filters
 
@@ -185,13 +187,14 @@ Function hooks are early access. Claude Code loads them by default, so there is 
 
 Validated with `claude plugin validate`:
 
-    ❯ ./register.ts hooks: session.start, classic.SessionStart, command.run{command=bash-diet}, tool.call{tool=Bash}, tool.call{tool=?}
+    ❯ ./register.ts hooks: session.start, classic.SessionStart, prompt.submit, command.run{command=bash-diet}, tool.call{tool=Bash}, tool.call{tool=?}
     ❯ ./register.ts answers its own command: command.run{command=bash-diet}
     ❯ ./register.ts gating hook with .catch: classic.SessionStart
+    ❯ ./register.ts gating hook with .catch: prompt.submit
     ❯ ./register.ts gating hook with .catch: tool.call{tool=Bash}
     ❯ ./register.ts gating hook with .catch: tool.call{tool=?}
-    ❯ ./register.ts calls: $.clock.after (via discoverAll), $.clock.now (via gainCommand, pruneGain, pruneRecall, recordGain, transcriptsOf), $.command.register, $.env.get (via locate, recallDir), $.fs.exists (via filesIn, pruneRecall, refreshFile, removeAll, transcriptDirs), $.fs.list (via filesIn, pruneRecall, transcriptDirs, transcriptsOf), $.fs.read (via gainCommand, readOwnGain, refreshFile, wholeText), $.fs.remove (via removeAll), $.fs.rename (via writeWhole), $.fs.stat (via refreshFile), $.fs.write (via writeWhole), $.process.run (via topLevelOf), $.process.spawn (via transcriptCalls), $.session.id (via readPlaces), $.session.model (via costCommand), $.session.root (via locate)
-    ❯ ./register.ts calls: $.session.usage (via costCommand), $.sidebar.set (via showGain), $.store.get (via readSettings), $.store.set (via setEnabled, setExcludes, setTrusted), $.tool.check (via withPlanFlags), $.ui.log (via activeRules, discoverAll, logOnce, refreshFile), $.ui.status (via showGain)
+    ❯ ./register.ts calls: $.clock.after (via discoverAll), $.clock.now (via gainCommand, pruneGain, pruneRecall, recordGain, transcriptsOf), $.command.register, $.env.get (via locate, recallDir), $.fs.exists (via filesIn, keepFull, pruneRecall, refreshFile, removeAll, transcriptDirs), $.fs.list (via filesIn, pruneRecall, transcriptDirs, transcriptsOf), $.fs.read (via gainCommand, readOwnGain, refreshFile, wholeText), $.fs.remove (via removeAll), $.fs.rename (via writeWhole), $.fs.stat (via refreshFile), $.fs.write (via writeWhole), $.process.run (via topLevelOf), $.process.spawn (via transcriptCalls), $.session.id (via followSession, readPlaces), $.session.model (via costCommand), $.session.root (via locate)
+    ❯ ./register.ts calls: $.session.usage (via costCommand), $.sidebar.clear (via hideGain), $.sidebar.set (via showGain), $.store.get (via discoverAll, readSettings), $.store.set (via setEnabled, setExcludes, setTrusted), $.tool.check (via withPlanFlags), $.ui.log (via activeRules, discoverAll, logOnce, refreshFile, showGain)
 
 Reach L2: it writes files and runs processes.
 

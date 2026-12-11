@@ -27,9 +27,11 @@ Bir Bash komutunun çıktısının büyük kısmı model için gereksizdir: prog
 
        [output cut by Claude Code at 10000 characters; the middle is lost: /var/folders/.../bash-diet/3fa9c1b2d4e5.log]
 7. Başarısız bir komut, exit code'uyla birlikte hata olarak kalır: model `Exit code 1` değerini ve filtrelenmiş metni bir tool hatası olarak okur.
-8. Session başında, `/clear` sonrasında ve bir compaction'dan sonra model tek bir not okur: kısaltılmış bir sonuç eksiksizdir, tam çıktı yazılan path'tedir ve `BASH_DIET_RAW=1 <komut>` tam byte'ları geri verir.
-9. Playwright MCP, her browser çağrısının kodunu sonucunda `### Ran Playwright code` başlığı altında tekrarlar: `browser_run_code_unsafe` ve `browser_evaluate` için modelin yazdığı kodu ve her click ya da navigation'ın kodunu. Mod bu bölümü her Playwright browser tool'unun sonucundan her zaman, hiçbir ayar gerektirmeden kaldırır. Sayfa, snapshot bağlantısı, console olayları ve varsa hata korunur. Bu bilgisayarın 30 günlük transcript'lerinde bu bölüm, bütün Playwright sonuç metninin yarısından fazlasıydı: 1,8 milyon karakterin yaklaşık 950.000'i. Modun `PLAYWRIGHT_MCP_CODEGEN` değerini ayarlaması işe yaramaz, çünkü MCP server, session başlangıcı çalışmadan önce başlar. Bu sıra ölçüldü.
-10. [sidebar](../sidebar) açıkken session'ın kazancı orada "Bash output" başlığı altında gösterilir. Sidebar kapalıysa kazancı status line gösterir.
+8. Session başında, `/clear` sonrasında ve bir compaction'dan sonra model tek bir not okur: kısaltılmış bir sonuç eksiksizdir, tam çıktı yazılan path'tedir ve `BASH_DIET_RAW=1 <komut>` tam byte'ları geri verir. Mod kapalıyken başlayan bir konuşma, mod açıldıktan sonraki ilk prompt ile aynı notu alır.
+9. Playwright MCP, her browser çağrısının kodunu sonucunda `### Ran Playwright code` başlığı altında tekrarlar: `browser_run_code_unsafe` ve `browser_evaluate` için modelin yazdığı kodu ve her click ya da navigation'ın kodunu. Mod açıkken bu bölümü her Playwright browser tool'unun sonucundan başka bir ayar gerektirmeden kaldırır. Sayfa, snapshot bağlantısı, console olayları ve varsa hata korunur. Bu bilgisayarın 30 günlük transcript'lerinde bu bölüm, bütün Playwright sonuç metninin yarısından fazlasıydı: 1,8 milyon karakterin yaklaşık 950.000'i. Modun `PLAYWRIGHT_MCP_CODEGEN` değerini ayarlaması işe yaramaz, çünkü MCP server, session başlangıcı çalışmadan önce başlar. Bu sıra ölçüldü.
+10. [sidebar](../sidebar) açıkken session'ın kazancı orada "Bash output" başlığı altında gösterilir. Sidebar yoksa kazanç transcript'e tek satır olarak yazılır ve yalnızca değiştiğinde yeniden yazılır.
+11. `/bash-diet off` bu bölümü hemen temizler. Mod kapalıyken hiçbir şeyi filtrelemez, saymaz, çizmez ve yazmaz; session başında git çalıştırmaz ve eski dosyaları silmez. Yalnızca `/bash-diet` komutuna cevap verir. Başka bir pencerede yapılan kapatma burada bir sonraki Bash çağrısında uygulanır. Mod açıkken başlayan ve mod kapatıldığında hâlâ süren bir `discover all` raporu hiçbir şey yazmaz.
+12. `/clear`, resume ve fork yeni bir session id başlatır. Bu yüzden kazanç sayacı sıfırdan başlar ve yeni kayıtlar o session'ın kendi dosyasına yazılır. Compaction session'ı ve sayacını korur.
 
 ## Filtreler
 
@@ -185,13 +187,14 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 
 `claude plugin validate` ile doğrulandı:
 
-    ❯ ./register.ts hooks: session.start, classic.SessionStart, command.run{command=bash-diet}, tool.call{tool=Bash}, tool.call{tool=?}
+    ❯ ./register.ts hooks: session.start, classic.SessionStart, prompt.submit, command.run{command=bash-diet}, tool.call{tool=Bash}, tool.call{tool=?}
     ❯ ./register.ts answers its own command: command.run{command=bash-diet}
     ❯ ./register.ts gating hook with .catch: classic.SessionStart
+    ❯ ./register.ts gating hook with .catch: prompt.submit
     ❯ ./register.ts gating hook with .catch: tool.call{tool=Bash}
     ❯ ./register.ts gating hook with .catch: tool.call{tool=?}
-    ❯ ./register.ts calls: $.clock.after (via discoverAll), $.clock.now (via gainCommand, pruneGain, pruneRecall, recordGain, transcriptsOf), $.command.register, $.env.get (via locate, recallDir), $.fs.exists (via filesIn, pruneRecall, refreshFile, removeAll, transcriptDirs), $.fs.list (via filesIn, pruneRecall, transcriptDirs, transcriptsOf), $.fs.read (via gainCommand, readOwnGain, refreshFile, wholeText), $.fs.remove (via removeAll), $.fs.rename (via writeWhole), $.fs.stat (via refreshFile), $.fs.write (via writeWhole), $.process.run (via topLevelOf), $.process.spawn (via transcriptCalls), $.session.id (via readPlaces), $.session.model (via costCommand), $.session.root (via locate)
-    ❯ ./register.ts calls: $.session.usage (via costCommand), $.sidebar.set (via showGain), $.store.get (via readSettings), $.store.set (via setEnabled, setExcludes, setTrusted), $.tool.check (via withPlanFlags), $.ui.log (via activeRules, discoverAll, logOnce, refreshFile), $.ui.status (via showGain)
+    ❯ ./register.ts calls: $.clock.after (via discoverAll), $.clock.now (via gainCommand, pruneGain, pruneRecall, recordGain, transcriptsOf), $.command.register, $.env.get (via locate, recallDir), $.fs.exists (via filesIn, keepFull, pruneRecall, refreshFile, removeAll, transcriptDirs), $.fs.list (via filesIn, pruneRecall, transcriptDirs, transcriptsOf), $.fs.read (via gainCommand, readOwnGain, refreshFile, wholeText), $.fs.remove (via removeAll), $.fs.rename (via writeWhole), $.fs.stat (via refreshFile), $.fs.write (via writeWhole), $.process.run (via topLevelOf), $.process.spawn (via transcriptCalls), $.session.id (via followSession, readPlaces), $.session.model (via costCommand), $.session.root (via locate)
+    ❯ ./register.ts calls: $.session.usage (via costCommand), $.sidebar.clear (via hideGain), $.sidebar.set (via showGain), $.store.get (via discoverAll, readSettings), $.store.set (via setEnabled, setExcludes, setTrusted), $.tool.check (via withPlanFlags), $.ui.log (via activeRules, discoverAll, logOnce, refreshFile, showGain)
 
 Reach L2: dosya yazar ve process çalıştırır.
 
