@@ -192,6 +192,24 @@ async function applyEnabled($: EngineInterface, state: State, enabled: boolean):
   else await hideGain($, state)
 }
 
+/** Conversations that start with another session id, whose counts and records begin again. */
+const NEW_CONVERSATION: readonly string[] = ['clear', 'resume', 'fork']
+
+/**
+ * Begins the counts again for the conversation the engine names now: the saving records are kept per session
+ * id, and a count carried over would mix two conversations. A compaction keeps the id and its counts. No
+ * record is written until the new id is read, since it would go into the old conversation's file.
+ */
+async function followSession($: EngineInterface, state: State): Promise<void> {
+  Object.assign(state, { calls: 0, rawChars: 0, shownChars: 0, records: [], seeded: false, logged: undefined })
+  const g = state.gain
+  state.gain = undefined
+  if (g !== undefined) state.gain = { ...g, sessionId: await $.session.id() }
+  if (!state.enabled) return
+  await seedGain($, state)
+  await showGain($, state)
+}
+
 /** The directory the full-output files go in; the first write there makes it. */
 async function recallDir($: EngineInterface, state: State): Promise<string> {
   if (state.dir !== undefined) return state.dir
@@ -908,10 +926,14 @@ export const register: Register = on => {
   }).catch(($, e, next) => goOn($, state, 'startup', next, () => next(e)))
 
   // The note reaches the model at startup, resume, /clear and after a compaction, while the mod is on.
+  // /clear, a resume and a fork arrive only here; a subagent's start leaves the main conversation's counts.
   on('classic.SessionStart', async ($, e, next) => {
     const r = await next(e)
     await readSettings($, state)
-    if (e.agent_id === undefined) state.noteOwed = !state.enabled
+    if (e.agent_id === undefined) {
+      if (NEW_CONVERSATION.includes(e.source)) await followSession($, state)
+      state.noteOwed = !state.enabled
+    }
     return state.enabled ? { ...r, additionalContext: [...(r.additionalContext ?? []), AWARENESS] } : r
   }).catch(($, e, next) => goOn($, state, 'session start', next, () => next(e)))
 

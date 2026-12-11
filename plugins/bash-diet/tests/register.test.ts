@@ -67,6 +67,8 @@ type World = {
   gains: string[]
   /** What the mod put on the status line; AGENTS.md rule 2 leaves it empty. */
   statuses: (string | undefined)[]
+  /** The id the engine names the session by; /clear and a resume change it. */
+  sid: string
   decisions: Record<string, 'allow' | 'ask' | 'deny'>
   /** The command of each permission check the mod asked for. */
   checks: string[]
@@ -136,7 +138,7 @@ function failingEnv(on: On, fails: (name: string) => boolean, unset: (name: stri
 }
 
 function world(on: On): World {
-  const w: World = { stdout: '', stderr: '', exitCode: 0, files: new Map(), ran: [], procs: [], stats: [], writes: [], removeFails: new Map(), logs: [], gains: [], statuses: [], decisions: {}, checks: [], mtimes: new Map(), registered: false, clock: mock.clock(on, { now: new Date(2026, 8, 25, 14, 30).getTime() }), store: new Map(), spawned: [], unreadable: new Map(), readFails: new Set() }
+  const w: World = { stdout: '', stderr: '', exitCode: 0, files: new Map(), ran: [], procs: [], stats: [], writes: [], removeFails: new Map(), logs: [], gains: [], statuses: [], sid: 's1', decisions: {}, checks: [], mtimes: new Map(), registered: false, clock: mock.clock(on, { now: new Date(2026, 8, 25, 14, 30).getTime() }), store: new Map(), spawned: [], unreadable: new Map(), readFails: new Set() }
   on('store.get', async (_, e) => {
     if (w.storeFails === true) throw new Error('the store is not readable')
     await passPark(w, `store:${e.key}`)
@@ -173,7 +175,7 @@ function world(on: On): World {
   })
   on('session.id', () => {
     if (w.startFails === 'id') throw new Error('the session id is not readable')
-    return { value: 's1' }
+    return { value: w.sid }
   })
   on('session.model', () => ({ value: 'claude-opus-5-5' }))
   on('session.usage', () => {
@@ -1414,6 +1416,25 @@ describe('bash-diet', () => {
     expect(w.files.has(`${DIR}/old.log`)).toBe(true)
     expect(bar.sections).toEqual([])
     expect(w.logs).toEqual([])
+  })
+
+  // AGENTS.md rule 13: /clear and a resume start another conversation under another session id; its counts
+  // and records begin again, while a compaction keeps the session and its counts.
+  test('/clear begins the counts again and records into the new session\'s file, and a compaction keeps them', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.stdout = NOISY
+    await bash($, './build.sh')
+    await $.classic.SessionStart({ source: 'compact' } as never)
+    expect((await $.command.run(run(''))).text).toMatch(/^on · 1 result\(s\) shrunk/)
+    w.sid = 's2'
+    await $.classic.SessionStart({ source: 'clear' } as never)
+    expect((await $.command.run(run(''))).text).toBe('on · no Bash result shrunk yet')
+    await bash($, './build.sh')
+    expect((await $.command.run(run(''))).text).toMatch(/^on · 1 result\(s\) shrunk/)
+    const lines = (name: string) => (w.files.get(`${GAIN_DIR}/${name}`) ?? '').split('\n').filter(l => l !== '')
+    expect(lines('2026-09-25-s1.jsonl')).toHaveLength(1)
+    expect(lines('2026-09-25-s2.jsonl')).toHaveLength(1)
   })
 
   // AGENTS.md rule 3: a report started while on and turned off before it ends writes nothing.
