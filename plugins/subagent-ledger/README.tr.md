@@ -27,9 +27,9 @@ Bir işi beş subagent'a dağıttığınızda `/cost` sonunda tek bir toplam gö
    - Model adı aileye göre renklidir: opus kırmızı, fable sarı, sonnet yeşil, haiku gri.
    - `T` toplamı, durum ne olursa olsun, sınırın (varsayılan 200k token) %80'inden itibaren sarı, sınıra ulaşıldığında kırmızı renktedir. Ad, turn sayısı, süre ve türe göre token'lar varsayılan renkte kalır.
    - Üçüncü satırdan sonraki agent'lar, token'ları toplanmış gri tek bir satırda gösterilir. Bu yüzden yirmi agent'lık bir dağıtım da en fazla dört satır kaplar.
-5. Sidebar kapalıysa ya da yüklü değilse toplamlar transcript'e yazılır. Toplamlar her değiştiğinde bir satır yazılır; toplamlar aynı kalırsa satır yazılmaz:
+5. Sidebar kapalıysa ya da yüklü değilse transcript'e bir satır yazılır. Satır yalnızca bir subagent başladığında, cevap verdiğinde, durduğunda, yeniden çalıştığında veya sınırı geçtiğinde yazılır. Satırda toplamlar, kaç subagent'ın çalıştığı, durduğu veya sınırı geçtiği ve saat bulunur. Yalnızca artan turn ve token sayıları satır yazmaz:
 
-       subagent-ledger: 4 subagent · 12 turn · 3m 10s · 210k
+       subagent-ledger: 4 subagent · 12 turn · 3m 10s · 210k · 1 running · 1 over 200k · 14:05
 
 6. `/subagent-ledger`, sidebar'da ne gösterildiğinden bağımsız olarak, toplamları ve session'daki her subagent'ı en pahalısı başta olacak şekilde yazar.
 
@@ -49,14 +49,14 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 ## Kurulumdan sonra
 
 1. Claude Code'u yeniden başlatın.
-2. Agent başına satırlar için [sidebar](../sidebar) modunu yükleyin. Sidebar yüklü değilse mod toplamları, değiştiklerinde transcript'e yazar.
+2. Agent başına satırlar için [sidebar](../sidebar) modunu yükleyin. Sidebar yüklü değilse mod toplamları, bir subagent'ın durumu değiştiğinde transcript'e yazar.
 
 ## Nelere erişir
 
 `claude plugin validate` ile doğrulandı:
 
     ❯ ./register.ts hooks: session.start, classic.SessionStart, command.run{command=subagent-ledger}, agent.spawn, turn.step, turn.complete
-    ❯ ./register.ts calls: $.command.register, $.sidebar.clear (via clearShown), $.sidebar.set (via show), $.store.get (via readLimit, readSettings), $.store.set (via setEnabled, setLimit), $.ui.log (via show)
+    ❯ ./register.ts calls: $.clock.now (via show), $.command.register, $.sidebar.clear (via clearShown), $.sidebar.set (via show), $.store.get (via readLimit, readSettings), $.store.set (via setEnabled, setLimit), $.ui.log (via show)
 
 Reach L0: mod sadece ekrana çizer ve bellekte tutar.
 
