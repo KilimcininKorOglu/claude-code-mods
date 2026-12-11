@@ -5,6 +5,8 @@ const HOUR = 60 * MIN
 
 /** The 1-hour cache tier the main conversation uses. */
 export const TTL_MS = HOUR
+/** How long another session's stop of the always loop is kept: a conversation idle this long is taken as gone. */
+export const HALT_KEEP_MS = 7 * 24 * HOUR
 /** The ping lands this long after the last request, well inside the hour. */
 export const PING_AFTER_MS = 50 * MIN
 /** The floor of the `every` test setting. */
@@ -60,10 +62,10 @@ export const isAhead = (at: number, now: number): boolean => at > now
  * and of another session one of no time or older than the cache, which is gone by then. This session's own
  * record otherwise stays: its age tells the seed the cache is gone, and the next turn rewrites it.
  */
-export function isDroppedRecord(at: number | undefined, now: number, own: boolean): boolean {
+export function isDroppedRecord(at: number | undefined, now: number, own: boolean, keep: number = TTL_MS): boolean {
   if (at !== undefined && isAhead(at, now)) return true
   if (own) return false
-  return at === undefined || now - at >= TTL_MS
+  return at === undefined || now - at >= keep
 }
 
 export interface ColdWrite {
@@ -75,8 +77,14 @@ export interface State {
   sid: string
   /** When the keep-warm window ends; 0 means off. `endless` runs with no deadline at all. */
   deadline: number
-  /** The `always` loop: a ping every period until /cache-warm off, with no end time. */
+  /** The `always` loop: a ping every period until /cache-warm stop or off, with no end time. */
   endless: boolean
+  /** The mod is on: false after /cache-warm off, here or in another window, until a command turns it on. */
+  enabled: boolean
+  /** /cache-warm stop ended the `always` loop in this conversation, so the switch starts no loop here until /clear. */
+  halted: boolean
+  /** The last window state written to the transcript while the sidebar did not take it. */
+  shown: string
   /** How long the running window was armed for, so one that runs out can start again as long. */
   window: number
   /** The window the next message of the person starts again; null when none ran out. */
@@ -135,7 +143,7 @@ export function priceNow(s: State): Price | null {
 
 export function freshState(): State {
   return {
-    sid: '', deadline: 0, endless: false, window: 0, renew: null, every: PING_AFTER_MS, always: false, lastRequestAt: 0, model: null, fast: false, ctx: 0,
+    sid: '', deadline: 0, endless: false, enabled: true, halted: false, shown: NO_WINDOW, window: 0, renew: null, every: PING_AFTER_MS, always: false, lastRequestAt: 0, model: null, fast: false, ctx: 0,
     compacted: false, coldWrites: [], turnCold: [], epoch: 0, pending: null, lastRead: null, stopped: null, pinging: false, waitingReply: false, interactive: false, resumedAt: 0,
     started: false, keepWarmDue: false, lastErrors: new Map(), loaded: false,
   }
@@ -176,10 +184,11 @@ function fmtCount(n: number): string {
 
 export type WarmCommand =
   | { kind: 'arm'; window: number; every: number }
-  | { kind: 'always' | 'off' | 'status' }
+  | { kind: 'always' | 'stop' | 'off' | 'status' }
   | { kind: 'error'; text: string }
 
-const USAGE = 'expects a window such as 6h or 90m, or always, off, or status'
+const USAGE = 'expects a window such as 6h or 90m, or always, stop, off, or status'
+const WORDS: readonly string[] = ['always', 'stop', 'off', 'status']
 
 /** Whether a value is a ping period the `every` setting takes, also when it comes back from the store. */
 export function isPingPeriod(v: unknown): v is number {
@@ -198,7 +207,7 @@ export function parseWarmArgs(args: string): WarmCommand {
   const words = args.trim().split(/\s+/).filter(Boolean)
   const [first, ...rest] = words
   if (first === undefined) return { kind: 'arm', window: DEFAULT_WINDOW_MS, every: PING_AFTER_MS }
-  if ((first === 'always' || first === 'off' || first === 'status') && rest.length === 0) return { kind: first }
+  if (WORDS.includes(first) && rest.length === 0) return { kind: first as 'always' | 'stop' | 'off' | 'status' }
   const window = parseDuration(first)
   if (window == null || window === 0) return { kind: 'error', text: USAGE }
   const every = parseEvery(rest)
@@ -338,10 +347,39 @@ export function statusParts(s: State, now: number): Part[] | undefined {
   return [part(left, statusTone(s, now)), part(next, 'dim'), ...ping]
 }
 
-/** The status line; undefined clears it. The engine puts the mod name in front. */
+/** The window's state as one line; undefined while no window runs. */
 export function statusText(s: State, now: number): string | undefined {
   const parts = statusParts(s, now)
   return parts === undefined ? undefined : joined(parts)
+}
+
+/** The transcript's state line while no window runs and no stop reason stands. */
+export const NO_WINDOW = 'no window'
+
+/** A clock time that always carries its day, so its text does not change when midnight passes. */
+function datedClock(at: number): string {
+  const date = new Date(at)
+  return `${date.getDate()} ${MONTHS[date.getMonth()]} ${clockText(at, at)}`
+}
+
+/** What the window waits for, in the transcript's words; empty while it waits for nothing but its ping. */
+function waitText(s: State, now: number): string {
+  if (!s.lastRequestAt || s.compacted || !s.waitingReply) return ''
+  const end = s.lastRequestAt + TTL_MS
+  return `; no ping before the next reply, ${end > now ? 'cache holds until' : 'cache ended at'} ${datedClock(end)}`
+}
+
+/**
+ * The window's state as the transcript keeps it while the sidebar does not take it. It names dated clock
+ * times and no countdown, so it changes only when the state does (a window armed or ended, a stop, a reply
+ * awaited), and neither a minute's redraw nor midnight writes anything new. The first turn of a window or
+ * of a compacted context is no change of its own, so it writes no line either.
+ */
+export function stateText(s: State, now: number): string {
+  if (s.stopped) return `stopped: ${s.stopped}`
+  if (!hasWindow(s)) return NO_WINDOW
+  const span = s.endless ? 'always on' : `on until ${datedClock(s.deadline)}`
+  return `${span}, a ping ${fmtDuration(s.every)} after the last request${waitText(s, now)}`
 }
 
 /**
@@ -356,7 +394,7 @@ export function idleParts(s: State): Part[] {
   const writes = count === 0 ? part('no cold write', 'dim') : part(`${count} cold write${count === 1 ? '' : 's'} paid ${fmtUsd(paid)}`, 'warn')
   const context = s.ctx > 0 ? [part(` · context ${fmtTok(s.ctx)} tokens`, 'dim')] : []
   const again = s.renew ? ` · ${fmtDuration(s.renew.window)} again at your next message` : ''
-  return [part(`off${again} · `, 'dim'), writes, ...context]
+  return [part(`${NO_WINDOW}${again} · `, 'dim'), writes, ...context]
 }
 
 export function idleText(s: State): string {
@@ -467,6 +505,7 @@ export function resetForClear(s: State): void {
   s.renew = null
   s.waitingReply = false
   s.resumedAt = 0
+  s.halted = false
 }
 
 /**
@@ -490,9 +529,9 @@ function warmLine(s: State, now: number): string {
   const always = s.always ? ' (always)' : ''
   if (hasWindow(s)) return `on, ${statusText(s, now) ?? ''}${always}`
   if (s.stopped) return `stopped, ${s.stopped}${always}`
-  if (s.renew) return `off, ${fmtDuration(s.renew.window)} again at your next message${always}`
-  if (s.always) return `off until the next session start or /clear, which start the endless loop again (always)`
-  return `off (/cache-warm arms it for ${fmtDuration(DEFAULT_WINDOW_MS)})`
+  if (s.renew) return `${NO_WINDOW}, ${fmtDuration(s.renew.window)} again at your next message${always}`
+  if (s.always) return `${NO_WINDOW} until the next session start or /clear, which start the endless loop again (always)`
+  return `${NO_WINDOW} (/cache-warm arms one for ${fmtDuration(DEFAULT_WINDOW_MS)})`
 }
 
 function breakEvenLine(s: State): string | null {

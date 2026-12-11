@@ -1,4 +1,4 @@
-import { describe, expect, mock, test, tier, type Engine, type MockClock, type Plugin, type TestBody } from 'claude-code/testing'
+import { describe, expect, mock, test as kitTest, tier, type Engine, type MockClock, type Plugin, type TestBody } from 'claude-code/testing'
 import type { CommandRunInput, ModelForkResult, On, PromptSubmitInput, SessionStartInput, TurnCompleteInput, TurnUsage } from 'claude-code'
 import { KEEP_WARM_TEXT } from '../hooks/warm'
 
@@ -13,18 +13,30 @@ const SIDEBAR: Plugin = {
   },
 }
 
-const withSidebar = (name: string, body: TestBody) => test(name, { plugins: [SIDEBAR] }, body)
+/** Every test runs with the sidebar, whose pane the world opens unless a test closes it. */
+const test = (name: string, body: TestBody) => kitTest(name, { plugins: [SIDEBAR] }, body)
+const withSidebar = test
 
 type Bar = { open: boolean; sections: { key: string; lines: string[] }[] }
 
-function seatSidebar(on: On, bar: Bar): void {
+/**
+ * The pane: a section it takes is recorded, and the window section's first line goes to `statuses`, so a
+ * test reads the window's state as the pane draws it; a clear of the section records undefined there.
+ */
+function seatSidebar(on: On, w: World): void {
   on('sidebar.set', (_, e) => {
     const s = e as unknown as { key: string; lines: { text: string }[] }
-    if (bar.open) bar.sections.push({ key: s.key, lines: s.lines.map(l => l.text) })
-    return { value: bar.open }
+    if (!w.bar.open) return { value: false }
+    w.bar.sections.push({ key: s.key, lines: s.lines.map(l => l.text) })
+    if (s.key === 'window') w.statuses.push(s.lines[0]?.text)
+    else w.stream.push(...s.lines.map(l => l.text))
+    return { value: true }
   })
-  on('sidebar.clear', () => ({ value: undefined }))
-  on('sidebar.isOpen', () => ({ value: bar.open }))
+  on('sidebar.clear', (_, e) => {
+    if ((e as unknown as { key: string }).key === 'window') w.statuses.push(undefined)
+    return { value: undefined }
+  })
+  on('sidebar.isOpen', () => ({ value: w.bar.open }))
 }
 
 const MIN = 60 * 1000
@@ -77,7 +89,14 @@ type World = {
   clock: MockClock
   store: Map<string, unknown>
   forks: number
+  /** The window section's first line at each draw, undefined at each clear; empty while the pane is closed. */
   statuses: (string | undefined)[]
+  /** The pane; open unless a test closes it. */
+  bar: Bar
+  /** Each stream entry the open pane took, in order. */
+  stream: string[]
+  /** Each text the mod gave `$.ui.status`, which it never uses. */
+  uiStatus: (string | undefined)[]
   logs: string[]
   live: { tokens?: number }
   /** The merged settings `$.settings.read()` answers; `/fast` writes `fastMode` there. */
@@ -144,6 +163,9 @@ const storeFailure = () => new Error('the store cannot be read')
 /** The line a stop writes when the store keeps the window it ended. */
 const KEPT_WINDOW = 'the window stopped here, but the store did not delete it, so a reload brings it back and pings it, no implementation for store.delete'
 
+/** The answer of /cache-warm off, and of every command but one that turns the mod on while it is off. */
+const OFF_TEXT = 'off in every session: no ping, no measuring and no line until /cache-warm, a window such as 90m, or always turns it on'
+
 /** The answer of /cache-warm always. */
 const ALWAYS_ON = 'always on: a ping every 50m with no end, in this session and in every later session of every project; /cache-warm off turns it off for good'
 
@@ -176,6 +198,9 @@ function world(on: On, answers: ForkAnswer[], opts: { store?: [string, unknown][
     store: new Map(opts.store ?? []),
     forks: 0,
     statuses: [],
+    bar: { open: true, sections: [] },
+    stream: [],
+    uiStatus: [],
     logs: [],
     live: {},
     settings: {},
@@ -241,7 +266,8 @@ function world(on: On, answers: ForkAnswer[], opts: { store?: [string, unknown][
     return { messages: e.messages }
   })
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
-  on('ui.status', (_, e) => { w.statuses.push(e.text); return { value: undefined } })
+  on('ui.status', (_, e) => { w.uiStatus.push(e.text); return { value: undefined } })
+  seatSidebar(on, w)
   on('model.fork', async () => {
     w.forks++
     await passPark(w, 'fork')
@@ -328,30 +354,48 @@ describe('keep warm', () => {
     expect(w.statuses.length).toBe(drawn)
   })
 
-  withSidebar('an open sidebar takes the window state and the status line stays clear', async ($, on) => {
+  withSidebar('an open sidebar takes the window state, and the transcript and the status line stay clear', async ($, on) => {
     const w = world(on, [])
     const bar: Bar = { open: true, sections: [] }
-    seatSidebar(on, bar)
+    w.bar = bar
     await $.session.start(session)
     await $.command.run(run('cache-warm'))
     expect(bar.sections.at(-1)).toEqual({ key: 'window', lines: ['6h left · waiting for the first turn'] })
-    expect(w.statuses.at(-1)).toBe(undefined)
+    expect(w.logs).toEqual([])
+    expect(w.uiStatus).toEqual([])
   })
 
-  withSidebar('a closed sidebar leaves the window state to the status line', async ($, on) => {
-    const w = world(on, [])
+  withSidebar('a closed sidebar leaves the window state to one transcript line per change, never to the status line', async ($, on) => {
+    const w = world(on, [warm])
     const bar: Bar = { open: false, sections: [] }
-    seatSidebar(on, bar)
+    w.bar = bar
     await $.session.start(session)
     await $.command.run(run('cache-warm'))
+    await $.turn.complete(turn())
+    // The minute's redraws between the turn and the ping change no clock time, so they write nothing.
+    await w.clock.advance(30 * MIN)
+    const states = w.logs.filter(l => l.startsWith('on until '))
+    expect(states.length).toBe(1)
+    expect(states[0]).toMatch(/^on until \d+ \w{3} \d\d:\d\d, a ping 50m after the last request$/)
     expect(bar.sections).toEqual([])
-    expect(w.statuses.at(-1)).toBe('6h left · waiting for the first turn')
+    expect(w.uiStatus).toEqual([])
+  })
+
+  withSidebar('a closed sidebar writes no second state line when midnight passes inside the window', async ($, on) => {
+    // A 30h window crosses a local midnight wherever the test runs, and its pings change no state.
+    const w = world(on, Array<ForkAnswer>(40).fill(warm))
+    w.bar = { open: false, sections: [] }
+    await $.session.start(session)
+    await $.command.run(run('cache-warm', '30h'))
+    await $.turn.complete(turn())
+    await w.clock.advance(25 * HOUR)
+    expect(w.logs.filter(l => l.startsWith('on until ')).length).toBe(1)
   })
 
   withSidebar('an open sidebar takes each ping entry into its stream, and the transcript stays clean', async ($, on) => {
     const w = world(on, [warm])
     const bar: Bar = { open: true, sections: [] }
-    seatSidebar(on, bar)
+    w.bar = bar
     await $.session.start(session)
     await $.command.run(run('cache-warm'))
     await $.turn.complete(turn())
@@ -364,7 +408,7 @@ describe('keep warm', () => {
   withSidebar('a closed sidebar leaves each ping entry to the transcript line', async ($, on) => {
     const w = world(on, [warm])
     const bar: Bar = { open: false, sections: [] }
-    seatSidebar(on, bar)
+    w.bar = bar
     await $.session.start(session)
     await $.command.run(run('cache-warm'))
     await $.turn.complete(turn())
@@ -376,7 +420,7 @@ describe('keep warm', () => {
   withSidebar('the section carries the last transcript line under the window state', async ($, on) => {
     const w = world(on, [warm])
     const bar: Bar = { open: true, sections: [] }
-    seatSidebar(on, bar)
+    w.bar = bar
     await $.session.start(session)
     await talk($, w)
     await w.clock.advance(3 * HOUR)
@@ -387,7 +431,7 @@ describe('keep warm', () => {
   withSidebar('the stop reason gives way to the idle line at the next turn', async ($, on) => {
     const w = world(on, [{ read: 0, write: 180_000 }])
     const bar: Bar = { open: true, sections: [] }
-    seatSidebar(on, bar)
+    w.bar = bar
     w.live.tokens = 315_000
     w.transcripts.set('/Users/u/.claude/projects/-work/S1.jsonl', START - 2 * HOUR)
     await $.session.start(session)
@@ -397,7 +441,7 @@ describe('keep warm', () => {
     expect(bar.sections.at(-1)?.lines).toEqual(['stopped: the ping read 0 and wrote 180k tokens ($3.60), the cache was already gone'])
     await $.turn.complete(turn())
     // The write the cold ping paid is a cold write of this session like any other.
-    expect(bar.sections.at(-1)?.lines).toEqual(['off · 1 cold write paid $3.60 · context 315k tokens'])
+    expect(bar.sections.at(-1)?.lines).toEqual(['no window · 1 cold write paid $3.60 · context 315k tokens'])
     expect(w.logs).toEqual([])
   })
 
@@ -513,7 +557,7 @@ describe('keep warm', () => {
     await w.clock.advance(50 * MIN)
     const clock = String.raw`(?:\d+ \w{3} )?\d\d:\d\d`
     expect(w.statuses.at(-1)).toMatch(new RegExp(`^5h 10m left · no ping before the next reply · cache holds until ${clock} · last turn read`))
-    expect(w.logs.at(-1)).toMatch(new RegExp(`^ping not sent: the conversation has no reply to fork yet; the ping waits for the next reply, and the cache holds until ${clock}$`))
+    expect(w.stream.at(-1)).toMatch(new RegExp(`^ping not sent: the conversation has no reply to fork yet; the ping waits for the next reply, and the cache holds until ${clock}$`))
     // The line no longer counts down to a ping that cannot go, and no second fork is tried.
     await w.clock.advance(20 * MIN)
     expect(w.statuses.at(-1)).toMatch(new RegExp(`cache ended at ${clock}`))
@@ -521,7 +565,7 @@ describe('keep warm', () => {
     await $.turn.complete(turn())
     await w.clock.advance(50 * MIN)
     expect(w.forks).toBe(2)
-    expect(w.logs.at(-1)).toBe('ping sent · read 200k · wrote 0 · $0.05')
+    expect(w.stream.at(-1)).toBe('ping sent · read 200k · wrote 0 · $0.05')
   })
 
   test('the last minute before a ping reads ping now, and the fork out reads pinging', async ($, on) => {
@@ -546,8 +590,8 @@ describe('keep warm', () => {
     await $.turn.complete(turn())
     await w.clock.advance(50 * MIN)
     expect(w.statuses.at(-1)).toBe('stopped: the ping failed, the API answered 529 (overloaded)')
-    expect(w.logs).toContain('ping failed: the ping failed, the API answered 529 (overloaded)')
-    expect(w.logs.some(l => l.includes('cache was already gone'))).toBe(false)
+    expect(w.stream).toContain('ping failed: the ping failed, the API answered 529 (overloaded)')
+    expect([...w.logs, ...w.stream].some(l => l.includes('cache was already gone'))).toBe(false)
   })
 
   test('a ping that found the cache gone writes its own stream entry before the stop', async ($, on) => {
@@ -556,7 +600,7 @@ describe('keep warm', () => {
     await $.command.run(run('cache-warm', '1h'))
     await $.turn.complete(turn())
     await w.clock.advance(50 * MIN)
-    expect(w.logs).toContain('ping found the cache gone · read 0 · wrote 180k · $3.60')
+    expect(w.stream).toContain('ping found the cache gone · read 0 · wrote 180k · $3.60')
     expect(w.statuses.at(-1)).toMatch(/^stopped: the ping read 0 and wrote 180k tokens/)
   })
 
@@ -619,7 +663,7 @@ describe('keep warm', () => {
     expect(w.forks).toBe(1)
     await w.clock.advance(5 * MIN)
     expect(w.forks).toBe(2)
-    expect(w.statuses.at(-1)).toBe(undefined)
+    expect(w.statuses.at(-1)).toMatch(/^no window · 3m again at your next message/)
     expect(w.store.has('deadline:S1')).toBe(false)
     expect(w.store.has('every:S1')).toBe(false)
     await $.command.run(run('cache-warm', '6h'))
@@ -629,20 +673,20 @@ describe('keep warm', () => {
   })
 
   withSidebar('the next message arms the window again, as long as the one that ran out', async ($, on) => {
-    const bar: Bar = { open: true, sections: [] }
-    seatSidebar(on, bar)
     const w = world(on, [warm, warm, warm])
+    const bar: Bar = { open: true, sections: [] }
+    w.bar = bar
     await $.session.start(session)
     await $.command.run(run('cache-warm', '3m every 1m'))
     await talk($, w)
     await w.clock.advance(6 * MIN)
-    expect(w.statuses.at(-1)).toBe(undefined)
-    expect((await $.command.run(run('cache-warm', 'status'))).text).toBe('off · 3m again at your next message · no cold write · context 201k tokens')
+    expect(w.statuses.at(-1)).toBe('no window · 3m again at your next message · no cold write · context 201k tokens')
+    expect((await $.command.run(run('cache-warm', 'status'))).text).toBe('no window · 3m again at your next message · no cold write · context 201k tokens')
     await $.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'composer' } })
     // The renewal line is written before the window starts, so the watcher is off at that moment and
     // the stream takes it instead of the transcript.
     expect(w.logs.some(l => l.startsWith('the 3m window ran out'))).toBe(false)
-    expect(bar.sections.filter(s => s.key === 'event').at(-1)).toEqual({ key: 'event', lines: ['the 3m window ran out; this message arms another one. /cache-warm off stops it.'] })
+    expect(bar.sections.filter(s => s.key === 'event').at(-1)).toEqual({ key: 'event', lines: ['the 3m window ran out; this message arms another one. /cache-warm stop stops it.'] })
     expect(w.store.get('every:S1')).toBe(MIN)
     await $.turn.complete(turn())
     await w.clock.advance(MIN)
@@ -661,24 +705,98 @@ describe('keep warm', () => {
     expect(w.store.has('deadline:S1')).toBe(false)
   })
 
-  test('off cancels the ping and clears the status', async ($, on) => {
+  test('off turns the mod off in every session: no ping, no section, and status says it is off', async ($, on) => {
     const w = world(on, [warm])
     await $.session.start(session)
     await $.command.run(run('cache-warm', '6h'))
     await talk($, w)
     const off = await $.command.run(run('cache-warm', 'off'))
-    expect(off.text).toBe('off')
+    expect(off.text).toBe(OFF_TEXT)
+    expect(w.store.get('enabled')).toBe(false)
     expect(w.statuses.at(-1)).toBe(undefined)
     await w.clock.advance(2 * HOUR)
     expect(w.forks).toBe(0)
-    expect((await $.command.run(run('cache-warm', 'status'))).text).toBe('off · no cold write · context 201k tokens')
+    expect((await $.command.run(run('cache-warm', 'status'))).text).toBe(OFF_TEXT)
+    expect((await $.command.run(run('cache-status'))).text).toBe(OFF_TEXT)
+  })
+
+  test('while off a cold write arms no window, and nothing is drawn, written or stored', async ($, on) => {
+    const w = world(on, [warm], { store: [['enabled', false]] })
+    w.live.tokens = 200_000
+    await $.session.start(session)
+    await talk($, w)
+    await w.clock.advance(3 * HOUR)
+    await talk($, w, coldUsage())
+    await w.clock.advance(2 * HOUR)
+    // A stop is no window command: it answers that the mod is off and turns nothing on.
+    expect((await $.command.run(run('cache-warm', 'stop'))).text).toBe(OFF_TEXT)
+    expect(w.forks).toBe(0)
+    expect(w.bar.sections).toEqual([])
+    expect(w.logs).toEqual([])
+    expect(w.uiStatus).toEqual([])
+    expect([...w.store.entries()]).toEqual([['enabled', false]])
+  })
+
+  test('a window command turns the mod on again, and the stored off is gone', async ($, on) => {
+    const w = world(on, [warm], { store: [['enabled', false]] })
+    await $.session.start(session)
+    await $.command.run(run('cache-warm', '6h'))
+    expect(w.store.has('enabled')).toBe(false)
+    await talk($, w)
+    await w.clock.advance(50 * MIN)
+    expect(w.forks).toBe(1)
+  })
+
+  test('stop ends the window and keeps the mod on, so a cold write arms a window again', async ($, on) => {
+    const w = world(on, [warm])
+    w.live.tokens = 200_000
+    await $.session.start(session)
+    await $.command.run(run('cache-warm', '6h'))
+    await talk($, w)
+    const stopped = await $.command.run(run('cache-warm', 'stop'))
+    expect(stopped.text).toBe('stopped; a cold write arms a window again')
+    expect(w.store.has('enabled')).toBe(false)
+    await w.clock.advance(3 * HOUR)
+    expect(w.forks).toBe(0)
+    await talk($, w, coldUsage())
+    expect(w.store.has('deadline:S1')).toBe(true)
+  })
+
+  test('stop under always ends the loop in this conversation only, until /clear', async ($, on) => {
+    const w = world(on, [warm], { store: [['always', true]] })
+    on('classic.SessionStart', () => ({}))
+    await $.session.start(session)
+    await talk($, w)
+    const stopped = await $.command.run(run('cache-warm', 'stop'))
+    expect(stopped.text).toBe('the always loop is stopped in this conversation until /clear; other sessions keep it')
+    expect(w.store.get('always')).toBe(true)
+    expect(w.store.has('halted:S1')).toBe(true)
+    await talk($, w)
+    await w.clock.advance(2 * HOUR)
+    expect(w.forks).toBe(0)
+    await $.classic.SessionStart(cleared())
+    expect(w.store.has('halted:S1')).toBe(false)
+    await talk($, w)
+    await w.clock.advance(50 * MIN)
+    expect(w.forks).toBe(1)
+  })
+
+  test('a stop of the always loop holds after a reload of the module', async ($, on) => {
+    // A reloaded module starts from what the store holds: the switch, and this conversation's stop.
+    const w = world(on, [warm], { store: [['always', true], ['halted:S1', START - MIN]] })
+    await $.session.start(session)
+    await talk($, w)
+    await w.clock.advance(2 * HOUR)
+    expect(w.forks).toBe(0)
+    await $.command.run(run('cache-warm', 'always'))
+    expect(w.store.has('halted:S1')).toBe(false)
   })
 
   test('an argument it cannot read changes nothing', async ($, on) => {
     const w = world(on, [])
     await $.session.start(session)
     const r = await $.command.run(run('cache-warm', 'soon'))
-    expect(r.text).toBe('expects a window such as 6h or 90m, or always, off, or status')
+    expect(r.text).toBe('expects a window such as 6h or 90m, or always, stop, off, or status')
     expect(w.store.size).toBe(0)
   })
 })
@@ -707,7 +825,7 @@ describe('always', () => {
     const status = await $.command.run(run('cache-status'))
     expect(status.text).toMatch(/keep warm   on, always · ping in 50m · last ping read 200k \$0\.05 \((?:\d+ \w{3} )?\d\d:\d\d\) \(always\)/)
     const off = await $.command.run(run('cache-warm', 'off'))
-    expect(off.text).toBe('off, and no longer starts itself in any session')
+    expect(off.text).toBe(OFF_TEXT)
     expect(w.store.has('always')).toBe(false)
   })
 
@@ -908,10 +1026,11 @@ describe('always', () => {
     const w = world(on, [warm])
     await $.session.start({ ...session, isInteractive: false })
     await $.command.run(run('cache-warm'))
-    w.failStore = true
+    // The store reads and refuses each write, so the switch is read and the turn end's own write fails.
+    w.refuse = () => true
     const answers = [(await $.turn.complete(turn({ answer: 'one' }))).text, (await $.turn.complete(turn({ answer: 'two' }))).text]
     expect([answers, w.logs]).toEqual([['one', 'two'], ['the turn end step failed, no implementation for store.set']])
-    w.failStore = false
+    w.refuse = undefined
     await $.turn.complete(turn())
     expect(w.store.get('request:S1')).toBe(START)
     await w.clock.advance(50 * MIN)
@@ -936,7 +1055,8 @@ describe('always', () => {
     await $.session.start({ ...session, isInteractive: false })
     w.failStore = true
     await $.classic.SessionStart(resumed(2 * 3600))
-    expect(w.logs.at(-1)).toBe('the session start step failed, no implementation for store.get')
+    // The switch is the first read that fails, and the next hook reads it again.
+    expect(w.logs.at(-1)).toBe('the stored window of this session was not read, no implementation for store.get; the next message, turn or command reads it again')
   })
 
   test('a resume that fails beneath the mod reaches the caller as it came, with no line from the mod', async ($, on) => {
@@ -964,7 +1084,7 @@ describe('always', () => {
     await $.session.start(session)
     await $.turn.complete(turn())
     await w.clock.advance(50 * MIN)
-    expect(w.logs.at(-1)).toBe('the ping found the cache gone and re-wrote 200k tokens ($4.00); always keeps the loop running. /cache-warm off stops it.')
+    expect(w.logs.at(-1)).toBe('the ping found the cache gone and re-wrote 200k tokens ($4.00); always keeps the loop running. /cache-warm stop stops it here.')
     await w.clock.advance(50 * MIN)
     expect(w.forks).toBe(2)
     const status = await $.command.run(run('cache-status'))
@@ -1018,13 +1138,13 @@ describe('always', () => {
     const w = world(on, [warm, warm], { store: [['always', true]] })
     await $.session.start(session)
     await talk($, w)
-    // Another session ran /cache-warm off: the switch is gone from the store every session shares.
+    // Another session turned always off: the switch is gone from the store every session shares.
     w.store.delete('always')
     await w.clock.advance(MIN)
-    expect(w.statuses.at(-1)).toBe(undefined)
+    expect(w.statuses.at(-1)).toBe('no window · no cold write · context 201k tokens')
     await w.clock.advance(2 * HOUR)
     expect(w.forks).toBe(0)
-    expect((await $.command.run(run('cache-warm', 'status'))).text).toBe('off · no cold write · context 201k tokens')
+    expect((await $.command.run(run('cache-warm', 'status'))).text).toBe('no window · no cold write · context 201k tokens')
   })
 
   test('a run with no pane reads the switch before it pays for a ping', async ($, on) => {
@@ -1177,18 +1297,18 @@ describe('a ping whose window changed while its fork was out', () => {
     await $.command.run(run('cache-warm', 'off'))
     held.release()
     await moved
-    expect((await $.command.run(run('cache-warm', 'status'))).text).toMatch(/^off · no cold write/)
+    expect((await $.command.run(run('cache-warm', 'status'))).text).toBe(OFF_TEXT)
     expect(w.store.get('last:S1')).toEqual(kept)
-    // An off watcher writes nothing to the transcript, its late ping included.
+    // An off mod writes nothing to the transcript, its late ping included.
     expect(w.logs.filter(l => l.startsWith('ping'))).toEqual([])
     await w.clock.advance(2 * HOUR)
     expect(w.forks).toBe(1)
   })
 
-  withSidebar('off during the fork: the late ping is still on record in the sidebar stream', async ($, on) => {
-    const bar: Bar = { open: true, sections: [] }
-    seatSidebar(on, bar)
+  withSidebar('off during the fork: the late ping draws nothing, in the stream or the section', async ($, on) => {
     const w = world(on, [{ read: 0, write: 200_000 }])
+    const bar: Bar = { open: true, sections: [] }
+    w.bar = bar
     await $.session.start(session)
     await $.command.run(run('cache-warm', '6h'))
     await talk($, w)
@@ -1196,10 +1316,26 @@ describe('a ping whose window changed while its fork was out', () => {
     const moved = w.clock.advance(50 * MIN)
     await held.reached
     await $.command.run(run('cache-warm', 'off'))
+    const drawn = bar.sections.length
     held.release()
     await moved
-    const pings = bar.sections.filter(s => s.key === 'ping')
-    expect(pings.at(-1)?.lines[0]).toMatch(/^ping found the cache gone · read 0 · wrote 200k/)
+    expect(bar.sections.length).toBe(drawn)
+    expect(w.stream).toEqual([])
+  })
+
+  test("another window's off applies here at the next hook: the window ends and its keys are deleted", async ($, on) => {
+    const w = world(on, [warm])
+    await $.session.start(session)
+    await $.command.run(run('cache-warm', '6h'))
+    await talk($, w)
+    w.store.set('enabled', false)
+    const lines = w.logs.length
+    await talk($, w)
+    await w.clock.advance(2 * HOUR)
+    expect(w.forks).toBe(0)
+    expect(w.statuses.at(-1)).toBe(undefined)
+    expect(['deadline:S1', 'every:S1', 'window:S1'].filter(k => w.store.has(k))).toEqual([])
+    expect(w.logs.length).toBe(lines)
   })
 
   test('always during the fork: the cold answer neither stops the loop nor counts', async ($, on) => {
@@ -1352,7 +1488,7 @@ describe('store per session', () => {
   test('another session\'s window does not arm this one and is left alone', async ($, on) => {
     const w = world(on, [warm], { sid: 'mine', store: [['deadline:other', START + HOUR], ['every:other', MIN]] })
     await $.session.start(session)
-    expect((await $.command.run(run('cache-warm', 'status'))).text).toBe('off · no cold write')
+    expect((await $.command.run(run('cache-warm', 'status'))).text).toBe('no window · no cold write')
     await $.turn.complete(turn())
     await w.clock.advance(50 * MIN)
     expect(w.forks).toBe(0)
@@ -1463,7 +1599,7 @@ describe('store per session', () => {
     await $.session.start(session)
     await talk($, w)
     await w.clock.advance(3 * HOUR)
-    expect((await $.command.run(run('cache-warm', 'status'))).text).toBe('off · 2h again at your next message · no cold write · context 201k tokens')
+    expect((await $.command.run(run('cache-warm', 'status'))).text).toBe('no window · 2h again at your next message · no cold write · context 201k tokens')
     await $.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'composer' } })
     expect(w.store.get('deadline:S1')).toBe(START + 5 * HOUR)
     expect(w.store.get('window:S1')).toBe(2 * HOUR)
@@ -1474,7 +1610,7 @@ describe('store per session', () => {
     await $.session.start({ ...session, isInteractive: false })
     await $.turn.complete(turn())
     await w.clock.advance(3 * HOUR)
-    w.failStore = true
+    w.refuse = () => true
     const r = await $.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'composer' } })
     expect(r).toMatchObject({ text: 'go on' })
     expect(w.logs.at(-1)).toMatch(/^the prompt step failed, no implementation for \S+$/)
@@ -1485,10 +1621,10 @@ describe('store per session', () => {
     await $.session.start({ ...session, isInteractive: false })
     await $.turn.complete(turn())
     await w.clock.advance(3 * HOUR)
-    w.failStore = true
+    w.refuse = () => true
     await $.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'composer' } })
     await $.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'composer' } })
-    w.failStore = false
+    w.refuse = undefined
     w.failClock = true
     await $.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'composer' } })
     // The window goes to the store before anything else, so its first write is what fails.
@@ -1504,7 +1640,6 @@ describe('store per session', () => {
     await $.turn.complete(turn())
     await w.clock.advance(3 * HOUR)
     // Both steps fail at their clock: the same failure in two steps is still one line for each step.
-    w.failStore = true
     w.failClock = true
     const messages = [{ role: 'user' as const, text: 'old', toolUses: [] }]
     await $.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'composer' } })
@@ -1530,7 +1665,7 @@ describe('store per session', () => {
     await $.session.start(session)
     await talk($, w)
     await w.clock.advance(3 * HOUR)
-    expect((await $.command.run(run('cache-warm', 'status'))).text).toBe('off · no cold write · context 201k tokens')
+    expect((await $.command.run(run('cache-warm', 'status'))).text).toBe('no window · no cold write · context 201k tokens')
     await $.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'composer' } })
     expect(w.store.has('deadline:S1')).toBe(false)
   })
@@ -1549,7 +1684,7 @@ describe('store per session', () => {
     await w.clock.advance(3 * HOUR)
     // A ping 50 and 100 minutes after the turn; the next one would fall after the 2-hour end.
     expect(w.forks).toBe(2)
-    expect((await $.command.run(run('cache-warm', 'status'))).text).toMatch(/^off · no cold write · /)
+    expect((await $.command.run(run('cache-warm', 'status'))).text).toMatch(/^no window · no cold write · /)
     expect(w.store.get('always')).toBe(1)
   })
 
@@ -1562,7 +1697,7 @@ describe('store per session', () => {
     await $.turn.complete(turn())
     await w.clock.advance(3 * HOUR)
     expect(w.forks).toBe(2)
-    expect((await $.command.run(run('cache-warm', 'status'))).text).toMatch(/^off · no cold write · /)
+    expect((await $.command.run(run('cache-warm', 'status'))).text).toMatch(/^no window · no cold write · /)
   })
 
   test('a start deletes a window whose end is no number, and records of other sessions the mod never writes', async ($, on) => {
@@ -1571,16 +1706,16 @@ describe('store per session', () => {
     })
     await $.session.start(session)
     expect([...w.store.keys()]).toEqual([])
-    expect((await $.command.run(run('cache-warm', 'status'))).text).toMatch(/^off/)
+    expect((await $.command.run(run('cache-warm', 'status'))).text).toMatch(/^no window/)
   })
 
-  test('off deletes only this session\'s keys and the always switch', async ($, on) => {
+  test('off deletes only this session\'s keys and the always switch, and stores the off', async ($, on) => {
     const w = world(on, [], { sid: 'mine', store: [['deadline:other', START + HOUR], ['every:other', MIN], ['always', true]] })
     await $.session.start(session)
     await $.command.run(run('cache-warm', '1h every 1m'))
     expect(w.store.get('every:mine')).toBe(MIN)
     await $.command.run(run('cache-warm', 'off'))
-    expect([...w.store.keys()]).toEqual(['deadline:other', 'every:other'])
+    expect([...w.store.entries()]).toEqual([['deadline:other', START + HOUR], ['every:other', MIN], ['enabled', false]])
   })
 
   test('a start clears every ended window and keeps the running ones', async ($, on) => {
@@ -1621,9 +1756,9 @@ const cleared = (sid = 'S1') => ({ session_id: sid, transcript_path: '/t', cwd: 
 
 describe('clear', () => {
   withSidebar('/clear draws the pane again from the cleared state, not from the tally it dropped', async ($, on) => {
-    const bar: Bar = { open: true, sections: [] }
-    seatSidebar(on, bar)
     const w = world(on, [])
+    const bar: Bar = { open: true, sections: [] }
+    w.bar = bar
     on('classic.SessionStart', () => ({}))
     w.live.tokens = 200_000
     await $.session.start(session)
@@ -1632,7 +1767,7 @@ describe('clear', () => {
     await talk($, w, coldUsage())
     expect(w.store.has('deadline:S1')).toBe(true)
     await $.classic.SessionStart(cleared())
-    expect(bar.sections.filter(s => s.key === 'window').at(-1)?.lines).toEqual(['off · no cold write'])
+    expect(bar.sections.filter(s => s.key === 'window').at(-1)?.lines).toEqual(['no window · no cold write'])
     expect(w.store.has('deadline:S1')).toBe(false)
   })
 
@@ -1657,7 +1792,7 @@ describe('keep warm after a resume', () => {
     w.failStore = true
     await w.clock.advance(3000)
     expect(w.sent).toEqual([])
-    expect(w.logs.at(-1)).toMatch(/^the keep-warm message was not sent, no implementation for \S+$/)
+    expect(w.logs.at(-1)).toBe('the stored window of this session was not read, no implementation for store.get; the next message, turn or command reads it again')
   })
 
   test('a resume with the cache still warm sends the keep-warm message, and its turn arms the ping', async ($, on) => {
@@ -1666,7 +1801,7 @@ describe('keep warm after a resume', () => {
     await $.classic.SessionStart(resumed(30 * 60))
     await w.clock.advance(3000)
     expect(w.sent).toEqual([KEEP_WARM_TEXT])
-    expect(w.logs.at(-1)).toMatch(/^keep-warm message sent: the session was resumed and its cache holds until (?:\d+ \w{3} )?\d\d:\d\d; a resumed session pings only after a reply$/)
+    expect(w.stream.at(-1)).toMatch(/^keep-warm message sent: the session was resumed and its cache holds until (?:\d+ \w{3} )?\d\d:\d\d; a resumed session pings only after a reply$/)
     // The message is a turn; its end arms the ping as any turn does, and no fork was tried before it.
     expect(w.forks).toBe(0)
     await $.turn.complete(turn())
@@ -1754,7 +1889,7 @@ describe('keep warm after a resume', () => {
     await $.classic.SessionStart(resumed(30 * 60))
     await w.clock.advance(3000)
     expect(w.sent).toEqual([])
-    expect(w.logs.at(-1)).toBe('ping failed: the keep-warm message was dropped: a stop is pending')
+    expect(w.stream.at(-1)).toBe('ping failed: the keep-warm message was dropped: a stop is pending')
   })
 
   test('a headless resume sends nothing', async ($, on) => {
@@ -1766,9 +1901,9 @@ describe('keep warm after a resume', () => {
   })
 
   withSidebar('while the watcher is off, the cold-resume line goes to the sidebar stream, not the transcript', async ($, on) => {
-    const bar: Bar = { open: true, sections: [] }
-    seatSidebar(on, bar)
     const w = world(on, [], { store: [] })
+    const bar: Bar = { open: true, sections: [] }
+    w.bar = bar
     on('classic.SessionStart', () => ({}))
     await $.session.start(session)
     await $.classic.SessionStart(resumed(2 * 3600))
@@ -1777,21 +1912,21 @@ describe('keep warm after a resume', () => {
     expect(entry?.lines[0]).toMatch(/^the cache expired while the session was closed\. The first message will re-write 300,000 tokens, about \$/)
   })
 
-  withSidebar('while the watcher is off, a closed sidebar drops the cold-resume line, and the transcript stays clean', async ($, on) => {
-    const bar: Bar = { open: false, sections: [] }
-    seatSidebar(on, bar)
+  withSidebar('with no window, a closed sidebar leaves the cold-resume line to the transcript', async ($, on) => {
     const w = world(on, [], { store: [] })
+    const bar: Bar = { open: false, sections: [] }
+    w.bar = bar
     on('classic.SessionStart', () => ({}))
     await $.session.start(session)
     await $.classic.SessionStart(resumed(2 * 3600))
-    expect(w.logs.filter(l => l.startsWith('the cache expired'))).toEqual([])
+    expect(w.logs.filter(l => l.startsWith('the cache expired while the session was closed')).length).toBe(1)
     expect(bar.sections).toEqual([])
   })
 
   withSidebar('while always runs, the cold-resume line stays a transcript line', async ($, on) => {
-    const bar: Bar = { open: true, sections: [] }
-    seatSidebar(on, bar)
     const w = world(on, [], { store: [['always', true]] })
+    const bar: Bar = { open: true, sections: [] }
+    w.bar = bar
     on('classic.SessionStart', () => ({}))
     await $.session.start(session)
     await $.classic.SessionStart(resumed(2 * 3600))
@@ -1854,7 +1989,7 @@ describe('a store that cannot be read at the session start', () => {
     await w.clock.settle()
     held.release()
     await start
-    expect((await off).text).toBe('off')
+    expect((await off).text).toBe(OFF_TEXT)
     await w.clock.advance(HOUR)
     expect(w.forks).toBe(0)
     expect(['deadline:S1', 'every:S1', 'window:S1'].filter(k => w.store.has(k))).toEqual([])
@@ -1954,7 +2089,7 @@ describe('a store that cannot be read at the session start', () => {
     await $.session.start(session)
     const before = [...w.store.entries()]
     const r = await $.command.run(run('cache-warm', 'soon'))
-    expect([r.text, [...w.store.entries()]]).toEqual(['expects a window such as 6h or 90m, or always, off, or status', before])
+    expect([r.text, [...w.store.entries()]]).toEqual(['expects a window such as 6h or 90m, or always, stop, off, or status', before])
   })
 
   test('a /clear ends the old window in the store also when the session start could not read it', async ($, on) => {
@@ -1981,7 +2116,7 @@ describe('a store that refuses part of a change', () => {
     await expect($.command.run(run('cache-warm', '90m'))).rejects.toThrow(/no implementation for /)
     w.refuse = undefined
     expect([...w.store.entries()]).toEqual(before)
-    expect((await $.command.run(run('cache-warm', 'status'))).text).toMatch(/^off/)
+    expect((await $.command.run(run('cache-warm', 'status'))).text).toMatch(/^no window/)
     await w.clock.advance(55 * MIN)
     expect(w.forks).toBe(0)
   })
@@ -1994,7 +2129,7 @@ describe('a store that refuses part of a change', () => {
     expect(w.store.has('deadline:S1')).toBe(false)
   })
 
-  test('an off the store refuses fails, and the window keeps pinging as the store still holds it', async ($, on) => {
+  test('an off whose deletes the store refuses still turns every session off, so no ping goes', async ($, on) => {
     const w = world(on, [warm])
     await $.session.start(session)
     await $.command.run(run('cache-warm', '6h'))
@@ -2002,9 +2137,23 @@ describe('a store that refuses part of a change', () => {
     const before = [...w.store.entries()]
     w.refuse = op => op === 'delete'
     await expect($.command.run(run('cache-warm', 'off'))).rejects.toThrow(/no implementation for /)
-    expect([...w.store.entries()]).toEqual(before)
+    // The switch is the one write; the refused deletes leave every other key as it was.
+    expect([...w.store.entries()]).toEqual([...before, ['enabled', false]])
     await w.clock.advance(50 * MIN)
-    expect(w.forks).toBe(1)
+    expect(w.forks).toBe(0)
+  })
+
+  test('an off whose store refuses only the window delete still turns every session off, so no ping goes', async ($, on) => {
+    const w = world(on, [warm])
+    await $.session.start(session)
+    await $.command.run(run('cache-warm', '6h'))
+    await $.turn.complete(turn())
+    w.refuse = (op, key) => op === 'delete' && key === 'window:S1'
+    await expect($.command.run(run('cache-warm', 'off'))).rejects.toThrow(/no implementation for /)
+    expect(w.store.get('enabled')).toBe(false)
+    expect(w.store.has('window:S1')).toBe(true)
+    await w.clock.advance(50 * MIN)
+    expect(w.forks).toBe(0)
   })
 
   test('an off whose store cannot be read fails, and the window keeps pinging as the store still holds it', async ($, on) => {
@@ -2017,18 +2166,6 @@ describe('a store that refuses part of a change', () => {
     await expect($.command.run(run('cache-warm', 'off'))).rejects.toThrow(/no implementation for /)
     w.failStore = undefined
     expect([...w.store.entries()]).toEqual(before)
-    await w.clock.advance(50 * MIN)
-    expect(w.forks).toBe(1)
-  })
-
-  test('an off the store takes only part of keeps the window end until the last, so the window still runs', async ($, on) => {
-    const w = world(on, [warm])
-    await $.session.start(session)
-    await $.command.run(run('cache-warm', '6h'))
-    await $.turn.complete(turn())
-    w.refuse = (op, key) => op === 'delete' && key === 'window:S1'
-    await expect($.command.run(run('cache-warm', 'off'))).rejects.toThrow(/no implementation for /)
-    expect(w.store.has('deadline:S1')).toBe(true)
     await w.clock.advance(50 * MIN)
     expect(w.forks).toBe(1)
   })
@@ -2084,9 +2221,9 @@ describe('a store that refuses part of a change', () => {
   })
 
   withSidebar('a renewal the store refuses writes no renewal line, and the next message renews the window', async ($, on) => {
-    const bar: Bar = { open: true, sections: [] }
-    seatSidebar(on, bar)
     const w = world(on, [warm, warm, warm])
+    const bar: Bar = { open: true, sections: [] }
+    w.bar = bar
     await $.session.start(session)
     await $.command.run(run('cache-warm', '3m every 1m'))
     await $.turn.complete(turn())
@@ -2109,7 +2246,7 @@ describe('a store that refuses part of a change', () => {
     await expect($.command.run(run('cache-warm', 'always'))).rejects.toThrow(/no implementation for /)
     w.refuse = undefined
     expect([...w.store.entries()]).toEqual(before)
-    expect((await $.command.run(run('cache-warm', 'status'))).text).toMatch(/^off/)
+    expect((await $.command.run(run('cache-warm', 'status'))).text).toMatch(/^no window/)
     await w.clock.advance(55 * MIN)
     expect(w.forks).toBe(0)
   })

@@ -241,11 +241,11 @@ describe('text', () => {
 
   test('the sidebar line colours only the time left, the stop front and a paid cold write', async () => {
     const s = freshState()
-    expect(windowLine(s, NOW)).toEqual({ text: 'off · no cold write', parts: [{ text: 'off · ', kind: 'dim' }, { text: 'no cold write', kind: 'dim' }] })
+    expect(windowLine(s, NOW)).toEqual({ text: 'no window · no cold write', parts: [{ text: 'no window · ', kind: 'dim' }, { text: 'no cold write', kind: 'dim' }] })
     s.coldWrites = [{ tokens: 200_000, usd: 4 }]
     s.ctx = 315_000
     expect(windowLine(s, NOW).parts).toEqual([
-      { text: 'off · ', kind: 'dim' },
+      { text: 'no window · ', kind: 'dim' },
       { text: '1 cold write paid $4.00', kind: 'warn' },
       { text: ' · context 315k tokens', kind: 'dim' },
     ])
@@ -257,10 +257,10 @@ describe('text', () => {
     expect(coldWriteShort(200_502, 4.01).parts).toEqual([{ text: 'cold write 201k tokens paid ', kind: 'dim' }, { text: '($4.01)', kind: 'warn' }])
   })
 
-  test('the card names the always switch while off', async () => {
+  test('the card names the always switch while no window runs', async () => {
     const s = freshState()
     s.always = true
-    expect(card(s, NOW)).toMatch(/keep warm   off until the next session start or \/clear, which start the endless loop again \(always\)/)
+    expect(card(s, NOW)).toMatch(/keep warm   no window until the next session start or \/clear, which start the endless loop again \(always\)/)
   })
 
   test('the card of a cold session', async () => {

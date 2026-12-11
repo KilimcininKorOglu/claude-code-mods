@@ -14,6 +14,7 @@ import {
   fmtTok,
   fmtUsd,
   freshState,
+  HALT_KEEP_MS,
   hasWindow,
   idleText,
   isAhead,
@@ -23,6 +24,7 @@ import {
   isWarmPing,
   keepWarmLine,
   noReplyText,
+  NO_WINDOW,
   parseWarmArgs,
   pingLine,
   pingRecordOf,
@@ -30,6 +32,7 @@ import {
   resetForClear,
   scoreRequest,
   seedFromResume,
+  stateText,
   statusText,
   TTL_MS,
   unsentText,
@@ -39,24 +42,30 @@ import {
   type PingOutcome,
   type PingRecord,
   type State,
+  type WarmCommand,
 } from './warm'
 
 const PING_PROMPT = 'Reply with the single word: warm'
 /** How long after a resume the keep-warm message waits, so the session is idle and a quick prompt of the person's goes first. */
 const KEEP_WARM_AFTER_MS = 3000
 const KEY_ALWAYS = 'always'
+/** Holds false while the mod is off; absent means on, so a fresh install is on. */
+const KEY_ENABLED = 'enabled'
+/** The answer of /cache-warm off, and of every command but one that turns it on while it is off. */
+const OFF_TEXT = 'off in every session: no ping, no measuring and no line until /cache-warm, a window such as 90m, or always turns it on'
 const DEADLINE = 'deadline:'
 const EVERY = 'every:'
 const WINDOW = 'window:'
 const REQUEST = 'request:'
 const LAST = 'last:'
+const HALTED = 'halted:'
 
 /** How often a running window's line is drawn again, so its minutes count down between turns and pings. */
 const REDRAW_MS = 60_000
 
 // The window and its ping period belong to the session that armed them, so a
 // second session never inherits them and cannot turn them off. The always
-// switch is global.
+// and enabled switches are global.
 function deadlineKey(s: State): string {
   return DEADLINE + s.sid
 }
@@ -78,6 +87,11 @@ function requestKey(s: State): string {
 /** The session's last ping or turn read, kept so a reloaded module draws it again. */
 function lastKey(s: State): string {
   return LAST + s.sid
+}
+
+/** When /cache-warm stop ended the always loop in this conversation, kept so a reloaded module keeps it ended. */
+function haltedKey(s: State): string {
+  return HALTED + s.sid
 }
 
 /** Records the last request that read the cache, in memory and in the store. */
@@ -112,6 +126,7 @@ async function reportHookFailure<R>($: EngineInterface, s: State, step: string, 
  * does not write a line at every message, and a failure of another kind is said at once.
  */
 function logOnce($: EngineInterface, s: State, step: string, text: string): void {
+  if (!s.enabled) return
   if (text !== s.lastErrors.get(step)) $.ui.log(text)
   s.lastErrors.set(step, text)
 }
@@ -124,43 +139,40 @@ function disarm(s: State): void {
 /** The section this mod owns in the shared sidebar. */
 const SECTION = { consumer: 'cache-warm', key: 'window' }
 
-/**
- * Writes one event line. While the watcher runs (a window or always) it goes to the transcript as
- * before. While it is off, the sidebar's stream takes it instead and a closed sidebar drops it, so
- * an off watcher writes nothing to the transcript; the short form still stands under the section.
- */
-async function logEvent($: EngineInterface, s: State, text: string, short: Line): Promise<void> {
-  s.event = short
-  if (hasWindow(s) || (await readAlways($, s))) {
-    $.ui.log(text)
-    return
-  }
+/** Writes one entry into the sidebar's stream under `key`, and answers whether the sidebar took it. */
+async function streamEntry($: EngineInterface, key: string, line: Line): Promise<boolean> {
   try {
-    if (await $.sidebar.set({ ...SECTION, key: 'event', title: 'event', lines: [{ text }], until: 'stream' })) return
+    return await $.sidebar.set({ ...SECTION, key, title: key, lines: [line], until: 'stream' })
   } catch {
-    // The sidebar mod is not installed; the line is dropped while the watcher is off.
+    // The sidebar mod is not installed; the caller writes the transcript line.
+    return false
   }
 }
 
 /**
+ * Writes one event line; nothing while the mod is off. While a window or always runs it goes to the
+ * transcript; with no window the sidebar's stream takes it, and the transcript does while the sidebar does
+ * not. The short form stands under the section either way.
+ */
+async function logEvent($: EngineInterface, s: State, text: string, short: Line): Promise<void> {
+  if (!s.enabled) return
+  s.event = short
+  if (hasWindow(s) || (await readAlways($, s)) || !(await streamEntry($, 'event', { text }))) $.ui.log(text)
+}
+
+/**
  * One entry in the sidebar's stream, which the sidebar keeps in its log file, so every ping attempt can be
- * read back later; the transcript line while the pane is closed or the sidebar mod is missing. A ping that
- * comes back after /cache-warm off follows logEvent's rule: an off watcher writes nothing to the transcript.
+ * read back later; the transcript line while the sidebar does not take it, and nothing while the mod is off.
  */
 async function toStream($: EngineInterface, s: State, line: Line): Promise<void> {
-  try {
-    if (await $.sidebar.set({ ...SECTION, key: 'ping', title: 'ping', lines: [line], until: 'stream' })) return
-  } catch {
-    // The sidebar mod is not installed; the log line carries the entry.
-  }
-  if (hasWindow(s) || (await readAlways($, s))) $.ui.log(line.text)
+  if (s.enabled && !(await streamEntry($, 'ping', line))) $.ui.log(line.text)
 }
 
 /**
  * Writes the window's state into the shared sidebar and answers whether it took it. The section also
  * carries the last transcript line under the state, faint: the first line says how long the window
  * holds, the second what the mod last did. A closed sidebar, and a sidebar mod that is not installed,
- * both answer false, so the status line is drawn instead.
+ * both answer false, so the transcript takes the state instead.
  */
 async function toSidebar($: EngineInterface, s: State, line: Line): Promise<boolean> {
   try {
@@ -173,13 +185,17 @@ async function toSidebar($: EngineInterface, s: State, line: Line): Promise<bool
 }
 
 /**
- * Draws the window's state. The sidebar keeps a line either way: the window's own line, or the faint
- * idle line while none runs, so the section is never a snapshot of a window that ended. The status line
- * is unchanged: with no window and no stop reason it carries nothing.
+ * Draws the window's state; nothing while the mod is off. The sidebar keeps a line either way: the window's
+ * own line, or the faint idle line while none runs, so the section is never a snapshot of a window that
+ * ended. While the sidebar does not take it, the transcript gets the state with clock times and no
+ * countdown, and only when it changed since the last line written there, so a minute's redraw adds nothing.
  */
 async function showStatusAt($: EngineInterface, s: State, now: number): Promise<void> {
-  const taken = await toSidebar($, s, windowLine(s, now))
-  $.ui.status(taken ? undefined : statusText(s, now))
+  if (!s.enabled || (await toSidebar($, s, windowLine(s, now)))) return
+  const text = stateText(s, now)
+  if (text === s.shown) return
+  s.shown = text
+  $.ui.log(text)
 }
 
 async function showStatus($: EngineInterface, s: State): Promise<void> {
@@ -204,18 +220,23 @@ async function prune($: EngineInterface, now: number): Promise<void> {
 
 /** The time a stored request or read record was made, or undefined for a value of another shape. */
 function storedAt(key: string, value: unknown): number | undefined {
-  if (key.startsWith(REQUEST)) return typeof value === 'number' ? value : undefined
+  if (key.startsWith(REQUEST) || key.startsWith(HALTED)) return typeof value === 'number' ? value : undefined
   return pingRecordOf(value)?.at
 }
 
-/** Deletes every last request time and last read that `isDroppedRecord` names, this session's own included. */
+/**
+ * Deletes every last request time, last read and stop of the always loop that `isDroppedRecord` names, this
+ * session's own included. A stop is kept as long as a conversation may sit idle, the others as long as the cache.
+ */
 async function pruneRequests($: EngineInterface, s: State): Promise<void> {
   for (const key of await $.store.keys()) {
-    if (!(key.startsWith(REQUEST) || key.startsWith(LAST))) continue
+    const halt = key.startsWith(HALTED)
+    if (!(halt || key.startsWith(REQUEST) || key.startsWith(LAST))) continue
     const at = storedAt(key, await $.store.get(key))
     // The clock is read after the record, so a record another window kept while this loop read is not ahead.
     const now = await $.clock.now()
-    if (isDroppedRecord(at, now, key === requestKey(s) || key === lastKey(s))) await $.store.delete(key)
+    const own = key === requestKey(s) || key === lastKey(s) || key === haltedKey(s)
+    if (isDroppedRecord(at, now, own, halt ? HALT_KEEP_MS : undefined)) await $.store.delete(key)
   }
 }
 
@@ -240,6 +261,7 @@ async function restore($: EngineInterface, s: State, now: number): Promise<void>
   s.window = s.deadline > 0 && typeof length === 'number' && length > 0 ? length : 0
   await readAlways($, s)
   s.lastRead = pingRecordOf(await $.store.get(lastKey(s)))
+  s.halted = typeof (await $.store.get(haltedKey(s))) === 'number'
 }
 
 /** Ends the window in this session only: no ping goes out from here on. */
@@ -277,18 +299,91 @@ async function stop($: EngineInterface, s: State, why: string | null): Promise<v
 }
 
 /**
- * Turns keeping warm off for good. The store goes first: an off it refuses fails and changes nothing here,
- * so this session and a reload of it run the same window.
+ * Falls silent in this window: the window and its ping end and the section is cleared, and from here on
+ * the mod measures, draws and writes nothing until a command turns it on.
+ */
+async function silence($: EngineInterface, s: State): Promise<void> {
+  s.enabled = false
+  s.renew = null
+  s.halted = false
+  s.event = undefined
+  s.shown = NO_WINDOW
+  endWindow(s, null)
+  try {
+    await $.sidebar.clear(SECTION)
+  } catch {
+    // The sidebar mod is not installed, so there is no section to clear.
+  }
+}
+
+/**
+ * Deletes this session's stored window once the mod is off, so turning it on again never brings back a
+ * window the off ended. An off mod writes nothing, so a store that refuses is not said.
+ */
+async function forgetQuietly($: EngineInterface, s: State): Promise<void> {
+  try {
+    await forgetWindow($, s)
+  } catch {
+    // Off writes no line; the next start while off, or the next on, deletes it again.
+  }
+}
+
+/**
+ * Reads the on switch where it acts, so another window's /cache-warm off or on applies here at the next
+ * hook. A change to off does here what the command does there.
+ */
+async function isOn($: EngineInterface, s: State): Promise<boolean> {
+  const on = (await $.store.get(KEY_ENABLED)) !== false
+  if (!on && s.enabled) {
+    await silence($, s)
+    if (s.sid) await forgetQuietly($, s)
+  }
+  s.enabled = on
+  return on
+}
+
+/** Turns the mod on for a command that arms a window or always; the key is cleared only when it holds off. */
+async function turnOn($: EngineInterface, s: State): Promise<void> {
+  if ((await $.store.get(KEY_ENABLED)) === false) await $.store.delete(KEY_ENABLED)
+  s.enabled = true
+}
+
+/** Lets the always loop run in this conversation again, after a window or always command. */
+async function unhalt($: EngineInterface, s: State): Promise<void> {
+  if (s.halted) await $.store.delete(haltedKey(s))
+  s.halted = false
+}
+
+/**
+ * Turns the mod off in every session until a command turns it on. The switch goes first, so a store that
+ * refuses a delete after it still leaves every session silent, and a start while off deletes the window again.
  */
 async function turnOff($: EngineInterface, s: State): Promise<string> {
-  const wasAlways = await readAlways($, s)
+  await $.store.set(KEY_ENABLED, false)
+  await silence($, s)
+  s.always = false
   await $.store.delete(KEY_ALWAYS)
   await forgetWindow($, s)
-  s.always = false
+  await $.store.delete(haltedKey(s))
+  return OFF_TEXT
+}
+
+/**
+ * Ends the running window in this session, the store first, and keeps the mod on: it still measures, and a
+ * cold write arms a window again. Under always the loop ends in this conversation alone, until /clear; the
+ * stop is stored, so a reloaded module keeps it.
+ */
+async function stopHere($: EngineInterface, s: State): Promise<string> {
+  const ran = hasWindow(s)
+  await forgetWindow($, s)
+  const halt = await readAlways($, s)
+  if (halt) await $.store.set(haltedKey(s), await $.clock.now())
+  s.halted = halt
   s.renew = null
   endWindow(s, null)
   await showStatus($, s)
-  return wasAlways ? 'off, and no longer starts itself in any session' : 'off'
+  if (s.halted) return 'the always loop is stopped in this conversation until /clear; other sessions keep it'
+  return ran ? 'stopped; a cold write arms a window again' : 'no window runs'
 }
 
 /**
@@ -310,24 +405,24 @@ async function endedElsewhere($: EngineInterface, s: State): Promise<boolean> {
  */
 async function followAlways($: EngineInterface, s: State): Promise<void> {
   if (await endedElsewhere($, s)) return
-  if ((await readAlways($, s)) && !hasWindow(s)) await startEndless($, s)
+  if ((await readAlways($, s)) && !hasWindow(s) && !s.halted) await startEndless($, s)
 }
 
 /**
  * Runs a timer's work and reports a throw. The engine takes nothing back from a timer's function, so a
  * rejection there would reach no one (measured: the test engine called it a rejection nothing handled).
  */
-async function guarded($: EngineInterface, failure: string, work: () => Promise<void>): Promise<void> {
+async function guarded($: EngineInterface, s: State, failure: string, work: () => Promise<void>): Promise<void> {
   try {
     await work()
   } catch (err) {
-    $.ui.log(`${failure}, ${errorText(err)}`)
+    if (s.enabled) $.ui.log(`${failure}, ${errorText(err)}`)
   }
 }
 
-/** The minute's redraw of a running window, which first ends a loop another session turned off. */
+/** The minute's redraw of a running window, which first ends a loop another session turned off, or the mod. */
 async function redraw($: EngineInterface, s: State): Promise<void> {
-  if (!(await endedElsewhere($, s))) await showStatus($, s)
+  if ((await isOn($, s)) && !(await endedElsewhere($, s))) await showStatus($, s)
 }
 
 /**
@@ -350,7 +445,7 @@ async function arm($: EngineInterface, s: State): Promise<void> {
   const now = await $.clock.now()
   if (isOver(s, now)) {
     // Under always, a window that ran out gives way to the endless loop, its test period forgotten.
-    if (await readAlways($, s)) return startEndless($, s)
+    if ((await readAlways($, s)) && !s.halted) return startEndless($, s)
     // A window that ran out of time is armed again by the next message, as long as this one was. A
     // window the ping stopped is not: the cache is gone there, and the cold write of the next message
     // arms its own window. The endless loop never reaches this.
@@ -361,7 +456,7 @@ async function arm($: EngineInterface, s: State): Promise<void> {
   }
   if (hasWindow(s) && s.lastRequestAt && !s.compacted) {
     const delay = Math.max(1000, s.lastRequestAt + s.every - now)
-    s.pending = $.clock.after(delay, () => { void guarded($, 'the ping step failed', () => runPing($, s)) })
+    s.pending = $.clock.after(delay, () => { void guarded($, s, 'the ping step failed', () => runPing($, s)) })
   }
   // A session with no window draws too, so the pane follows the state instead of holding the last one.
   await showStatusAt($, s, now)
@@ -380,7 +475,7 @@ async function settlePing($: EngineInterface, s: State, o: Scored, now: number):
     const write = usage.cache_creation_input_tokens
     s.coldWrites.push({ tokens: write, usd })
     if (!s.endless) return stop($, s, coldPingText(usage, usd))
-    await logEvent($, s, `the ping found the cache gone and re-wrote ${fmtTok(write)} tokens (${fmtUsd(usd)}); always keeps the loop running. /cache-warm off stops it.`, coldWriteShort(write, usd))
+    await logEvent($, s, `the ping found the cache gone and re-wrote ${fmtTok(write)} tokens (${fmtUsd(usd)}); always keeps the loop running. /cache-warm stop stops it here.`, coldWriteShort(write, usd))
   }
   s.lastRequestAt = now
   await arm($, s)
@@ -416,7 +511,7 @@ function outcomeOf(s: State, reply: ModelForkResult | Error, now: number): PingO
 
 async function ping($: EngineInterface, s: State): Promise<void> {
   s.pending = null
-  if (!hasWindow(s) || (await endedElsewhere($, s))) return
+  if (!(await isOn($, s)) || !hasWindow(s) || (await endedElsewhere($, s))) return
   const now = await $.clock.now()
   // The window ended, or a request since the timer was set moved the ping later.
   if (isOver(s, now) || now - s.lastRequestAt < s.every - 1000) return arm($, s)
@@ -426,6 +521,8 @@ async function ping($: EngineInterface, s: State): Promise<void> {
   const reply = await forkPing($, s)
   // The fork takes seconds: its answer is dated when it came, which is when the cache was last read.
   const at = await $.clock.now()
+  // An off here or in another window while the fork was out leaves the answer with no line at all.
+  if (!(await isOn($, s))) return
   const outcome = outcomeOf(s, reply, at)
   await toStream($, s, pingLine(outcome))
   // A window armed or stopped, the endless loop started, a compaction or a /clear while the fork was out:
@@ -530,8 +627,8 @@ async function startEndless($: EngineInterface, s: State): Promise<void> {
 async function registerCommands($: EngineInterface): Promise<void> {
   await $.command.register({
     name: 'cache-warm',
-    description: 'Keep the prompt cache warm: bare for 6h, a window such as 90m, always, off, or status (cache-warm)',
-    argumentHint: '[6h | 90m | always | off | status]',
+    description: 'Keep the prompt cache warm: bare for 6h, a window such as 90m, always, stop, off, or status (cache-warm)',
+    argumentHint: '[6h | 90m | always | stop | off | status]',
     immediate: true,
   })
   await $.command.register({
@@ -541,25 +638,43 @@ async function registerCommands($: EngineInterface): Promise<void> {
   })
 }
 
+/**
+ * Answers whether the command acts: off always does, a window or always turns the mod on first, and any
+ * other command only answers that the mod is off while it is.
+ */
+async function mayAct($: EngineInterface, s: State, kind: WarmCommand['kind']): Promise<boolean> {
+  if (kind === 'off') return true
+  if (kind === 'arm' || kind === 'always') {
+    await turnOn($, s)
+    return true
+  }
+  return isOn($, s)
+}
+
 async function warmCommand($: EngineInterface, s: State, args: string): Promise<string> {
   const command = parseWarmArgs(args)
   if (command.kind === 'error') return command.text
+  if (!(await mayAct($, s, command.kind))) return OFF_TEXT
   await loadStored($, s)
   switch (command.kind) {
     case 'status':
       await followAlways($, s)
       return statusText(s, await $.clock.now()) ?? idleText(s)
+    case 'stop':
+      return stopHere($, s)
     case 'off':
       return turnOff($, s)
     case 'always': {
       await $.store.set(KEY_ALWAYS, true)
       s.always = true
+      await unhalt($, s)
       // The switch is stored, so always is on whatever the steps after it do: the answer says both.
       const on = `always on: a ping every ${fmtDuration(PING_AFTER_MS)} with no end, in this session and in every later session of every project; /cache-warm off turns it off for good`
       const kept = await openEndless($, s).catch((err: unknown) => `the ping was not set in this session, so the first one goes a period after the next turn, ${errorText(err)}`)
       return kept === null ? on : `${on}; ${kept}`
     }
     case 'arm':
+      await unhalt($, s)
       await startWindow($, s, command.window, command.every)
       return `on for ${fmtDuration(command.window)}, a ping ${fmtDuration(command.every)} after each idle stretch keeps the cache read, not re-written`
   }
@@ -571,14 +686,21 @@ async function warmCommand($: EngineInterface, s: State, args: string): Promise<
  * nothing stored yet, so it is read as soon as its id is.
  */
 async function clearSession($: EngineInterface, s: State): Promise<void> {
+  // An off mod ended the old window when it fell silent, and reads the new conversation once it is on again.
+  let on = false
   try {
+    // A switch that cannot be read still drops the old id below, so the next conversation writes under its own.
+    on = await isOn($, s)
     // Also when the start could not read the old window: its keys are this id's, and they end here.
-    await stop($, s, null)
+    if (on) await stop($, s, null)
+    // A stop of the always loop holds until /clear, so the old conversation's stop ends with it.
+    if (on && s.halted) await $.store.delete(haltedKey(s))
   } finally {
     resetForClear(s)
     s.sid = ''
     s.loaded = false
   }
+  if (!on) return
   s.sid = await $.session.id()
   s.loaded = true
   // stop drew the state before the reset; the pane shows the cleared one either way.
@@ -600,7 +722,7 @@ async function renewWindow($: EngineInterface, s: State, kind: string | undefine
   const deadline = await storeWindow($, s, again.window, again.every)
   // The line is written once the store holds the window and before it opens, so the sidebar's redraw
   // already carries it, and a window the store refused writes none.
-  const text = `the ${fmtDuration(again.window)} window ran out; this message arms another one. /cache-warm off stops it.`
+  const text = `the ${fmtDuration(again.window)} window ran out; this message arms another one. /cache-warm stop stops it.`
   await logEvent($, s, text, eventShort(`window armed again for ${fmtDuration(again.window)}`))
   await openWindow($, s, again.window, again.every, deadline)
 }
@@ -628,7 +750,7 @@ async function scoreColdWrites($: EngineInterface, s: State, writes: readonly nu
   const deadline = await storeWindow($, s, AUTO_WARM_MS, s.every)
   // The line is written once the store holds the window and before it opens, so the sidebar's redraw
   // already carries it, and a window the store refused promises nothing.
-  await logEvent($, s, `cold write of ${fmtTok(write)} tokens paid (${fmtUsd(usd)}). Keeping the cache warm for ${fmtDuration(AUTO_WARM_MS)}; /cache-warm off stops it.`, coldWriteShort(write, usd))
+  await logEvent($, s, `cold write of ${fmtTok(write)} tokens paid (${fmtUsd(usd)}). Keeping the cache warm for ${fmtDuration(AUTO_WARM_MS)}; /cache-warm stop stops it.`, coldWriteShort(write, usd))
   await openWindow($, s, AUTO_WARM_MS, s.every, deadline)
 }
 
@@ -709,7 +831,7 @@ async function startStored($: EngineInterface, s: State, now: number): Promise<v
   if (live) s.ctx = live
   // A loaded conversation this module has not seen a request of: a reload, or an update mid-session.
   if (live && !s.lastRequestAt) await seedLastRequest($, s, now)
-  if (s.always) await startEndless($, s)
+  if (s.always && !s.halted) await startEndless($, s)
   else if (hasWindow(s)) await arm($, s)
 }
 
@@ -726,6 +848,9 @@ async function loadStored($: EngineInterface, s: State): Promise<void> {
 
 async function readStored($: EngineInterface, s: State): Promise<void> {
   s.sid = await $.session.id()
+  // An off mod prunes, seeds and arms nothing; it only deletes the window this session kept, and stays
+  // unread, so the first hook after it is on again reads everything.
+  if (!(await isOn($, s))) return forgetQuietly($, s)
   const now = await $.clock.now()
   await prune($, now)
   await pruneRequests($, s)
@@ -737,11 +862,26 @@ async function readStored($: EngineInterface, s: State): Promise<void> {
   s.loaded = true
 }
 
-/** Whether the stored state is read; a read that fails is said once, and the hook acts on nothing. */
+/**
+ * Whether the mod is on and the stored state is read; a read that fails is said once, and the hook acts on
+ * nothing. The switch is read here, at every hook that acts, so another window's off applies at once.
+ */
 async function isLoaded($: EngineInterface, s: State): Promise<boolean> {
   try {
+    // The id comes first, so a /clear after a switch that could not be read still ends this id's window.
+    s.sid ||= await $.session.id()
+    return (await isOn($, s)) && (await isRead($, s))
+  } catch (err) {
+    logOnce($, s, 'load', `the stored window of this session was not read, ${errorText(err)}; the next message, turn or command reads it again`)
+    return false
+  }
+}
+
+/** Whether the stored state is read, from the copy of the switch the last hook left; for turn.step. */
+async function isRead($: EngineInterface, s: State): Promise<boolean> {
+  try {
     await loadStored($, s)
-    return true
+    return s.loaded
   } catch (err) {
     logOnce($, s, 'load', `the stored window of this session was not read, ${errorText(err)}; the next message, turn or command reads it again`)
     return false
@@ -779,7 +919,7 @@ async function keepWarmAfterResume($: EngineInterface, s: State): Promise<void> 
 function scheduleKeepWarm($: EngineInterface, s: State): void {
   if (!s.started || !s.keepWarmDue) return
   s.keepWarmDue = false
-  $.clock.after(KEEP_WARM_AFTER_MS, () => { void guarded($, 'the keep-warm message was not sent', () => keepWarmAfterResume($, s)) })
+  $.clock.after(KEEP_WARM_AFTER_MS, () => { void guarded($, s, 'the keep-warm message was not sent', () => keepWarmAfterResume($, s)) })
 }
 
 /**
@@ -838,7 +978,8 @@ export const register: Register = on => {
     if (e.source === 'resume' || e.source === 'fork') s.keepWarmDue = true
     // The last ping this session kept, also when this seam runs before session.start read it.
     const ready = await isLoaded($, s)
-    const line = seedFromResume(s, e, await $.clock.now())
+    // An off mod measures nothing, the resumed cache included.
+    const line = s.enabled ? seedFromResume(s, e, await $.clock.now()) : null
     if (line && ready) await logEvent($, s, line, eventShort(line))
     scheduleKeepWarm($, s)
     return r
@@ -854,6 +995,7 @@ export const register: Register = on => {
   on('command.run', { command: 'cache-warm' }, async ($, e) => ({ text: await warmCommand($, s, String(e.args ?? '')) }))
 
   on('command.run', { command: 'cache-status' }, async $ => {
+    if (!(await isOn($, s))) return { text: OFF_TEXT }
     await loadStored($, s)
     await followAlways($, s)
     return { text: card(s, await $.clock.now()) }
@@ -862,7 +1004,8 @@ export const register: Register = on => {
   on('turn.step', async function* ($, e, next) {
     // A .catch here would replay next and send the request twice, so the step
     // catches its own failure and the request goes out once either way.
-    const main = !e.agentId && (await isLoaded($, s))
+    // The switch is the copy the last hook read: a request step reads no setting.
+    const main = !e.agentId && s.enabled && (await isRead($, s))
     if (main) {
       try {
         await stampRequest($, s)
@@ -884,7 +1027,7 @@ export const register: Register = on => {
 
   on('session.compact', async ($, e, next) => {
     const r = await next(e)
-    if (e.agentId) return r
+    if (e.agentId || !(await isOn($, s))) return r
     s.epoch++
     s.compacted = true
     s.ctx = 0
