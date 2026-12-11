@@ -23,6 +23,7 @@ describe('playwright', () => {
   })
 
   test('a Playwright result reaches the model without the echo, blocks and joined text alike, an error kept', async ($, on) => {
+    on('store.get', () => ({ value: undefined }))
     on('tool.call', { tool: /^mcp__plugin_playwright_playwright__browser_click$/ }, () => ({ result: [{ type: 'text', text: CLICK }], text: CLICK, isError: true }) as never)
     const r = (await $.tool.call({ tool: 'mcp__plugin_playwright_playwright__browser_click', target: 'e1' } as never)) as unknown as { result: { text: string }[]; text: string; isError: boolean }
     expect(r.text).toBe(withoutEcho(CLICK))
@@ -30,9 +31,35 @@ describe('playwright', () => {
     expect(r.isError).toBe(true)
   })
 
+  // AGENTS.md rule 1: a mod that is off rewrites no tool result.
+  test('a Playwright result reaches the model as it came while the mod is off', async ($, on) => {
+    on('store.get', (_, e) => ({ value: e.key === 'enabled' ? false : undefined }))
+    on('tool.call', { tool: /^mcp__plugin_playwright_playwright__browser_click$/ }, () => ({ result: [{ type: 'text', text: CLICK }], text: CLICK }) as never)
+    const r = (await $.tool.call({ tool: 'mcp__plugin_playwright_playwright__browser_click', target: 'e1' } as never)) as unknown as { result: { text: string }[]; text: string }
+    expect(r.text).toBe(CLICK)
+    expect(r.result[0]?.text).toBe(CLICK)
+  })
+
+  // AGENTS.md rule 8: a settings read that fails never takes the call down; it runs once, unchanged, and the failure is said once.
+  test('a Playwright call whose settings cannot be read runs once, reaches the model as it came, and the failure is said once', async ($, on) => {
+    const logs: string[] = []
+    let runs = 0
+    on('ui.log', (_, e) => { logs.push(e.text); return { value: undefined } })
+    on('store.get', () => { throw new Error('store is gone') })
+    on('tool.call', { tool: /^mcp__plugin_playwright_playwright__browser_click$/ }, () => { runs++; return { result: [{ type: 'text', text: CLICK }], text: CLICK } as never })
+    for (const target of ['e1', 'e2']) {
+      const r = (await $.tool.call({ tool: 'mcp__plugin_playwright_playwright__browser_click', target } as never)) as unknown as { text: string }
+      expect(r.text).toBe(CLICK)
+    }
+    expect(runs).toBe(2)
+    expect(logs).toHaveLength(1)
+    expect(logs[0]).toMatch(/^the Playwright result step failed, no implementation for store\.get/)
+  })
+
   test('a Playwright call that fails beneath the mod reaches the caller as it came, with no line from the mod', async ($, on) => {
     const logs: string[] = []
     on('ui.log', (_, e) => { logs.push(e.text); return { value: undefined } })
+    on('store.get', () => ({ value: undefined }))
     on('tool.call', { tool: /^mcp__plugin_playwright_playwright__browser_click$/ }, () => { throw new Error('the browser is gone') })
     const calling = $.tool.call({ tool: 'mcp__plugin_playwright_playwright__browser_click', target: 'e1' } as never)
     await expect(calling).rejects.toThrow(/^no implementation for tool\.call/)

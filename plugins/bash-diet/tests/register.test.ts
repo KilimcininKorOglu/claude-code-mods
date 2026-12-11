@@ -16,10 +16,17 @@ const SIDEBAR: Plugin = {
 
 const withSidebar = (name: string, body: TestBody) => test(name, { plugins: [SIDEBAR] }, body)
 
-/** Whether the pane is open, the sections it took, and whether the engine cuts the next draw, as Escape does. */
-type Bar = { open: boolean; sections: { key: string; title: string; lines: string[] }[]; cut?: true }
+/**
+ * Whether the pane is open, the sections it took, the keys it was asked to clear, and whether the engine
+ * cuts the next draw, as Escape does.
+ */
+type Bar = { open: boolean; sections: { key: string; title: string; lines: string[] }[]; cleared?: string[]; cut?: true }
 
 function seatSidebar(on: On, bar: Bar): void {
+  on('sidebar.clear', (_, e) => {
+    bar.cleared = [...(bar.cleared ?? []), (e as unknown as { key: string }).key]
+    return { value: undefined }
+  })
   on('sidebar.set', (_, e) => {
     if (bar.cut === true) {
       bar.cut = undefined
@@ -947,6 +954,25 @@ describe('bash-diet', () => {
     expect(off.additionalContext).toBe(undefined)
   })
 
+  // AGENTS.md rule 1: an off mod adds nothing to a prompt; a conversation that began while off reads the note once the mod is on.
+  test('a conversation started while off gets the note with the first prompt after the mod is on, once, and never while off', async ($, on) => {
+    const w = world(on)
+    const notes: (readonly string[] | undefined)[] = []
+    on('prompt.submit', (_, e) => { notes.push(e.context); return { text: e.text } })
+    const prompt = () => $.prompt.submit({ text: 'go on', origin: { kind: 'user' }, wait: true } as never)
+    w.store.set('enabled', false)
+    await started($)
+    const r = await $.classic.SessionStart({ source: 'startup' } as never) as { additionalContext?: string[] }
+    expect(r.additionalContext).toBe(undefined)
+    await prompt()
+    w.store.set('enabled', true)
+    await prompt()
+    await prompt()
+    await $.classic.SessionStart({ source: 'compact' } as never)
+    await prompt()
+    expect(notes.map(n => (n ?? []).filter(t => t.includes('BASH_DIET_RAW=1')).length)).toEqual([0, 1, 0, 0])
+  })
+
   test('a filter step that fails before the command runs it as written, with one line until the failure changes', async ($, on) => {
     const w = world(on)
     await started($)
@@ -1047,14 +1073,15 @@ describe('bash-diet', () => {
     expect(w.logs.filter(l => l.includes('step failed'))).toEqual([])
   })
 
-  // The settings are read by each step that acts on them, so a store that does not answer at the session
-  // start costs nothing there: the command is registered and the filter reads the store at the next call.
-  test('a session start whose store cannot be read registers the command, and the filter reads the store at the next call', async ($, on) => {
+  // The start reads the on/off setting after it registered the command (AGENTS.md rule 1: a mod that is off
+  // does nothing at its start), so a store that does not answer costs one line and no command; the filter
+  // reads the store again at the next call.
+  test('a session start whose store cannot be read registers the command, says so once, and the filter reads the store at the next call', async ($, on) => {
     const w = world(on)
     w.storeFails = true
     await started($)
     expect(w.registered).toBe(true)
-    expect(w.logs.filter(l => l.includes('step failed'))).toEqual([])
+    expect(w.logs.filter(l => l.includes('step failed'))).toEqual([expect.stringMatching(/^the startup step failed, no implementation for store\.get/)])
     w.storeFails = undefined
     w.stdout = NOISY
     expect(stdoutOf(await bash($, './build.sh'))).toBe('step\nretrying (×40)\ndone')
@@ -1349,6 +1376,44 @@ describe('bash-diet', () => {
     await $.command.run(run(''))
     expect(w.gains).toHaveLength(1)
     expect(w.statuses).toEqual([])
+  })
+
+  // AGENTS.md rule 1: off clears the section at once and draws nothing until on; rule 6: an off another
+  // window stored does the same here at the next hook that reads it.
+  withSidebar('off clears the section and nothing is drawn until on, and an off from another window clears it at the next call', async ($, on) => {
+    const w = world(on)
+    const bar: Bar = { open: true, sections: [] }
+    seatSidebar(on, bar)
+    await started($)
+    w.stdout = NOISY
+    await bash($, './build.sh')
+    await $.command.run(run('off'))
+    expect(bar.cleared).toEqual(['session'])
+    const drawn = bar.sections.length
+    expect(stdoutOf(await bash($, './build.sh'))).toBe(NOISY)
+    await $.command.run(run(''))
+    expect(bar.sections).toHaveLength(drawn)
+    await $.command.run(run('on'))
+    expect(bar.sections.at(-1)?.lines).toEqual([expect.stringMatching(/^1 result\(s\) shrunk/)])
+    w.store.set('enabled', false)
+    expect(stdoutOf(await bash($, './build.sh'))).toBe(NOISY)
+    expect(bar.cleared).toEqual(['session', 'session'])
+    expect(w.gains).toEqual([])
+  })
+
+  withSidebar('a session start while off registers the command and runs no git, pruning or drawing', async ($, on) => {
+    const w = world(on)
+    const bar: Bar = { open: true, sections: [] }
+    seatSidebar(on, bar)
+    w.store.set('enabled', false)
+    put(w, `${DIR}/old.log`, 'x')
+    w.mtimes.set(`${DIR}/old.log`, 1)
+    await started($)
+    expect(w.registered).toBe(true)
+    expect(w.procs).toEqual([])
+    expect(w.files.has(`${DIR}/old.log`)).toBe(true)
+    expect(bar.sections).toEqual([])
+    expect(w.logs).toEqual([])
   })
 
   // AGENTS.md rule 8: a git cut at its time limit falls back to the session root, said once.

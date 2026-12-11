@@ -45,6 +45,8 @@ type State = {
   locating?: Promise<Located>
   /** The gain line last written to the transcript while the sidebar did not take it. */
   logged?: string
+  /** True when this conversation started while the mod was off, so the model has not read the note yet. */
+  noteOwed?: boolean
 }
 
 /**
@@ -140,11 +142,12 @@ function goOnUnlessStopped(call: Call): void {
 }
 
 /**
- * The session's gain in the shared sidebar. A pane that does not take it gets the same line in the
- * transcript, only when its text changed since the last line written there, so a redraw of an unchanged
- * gain adds nothing; a start with nothing shrunk writes nothing.
+ * The session's gain in the shared sidebar while the mod is on. A pane that does not take it gets the same
+ * line in the transcript, only when its text changed since the last line written there, so a redraw of an
+ * unchanged gain adds nothing; a start with nothing shrunk writes nothing.
  */
 async function showGain($: EngineInterface, state: State, call?: Call): Promise<void> {
+  if (!state.enabled) return
   const text = sessionText(state.calls, state.rawChars, state.shownChars)
   try {
     const taken = await $.sidebar.set({
@@ -166,6 +169,27 @@ async function showGain($: EngineInterface, state: State, call?: Call): Promise<
   if (call !== undefined) goOnUnlessStopped(call)
   state.logged = text
   $.ui.log(text)
+}
+
+/** Clears the section and forgets the last transcript line, so the gain is written again once the mod is on. */
+async function hideGain($: EngineInterface, state: State): Promise<void> {
+  state.logged = undefined
+  try {
+    await $.sidebar.clear({ consumer: 'bash-diet', key: 'session' })
+  } catch (err) {
+    // A missing `$.sidebar` (the sidebar mod is not installed) has no section to clear.
+    if (err instanceof TypeError) return
+    report($, state, 'the saving section was not cleared', err)
+  }
+}
+
+/** Takes the on/off value; a change clears the section or draws it again, as `/bash-diet on` and `off` do. */
+async function applyEnabled($: EngineInterface, state: State, enabled: boolean): Promise<void> {
+  const was = state.enabled
+  state.enabled = enabled
+  if (was === enabled) return
+  if (enabled) await showGain($, state)
+  else await hideGain($, state)
 }
 
 /** The directory the full-output files go in; the first write there makes it. */
@@ -731,7 +755,7 @@ async function activeRules($: EngineInterface, state: State): Promise<Rule[]> {
  * starts from what the store holds, so it never writes this session's older copy over another window's.
  */
 async function readSettings($: EngineInterface, state: State): Promise<void> {
-  state.enabled = (await $.store.get(ENABLED_KEY)) !== false
+  const enabled = (await $.store.get(ENABLED_KEY)) !== false
   const stored = await $.store.get(EXCLUDES_KEY)
   state.excludes = Array.isArray(stored) ? stored.filter((p): p is string => typeof p === 'string') : []
   const trusted = await $.store.get(TRUSTED_KEY)
@@ -740,6 +764,8 @@ async function readSettings($: EngineInterface, state: State): Promise<void> {
   state.trusted = typeof trusted === 'object' && trusted !== null && !Array.isArray(trusted)
     ? Object.fromEntries(Object.entries(trusted).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
     : {}
+  // Applied last, so a read that fails half way changes nothing; an off set in another window clears here.
+  await applyEnabled($, state, enabled)
 }
 
 // Each setter writes the store before the copy every hook reads, so a write the store refuses never reaches a
@@ -795,7 +821,7 @@ async function exclude($: EngineInterface, state: State, word: string, pattern: 
 
 async function setEnabled($: EngineInterface, state: State, enabled: boolean): Promise<string> {
   await $.store.set(ENABLED_KEY, enabled)
-  state.enabled = enabled
+  await applyEnabled($, state, enabled)
   return enabled ? 'on: Bash results are filtered' : 'off: Bash results reach the model as they are'
 }
 
@@ -830,6 +856,8 @@ async function filterCall($: EngineInterface, state: State, e: ToolCallInput & {
   if (plan === undefined || (plan.target !== undefined && isExcluded(state.excludes, plan.target.words))) return next(e)
   const command = await withPlanFlags($, e.command, plan)
   const r = await next(command === e.command ? e : { ...e, command })
+  // An off that came while the command ran (the command is immediate) leaves its result alone.
+  if (!state.enabled) return r
   return shrunk($, state, { stopped: () => next.signal.aborted }, e.command, plan, command !== e.command, r)
 }
 
@@ -858,9 +886,9 @@ async function shrunk($: EngineInterface, state: State, call: Call, command: str
 export const register: Register = on => {
   const state: State = { enabled: true, excludes: [], calls: 0, rawChars: 0, shownChars: 0, lastErrors: new Map(), files: [], trusted: {}, records: [], seeded: false }
 
-  // Reads no setting: each step that acts on one reads the store itself, so a store that does not answer
-  // here does not keep the command from being registered. The command is registered before the places are
-  // read for the same reason; places that cannot be read are said once and read again by the next hook.
+  // The command is registered before the settings and the places are read, so a store that does not answer
+  // does not keep it from being registered. A mod that is off reads nothing more: no git, no pruning, no
+  // drawing. Places that cannot be read are said once and read again by the next hook.
   on('session.start', async ($, e, next) => {
     const r = await next(e)
     await $.command.register({
@@ -869,6 +897,8 @@ export const register: Register = on => {
       argumentHint: '[on | off | exclude <p> | include <p> | excludes | filters | trust | untrust | gain [project | daily | graph | history] | discover [days] [all] | learn [days] [write] | cost]',
       immediate: true,
     })
+    await readSettings($, state)
+    if (!state.enabled) return r
     await located($, state)
     await Promise.all([pruneRecall($, state), pruneGain($, state), seedGain($, state)])
     await showGain($, state)
@@ -879,8 +909,19 @@ export const register: Register = on => {
   on('classic.SessionStart', async ($, e, next) => {
     const r = await next(e)
     await readSettings($, state)
+    if (e.agent_id === undefined) state.noteOwed = !state.enabled
     return state.enabled ? { ...r, additionalContext: [...(r.additionalContext ?? []), AWARENESS] } : r
   }).catch(($, e, next) => goOn($, state, 'session start', next, () => next(e)))
+
+  // A conversation that started while the mod was off never read the note; once the mod is on, the next
+  // prompt carries it. While the mod stays off the note waits, so an off mod adds nothing to a prompt.
+  on('prompt.submit', async ($, e, next) => {
+    if (state.noteOwed !== true) return next(e)
+    await readSettings($, state)
+    if (!state.enabled) return next(e)
+    state.noteOwed = false
+    return next({ ...e, context: [...(e.context ?? []), AWARENESS] })
+  }).catch(($, e, next) => goOn($, state, 'prompt note', next, () => next(e)))
 
   on('command.run', { command: 'bash-diet' }, async ($, e) => {
     const text = await runCommand($, state, String(e.args ?? ''))
@@ -891,7 +932,12 @@ export const register: Register = on => {
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => filterCall($, state, e, next as never))
     .catch(($, e, next) => goOn($, state, 'filter', next, () => next(e)))
 
-  // Playwright MCP repeats the code of each call in its result; the model already holds that code.
-  on('tool.call', { tool: PLAYWRIGHT_TOOL }, async (_$, e, next) => resultWithoutEcho(await next(e)))
+  // Playwright MCP repeats the code of each call in its result; the model already holds that code. A mod
+  // that is off when the result comes back leaves it as it is.
+  on('tool.call', { tool: PLAYWRIGHT_TOOL }, async ($, e, next) => {
+    await readSettings($, state)
+    const r = await next(e)
+    return state.enabled ? resultWithoutEcho(r) : r
+  })
     .catch(($, e, next) => goOn($, state, 'Playwright result', next, () => next(e)))
 }
