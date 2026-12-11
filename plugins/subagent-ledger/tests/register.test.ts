@@ -292,18 +292,21 @@ describe('subagent-ledger', () => {
     world(on)
     await started($)
     for (const source of ['clear', 'resume', 'fork']) {
-      await spawn($, 'Explore', 'x')
-      await $.turn.complete(turn({ agentId: 'a-Explore' }))
+      const id = `a-${source}`
+      await spawn($, source, 'x')
+      await $.turn.complete(turn({ agentId: id }))
+      expect((await $.command.run(run(''))).text).toContain('on · limit 200k · 1 subagent · 1 turn')
       await $.classic.SessionStart({ source } as never)
-      await step($, 'a-Explore')
-      await $.turn.complete(turn({ agentId: 'a-Explore' }))
+      await step($, id)
+      await $.turn.complete(turn({ agentId: id }))
       expect((await $.command.run(run(''))).text).toBe('on · limit 200k · no subagent ran yet')
     }
-    await spawn($, 'Plan', 'y')
-    await $.turn.complete(turn({ agentId: 'a-Plan' }))
+    // Back in the conversation it left first, a subagent from there is counted again.
+    await $.turn.complete(turn({ agentId: 'a-clear' }))
+    expect((await $.command.run(run(''))).text).toContain('on · limit 200k · 1 subagent · 1 turn')
     await $.classic.SessionStart({ source: 'compact' } as never)
     // A subagent's own session start names its agent id; it starts no new conversation.
-    await $.classic.SessionStart({ source: 'clear', agent_id: 'a-Plan' } as never)
+    await $.classic.SessionStart({ source: 'clear', agent_id: 'a-clear' } as never)
     expect((await $.command.run(run(''))).text).toContain('on · limit 200k · 1 subagent · 1 turn')
   })
 

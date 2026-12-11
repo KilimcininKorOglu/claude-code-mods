@@ -58,11 +58,12 @@ function runOf(state: State, agentId: string): Run {
 }
 
 /**
- * Starts the ledger of a new conversation. A subagent of the old one can still finish a turn, so its id is
- * kept and its late turns are not counted. While off, the counts go without a word (AGENTS.md rule 1).
+ * Starts the ledger of a new conversation. A subagent of the one just left can still finish a turn, so its
+ * id is kept and its late turns are not counted. Only that conversation's ids are kept: a resume back into
+ * an earlier conversation counts its subagents again. While off, the counts go without a word (rule 1).
  */
 async function newConversation($: EngineInterface, state: State): Promise<void> {
-  for (const id of state.runs.keys()) state.dropped.add(id)
+  state.dropped = new Set(state.runs.keys())
   state.runs.clear()
   if (state.enabled) await clearShown($, state)
 }
