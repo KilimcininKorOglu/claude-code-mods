@@ -276,6 +276,9 @@ const START = { surface: 'terminal', isInteractive: true, cwd: '/src/my app/sub'
 /** A daemon state line the transcript gets while the sidebar does not take the section. */
 const STATE_LINE = /^daemon .* · \d\d:\d\d$/
 
+/** Any daemon state line in the transcript, the starting one included. */
+const ANY_STATE_LINE = /^(daemon|starting the daemon) .* · \d\d:\d\d$/
+
 /** A Bash command another mod's gate denies beneath this mod, and the text it denies with. */
 const GATED = 'git push --force'
 const GATE_TEXT = 'A force push is refused by the push gate.'
@@ -484,6 +487,24 @@ describe('sage-memory', () => {
     await $.prompt.submit(typed('second question'))
     expect(w.argvs.some(a => a.includes('--dir'))).toBe(true)
     expect(w.lines.some(line => line.startsWith('daemon ready · my app'))).toBe(true)
+  })
+
+  withSidebar('with the pane closed, a minute retry that fails again writes no line, and the one that connects writes one', async ($, on) => {
+    const w = world(on)
+    w.paneClosed = true
+    w.gitDown = true
+    await $.session.start(START)
+    const logged = w.logs.length
+    const states = () => w.logs.slice(logged).filter(line => ANY_STATE_LINE.test(line))
+    for (const text of ['first question', 'second question', 'third question']) {
+      await w.clock.advance(60_000)
+      await $.prompt.submit(typed(text))
+    }
+    expect(states()).toEqual([])
+    w.gitDown = undefined
+    await w.clock.advance(60_000)
+    await $.prompt.submit(typed('last question'))
+    expect(states()).toEqual([expect.stringMatching(/^daemon ready · my app · /)])
   })
 
   withSidebar('off stored: nothing runs, and /sage-memory on connects and stores it', async ($, on) => {

@@ -522,8 +522,10 @@ function connect($: EngineInterface, state: State): Promise<void> {
 }
 
 async function linkUp($: EngineInterface, state: State): Promise<void> {
+  // A minute retry of a failed connection shows no starting state, so a daemon that keeps failing writes no line at each try.
+  const isRetry = state.link.state === 'failed'
   state.link = { state: 'starting' }
-  await show($, state)
+  if (!isRetry) await show($, state)
   try {
     await checkNode($)
     state.project = await resolveProject($)
