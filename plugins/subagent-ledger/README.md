@@ -20,7 +20,7 @@ You fan a task out to five subagents, and afterwards `/cost` gives one total: wh
    A row's name is the description of its task, cut at 40 characters; a spawn that named no description shows its agent type there instead. Its tokens read as `T` the total, `I` the input the cache did not serve, `O` the output, `CR` the cache reads and `CW` the cache writes; the last four add up to `T`. A row ends with its status word: `running` yellow while its subagent runs, `done` green once it answered, and `stopped` faint when its run ended without an answer. The model is coloured by family (opus red, fable yellow, sonnet green, haiku faint). The `T` total is yellow from 80% of the limit (200k tokens by default) and red once the subagent reached it, in every status. The label, the turns, the time and the tokens by kind stay in the default colour. The rows past the third are one faint line with their tokens added up, so a fan-out of twenty agents still holds four rows.
 5. With the sidebar closed, or without that mod installed, the transcript gets a line instead, only when a subagent starts, answers, stops, resumes or passes the limit. The line carries the totals, how many subagents run, stopped or passed the limit, and the clock time; turns and tokens that only grow write nothing:
 
-       subagent-ledger: 4 subagent · 12 turn · 3m 10s · 210k · 1 running · 1 over 200k · 14:05
+       subagent-ledger: 3 subagent · 2 turn · 41s · 310k · 1 running · 1 over 200k · 14:05
 
 6. `/subagent-ledger` prints the totals and every subagent of the session, the costliest first, whatever the sidebar shows.
 

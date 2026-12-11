@@ -29,7 +29,7 @@ Bir işi beş subagent'a dağıttığınızda `/cost` sonunda tek bir toplam gö
    - Üçüncü satırdan sonraki agent'lar, token'ları toplanmış gri tek bir satırda gösterilir. Bu yüzden yirmi agent'lık bir dağıtım da en fazla dört satır kaplar.
 5. Sidebar kapalıysa ya da yüklü değilse transcript'e bir satır yazılır. Satır yalnızca bir subagent başladığında, cevap verdiğinde, durduğunda, yeniden çalıştığında veya sınırı geçtiğinde yazılır. Satırda toplamlar, kaç subagent'ın çalıştığı, durduğu veya sınırı geçtiği ve saat bulunur. Yalnızca artan turn ve token sayıları satır yazmaz:
 
-       subagent-ledger: 4 subagent · 12 turn · 3m 10s · 210k · 1 running · 1 over 200k · 14:05
+       subagent-ledger: 3 subagent · 2 turn · 41s · 310k · 1 running · 1 over 200k · 14:05
 
 6. `/subagent-ledger`, sidebar'da ne gösterildiğinden bağımsız olarak, toplamları ve session'daki her subagent'ı en pahalısı başta olacak şekilde yazar.
 
