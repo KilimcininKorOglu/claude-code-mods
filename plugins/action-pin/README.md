@@ -73,7 +73,7 @@ Reach L3: it reaches the network.
 
 ## Limits
 
-- The check is lexical: a `uses:` line inside a block comment or a YAML string still counts.
+- The check is lexical: a `uses:` line inside a block comment or a YAML string still counts. A step in flow style counts when `uses:` comes first in its braces (`- {uses: actions/cache@v4}`); one with another key in front (`- {name: x, uses: ...}`) is not seen.
 - A workflow already in the repository is not checked; only the lines an edit adds to it are.
 - An action that the anonymous rate limit or a private repository hides gets the note without a SHA.
 - A SHA resolved once is kept for the session, so a tag moved during the session keeps its first answer.

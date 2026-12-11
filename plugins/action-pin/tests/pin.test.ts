@@ -31,6 +31,9 @@ describe('pin', () => {
     expect(unpinnedUse('      - uses: actions/checkout@v4')).toEqual({ action: 'actions/checkout', ref: 'v4' })
     expect(unpinnedUse('    uses: "docker/build-push-action@master"')).toEqual({ action: 'docker/build-push-action', ref: 'master' })
     expect(unpinnedUse('    uses: owner/repo/sub/action@v1.2.3 # comment')).toEqual({ action: 'owner/repo/sub/action', ref: 'v1.2.3' })
+    // A step in YAML flow style is a step too, and its closing brace or comma is no part of the ref.
+    expect(unpinnedUse('  - {uses: actions/cache@v4}')).toEqual({ action: 'actions/cache', ref: 'v4' })
+    expect(unpinnedUse('  - { uses: actions/cache@v4, with: {path: x} }')).toEqual({ action: 'actions/cache', ref: 'v4' })
     for (const line of [`  - uses: actions/checkout@${SHA}`, '  - uses: ./.github/actions/setup', '  - uses: docker://alpine:3.20', '  - run: npm test', '  - uses: actions/checkout']) {
       expect(unpinnedUse(line), line).toBe(undefined)
     }

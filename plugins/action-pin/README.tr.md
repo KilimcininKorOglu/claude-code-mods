@@ -73,7 +73,7 @@ Reach L3: network'e erişir.
 
 ## Sınırlar
 
-- Kontrol metin üzerinden yapılır. Bir block comment ya da bir YAML string içindeki `uses:` satırı da sayılır.
+- Kontrol metin üzerinden yapılır. Bir block comment ya da bir YAML string içindeki `uses:` satırı da sayılır. Flow biçiminde yazılan bir adım, süslü parantezin içinde ilk key `uses:` ise sayılır (`- {uses: actions/cache@v4}`). Önünde başka bir key olan adım (`- {name: x, uses: ...}`) görülmez.
 - Repository'de zaten bulunan workflow'lar kontrol edilmez. Sadece bir düzenlemenin workflow'a eklediği satırlar kontrol edilir.
 - Bir action anonim rate limit'e takılırsa ya da private bir repository'deyse not SHA olmadan gönderilir.
 - Bir kez çözülen SHA session boyunca saklanır. Bu yüzden session sırasında taşınan bir tag için ilk cevap kullanılır.
