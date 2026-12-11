@@ -1,4 +1,5 @@
 /** Each test's recent runs, and whether one of them passed and failed on the same code. */
+import { fnv1a } from './fingerprint'
 import type { Outcome } from './parse'
 
 export const WINDOW_MS = 7 * 24 * 60 * 60 * 1000
@@ -147,6 +148,11 @@ export function findingsFor(h: History, failed: readonly string[], now: number):
 /** A sidebar section key: the test id cut to what the sidebar takes, so one test keeps one key. */
 export function sectionKey(id: string): string {
   return id.replace(/[^A-Za-z0-9._:-]+/g, '-').slice(0, 64) || 'test'
+}
+
+/** The sidebar key of one repository's test, so two repositories that share a test id keep apart entries. */
+export function entryKey(project: string, id: string): string {
+  return sectionKey(`${fnv1a(project).slice(0, 8)}:${id}`)
 }
 
 /** The /flaky-memory listing: every flaky test of the project, the most failing first. */

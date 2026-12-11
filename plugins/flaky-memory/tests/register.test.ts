@@ -1,7 +1,7 @@
 import { describe, expect, mock, test, tier, type MockClock, type Plugin, type TestBody } from 'claude-code/testing'
 import type { CommandRunInput, On } from 'claude-code'
 
-import { WINDOW_MS } from '../hooks/history'
+import { entryKey, WINDOW_MS } from '../hooks/history'
 
 tier('user')
 
@@ -25,11 +25,13 @@ type World = {
   /** The working tree's diff; changing it changes the fingerprint. */
   diff: string
   inGit: boolean
+  /** The repository's common git dir, as `git rev-parse --git-common-dir` prints it. */
+  gitDir: string
 }
 
 function gitAnswer(w: World, argv: readonly string[]): { exitCode: number; stdout: string; stderr: string; isStdoutTruncated: false; isStderrTruncated: false } {
   if (!w.inGit) return { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 128, stdout: '', stderr: 'not a git repository' }
-  if (argv.includes('--git-common-dir')) return { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: '/src/app/.git\n', stderr: '' }
+  if (argv.includes('--git-common-dir')) return { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: `${w.gitDir}\n`, stderr: '' }
   if (argv.includes('HEAD') && argv[1] === 'rev-parse') return { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: 'abc123\n', stderr: '' }
   if (argv[1] === 'diff') return { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: w.diff, stderr: '' }
   return { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: '', stderr: '' }
@@ -45,7 +47,7 @@ function bashResult(o: Output): unknown {
 
 function world(on: On, store: [string, unknown][] = []): World {
   const clock = mock.clock(on, { now: Date.parse('2026-09-19T10:00:00Z') })
-  const w: World = { clock, store: new Map(store), outputs: [], commands: [], git: [], logs: [], diff: '+a', inGit: true }
+  const w: World = { clock, store: new Map(store), outputs: [], commands: [], git: [], logs: [], diff: '+a', inGit: true, gitDir: '/src/app/.git' }
   on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
   on('store.set', (_, e) => { w.store.set(e.key, e.value); return { value: undefined } })
   on('store.delete', (_, e) => { w.store.delete(e.key); return { value: undefined } })
@@ -115,21 +117,34 @@ describe('flaky-memory', () => {
     w.outputs.push({ text: FAIL, failed: true }, { text: PASS }, { text: FAIL, failed: true })
     for (let i = 0; i < 3; i += 1) await $.tool.call({ tool: 'Bash', command: 'go test ./...' })
     const parts = [{ text: 'go:TestX ' }, { text: 'failed 2 of 3', kind: 'error' }, { text: ' runs in the last 7 days and both passed and failed on the same code once', kind: 'dim' }]
-    expect(bar.sections).toEqual([{ key: 'go:TestX', title: 'flaky test', lines: [{ text: LINE, parts }] }])
+    const key = entryKey('/src/app/.git', 'go:TestX')
+    expect(bar.sections).toEqual([{ key, title: 'flaky test', lines: [{ text: LINE, parts }] }])
     expect(w.logs).toEqual([])
     // A week later the contradicting runs are outside the window, and the next run closes the finding.
     await w.clock.advance(WINDOW_MS + 1000)
     w.outputs.push({ text: FAIL, failed: true })
     await $.tool.call({ tool: 'Bash', command: 'go test ./...' })
-    expect(bar.cleared).toEqual(['go:TestX'])
+    expect(bar.cleared).toEqual([key])
     expect(bar.sections.at(-1)).toEqual({
-      key: 'go:TestX',
+      key,
       title: 'no longer flaky',
       lines: [{
         text: 'go:TestX is no longer flaky: nothing in the last 7 days has it passing and failing on the same code',
         parts: [{ text: 'go:TestX ' }, { text: 'is no longer flaky', kind: 'ok' }, { text: ': nothing in the last 7 days has it passing and failing on the same code', kind: 'dim' }],
       }],
     })
+  })
+
+  test("a run in another repository leaves this repository's finding open", async ($, on) => {
+    const w = world(on)
+    w.outputs.push({ text: FAIL, failed: true }, { text: PASS }, { text: FAIL, failed: true })
+    for (let i = 0; i < 3; i += 1) await $.tool.call({ tool: 'Bash', command: 'go test ./...' })
+    expect(w.logs).toEqual([LINE])
+    // The same test id passes in another repository, where it was never flaky.
+    w.gitDir = '/src/other/.git'
+    w.outputs.push({ text: PASS })
+    await $.tool.call({ tool: 'Bash', command: 'go test ./...' })
+    expect(w.logs).toEqual([LINE])
   })
 
   test('a failure after a code change is not called flaky', async ($, on) => {

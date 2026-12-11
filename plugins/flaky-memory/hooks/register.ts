@@ -1,7 +1,7 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
 import { fingerprintOf, type TreeState } from './fingerprint'
-import { doneLines, doneLog, emptyHistory, findingsFor, isFlaky, listText, logText, noteText, readHistory, record, sectionKey, sidebarLines, type History, type Line } from './history'
+import { doneLines, doneLog, emptyHistory, findingsFor, isFlaky, listText, logText, noteText, readHistory, record, entryKey, sidebarLines, type History, type Line } from './history'
 import { isStopped, isTestCommand, parseOutput } from './parse'
 
 const ENABLED_KEY = 'enabled'
@@ -13,8 +13,14 @@ const CONSUMER = 'flaky-memory'
 /** The repository a run belongs to, and its fingerprint before the run. */
 type Tree = { project: string; fp: string }
 
-/** The tests reported to the person and not yet closed, so each closing is written once. */
-type State = { open: Set<string> }
+/** Per repository, the tests reported to the person and not yet closed, so each closing is written once. */
+type State = { open: Map<string, Set<string>> }
+
+function openOf(state: State, project: string): Set<string> {
+  let ids = state.open.get(project)
+  if (ids === undefined) state.open.set(project, ids = new Set())
+  return ids
+}
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
@@ -67,7 +73,7 @@ function finished(r: ToolCallResult<'Bash'>): boolean {
  */
 async function toPerson($: EngineInterface, key: string, title: string, lines: Line[], line: string): Promise<void> {
   try {
-    if (await $.sidebar.set({ consumer: CONSUMER, key: sectionKey(key), title, lines, until: 'stream' })) return
+    if (await $.sidebar.set({ consumer: CONSUMER, key, title, lines, until: 'stream' })) return
   } catch {
     // The sidebar mod is not installed.
   }
@@ -75,33 +81,34 @@ async function toPerson($: EngineInterface, key: string, title: string, lines: L
 }
 
 /** Drops the sidebar entries of one test, so a closed finding leaves no warning behind. */
-async function dropEntry($: EngineInterface, id: string): Promise<void> {
+async function dropEntry($: EngineInterface, key: string): Promise<void> {
   try {
-    await $.sidebar.clear({ consumer: CONSUMER, key: sectionKey(id) })
+    await $.sidebar.clear({ consumer: CONSUMER, key })
   } catch {
     // The sidebar mod is not installed.
   }
 }
 
-/** Closes each reported test the window no longer holds: its runs aged out, or they were forgotten. */
-async function closeResolved($: EngineInterface, state: State, h: History, now: number): Promise<void> {
-  for (const id of [...state.open]) {
+/** Closes each test of this repository the window no longer holds: its runs aged out, or they were forgotten. */
+async function closeResolved($: EngineInterface, state: State, project: string, h: History, now: number): Promise<void> {
+  const open = openOf(state, project)
+  for (const id of [...open]) {
     if (isFlaky(h, id, now)) continue
-    state.open.delete(id)
-    await dropEntry($, id)
-    await toPerson($, id, 'no longer flaky', doneLines(id), doneLog(id))
+    open.delete(id)
+    await dropEntry($, entryKey(project, id))
+    await toPerson($, entryKey(project, id), 'no longer flaky', doneLines(id), doneLog(id))
   }
 }
 
 /** Reports the flaky tests this run failed to the person, and answers the notes for the model. */
-async function tell($: EngineInterface, state: State, h: History, failed: readonly string[], now: number): Promise<string[]> {
+async function tell($: EngineInterface, state: State, project: string, h: History, failed: readonly string[], now: number): Promise<string[]> {
   const findings = findingsFor(h, failed, now)
   for (const f of findings) {
-    state.open.add(f.id)
+    openOf(state, project).add(f.id)
     // The note goes to the model, the entry to the person: neither reads the other's channel.
-    await toPerson($, f.id, 'flaky test', sidebarLines(f.id, f.v), logText(f.id, f.v))
+    await toPerson($, entryKey(project, f.id), 'flaky test', sidebarLines(f.id, f.v), logText(f.id, f.v))
   }
-  await closeResolved($, state, h, now)
+  await closeResolved($, state, project, h, now)
   return findings.map(f => noteText(f.id, f.v))
 }
 
@@ -114,7 +121,7 @@ async function learn($: EngineInterface, state: State, tree: Tree, command: stri
   const now = await $.clock.now()
   const after = record(before, { now, fp: tree.fp, command, outcome, exitedOk })
   await $.store.set(`runs:${tree.project}`, after)
-  return tell($, state, after, outcome.failed, now)
+  return tell($, state, tree.project, after, outcome.failed, now)
 }
 
 function withNotes(r: ToolCallResult<'Bash'>, notes: string[]): ToolCallResult<'Bash'> {
@@ -123,11 +130,12 @@ function withNotes(r: ToolCallResult<'Bash'>, notes: string[]): ToolCallResult<'
 }
 
 /** Takes the entries of the forgotten tests down; a forgotten test writes no closing line. */
-async function forgetEntries($: EngineInterface, state: State, id: string): Promise<void> {
-  for (const open of [...state.open]) {
+async function forgetEntries($: EngineInterface, state: State, project: string, id: string): Promise<void> {
+  const ids = openOf(state, project)
+  for (const open of [...ids]) {
     if (id !== '' && open !== id) continue
-    state.open.delete(open)
-    await dropEntry($, open)
+    ids.delete(open)
+    await dropEntry($, entryKey(project, open))
   }
 }
 
@@ -135,14 +143,14 @@ async function forgetEntries($: EngineInterface, state: State, id: string): Prom
 async function forget($: EngineInterface, state: State, project: string, id: string): Promise<string> {
   if (id === '') {
     await $.store.delete(`runs:${project}`)
-    await forgetEntries($, state, '')
+    await forgetEntries($, state, project, '')
     return 'the runs of this repository are forgotten'
   }
   const h = await loadHistory($, project)
   if (h.tests[id] === undefined) return `no runs of ${id}`
   delete h.tests[id]
   await $.store.set(`runs:${project}`, h)
-  await forgetEntries($, state, id)
+  await forgetEntries($, state, project, id)
   return `the runs of ${id} are forgotten`
 }
 
@@ -159,7 +167,7 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
 }
 
 export const register: Register = on => {
-  const state: State = { open: new Set() }
+  const state: State = { open: new Map() }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
