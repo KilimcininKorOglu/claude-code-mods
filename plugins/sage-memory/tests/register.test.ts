@@ -94,6 +94,8 @@ type World = {
   byKey: Map<string, Drawn[]>
   /** When true, the sidebar takes no section, as with its pane closed. */
   paneClosed?: boolean
+  /** The keys of the sections the mod cleared, in order. */
+  cleared: string[]
 }
 
 type Drawn = { text: string; kind?: string; parts?: { text: string; kind?: string }[] }
@@ -170,7 +172,7 @@ function gitAnswerIn(w: World, argv: readonly string[], dir: string) {
 }
 
 function world(on: On): World {
-  const w: World = { node: NODE_OK, routes: new Map<string, unknown>([['/status', { pid: 4242 }], ['/embed/status', OFF], ['/memory/close-pairs', []], ['/memory/long', []], ['/memory/dated', []], ['/memory/live', (body: Record<string, unknown>) => body.ids], ['/project/owner', (body: Record<string, unknown>) => body.project]]), argvs: [], fetches: [], lines: [], logs: [], store: new Map(), spawned: [], tasks: [], toolFails: false, toolText: 'ok', tools: [], asked: [], emptyReplies: 0, files: new Map(), panes: [], buttons: [], byKey: new Map(), clock: mock.clock(on, { now: Date.parse('2026-09-28T12:00:00Z') }) }
+  const w: World = { node: NODE_OK, routes: new Map<string, unknown>([['/status', { pid: 4242 }], ['/embed/status', OFF], ['/memory/close-pairs', []], ['/memory/long', []], ['/memory/dated', []], ['/memory/live', (body: Record<string, unknown>) => body.ids], ['/project/owner', (body: Record<string, unknown>) => body.project]]), argvs: [], fetches: [], lines: [], logs: [], store: new Map(), spawned: [], tasks: [], toolFails: false, toolText: 'ok', tools: [], asked: [], emptyReplies: 0, files: new Map(), panes: [], buttons: [], byKey: new Map(), cleared: [], clock: mock.clock(on, { now: Date.parse('2026-09-28T12:00:00Z') }) }
   on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
   on('store.set', (_, e) => {
     w.store.set(e.key, e.value)
@@ -194,6 +196,10 @@ function world(on: On): World {
     w.lines.push(s.lines.map(l => l.text).join(' / '))
     w.byKey.set(s.key, [...(w.byKey.get(s.key) ?? []), ...s.lines])
     return { value: true }
+  })
+  on('sidebar.clear', (_, e) => {
+    w.cleared.push((e as unknown as { key: string }).key)
+    return { value: undefined }
   })
   on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/Users/k' : undefined }))
   on('fs.read', (_, e) => ({ value: e.path.endsWith('server.json') ? JSON.stringify({ token: 'secret-token' }) : (w.files.get(e.path) ?? '') }))
@@ -485,7 +491,8 @@ describe('sage-memory', () => {
     w.store.set('enabled', false)
     await $.session.start(START)
     expect(w.argvs).toEqual([])
-    expect(w.lines.at(-1)).toBe('off · /sage-memory on turns it on')
+    expect(w.lines).toEqual([])
+    expect(w.cleared).toEqual(['state'])
     const r = await $.command.run(run('on'))
     expect(r.text).toBe('on · daemon ready · my app · embeddings off · /sage-memory setup')
     expect(w.store.get('enabled')).toBe(true)
@@ -495,9 +502,21 @@ describe('sage-memory', () => {
     const w = world(on)
     await $.session.start(START)
     w.store.set('enabled', false)
+    const drawn = w.lines.length
     await $.turn.start({ text: 'hi', turnId: 't1' } as never)
-    expect(w.lines.at(-1)).toBe('off · /sage-memory on turns it on')
+    expect(w.lines).toHaveLength(drawn)
+    expect(w.cleared).toEqual(['state'])
     expect((await $.command.run(run(''))).text).toBe('off · off · /sage-memory on turns it on')
+  })
+
+  withSidebar('/sage-memory off clears its section at once and draws nothing while off', async ($, on) => {
+    const w = world(on)
+    await $.session.start(START)
+    const drawn = w.lines.length
+    await $.command.run(run('off'))
+    expect(w.cleared).toEqual(['state'])
+    await w.clock.advance(60_000)
+    expect(w.lines).toHaveLength(drawn)
   })
 
   withSidebar('setup starts the job and follows it every 2 s until it is done', async ($, on) => {

@@ -306,16 +306,29 @@ async function toSidebar($: EngineInterface, lines: Line[]): Promise<boolean> {
   }
 }
 
-/** The sidebar section, or one transcript line when the daemon's state changed while the sidebar does not take it; none while off. */
+/** Takes the section down: a mod that is off draws nothing. */
+async function clearSection($: EngineInterface): Promise<void> {
+  try {
+    await $.sidebar.clear(SECTION)
+  } catch {
+    // The sidebar mod is not installed, so no section stands.
+  }
+}
+
+/** The sidebar section, or one transcript line when the daemon's state changed while the sidebar does not take it; nothing while off. */
 async function toPerson($: EngineInterface, state: State, lines: Line[]): Promise<void> {
+  if (!state.enabled) {
+    state.logged = 'off'
+    return clearSection($)
+  }
   if (await toSidebar($, lines)) {
     state.logged = ''
     return
   }
-  const key = state.enabled ? stateKey(state.link) : 'off'
+  const key = stateKey(state.link)
   if (key === state.logged) return
   state.logged = key
-  if (state.enabled) $.ui.log(loggedState(state.link, state.project?.name ?? '', await $.clock.now()))
+  $.ui.log(loggedState(state.link, state.project?.name ?? '', await $.clock.now()))
 }
 
 /** The active memories of the project's store and the global one, read again at each draw; a failed read keeps the last counts. */
