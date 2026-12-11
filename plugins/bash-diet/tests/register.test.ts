@@ -975,6 +975,28 @@ describe('bash-diet', () => {
     expect(notes.map(n => (n ?? []).filter(t => t.includes('BASH_DIET_RAW=1')).length)).toEqual([0, 1, 0, 0])
   })
 
+  // A prompt a hook beneath dropped never reached the model, so the note it carried is still owed.
+  test('a prompt dropped beneath the mod leaves the note for the next prompt', async ($, on) => {
+    const w = world(on)
+    const notes: number[] = []
+    let drop = true
+    on('prompt.submit', (_, e) => {
+      notes.push((e.context ?? []).filter(t => t.includes('BASH_DIET_RAW=1')).length)
+      if (!drop) return { text: e.text }
+      drop = false
+      return { drop: 'held' }
+    })
+    const prompt = () => $.prompt.submit({ text: 'go on', origin: { kind: 'user' }, wait: true } as never)
+    w.store.set('enabled', false)
+    await started($)
+    await $.classic.SessionStart({ source: 'startup' } as never)
+    w.store.set('enabled', true)
+    await prompt()
+    await prompt()
+    await prompt()
+    expect(notes).toEqual([1, 1, 0])
+  })
+
   test('a filter step that fails before the command runs it as written, with one line until the failure changes', async ($, on) => {
     const w = world(on)
     await started($)

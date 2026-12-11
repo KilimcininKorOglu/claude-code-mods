@@ -943,8 +943,10 @@ export const register: Register = on => {
     if (state.noteOwed !== true) return next(e)
     await readSettings($, state)
     if (!state.enabled) return next(e)
-    state.noteOwed = false
-    return next({ ...e, context: [...(e.context ?? []), AWARENESS] })
+    const r = await next({ ...e, context: [...(e.context ?? []), AWARENESS] })
+    // A prompt dropped or failed beneath never reached the model, so the note stays owed.
+    if (r.drop === undefined) state.noteOwed = false
+    return r
   }).catch(($, e, next) => goOn($, state, 'prompt note', next, () => next(e)))
 
   on('command.run', { command: 'bash-diet' }, async ($, e) => {
