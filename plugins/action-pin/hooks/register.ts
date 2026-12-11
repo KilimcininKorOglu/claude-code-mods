@@ -37,23 +37,23 @@ async function readSettings($: EngineInterface, state: State): Promise<void> {
   state.mode = (await $.store.get(MODE_KEY)) === 'deny' ? 'deny' : 'note'
 }
 
+function errorText(err: unknown): string {
+  return bareError(err instanceof Error ? err.message : String(err))
+}
+
 /**
  * The git repository the session started in, so a file in a sibling directory of a session opened in a
- * subdirectory still reads short; the session's own directory where git does not answer.
+ * subdirectory still reads short; the session's own directory where git names no repository. A git that
+ * did not run (missing, or cut at its time limit) also falls back, and says why in `failed`.
  */
-async function shownRootOf($: EngineInterface, start: string): Promise<string> {
+async function shownRootOf($: EngineInterface, start: string): Promise<{ root: string; failed?: string }> {
   try {
     const top = await $.process.run(['git', 'rev-parse', '--show-toplevel'], { cwd: start })
     const root = top.stdout.trim()
-    return top.exitCode === 0 && root !== '' ? root : start
-  } catch {
-    // No git here, or the command did not run: paths are shown against the session's directory.
-    return start
+    return { root: top.exitCode === 0 && root !== '' ? root : start }
+  } catch (err) {
+    return { root: start, failed: `git did not run, so workflows are shown against ${start}: ${errorText(err)}` }
   }
-}
-
-function errorText(err: unknown): string {
-  return bareError(err instanceof Error ? err.message : String(err))
 }
 
 /**
@@ -270,16 +270,23 @@ async function setMode($: EngineInterface, state: State, word: string): Promise<
 /**
  * The session start's own steps: the command, the settings and the root every workflow is shown against. Each
  * runs whatever another one does, so a store that fails leaves the command and the root in place; every
- * failure is thrown afterwards in one error for the hook's `.catch` to report.
+ * failure is thrown afterwards in one error for the hook's `.catch` to report. A git that did not run is said
+ * once on its own line after the settings were read, so a mod that is off says nothing.
  */
 async function startSteps($: EngineInterface, state: State): Promise<void> {
+  let gitFailed: string | undefined
   const settled = await Promise.allSettled([
     $.command.register({ name: 'action-pin', description: 'GitHub Actions steps an edit pins to a moving tag: status, on, off, mode (action-pin)', argumentHint: '[on | off | mode note | deny]' }),
     readSettings($, state),
     // The directory the session started in: a reload runs the start again at the shell's directory, which a Bash
     // `cd` moved, in `e.cwd` and in `$.session.cwd()` alike.
-    $.session.root().then(async start => { state.root = await shownRootOf($, start) }),
+    $.session.root().then(async start => {
+      const shown = await shownRootOf($, start)
+      state.root = shown.root
+      gitFailed = shown.failed
+    }),
   ])
+  if (gitFailed !== undefined) logOnce($, state, 'repository root', gitFailed)
   const failed = settled.filter((s): s is PromiseRejectedResult => s.status === 'rejected')
   if (failed.length > 0) throw new Error(failed.map(f => failureText(f.reason as { message?: string })).join('; '))
 }

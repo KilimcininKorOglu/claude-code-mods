@@ -82,6 +82,7 @@ Reach L3: network'e erişir.
 - Gate'in kendisi hata verirse ya da hook'un süresi dolarsa, açık bir bulgu varken komut `deny` modunda `stopped: the gate could not measure the open workflows (<neden>)` metniyle durdurulur. Komut yeniden çalıştırılınca ölçüm tekrarlanır. Gate son açık bulguyu kapattıktan sonra süresi dolarsa komut çalışır, çünkü durdurmak için bir bulgu kalmamıştır. Kontrolü hata veren bir Edit veya Write çağrısı ise geçerli kalır ve size `the edit was not checked: <neden>` satırı gösterilir. Bu satır, kontrol farklı bir nedenle hata verene kadar bir kez yazılır. Sorgu hatası ve kontrol hatası kendi satırlarını ayrı tutar. Bu yüzden ikisi sırayla hata verse de her biri bir kez yazılır. Edit veya Write çağrısının kendisi başarısız olursa hata size olduğu gibi ulaşır. Mod bu durumda satır yazmaz.
 - Gate komutun metnini okur. `git commit` komutunu gizleyen bir script ya da alias ile yapılan commit durdurulmaz.
 - `deny` modunda açık bir workflow sorunu olduğu sürece her commit durdurulur. Session'ın düzenlediği başka bir repository'deki sorun da buna dahildir.
+- Session başında git çalışmazsa (kurulu değilse ya da süre sınırında kesilirse) workflow'lar session'ın dizinine göre gösterilir ve size bir kez `git did not run, so workflows are shown against <dizin>: <neden>` satırı gösterilir. Git'in repository bulmadığı bir dizin hata sayılmaz ve satır yazılmaz.
 - Kendisi bir link olan workflow kendi adını korur. Bu yüzden link üzerinden yapılan düzenleme ile link'in gösterdiği dosyanın düzenlenmesi iki ayrı sorun açar.
 
 ## Geliştirme

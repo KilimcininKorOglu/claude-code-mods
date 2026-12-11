@@ -82,6 +82,7 @@ Reach L3: it reaches the network.
 - A gate that fails (an error, or its hook runs out of time) stops the command in `deny` mode with `stopped: the gate could not measure the open workflows (<reason>)` while a finding is open; running the command again measures again. A gate that runs out of time after it closed the last open finding lets the command run, because no finding is left to stop it for. An Edit or Write whose check fails stands, and you read `the edit was not checked: <reason>` once until the check fails another way. A failed lookup and a failed check each keep their own line, so the two failing in turn write one line each. An Edit or Write that fails on its own reaches you as it failed, with no line from the mod.
 - The gate reads the command text. A commit through a script or an alias that hides `git commit` is not stopped.
 - In `deny` mode a commit stops while any workflow finding is open, also one in another repository the session edited.
+- A git that does not run at the session's start (not installed, or cut at its time limit) leaves workflows shown against the session's directory, and you read `git did not run, so workflows are shown against <directory>: <reason>` once. A directory git names no repository for is no failure and writes no line.
 - A workflow that is itself a link keeps its own name, so an edit through the link and an edit of the file it points to are two findings.
 
 ## Development

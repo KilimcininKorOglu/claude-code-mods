@@ -60,6 +60,8 @@ type World = {
   existsLeft?: number
   /** The directory the session started in, which `$.session.root()` answers; the last start's directory when unset. */
   root?: string; startedIn?: string
+  /** How git answers each `$.process.run`; a test that needs another answer replaces it. */
+  git: (e: { argv: readonly string[]; init?: { cwd?: string } }) => unknown
 }
 
 /** macOS reaches /tmp through a link to /private/tmp. */
@@ -143,7 +145,8 @@ async function githubAnswer(w: World, url: string) {
 }
 
 function world(on: On): World {
-  const w: World = { urls: [], logs: [], fails: false, holdUntil: 1, held: [], readFails: false, storeFails: false, files: new Map(), store: new Map(), toolFails: false, registerFails: false, commands: [], startFails: false, setFails: false, bashFails: false, stats: [], statDown: false, statWithheld: false, fetchRejects: false, existsFails: false }
+  const w: World = { urls: [], logs: [], fails: false, holdUntil: 1, held: [], readFails: false, storeFails: false, files: new Map(), store: new Map(), toolFails: false, registerFails: false, commands: [], startFails: false, setFails: false, bashFails: false, stats: [], statDown: false, statWithheld: false, fetchRejects: false, existsFails: false, git: e => gitAnswer(e.argv, e.init?.cwd) }
+  on('process.run', (_, e) => w.git(e) as never)
   on('store.get', (_, e) => {
     if (w.storeFails) throw new Error('the store is not readable')
     return { value: w.store.get(e.key) }
@@ -164,8 +167,8 @@ function world(on: On): World {
 }
 
 /** git as the world answers it: the repository top for `rev-parse`, and an empty index for anything else. */
-function gitAnswer(argv: readonly string[]) {
-  const stdout = argv.includes('--show-toplevel') ? `${ROOT}\n` : ''
+function gitAnswer(argv: readonly string[], top = ROOT) {
+  const stdout = argv.includes('--show-toplevel') ? `${top}\n` : ''
   return { value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout, stderr: '' } }
 }
 
@@ -275,7 +278,7 @@ describe('action-pin', () => {
 
   test('a workflow outside the session directory is shown against the git repository the session started in', async ($, on) => {
     const w = world(on)
-    on('process.run', (_, e) => ({ value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: e.argv.includes('--show-toplevel') ? '/Users/u\n' : '', stderr: '' } }))
+    w.git = e => ({ value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: e.argv.includes('--show-toplevel') ? '/Users/u\n' : '', stderr: '' } })
     await started($)
     await $.tool.call({ tool: 'Edit', file_path: '/Users/u/infra/.github/workflows/ci.yml', old_string: '', new_string: '  - uses: actions/checkout@v4' } as never)
     expect(w.logs).toEqual([`infra/.github/workflows/ci.yml uses actions by a moving ref: actions/checkout@v4 → ${SHA}`])
@@ -284,13 +287,15 @@ describe('action-pin', () => {
   test('where git gives no repository root, a workflow is shown against the session directory', async ($, on) => {
     const w = world(on)
     const fault: GitFault = { mode: 'exit' }
-    on('process.run', () => faultyGit(fault))
-    for (const [mode, name] of [['exit', 'ci'], ['empty', 'release'], ['throws', 'lint']] as const) {
+    w.git = () => faultyGit(fault)
+    for (const [mode, name] of [['exit', 'ci'], ['empty', 'release'], ['throws', 'lint'], ['throws', 'deploy']] as const) {
       fault.mode = mode
       await started($)
       await edit($, `.github/workflows/${name}.yml`, '', '  - uses: actions/checkout@v4')
     }
-    expect(w.logs.filter(l => l.includes(' uses actions by a moving ref: '))).toEqual(['ci', 'release', 'lint'].map(n => `.github/workflows/${n}.yml uses actions by a moving ref: actions/checkout@v4 → ${SHA}`))
+    expect(w.logs.filter(l => l.includes(' uses actions by a moving ref: '))).toEqual(['ci', 'release', 'lint', 'deploy'].map(n => `.github/workflows/${n}.yml uses actions by a moving ref: actions/checkout@v4 → ${SHA}`))
+    // A git that did not run is said, once across starts; one that answered no repository is no failure.
+    expect(w.logs.filter(l => !l.includes(' uses actions by a moving ref: '))).toEqual([`git did not run, so workflows are shown against ${ROOT}: no implementation for process.run`])
   })
 
   test('a reload after a cd keeps showing workflows against the directory the session started in', async ($, on) => {
@@ -301,12 +306,12 @@ describe('action-pin', () => {
     const nested = `${ROOT}/vendor/lib`
     const git: { state: 'repo' | 'none' | 'fails' } = { state: 'repo' }
     on('session.cwd', () => ({ value: nested }))
-    on('process.run', (_, e) => {
+    w.git = e => {
       if (git.state === 'fails') throw new Error('git does not run')
       const top = e.init?.cwd === ROOT ? ROOT : nested
       const repo = git.state === 'repo'
       return { value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: repo ? 0 : 128, stdout: repo ? `${top}\n` : '', stderr: '' } }
-    })
+    }
     w.root = ROOT
     for (const state of ['repo', 'none', 'fails'] as const) {
       git.state = state
@@ -511,10 +516,10 @@ describe('action-pin', () => {
     const w = world(on)
     const argv: (readonly string[])[] = []
     on('session.cwd', () => ({ value: ROOT }))
-    on('process.run', (_, e) => {
+    w.git = e => {
       argv.push(e.argv)
       return gitAnswer(e.argv)
-    })
+    }
     await started($)
     await edit($, WORKFLOW, '', '  - uses: actions/checkout@v4')
     w.files.set(`${ROOT}/${WORKFLOW}`, '  - uses: actions/checkout@v4\n')
