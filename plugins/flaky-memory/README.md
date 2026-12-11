@@ -93,7 +93,8 @@ Reach L2: it runs git.
 - An interrupted run, a run you stopped with Escape and a run sent to the background are not recorded, because their output is partial.
 - A run that ends after the mod was turned off, in this window or in another, is not recorded.
 - Each repository keeps its own flaky test entries: a passing run in one repository closes no entry of another.
-- A git failure that repeats at every test run is shown once. A different failure is shown at once.
+- The same git failure is shown once. A different failure is shown at once.
+- The repository and the fingerprint come from the directory the shell is in before the command. A command that changes into another repository first (`cd ../other && go test`) is recorded under the repository of that directory.
 - The runner prefixes of the ids (`go:`, `pytest:`, `js:`, `cargo:`, `phpunit:`, `deno:`, `dotnet:`, `rspec:`, `maven:`, `gradle:`) keep two runners' test names apart. The go id carries no package name, so two packages with the same test name share one id.
 
 ## Development

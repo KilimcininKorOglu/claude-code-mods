@@ -93,7 +93,8 @@ Reach L2: mod git çalıştırır.
 - Yarıda kesilen, sizin Escape ile durdurduğunuz ya da arka plana gönderilen bir çalıştırma kaydedilmez, çünkü çıktısı eksiktir.
 - Mod kapatıldıktan sonra biten bir çalıştırma kaydedilmez. Mod bu pencerede ya da başka bir pencerede kapatılmış olabilir.
 - Her repository kendi kararsız test kayıtlarını ayrı tutar. Bir repository'de geçen bir çalıştırma başka bir repository'nin kaydını kapatmaz.
-- Her test çalıştırmasında tekrarlanan bir git hatası bir kez gösterilir. Farklı bir hata hemen gösterilir.
+- Aynı git hatası bir kez gösterilir. Farklı bir hata hemen gösterilir.
+- Repository ve parmak izi, shell'in komuttan önce bulunduğu dizinden alınır. Önce başka bir repository'ye geçen bir komut (`cd ../other && go test`) o dizinin repository'si altına kaydedilir.
 - Id'lerdeki runner ön ekleri (`go:`, `pytest:`, `js:`, `cargo:`, `phpunit:`, `deno:`, `dotnet:`, `rspec:`, `maven:`, `gradle:`) iki runner'ın test adlarını birbirinden ayırır. go id'si paket adını içermez. Bu yüzden aynı test adına sahip iki paket tek bir id'yi paylaşır.
 
 ## Geliştirme
