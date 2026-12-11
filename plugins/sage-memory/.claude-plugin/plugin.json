@@ -1,6 +1,6 @@
 {
   "name": "sage-memory",
-  "version": "0.8.9",
+  "version": "0.9.0",
   "description": "Keeps project and global memories in SQLite through a shared local daemon, hands the model the global rules at each context start, the trigger rules at every matching event and the entries that match its file tool calls, prompts and subagent tasks, and saves new ones with a haiku consolidator after each main-loop turn.",
   "author": {
     "name": "Kerem Gok",
