@@ -475,8 +475,19 @@ export function sidebarLines(r: Reading): Line[] {
 }
 
 /**
- * The status line while the sidebar is closed: the window's fill, the cost, the last request's cache split
- * and the branch, `ctx 56% · 557k / 1.0M · $0.11 · CR 557k · CW 502 · CH 99% · main*`.
+ * What a transcript line stands for: the colours of the context and of the cache hit, and the git state. A
+ * fill, a cost or a hit that drifts inside the same colour writes no new line.
+ */
+export function logKey(r: Reading): string {
+  const tone = r.context.percent === undefined ? '-' : contextTone(r.context.percent)
+  const hit = r.last === undefined || r.context.percent === undefined ? undefined : cacheHit(r.last)
+  const git = r.git?.kind === 'repo' ? `${r.git.head}${isDirty(r.git) ? '*' : ''}` : (r.git?.kind ?? '')
+  return `${tone} ${hit === undefined ? '-' : cacheHitTone(hit)} ${git}`
+}
+
+/**
+ * The transcript line while the sidebar does not take the section: the window's fill, the cost, the last
+ * request's cache split and the branch, `ctx 56% · 557k / 1.0M · $0.11 · CR 557k · CW 502 · CH 99% · main*`.
  */
 export function statusText(r: Reading): string {
   const ctx = r.context.percent === undefined ? 'ctx -' : `ctx ${r.context.percent}%${fillText(r.context)}`

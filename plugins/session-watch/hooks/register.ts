@@ -1,7 +1,7 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register } from 'claude-code'
 import {
-  addSplit, endFile, failedGit, otherSessionOf, thinkingOf, usageOf, valueOf, NO_SPLIT, parseStatus, scanUsage, sentEffort, settingsEffort, lastEffortOf, lastSplitOf, sidebarLines, statusText, storedSplits, sumSplits, transcriptDir, usageScannerOf, usageTotal, withSplit,
+  addSplit, endFile, failedGit, logKey, otherSessionOf, thinkingOf, usageOf, valueOf, NO_SPLIT, parseStatus, scanUsage, sentEffort, settingsEffort, lastEffortOf, lastSplitOf, sidebarLines, statusText, storedSplits, sumSplits, transcriptDir, usageScannerOf, usageTotal, withSplit,
   type Effort, type GitState, type OtherSession, type Reading, type Split, type Usage, type UsageScanner,
 } from './watch'
 
@@ -16,7 +16,7 @@ const GIT_COMMAND = /\bgit\b/
  * What the hooks share: the repository the session started in, the session id, the token totals, the main
  * loop's last effort setting and the effort that request went out with, the engine's version, the last git state, and the last refresh error.
  */
-type State = { root: string; sid: string; split: Split; seeding: boolean; effort: Effort; sent?: Effort; last?: Split; tailError?: string; version: string; git?: GitState; lastError?: string; others?: OtherSession[]; othersError?: string; follow: Map<string, Follow> }
+type State = { root: string; sid: string; split: Split; seeding: boolean; effort: Effort; sent?: Effort; last?: Split; tailError?: string; version: string; git?: GitState; lastError?: string; others?: OtherSession[]; othersError?: string; follow: Map<string, Follow>; logged?: string }
 
 /** A transcript and its size when the reading began. */
 type Transcript = { path: string; size: number }
@@ -241,15 +241,21 @@ async function readNow($: EngineInterface, state: State): Promise<Reading> {
   return { context: usage.context, costUsd: usage.cost?.usd, split: state.split, last: state.last, seeding: state.seeding, model, effort: state.effort, sent: state.sent, version: state.version, git, others }
 }
 
-/** Writes the reading into the sidebar, and into the status line while the sidebar does not take it. */
-async function show($: EngineInterface, reading: Reading): Promise<void> {
+/**
+ * Writes the reading into the sidebar. While the sidebar does not take it, one transcript line is written
+ * when the context's colour or the git state changed since the last one (AGENTS.md rule 2).
+ */
+async function show($: EngineInterface, state: State, reading: Reading): Promise<void> {
   let shown = false
   try {
     shown = await $.sidebar.set({ consumer: 'session-watch', key: 'session', title: 'session', lines: sidebarLines(reading), until: 'session', order: 5 })
   } catch {
     // The sidebar mod is not installed.
   }
-  $.ui.status(shown ? undefined : statusText(reading))
+  const key = logKey(reading)
+  if (shown || key === state.logged) return
+  state.logged = key
+  $.ui.log(statusText(reading))
 }
 
 /** Reads and shows; a failed read is logged once instead of thrown, because a timer has no hook to fail. */
@@ -257,7 +263,7 @@ async function refresh($: EngineInterface, state: State): Promise<void> {
   // A resumed session's transcript is written after session.start, so its last split is read again until found.
   if (state.last === undefined) await seedFromTail($, state)
   try {
-    await show($, await readNow($, state))
+    await show($, state, await readNow($, state))
     state.lastError = undefined
   } catch (err) {
     const text = err instanceof Error ? err.message : String(err)
@@ -289,7 +295,7 @@ async function countCall($: EngineInterface, state: State, usage: Usage | undefi
 /** The `/session-watch` answer: the reading as the section's lines. */
 async function commandText($: EngineInterface, state: State): Promise<string> {
   const reading = await readNow($, state)
-  await show($, reading)
+  await show($, state, reading)
   return sidebarLines(reading).map(l => l.text).join('\n')
 }
 

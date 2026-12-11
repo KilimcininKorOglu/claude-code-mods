@@ -121,6 +121,9 @@ function world(on: On, store: Record<string, unknown> = {}): World {
   return w
 }
 
+/** The transcript lines that say a failure, without the reading's own lines a closed sidebar sends there. */
+const failures = (w: World): string[] => w.logs.filter(l => !l.startsWith('ctx '))
+
 /** Answers `$.sidebar.set`; only a test that loads the sidebar plugin may seat it. */
 function seatSidebar(on: On, w: World): void {
   on('sidebar.set', (_, e) => {
@@ -142,17 +145,23 @@ async function step($: Engine, effort?: 'low' | 'high', agentId?: string): Promi
 }
 
 describe('session-watch', () => {
-  test('the status line carries the reading while no sidebar takes it', async ($, on) => {
+  test('while no sidebar takes it, a transcript line is written when the context colour or the git state changes', async ($, on) => {
     const w = world(on)
     await started($, w)
-    expect(w.statuses.at(-1)).toBe('ctx 12% · 120k / 1.0M · $0.50 · main')
+    expect(w.logs).toEqual(['ctx 12% · 120k / 1.0M · $0.50 · main'])
+    // The fill drifts inside the same colour: no new line.
+    w.percent = 30
+    await $.turn.complete(turn())
+    expect(w.logs).toHaveLength(1)
     w.git = { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: DIRTY, stderr: '' }
+    await $.turn.complete(turn())
     w.percent = 60
     await $.turn.complete(turn())
-    expect(w.statuses.at(-1)).toBe('ctx 60% · 600k / 1.0M · $0.50 · main*')
+    expect(w.logs).toEqual(['ctx 12% · 120k / 1.0M · $0.50 · main', 'ctx 30% · 300k / 1.0M · $0.50 · main*', 'ctx 60% · 600k / 1.0M · $0.50 · main*'])
+    expect(w.statuses).toEqual([])
   })
 
-  withSidebar('an open sidebar takes the section, and the status line is cleared', async ($, on) => {
+  withSidebar('an open sidebar takes the section, and nothing goes to the transcript or the status line', async ($, on) => {
     const w = world(on)
     seatSidebar(on, w)
     w.bar.open = true
@@ -170,7 +179,8 @@ describe('session-watch', () => {
       { text: 'Claude Code 2.1.282' },
       { text: 'main · clean · ↑0 ↓0', parts: [{ text: 'main · ' }, { text: 'clean', kind: 'ok' }, { text: ' · ' }, { text: '↑0', kind: 'dim' }, { text: ' ' }, { text: '↓0', kind: 'dim' }] },
     ])
-    expect(w.statuses.at(-1)).toBe(undefined)
+    expect(w.statuses).toEqual([])
+    expect(w.logs).toEqual([])
   })
 
   withSidebar('the ctx line carries the last main-loop request, the window it holds now', async ($, on) => {
@@ -212,7 +222,7 @@ describe('session-watch', () => {
     expect(w.store.totals).toBeUndefined()
     await w.clock.advance(0)
     expect(w.store.totals).toEqual({ [SID]: { input: 1012, output: 607, cacheRead: 8300, cacheWrite: 530, thinking: 0 } })
-    expect(w.logs).toEqual([])
+    expect(failures(w)).toEqual([])
   })
 
   withSidebar('the thinking tokens come from the transcripts: the reading, what they gain after it, a response straddling two reads once', async ($, on) => {
@@ -287,7 +297,7 @@ describe('session-watch', () => {
     await w.clock.advance(0)
     await $.turn.complete(turn())
     expect(w.store.totals).toEqual({ other, [SID]: { input: 501_000, output: 1200, cacheRead: 17_000, cacheWrite: 1300, thinking: 30 } })
-    expect(w.logs).toEqual([])
+    expect(failures(w)).toEqual([])
   })
 
   test('a transcript that cannot be read leaves the totals counted from the load, and says why once', async ($, on) => {
@@ -296,7 +306,7 @@ describe('session-watch', () => {
     await $.session.start({ surface: null, isInteractive: false, cwd: '/work' })
     w.files.delete(MAIN)
     await w.clock.advance(0)
-    expect(w.logs).toEqual([`the token totals count from the module's load, because the transcripts were not read: ${MAIN}: head: ${MAIN}: No such file or directory`])
+    expect(failures(w)).toEqual([`the token totals count from the module's load, because the transcripts were not read: ${MAIN}: head: ${MAIN}: No such file or directory`])
     expect(w.store.totals).toEqual({ [SID]: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, thinking: 0 } })
   })
 
@@ -380,6 +390,6 @@ describe('session-watch', () => {
     await $.turn.complete(turn())
     await $.turn.complete(turn())
     // The test engine reports a world hook that throws as a missing implementation.
-    expect(w.logs).toEqual(['cannot read the session: no implementation for session.usage'])
+    expect(failures(w)).toEqual(['cannot read the session: no implementation for session.usage'])
   })
 })
