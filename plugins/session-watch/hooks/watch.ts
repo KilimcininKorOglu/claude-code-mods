@@ -475,14 +475,14 @@ export function sidebarLines(r: Reading): Line[] {
 }
 
 /**
- * What a transcript line stands for: the colours of the context and of the cache hit, and the git state. A
- * fill, a cost or a hit that drifts inside the same colour writes no new line.
+ * What a transcript line stands for: the context's colour and the git state. A fill or a cost that drifts
+ * inside the same colour writes no new line. The cache hit's colour is left out: in a measured session it
+ * changed about 15 times an hour, which would fill the transcript.
  */
 export function logKey(r: Reading): string {
   const tone = r.context.percent === undefined ? '-' : contextTone(r.context.percent)
-  const hit = r.last === undefined || r.context.percent === undefined ? undefined : cacheHit(r.last)
   const git = r.git?.kind === 'repo' ? `${r.git.head}${isDirty(r.git) ? '*' : ''}` : (r.git?.kind ?? '')
-  return `${tone} ${hit === undefined ? '-' : cacheHitTone(hit)} ${git}`
+  return `${tone} ${git}`
 }
 
 /**

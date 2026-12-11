@@ -158,6 +158,11 @@ describe('session-watch', () => {
     w.percent = 60
     await $.turn.complete(turn())
     expect(w.logs).toEqual(['ctx 12% · 120k / 1.0M · $0.50 · main', 'ctx 30% · 300k / 1.0M · $0.50 · main*', 'ctx 60% · 600k / 1.0M · $0.50 · main*'])
+    // The cache hit's colour flips many times an hour in a real session, so it writes no line of its own.
+    w.stepUsage = { input_tokens: 9000, output_tokens: 9, cache_read_input_tokens: 0, cache_creation_input_tokens: 9, model: 'claude-opus-5-5' }
+    await step($, 'high')
+    await $.turn.complete(turn())
+    expect(w.logs).toHaveLength(3)
     expect(w.statuses).toEqual([])
   })
 
