@@ -18,7 +18,7 @@ You fan a task out to five subagents, and afterwards `/cost` gives one total: wh
        2 more · 150k
 
    A row's name is the description of its task, cut at 40 characters; a spawn that named no description shows its agent type there instead. Its tokens read as `T` the total, `I` the input the cache did not serve, `O` the output, `CR` the cache reads and `CW` the cache writes; the last four add up to `T`. A row ends with its status word: `running` yellow while its subagent runs, `done` green once it answered, and `stopped` faint when its run ended without an answer. The model is coloured by family (opus red, fable yellow, sonnet green, haiku faint). The `T` total is yellow from 80% of the limit (200k tokens by default) and red once the subagent reached it, in every status. The label, the turns, the time and the tokens by kind stay in the default colour. The rows past the third are one faint line with their tokens added up, so a fan-out of twenty agents still holds four rows.
-5. With the sidebar closed, or without that mod installed, the totals go to the status line instead:
+5. With the sidebar closed, or without that mod installed, the totals go to the transcript instead, one line each time they change; a redraw with the same totals writes nothing:
 
        subagent-ledger: 4 subagent · 12 turn · 3m 10s · 210k
 
@@ -40,20 +40,20 @@ Function hooks are early access. Claude Code loads them by default, so there is 
 ## After installing
 
 1. Restart Claude Code.
-2. Install the [sidebar](../sidebar) mod for the per-agent rows. Without it the mod shows the totals on the status line.
+2. Install the [sidebar](../sidebar) mod for the per-agent rows. Without it the mod writes the totals to the transcript when they change.
 
 ## What it can reach
 
 Validated with `claude plugin validate`:
 
-    ❯ ./register.ts hooks: session.start, command.run{command=subagent-ledger}, agent.spawn, turn.step, turn.complete
-    ❯ ./register.ts calls: $.command.register, $.sidebar.clear (via clearShown), $.sidebar.set (via show), $.store.get (via readLimit, readSettings), $.store.set (via setEnabled, setLimit), $.ui.status (via clearShown, show)
+    ❯ ./register.ts hooks: session.start, classic.SessionStart, command.run{command=subagent-ledger}, agent.spawn, turn.step, turn.complete
+    ❯ ./register.ts calls: $.command.register, $.sidebar.clear (via clearShown), $.sidebar.set (via show), $.store.get (via readLimit, readSettings), $.store.set (via setEnabled, setLimit), $.ui.log (via show)
 
 Reach L0, draws and remembers.
 
     1. Reads:    each spawn's agent type, description and resolved model, each subagent turn's id, duration, end reason, model and token counts, and the agent id of each model request. It reads no prompt, no answer, no file and no tool result.
     2. Runs:     nothing
-    3. Sends:    nothing to the model; the rows and the status line are for the person only
+    3. Sends:    nothing to the model; the rows and the transcript lines are for the person only
     4. Persists: in $.store, the on/off setting and the limit; the ledger itself lives in memory and ends with the session
     5. Hostile input: the only text drawn is the agent type, the spawn's own description, cut to 40 characters, and the model id the engine reports
 
@@ -64,7 +64,7 @@ Reach L0, draws and remembers.
 - A subagent whose spawn this mod did not see (one started before it loaded) is counted under the label `agent`, because only the spawn names the type. Its model is empty until one of its turns names one, and a row without a model draws without that field.
 - The tokens are the engine's own per-turn counts. A turn that got no response carries none and adds zero.
 - Tokens are not dollars. What a cache read costs against a subscription's limits is not documented.
-- The ledger is per session. A restart starts empty, and the counts are not written to disk.
+- The ledger is per conversation. A restart, `/clear`, a resume and a fork start it empty, and a late turn of a subagent from before is not counted; a compaction keeps it. The counts are not written to disk.
 
 ## Development
 

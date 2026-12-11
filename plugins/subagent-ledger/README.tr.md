@@ -27,7 +27,7 @@ Bir işi beş subagent'a dağıttığınızda `/cost` sonunda tek bir toplam gö
    - Model adı aileye göre renklidir: opus kırmızı, fable sarı, sonnet yeşil, haiku gri.
    - `T` toplamı, durum ne olursa olsun, sınırın (varsayılan 200k token) %80'inden itibaren sarı, sınıra ulaşıldığında kırmızı renktedir. Ad, turn sayısı, süre ve türe göre token'lar varsayılan renkte kalır.
    - Üçüncü satırdan sonraki agent'lar, token'ları toplanmış gri tek bir satırda gösterilir. Bu yüzden yirmi agent'lık bir dağıtım da en fazla dört satır kaplar.
-5. Sidebar kapalıysa ya da yüklü değilse toplamlar status line'da gösterilir:
+5. Sidebar kapalıysa ya da yüklü değilse toplamlar transcript'e yazılır. Toplamlar her değiştiğinde bir satır yazılır; toplamlar aynı kalırsa satır yazılmaz:
 
        subagent-ledger: 4 subagent · 12 turn · 3m 10s · 210k
 
@@ -49,20 +49,20 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 ## Kurulumdan sonra
 
 1. Claude Code'u yeniden başlatın.
-2. Agent başına satırlar için [sidebar](../sidebar) modunu yükleyin. Sidebar yüklü değilse mod toplamları status line'da gösterir.
+2. Agent başına satırlar için [sidebar](../sidebar) modunu yükleyin. Sidebar yüklü değilse mod toplamları, değiştiklerinde transcript'e yazar.
 
 ## Nelere erişir
 
 `claude plugin validate` ile doğrulandı:
 
-    ❯ ./register.ts hooks: session.start, command.run{command=subagent-ledger}, agent.spawn, turn.step, turn.complete
-    ❯ ./register.ts calls: $.command.register, $.sidebar.clear (via clearShown), $.sidebar.set (via show), $.store.get (via readLimit, readSettings), $.store.set (via setEnabled, setLimit), $.ui.status (via clearShown, show)
+    ❯ ./register.ts hooks: session.start, classic.SessionStart, command.run{command=subagent-ledger}, agent.spawn, turn.step, turn.complete
+    ❯ ./register.ts calls: $.command.register, $.sidebar.clear (via clearShown), $.sidebar.set (via show), $.store.get (via readLimit, readSettings), $.store.set (via setEnabled, setLimit), $.ui.log (via show)
 
 Reach L0: mod sadece ekrana çizer ve bellekte tutar.
 
     1. Okur:         her spawn'ın agent type'ını, açıklamasını ve seçilen modelini; her subagent turn'ünün id'sini, süresini, bitiş nedenini, modelini ve token sayılarını; her model isteğinin agent id'sini; prompt, cevap, dosya ya da tool sonucu okumaz
     2. Çalıştırır:   hiçbir şey
-    3. Gönderir:     modele hiçbir şey; satırlar ve status line sadece sizin içindir
+    3. Gönderir:     modele hiçbir şey; satırlar ve transcript satırları sadece sizin içindir
     4. Saklar:       açık/kapalı ayarını ve sınırı $.store içinde; defterin kendisi bellekte tutulur ve session ile birlikte silinir
     5. Düşman girdi: ekrana yazılan metinler sadece agent type'ı, spawn'ın kendi açıklaması (40 karaktere kesilmiş) ve engine'in verdiği model id'sidir
 
@@ -73,7 +73,7 @@ Reach L0: mod sadece ekrana çizer ve bellekte tutar.
 - Bu modun spawn'ını görmediği bir subagent (mod yüklenmeden önce başlamış bir subagent) `agent` etiketiyle sayılır, çünkü agent type'ını sadece spawn verir. Turn'lerinden biri bir model verene kadar modeli boştur. Modeli olmayan bir satır bu alan olmadan çizilir.
 - Token'lar engine'in turn başına kendi sayımlarıdır. Cevap almamış bir turn token taşımaz ve toplama sıfır ekler.
 - Token dolar değildir. Bir cache okumasının bir aboneliğin limitlerinden ne kadar düştüğü belgelenmemiştir.
-- Defter her session için ayrıdır. Yeniden başlatmadan sonra boş başlar ve sayımlar diske yazılmaz.
+- Defter her konuşma için ayrıdır. Yeniden başlatma, `/clear`, resume ve fork defteri boş başlatır. Önceki konuşmadan bir subagent'ın geç gelen turn'ü sayılmaz. Compact ise defteri korur. Sayımlar diske yazılmaz.
 
 ## Geliştirme
 
