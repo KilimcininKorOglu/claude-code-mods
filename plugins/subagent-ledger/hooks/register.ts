@@ -10,34 +10,38 @@ const USAGE = 'expects nothing (the status), on, off or limit <k>'
 /** The section this mod owns in the shared sidebar. */
 const SECTION = { consumer: 'subagent-ledger', key: 'subagents' }
 
-/** The on/off setting, the limit in thousands of tokens, and one run per subagent of this session. */
-type State = { enabled: boolean; limitK: number; runs: Map<string, Run> }
+/**
+ * The on/off setting, the limit in thousands of tokens, one run per subagent of this session, and the last
+ * totals written to the transcript while the sidebar did not take the ledger.
+ */
+type State = { enabled: boolean; limitK: number; runs: Map<string, Run>; shown?: string }
 
 /**
  * The ledger the person watches: a section of the shared sidebar, rewritten at each subagent turn. With
- * the sidebar closed, and without that mod installed, the totals go to the status line instead.
+ * the sidebar closed, and without that mod installed, the totals go to the transcript instead, only when
+ * they changed since the last line written there, so a redraw with the same totals adds nothing.
  */
 async function show($: EngineInterface, state: State): Promise<void> {
   const runs = [...state.runs.values()]
   try {
-    if (await $.sidebar.set({ ...SECTION, title: 'subagents', lines: sidebarLines(runs, state.limitK), until: 'session', order: 20 })) {
-      $.ui.status(undefined)
-      return
-    }
+    if (await $.sidebar.set({ ...SECTION, title: 'subagents', lines: sidebarLines(runs, state.limitK), until: 'session', order: 20 })) return
   } catch {
     // The sidebar mod is not installed.
   }
-  $.ui.status(totalText(runs))
+  const text = totalText(runs)
+  if (text === undefined || text === state.shown) return
+  state.shown = text
+  $.ui.log(text)
 }
 
 /** Takes the ledger down, because a session with no subagent has nothing to show. */
-async function clearShown($: EngineInterface): Promise<void> {
+async function clearShown($: EngineInterface, state: State): Promise<void> {
+  state.shown = undefined
   try {
     await $.sidebar.clear(SECTION)
   } catch {
     // The sidebar mod is not installed.
   }
-  $.ui.status(undefined)
 }
 
 /** The run of one subagent, started with what its spawn said it is. */
@@ -101,14 +105,14 @@ async function readSettings($: EngineInterface, state: State): Promise<void> {
   const was = state.enabled
   state.enabled = (await $.store.get(ENABLED_KEY)) !== false
   state.limitK = await readLimit($)
-  if (was && !state.enabled) await clearShown($)
+  if (was && !state.enabled) await clearShown($, state)
 }
 
 async function setEnabled($: EngineInterface, state: State, on: boolean): Promise<string> {
   state.enabled = on
   await $.store.set(ENABLED_KEY, on)
   if (on) await show($, state)
-  else await clearShown($)
+  else await clearShown($, state)
   return on ? 'on: each subagent is counted' : 'off: subagents are not counted; the counts stay'
 }
 
@@ -136,7 +140,7 @@ export const register: Register = on => {
     return r
   })
 
-  // The engine prints the plugin name in front of command text and the status line, so the texts do not repeat it.
+  // The engine prints the plugin name in front of command text and transcript lines, so the texts do not repeat it.
   on('command.run', { command: 'subagent-ledger' }, async ($, e) => ({ text: await runCommand($, state, String(e.args ?? '')) }))
 
   // The spawn names what the subagent is and draws it running; only its own turns say what it spent.

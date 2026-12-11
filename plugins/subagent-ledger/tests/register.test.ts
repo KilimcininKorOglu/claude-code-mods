@@ -61,11 +61,15 @@ const totalKind = (line: Drawn | undefined): string | undefined => line?.parts?.
 /** A row's status word, the last part. */
 const statusWord = (line: Drawn | undefined): { text: string; kind?: string } | undefined => line?.parts?.at(-1)
 
-/** The status lines the mod wrote, newest last, and the store every window shares, which a test writes as another window. */
-type World = { statuses: (string | undefined)[]; store: Map<string, unknown> }
+/**
+ * The status lines and transcript lines the mod wrote, newest last, and the store every window shares,
+ * which a test writes as another window.
+ */
+type World = { statuses: (string | undefined)[]; logs: string[]; store: Map<string, unknown> }
 
 function world(on: On): World {
-  const w: World = { statuses: [], store: new Map() }
+  const w: World = { statuses: [], logs: [], store: new Map() }
+  on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
   on('store.set', (_, e) => {
     w.store.set(e.key, e.value)
@@ -172,16 +176,20 @@ describe('subagent-ledger', () => {
     expect([modelTone('claude-fable-5-1'), modelTone('claude-sonnet-5'), modelTone('claude-haiku-4-5'), modelTone('gpt-x')]).toEqual(['warn', 'ok', 'dim', undefined])
   })
 
-  test('a subagent turn is counted, a main-loop turn is not', async ($, on) => {
+  // AGENTS.md rule 2: with no sidebar the totals go to the transcript, one line per change, never to the status line.
+  test('a subagent turn is counted, a main-loop turn is not, and each new total is one transcript line', async ($, on) => {
     const w = world(on)
     await started($)
     await spawn($, 'Explore', 'find the parser')
     await $.turn.complete(turn({ agentId: 'a-Explore' }))
     await $.turn.complete(turn({ agentId: 'a-Explore', durationMs: 2000 }))
     await $.turn.complete(turn())
-    expect(w.statuses.at(-1)).toBe('1 subagent · 2 turn · 3s · 20k')
+    // A redraw whose totals did not change writes nothing.
+    await $.command.run(run('limit 50'))
+    expect(w.logs).toEqual(['1 subagent · 0 turn · 0s · 0', '1 subagent · 1 turn · 1s · 10k', '1 subagent · 2 turn · 3s · 20k'])
+    expect(w.statuses).toEqual([])
     const text = (await $.command.run(run(''))).text
-    expect(text).toContain('on · limit 200k · 1 subagent · 2 turn · 3s · 20k')
+    expect(text).toContain('on · limit 50k · 1 subagent · 2 turn · 3s · 20k')
     expect(text).toContain('find the parser · fable-5-1 · 2 turn · 3s · T 20k · I 2k · O 1k · CR 16k · CW 1k')
   })
 
@@ -193,13 +201,15 @@ describe('subagent-ledger', () => {
     await spawn($, 'Explore', 'x')
     await $.turn.complete(turn({ agentId: 'a-Explore' }))
     expect((await $.command.run(run('off'))).text).toBe('off: subagents are not counted; the counts stay')
+    const written = w.logs.length
     await spawn($, 'Plan', 'y')
     await $.turn.complete(turn({ agentId: 'a-Plan' }))
     // AGENTS.md rule 1: a limit set while off is stored, and draws nothing.
     expect((await $.command.run(run('limit 20'))).text).toBe('limit 20k: a subagent over 20k tokens is drawn red')
     expect(w.store.get('limit')).toBe(20)
     expect((await $.command.run(run(''))).text).toContain('off · limit 20k · 1 subagent')
-    expect(w.statuses.at(-1)).toBe(undefined)
+    expect(w.logs.length).toBe(written)
+    expect(w.statuses).toEqual([])
     expect((await $.command.run(run('what'))).text).toBe('expects nothing (the status), on, off or limit <k>')
   })
 
@@ -227,7 +237,7 @@ describe('subagent-ledger', () => {
     expect((await $.command.run(run(''))).text).toContain('off · limit 10k · 1 subagent')
   })
 
-  withSidebar('an open sidebar takes the ledger and the status line stays clear', async ($, on) => {
+  withSidebar('an open sidebar takes the ledger, and the transcript and the status line stay clear', async ($, on) => {
     const w = world(on)
     const bar: Bar = { open: true, sections: [], cleared: 0 }
     seatSidebar(on, bar)
@@ -236,7 +246,8 @@ describe('subagent-ledger', () => {
     await $.turn.complete(turn({ agentId: 'a-Explore' }))
     expect(bar.sections.at(-1)?.lines.map(l => l.text)).toEqual(['find the parser · fable-5-1 · 1 turn · 1s · T 10k · I 1k · O 500 · CR 8k · CW 500 · done'])
     expect(statusWord(bar.sections.at(-1)?.lines[0])).toEqual({ text: 'done', kind: 'ok' })
-    expect(w.statuses.at(-1)).toBe(undefined)
+    expect(w.logs).toEqual([])
+    expect(w.statuses).toEqual([])
     await $.command.run(run('off'))
     expect(bar.cleared).toBe(1)
   })
