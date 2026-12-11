@@ -79,6 +79,7 @@ function world(on: On): World {
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('ui.status', (_, e) => { w.statuses.push(e.text); return { value: undefined } })
   on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+  on('classic.SessionStart', () => ({}))
   on('agent.spawn', (_, e) => ({ model: 'claude-fable-5-1', agentId: `a-${e.subagentType}` }))
   // A step with no chunks: the ledger reads only that the request was made.
   on('turn.step', async function* (_, e) {
@@ -283,6 +284,44 @@ describe('subagent-ledger', () => {
     await $.turn.complete(turn({ agentId: 'a-Explore' }))
     expect(bar.sections.at(-1)?.lines[0]?.text).toBe('x · fable-5-1 · 2 turn · 2s · T 20k · I 2k · O 1k · CR 16k · CW 1k · done')
     expect(statusWord(bar.sections.at(-1)?.lines[0])?.kind).toBe('ok')
+  })
+
+  // AGENTS.md rule 13: /clear, a resume and a fork begin a new conversation, so its ledger starts empty;
+  // a compaction keeps the conversation, so it keeps the ledger.
+  test('clear, resume and fork start an empty ledger that a late turn of an old subagent does not fill', async ($, on) => {
+    world(on)
+    await started($)
+    for (const source of ['clear', 'resume', 'fork']) {
+      await spawn($, 'Explore', 'x')
+      await $.turn.complete(turn({ agentId: 'a-Explore' }))
+      await $.classic.SessionStart({ source } as never)
+      await step($, 'a-Explore')
+      await $.turn.complete(turn({ agentId: 'a-Explore' }))
+      expect((await $.command.run(run(''))).text).toBe('on · limit 200k · no subagent ran yet')
+    }
+    await spawn($, 'Plan', 'y')
+    await $.turn.complete(turn({ agentId: 'a-Plan' }))
+    await $.classic.SessionStart({ source: 'compact' } as never)
+    // A subagent's own session start names its agent id; it starts no new conversation.
+    await $.classic.SessionStart({ source: 'clear', agent_id: 'a-Plan' } as never)
+    expect((await $.command.run(run(''))).text).toContain('on · limit 200k · 1 subagent · 1 turn')
+  })
+
+  withSidebar('a clear takes the pane section down while on, and drops the counts without a word while off', async ($, on) => {
+    world(on)
+    const bar: Bar = { open: true, sections: [], cleared: 0 }
+    seatSidebar(on, bar)
+    await started($)
+    await spawn($, 'Explore', 'x')
+    await $.classic.SessionStart({ source: 'clear' } as never)
+    expect(bar.cleared).toBe(1)
+    await spawn($, 'Plan', 'y')
+    await $.command.run(run('off'))
+    const cleared = bar.cleared
+    const drawn = bar.sections.length
+    await $.classic.SessionStart({ source: 'clear' } as never)
+    expect([bar.cleared, bar.sections.length]).toEqual([cleared, drawn])
+    expect((await $.command.run(run(''))).text).toBe('off · limit 200k · no subagent ran yet')
   })
 
   withSidebar('a main-loop step draws nothing', async ($, on) => {

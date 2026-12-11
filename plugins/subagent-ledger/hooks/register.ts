@@ -11,10 +11,14 @@ const USAGE = 'expects nothing (the status), on, off or limit <k>'
 const SECTION = { consumer: 'subagent-ledger', key: 'subagents' }
 
 /**
- * The on/off setting, the limit in thousands of tokens, one run per subagent of this session, and the last
- * totals written to the transcript while the sidebar did not take the ledger.
+ * The on/off setting, the limit in thousands of tokens, one run per subagent of this conversation, the
+ * subagents of earlier conversations, and the last totals written to the transcript while the sidebar did
+ * not take the ledger.
  */
-type State = { enabled: boolean; limitK: number; runs: Map<string, Run>; shown?: string }
+type State = { enabled: boolean; limitK: number; runs: Map<string, Run>; dropped: Set<string>; shown?: string }
+
+/** The session starts that begin a new conversation; a compaction keeps the one it compacts. */
+const NEW_CONVERSATION: readonly string[] = ['clear', 'resume', 'fork']
 
 /**
  * The ledger the person watches: a section of the shared sidebar, rewritten at each subagent turn. With
@@ -53,8 +57,19 @@ function runOf(state: State, agentId: string): Run {
   return made
 }
 
+/**
+ * Starts the ledger of a new conversation. A subagent of the old one can still finish a turn, so its id is
+ * kept and its late turns are not counted. While off, the counts go without a word (AGENTS.md rule 1).
+ */
+async function newConversation($: EngineInterface, state: State): Promise<void> {
+  for (const id of state.runs.keys()) state.dropped.add(id)
+  state.runs.clear()
+  if (state.enabled) await clearShown($, state)
+}
+
 /** Draws a subagent's row as running again, once per run: a SendMessage resumes a subagent that had answered. */
 async function markRunning($: EngineInterface, state: State, agentId: string): Promise<void> {
+  if (state.dropped.has(agentId)) return
   const run = runOf(state, agentId)
   if (run.status === 'running') return
   run.status = 'running'
@@ -66,6 +81,7 @@ type Ended = { agentId: string; durationMs: number; reason: string; usage?: Usag
 
 /** Counts one turn of one subagent (its turns, duration, tokens and model) and where the turn left it. */
 async function countTurn($: EngineInterface, state: State, e: Ended): Promise<void> {
+  if (state.dropped.has(e.agentId)) return
   const run = runOf(state, e.agentId)
   const usage = e.usage
   run.turns += 1
@@ -126,7 +142,7 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
 }
 
 export const register: Register = on => {
-  const state: State = { enabled: true, limitK: DEFAULT_LIMIT_K, runs: new Map() }
+  const state: State = { enabled: true, limitK: DEFAULT_LIMIT_K, runs: new Map(), dropped: new Set() }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
@@ -137,6 +153,15 @@ export const register: Register = on => {
       argumentHint: '[on | off | limit <k>]',
       immediate: true,
     })
+    return r
+  })
+
+  // /clear, a resume and a fork arrive only here; a subagent's own session start names its agent id.
+  on('classic.SessionStart', async ($, e, next) => {
+    const r = await next(e)
+    if (e.agent_id !== undefined || !NEW_CONVERSATION.includes(e.source)) return r
+    await readSettings($, state)
+    await newConversation($, state)
     return r
   })
 
