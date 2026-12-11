@@ -736,6 +736,12 @@ describe('action-pin', () => {
     w.storeFails = true
     await started($)
     expect(w.logs[2]).toBe('the session start step failed, no implementation for command.register; no implementation for store.get')
+    // A mod that is off writes no line, also for a step that fails and a git that does not run.
+    w.storeFails = false
+    w.store.set('enabled', false)
+    w.git = () => { throw new Error('git does not run') }
+    await started($)
+    expect(w.logs).toHaveLength(3)
   })
 
   test('a turn end whose step fails keeps its answer, says so once, and measures again once the store answers', async ($, on) => {

@@ -21,9 +21,10 @@ type State = { enabled: boolean; mode: Mode; shas: Map<string, string>; open: Ma
 
 /**
  * Logs a step's line once until that step writes a different one, so a failure at every edit writes one
- * line per step, also while two steps fail in turn.
+ * line per step, also while two steps fail in turn. A mod that is off, as the last read left it, writes none.
  */
 function logOnce($: EngineInterface, state: State, step: string, text: string): void {
+  if (!state.enabled) return
   if (text !== state.lastErrors.get(step)) $.ui.log(text)
   state.lastErrors.set(step, text)
 }
