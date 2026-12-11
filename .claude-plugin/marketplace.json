@@ -130,17 +130,6 @@
       ]
     },
     {
-      "name": "flaky-memory",
-      "source": "./plugins/flaky-memory",
-      "description": "Remembers which tests failed on which code, and tells the model when a failing test has both passed and failed on the same code, so it runs the test again instead of changing code.",
-      "category": "development",
-      "tags": [
-        "mods",
-        "function-hooks",
-        "hooks-module"
-      ]
-    },
-    {
       "name": "gemini-plan-review",
       "source": "./plugins/gemini-plan-review",
       "description": "Has Gemini review each plan before the approval dialog, from the plan and the conversation, and sends a plan with a blocking finding back to the model, at most twice. Off until /gemini-plan-review on; gemini-core holds the key, tier, model and thinking level.",
