@@ -674,7 +674,7 @@ async function historyCommand($: EngineInterface, state: State, word: string, re
   const days = Number(rest.find(w => /^\d+$/.test(w)) ?? 30)
   if (days < 1 || days > 365) return `${word} expects a number of days from 1 to 365`
   const located = await placesOf($, state)
-  if (word === 'discover' && rest.includes('all')) return discoverAll($, located, days)
+  if (word === 'discover' && rest.includes('all')) return discoverAll($, located, days, state.enabled)
   const files = await transcriptsOf($, await transcriptDirs($, located, false), days)
   const reading = await callsIn($, files)
   if (word === 'discover') return withUnread(discoverText(reading.calls, reading.read, days), reading)
@@ -688,13 +688,15 @@ async function historyCommand($: EngineInterface, state: State, word: string, re
  * comes in the log, one entry per line, because the terminal draws one log entry as one line cut at 2,000
  * characters. The reading runs on a timer, because an engine call still in flight when the command's
  * dispatch closes is aborted or left hanging. Its failure is logged at every run, because the command's
- * answer promised a report there.
+ * answer promised a report there. A run started while the mod was on and turned off before it ends writes
+ * nothing; one the person started while it was off is the answer to that command and is written.
  */
-async function discoverAll($: EngineInterface, located: Located, days: number): Promise<string> {
+async function discoverAll($: EngineInterface, located: Located, days: number, startedOn: boolean): Promise<string> {
   const files = await transcriptsOf($, await transcriptDirs($, located, true), days)
   $.clock.after(0, async () => {
     try {
       const reading = await callsIn($, files)
+      if (startedOn && (await $.store.get(ENABLED_KEY)) === false) return
       for (const line of withUnread(discoverText(reading.calls, reading.read, days), reading).split('\n')) $.ui.log(line)
     } catch (err) {
       $.ui.log(`discover all did not finish: ${errorText(err)}`)

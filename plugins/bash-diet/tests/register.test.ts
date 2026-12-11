@@ -1416,6 +1416,17 @@ describe('bash-diet', () => {
     expect(w.logs).toEqual([])
   })
 
+  // AGENTS.md rule 3: a report started while on and turned off before it ends writes nothing.
+  test('discover all turned off before its report is ready writes no line', async ($, on) => {
+    const w = world(on)
+    await started($)
+    put(w, '/Users/u/.claude/projects/-Users-u-app/s0.jsonl', callRows('a', 'node -e 1', 'x'.repeat(400)).join('\n'))
+    await $.command.run(run('discover all'))
+    await $.command.run(run('off'))
+    await w.clock.settle()
+    expect(w.logs).toEqual([])
+  })
+
   // AGENTS.md rule 8: a git cut at its time limit falls back to the session root, said once.
   test('a git that does not finish is said once, and the session root stands for the repository', async ($, on) => {
     const w = world(on)
