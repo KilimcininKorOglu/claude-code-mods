@@ -1,6 +1,6 @@
 import type {} from '../types/sidebar'
 import type { BuiltinToolResults, EngineInterface, Register, ToolCallResult } from 'claude-code'
-import { bareError, byAge, doneLine, doneTitle, endedTasks, endingWith, hasAgentTask, labelOf, listText, namesItsCall, paneRowText, sectionKey, sidebarLines, statusText, type Task, type Who } from './tasks'
+import { bareError, byAge, doneLine, doneTitle, endedTasks, endingWith, hasAgentTask, labelOf, listText, logKey, logLine, namesItsCall, paneRowText, sectionKey, sidebarLines, type Task, type Who } from './tasks'
 
 type Elements = ReturnType<EngineInterface['ui']['resolve']>
 
@@ -10,11 +10,26 @@ const PANE_ID = 'bg-tasks'
 
 const USAGE = 'expects nothing (the pane), list, stop <id>, on or off'
 
-/** How often the status line's ages are redrawn. */
+/** How often the ages are redrawn. */
 const TICK_MS = 30_000
 
-/** The running tasks by id, the on/off setting, the last stop's result for the pane, and the last failure line of each step. */
-type State = { tasks: Map<string, Task>; enabled: boolean; message?: string; lastErrors: Map<string, string> }
+/** The classic SessionStart sources that begin a new conversation in the same window. */
+const NEW_CONVERSATION: readonly string[] = ['clear', 'resume', 'fork']
+
+/** What the transcript last read while no task ran, so a session with none writes no line. */
+const NONE_LOGGED = ''
+
+/**
+ * The running tasks by id, the on/off setting, the last stop's result for the pane, the last failure line
+ * of each step, and what the last transcript line said.
+ */
+type State = { tasks: Map<string, Task>; enabled: boolean; message?: string; lastErrors: Map<string, string>; logged: string }
+
+/** Drops the list, as `off` does; the transcript then reads as one where no task ran. */
+function dropTasks(state: State): void {
+  state.tasks.clear()
+  state.logged = NONE_LOGGED
+}
 
 /**
  * Reads the on/off setting from the store, which every window shares, so a change made in another
@@ -24,7 +39,7 @@ type State = { tasks: Map<string, Task>; enabled: boolean; message?: string; las
 async function readSettings($: EngineInterface, state: State): Promise<boolean> {
   const was = state.enabled
   state.enabled = (await $.store.get(ENABLED_KEY)) !== false
-  if (!state.enabled) state.tasks.clear()
+  if (!state.enabled) dropTasks(state)
   return state.enabled !== was
 }
 
@@ -134,21 +149,29 @@ async function offSidebar($: EngineInterface): Promise<void> {
   }
 }
 
-/** The sidebar takes the list while it is open; otherwise the status line shows it, as before. */
-async function showStatus($: EngineInterface, state: State): Promise<void> {
-  const tasks = byAge(state.tasks.values())
+/**
+ * The sidebar takes the list while it is open; otherwise the transcript gets a line, only when the count,
+ * the oldest task or its hour mark changed. The list and the setting are read after the last await, so a
+ * line never says what an `off` or a notification in between already changed.
+ */
+async function show($: EngineInterface, state: State): Promise<void> {
   const now = await $.clock.now()
-  if (state.enabled && tasks.length > 0 && (await toSidebar($, tasks, now))) {
-    $.ui.status(undefined)
-    return
-  }
+  if (state.enabled && state.tasks.size > 0 && (await toSidebar($, byAge(state.tasks.values()), now))) return
   await offSidebar($)
-  $.ui.status(state.enabled ? statusText(tasks, now) : undefined)
+  if (state.enabled) logChange($, state, now)
 }
 
-/** Redraws the status line, the sidebar and the pane after the task list changed. */
+function logChange($: EngineInterface, state: State, now: number): void {
+  const tasks = [...state.tasks.values()]
+  const key = logKey(tasks, now)
+  if (key === state.logged) return
+  state.logged = key
+  $.ui.log(logLine(tasks, now))
+}
+
+/** Redraws the sidebar, the transcript line and the pane after the task list changed. */
 async function changed($: EngineInterface, state: State): Promise<void> {
-  await showStatus($, state)
+  await show($, state)
   $.ui.invalidate('ui.render')
 }
 
@@ -260,7 +283,7 @@ async function stopById($: EngineInterface, state: State, id: string): Promise<s
 async function setEnabled($: EngineInterface, state: State, enabled: boolean): Promise<string> {
   await $.store.set(ENABLED_KEY, enabled)
   state.enabled = enabled
-  if (!enabled) state.tasks.clear()
+  if (!enabled) dropTasks(state)
   const result = enabled ? 'on: background shell tasks started from now on are listed' : 'off: background tasks are not listed'
   try {
     await changed($, state)
@@ -295,21 +318,31 @@ function paneTree(els: Elements, state: State, now: number | undefined, onStop: 
 }
 
 export const register: Register = on => {
-  const state: State = { tasks: new Map(), enabled: true, lastErrors: new Map() }
+  const state: State = { tasks: new Map(), enabled: true, lastErrors: new Map(), logged: NONE_LOGGED }
 
   // Every hook that acts on the setting reads it itself, so the start reads none. The tick is set first,
   // so a command the engine refuses leaves the ages running.
   on('session.start', async ($, e, next) => {
     const r = await next(e)
-    // The pane draws the ages too, so the tick redraws it with the status line and the sidebar. A -p run
-    // draws none of them, so only an interactive session ticks.
+    // The tick redraws the pane's and the sidebar's ages and writes the line for a task that passes the
+    // hour. A -p run draws none of them, so only an interactive session ticks.
     if (e.isInteractive) $.clock.every(TICK_MS, () => void tick($, state))
     await $.command.register({ name: 'bg-tasks', description: 'Background shell tasks: the pane with stop buttons, list, stop <id>, on, off (bg-tasks)', argumentHint: '[list | stop <id> | on | off]' })
     return r
   }).catch(($, e, next) => goOn($, state, 'session start', next, () => next(e)))
 
-  // The engine prints the plugin name in front of command text and the status line, so the texts do not repeat it.
+  // The engine prints the plugin name in front of command text and log lines, so the texts do not repeat it.
   on('command.run', { command: 'bg-tasks' }, async ($, e) => ({ text: await runCommand($, state, String(e.args ?? '')) }))
+
+  // A clear, a resume and a fork begin a new transcript, which gets the list of the tasks still listed again.
+  on('classic.SessionStart', async ($, e, next) => {
+    const r = await next(e)
+    if (e.agent_id !== undefined || !NEW_CONVERSATION.includes(e.source)) return r
+    state.logged = NONE_LOGGED
+    await readSettings($, state)
+    await changed($, state)
+    return r
+  }).catch(($, e, next) => goOn($, state, 'new conversation', next, () => next(e)))
 
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     const r = await next(e)

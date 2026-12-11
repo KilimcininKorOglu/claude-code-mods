@@ -58,7 +58,7 @@ Then restart Claude Code, or run `/reload-plugins` in each open session.
 | [sql-concat-watch](plugins/sql-concat-watch) | After an edit that builds SQL by joining or interpolating strings, names each line, so the model passes the values as query parameters. | L2 |
 | [storage-guard](plugins/storage-guard) | After an edit that keeps browser data in `localStorage` or `sessionStorage`, names each line, so the model stores the data in a cookie instead. | L2 |
 | [lockfile-sync](plugins/lockfile-sync) | After each commit the model makes, names the manifests whose dependencies it changed without their lockfile (npm, Composer, Cargo, Go, Python, Bundler, Dart, Mix). | L3 |
-| [bg-tasks](plugins/bg-tasks) | Shows the background shell tasks of the session on the status line or in the shared sidebar, with the oldest one's age, and stops one from the `/bg-tasks` pane. | L2 |
+| [bg-tasks](plugins/bg-tasks) | Shows the background shell tasks of the session in the shared sidebar with their ages, or in the transcript when the list changes, and stops one from the `/bg-tasks` pane. | L2 |
 | [sidebar](plugins/sidebar) | Opens one shared pane beside the transcript and draws the sections, lines and buttons every other mod writes into it through `$.sidebar`; each stream entry is stamped with its time and kept in a per-project log the next session takes back. | L2 |
 | [action-pin](plugins/action-pin) | After an edit that adds a GitHub Actions step pinned to a tag or a branch, names the commit SHA to write instead, from the GitHub API. | L3 |
 | [error-poke](plugins/error-poke) | Sends one continue prompt after a turn an API error killed, so the half-done work carries on instead of the session going idle, at most 99 times in a row by default. | L2 |

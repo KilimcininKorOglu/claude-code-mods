@@ -1,4 +1,4 @@
-/** The background shell tasks the session started, and their texts on the status line and in the pane. */
+/** The background shell tasks the session started, and their texts in the sidebar, the transcript and the pane. */
 
 /**
  * Who moved a command to the background: the person with Ctrl+B, the model with `run_in_background`, or
@@ -96,11 +96,36 @@ export function byAge(tasks: Iterable<Task>): Task[] {
   return [...tasks].sort((a, b) => a.startedAt - b.startedAt)
 }
 
-/** The status line text, or undefined for no line. */
-export function statusText(tasks: readonly Task[], now: number): string | undefined {
+const EMPTY = 'no background shell task is running'
+
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+
+/** A local clock time as `15:00`, with the weekday in front when it is not today. */
+export function clockText(at: number, now: number): string {
+  const date = new Date(at)
+  const time = `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
+  return date.toDateString() === new Date(now).toDateString() ? time : `${WEEKDAYS[date.getDay()]} ${time}`
+}
+
+/**
+ * The transcript line: how many run, and when the oldest started as a clock time, because a line that
+ * stays in the transcript cannot count down.
+ */
+export function logLine(tasks: readonly Task[], now: number): string {
   const oldest = byAge(tasks)[0]
-  if (oldest === undefined) return undefined
-  return `${tasks.length} running · oldest ${durationText(now - oldest.startedAt)} (${oldest.label})`
+  if (oldest === undefined) return EMPTY
+  const long = now - oldest.startedAt >= LONG_MS ? ', running over an hour' : ''
+  return `${tasks.length} running · oldest started ${clockText(oldest.startedAt, now)}${long} (${oldest.label})`
+}
+
+/**
+ * What the transcript line says, without its clock text: a new line is due only when the count, the
+ * oldest task or its hour mark changes, so an age that only drifts writes none.
+ */
+export function logKey(tasks: readonly Task[], now: number): string {
+  const oldest = byAge(tasks)[0]
+  if (oldest === undefined) return ''
+  return `${tasks.length} ${oldest.id}${now - oldest.startedAt >= LONG_MS ? ' long' : ''}`
 }
 
 /** One pane or list row: age, who backgrounded it, the command. */
@@ -178,6 +203,6 @@ export function sectionKey(id: string): string {
 }
 
 export function listText(tasks: readonly Task[], now: number): string {
-  if (tasks.length === 0) return 'no background shell task is running'
+  if (tasks.length === 0) return EMPTY
   return byAge(tasks).map(t => `${t.id}  ${rowText(t, now)}`).join('\n')
 }

@@ -1,12 +1,24 @@
 import { describe, expect, mock, test, tier, type Engine, type MockClock, type Plugin, type TestBody } from 'claude-code/testing'
 import type { CommandRunInput, On, RenderPropsOf, UiPane } from 'claude-code'
 
-import { bareError, doneLine, doneTitle, durationText, endedTasks, labelOf, statusText } from '../hooks/tasks'
+import { bareError, doneLine, doneTitle, durationText, endedTasks, labelOf, logKey, logLine } from '../hooks/tasks'
 
 tier('user')
 
 const ROOT = '/Users/u/app'
 const MINUTE = 60_000
+
+/** A clock time as the transcript line writes it: today's `10:00`, another day's `Sat 10:00`. */
+const CLOCK = '(?:\\w{3} )?\\d\\d:\\d\\d'
+
+const EMPTY = 'no background shell task is running'
+
+/** The transcript line of `count` tasks whose oldest runs `label`. */
+const listed = (count: number, label: string, long = false): RegExp =>
+  new RegExp(`^${count} running · oldest started ${CLOCK}${long ? ', running over an hour' : ''} \\(${label}\\)$`)
+
+/** A transcript line about the task list, which the world keeps apart from failure lines. */
+const STATE_LINE = /^(\d+ running · |no background shell task is running$)/
 
 const run = (args: string): CommandRunInput => ({
   command: 'bg-tasks', args, origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 120 },
@@ -23,7 +35,8 @@ const notification = (id: string, status: string, toolUseId: string | null = 'to
 /** `stopped` are the ids TaskStop was called with; `stopFails` makes TaskStop fail. */
 type World = {
   clock: MockClock
-  statuses: (string | undefined)[]
+  /** The transcript lines about the task list. */
+  lines: string[]
   panes: UiPane[]
   stopped: string[]
   consents: string[]
@@ -39,7 +52,7 @@ type World = {
   paneRefused?: string
   /** Whether a foreground Bash call hits its timeout and the engine moves it to the background. */
   timesOut: boolean
-  /** The lines the mod wrote to the log. */
+  /** The other lines the mod wrote to the log. */
   logs: string[]
   /** How many prompts reached the engine beneath the mod. */
   submits: number
@@ -107,8 +120,9 @@ function bashResult(w: World, e: { run_in_background?: boolean }): Record<string
 
 function world(on: On): World {
   const clock = failingClock(on, () => w.clockFails === true, () => passPark(w, 'clock.now'))
-  const w: World = { clock: mock.clock(clock, { now: Date.parse('2026-09-19T10:00:00Z') }), statuses: [], panes: [], stopped: [], consents: [], stopFails: false, next: 0, endsWithAgent: false, agentMessages: [], store: new Map(), timesOut: false, logs: [], submits: 0 }
-  on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
+  const w: World = { clock: mock.clock(clock, { now: Date.parse('2026-09-19T10:00:00Z') }), lines: [], panes: [], stopped: [], consents: [], stopFails: false, next: 0, endsWithAgent: false, agentMessages: [], store: new Map(), timesOut: false, logs: [], submits: 0 }
+  on('ui.log', (_, e) => { (STATE_LINE.test(e.text) ? w.lines : w.logs).push(e.text); return { value: undefined } })
+  on('classic.SessionStart', () => ({}))
   on('session.messages', () => ({ value: w.messagesDeny === undefined ? w.agentMessages : { deny: w.messagesDeny } }) as never)
   on('store.get', (_, e) => {
     if (w.storeGetFails === true) throw new Error('the store is not readable')
@@ -127,7 +141,6 @@ function world(on: On): World {
     if (w.registerFails === true) throw new Error('the command is refused')
     return { value: { command: e.name } }
   })
-  on('ui.status', (_, e) => { w.statuses.push(e.text); return { value: undefined } })
   on('ui.panes', () => ({ value: w.panes }))
   on('ui.open', (_, e) => {
     const placed = w.paneRefused === undefined
@@ -191,11 +204,11 @@ const background = ($: Engine, command: string, extra: { tool_use_id?: string; a
 const pane = ($: Engine) => $.ui.mount({ plugin: 'bg-tasks', surface: 'terminal', component: 'Pane', requestId: 'bg-tasks', props: PANE })
 
 describe('tasks', () => {
-  test('labels, durations, notifications and the status line', () => {
+  test('labels, durations and notifications', () => {
     expect(labelOf('  npm run dev\n  --port 3000')).toBe('npm run dev')
     expect(labelOf('x'.repeat(100))).toHaveLength(80)
     // A label is cut between characters, never inside one: an emoji is two UTF-16 units, and half of one
-    // draws as a broken glyph on the status line and in the pane.
+    // draws as a broken glyph in the transcript and in the pane.
     expect(labelOf(`${'x'.repeat(78)}😀yy`)).toBe(`${'x'.repeat(78)}😀…`)
     expect(labelOf(`${'x'.repeat(78)}😀y`)).toBe(`${'x'.repeat(78)}😀y`)
     // A flag, a joined family and a letter with a separate accent are one character each on screen.
@@ -204,7 +217,23 @@ describe('tasks', () => {
     expect(labelOf(`${'x'.repeat(78)}şyy`)).toBe(`${'x'.repeat(78)}ş…`)
     expect([durationText(30_000), durationText(12 * MINUTE), durationText(65 * MINUTE), durationText(49 * 60 * MINUTE)]).toEqual(['<1m', '12m', '1h 5m', '2d 1h'])
     expect(endedTasks(`${notification('a1', 'completed')}\n${notification('a2', 'running')}\n${notification('a3', 'killed')}`)).toEqual([{ id: 'a1', status: 'completed', toolUseId: 'toolu_1' }, { id: 'a3', status: 'killed', toolUseId: 'toolu_1' }])
-    expect(statusText([], 0)).toBe(undefined)
+  })
+
+  // A line stays in the transcript, so it names when the oldest task started, never a countdown, and a new
+  // line is due only when what it says changes.
+  test('the transcript line names the oldest start as a clock time, and its key changes only with what it says', () => {
+    const now = Date.parse('2026-09-19T10:30:00Z')
+    const dev = { id: 'a', label: 'npm run dev', startedAt: now - 12 * MINUTE, by: 'you' as const }
+    const sleep = { id: 'b', label: 'sleep 9', startedAt: now - 5 * MINUTE, by: 'model' as const }
+    const other = { ...sleep, id: 'c', label: 'sleep 8' }
+    expect(logLine([sleep, dev], now)).toMatch(listed(2, 'npm run dev'))
+    expect(logLine([], now)).toBe(EMPTY)
+    expect(logLine([dev], now + 49 * MINUTE)).toMatch(listed(1, 'npm run dev', true))
+    // Another young task in place of the first writes the same line, so it is not a new state.
+    expect(logKey([dev, sleep], now + 10 * MINUTE)).toBe(logKey([dev, other], now))
+    expect(logKey([dev], now)).not.toBe(logKey([dev, sleep], now))
+    expect(logKey([dev], now)).not.toBe(logKey([dev], now + 49 * MINUTE))
+    expect(logKey([], now)).toBe('')
   })
 
   test('an ended task is named and coloured by its status, only the status word coloured', () => {
@@ -216,7 +245,6 @@ describe('tasks', () => {
     })
     expect(doneLine(task, 'completed', 3 * MINUTE).parts?.[1]).toEqual({ text: 'finished', kind: 'ok' })
     expect(doneLine(task, 'killed', 3 * MINUTE).parts?.[1]).toEqual({ text: 'killed', kind: 'warn' })
-    expect(statusText([{ id: 'b', label: 'sleep 9', startedAt: 5 * MINUTE, by: 'model' }, { id: 'a', label: 'npm run dev', startedAt: 0, by: 'you' }], 12 * MINUTE)).toBe('2 running · oldest 12m (npm run dev)')
   })
 
   // The engine prints the mod's name in front of every line the mod writes, so the name in the engine's
@@ -231,20 +259,47 @@ describe('tasks', () => {
 })
 
 describe('bg-tasks', () => {
-  test('a background command shows on the status line, and its notification removes it', async ($, on) => {
+  // With no sidebar the transcript holds the list, so each change writes one line and a drifting age none.
+  test('with no sidebar, a task that starts, passes the hour or ends writes one transcript line, a drifting age none', async ($, on) => {
     const w = world(on)
     await started($)
     await $.tool.call({ tool: 'Bash', command: 'ls' } as never)
+    expect(w.lines).toEqual([])
     await background($, 'npm run dev')
     await w.clock.advance(12 * MINUTE)
     await background($, 'sleep 600')
-    expect(w.statuses.at(-1)).toBe('2 running · oldest 12m (npm run dev)')
-    await w.clock.advance(30_000)
-    expect(w.statuses.at(-1)).toBe('2 running · oldest 12m (npm run dev)')
+    await w.clock.advance(30 * MINUTE)
+    expect(w.lines).toHaveLength(2)
+    expect(w.lines[0]).toMatch(listed(1, 'npm run dev'))
+    expect(w.lines[1]).toMatch(listed(2, 'npm run dev'))
+    await w.clock.advance(20 * MINUTE)
+    expect(w.lines.at(-1)).toMatch(listed(2, 'npm run dev', true))
     await $.prompt.submit({ text: notification('b1', 'completed'), origin: { kind: 'task-notification' } } as never)
-    expect(w.statuses.at(-1)).toBe('1 running · oldest <1m (sleep 600)')
+    expect(w.lines.at(-1)).toMatch(listed(1, 'sleep 600'))
     await $.tool.call({ tool: 'TaskStop', task_id: 'b2' } as never)
-    expect(w.statuses.at(-1)).toBe(undefined)
+    expect(w.lines.at(-1)).toBe(EMPTY)
+    await w.clock.advance(30 * MINUTE)
+    expect(w.lines).toHaveLength(5)
+    expect(w.logs).toEqual([])
+  })
+
+  // The background shells outlive a clear, so the new transcript must read the list again; a compaction keeps
+  // the transcript, and a subagent's start opens none.
+  test('a clear, a resume and a fork write the list into the new transcript, a compaction and a subagent do not', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await $.classic.SessionStart({ source: 'clear' } as never)
+    expect(w.lines).toEqual([])
+    await background($, 'npm run dev')
+    for (const source of ['clear', 'resume', 'fork']) await $.classic.SessionStart({ source } as never)
+    expect(w.lines).toHaveLength(4)
+    expect(w.lines.every(l => listed(1, 'npm run dev').test(l))).toBe(true)
+    await $.classic.SessionStart({ source: 'compact' } as never)
+    await $.classic.SessionStart({ source: 'clear', agent_id: 'a1' } as never)
+    expect(w.lines).toHaveLength(4)
+    await $.command.run(run('off'))
+    await $.classic.SessionStart({ source: 'clear' } as never)
+    expect(w.lines).toHaveLength(4)
   })
 
   test('the pane stops a task on a press, with the person as the consent', async ($, on) => {
@@ -259,7 +314,7 @@ describe('bg-tasks', () => {
     expect(w.stopped).toEqual(['b1'])
     expect(w.consents).toEqual(['The user pressed "stop" for "npm run dev"'])
     expect(await ui.find({ type: 'Button', key: 'stop:b1' })).toBe(undefined)
-    expect(w.statuses.at(-1)).toBe(undefined)
+    expect(w.lines.at(-1)).toBe(EMPTY)
     expect((await $.command.run(run(''))).text).toBe('pane closed')
   })
 
@@ -276,13 +331,14 @@ describe('bg-tasks', () => {
     expect((await ui.find({ type: 'Button', key: 'stop:b1' }))?.props.label).toContain('sleep 600')
   })
 
-  test('off lists nothing and clears the line', async ($, on) => {
+  test('off lists nothing and writes no line', async ($, on) => {
     const w = world(on)
     await started($)
     await background($, 'sleep 600')
     expect((await $.command.run(run('off'))).text).toBe('off: background tasks are not listed')
-    expect(w.statuses.at(-1)).toBe(undefined)
     await background($, 'sleep 700')
+    await w.clock.advance(61 * MINUTE)
+    expect(w.lines).toHaveLength(1)
     expect((await $.command.run(run('list'))).text).toBe('off\nno background shell task is running')
     expect((await $.command.run(run('x'))).text).toBe('expects nothing (the pane), list, stop <id>, on or off')
   })
@@ -296,12 +352,12 @@ describe('bg-tasks', () => {
     expect((await $.command.run(run('stop b1'))).text).toBe('no running task with id b1')
     expect(w.stopped).toEqual([])
     await w.clock.advance(30_000)
-    expect(w.statuses.at(-1)).toBe(undefined)
     await background($, 'sleep 700')
     expect((await $.command.run(run('list'))).text).toBe('off\nno background shell task is running')
+    expect(w.lines).toHaveLength(1)
     w.store.set('enabled', true)
     await background($, 'npm run dev')
-    expect(w.statuses.at(-1)).toBe('1 running · oldest <1m (npm run dev)')
+    expect(w.lines.at(-1)).toMatch(listed(1, 'npm run dev'))
     expect((await $.command.run(run('list'))).text).toBe('on\nb3     <1m  model  npm run dev')
   })
 
@@ -311,11 +367,11 @@ describe('bg-tasks', () => {
     const w = world(on)
     await started($)
     await background($, 'sleep 600')
-    const shown = w.statuses.length
+    const shown = w.lines.length
     w.storeGetFails = true
     for (const args of ['list', 'stop b1', 'on', 'off', '']) await expect($.command.run(run(args))).rejects.toThrow(/no implementation for /)
     w.storeGetFails = undefined
-    expect({ stopped: w.stopped, panes: w.panes, statuses: w.statuses.length, store: [...w.store.entries()] }).toEqual({ stopped: [], panes: [], statuses: shown, store: [] })
+    expect({ stopped: w.stopped, panes: w.panes, lines: w.lines.length, store: [...w.store.entries()] }).toEqual({ stopped: [], panes: [], lines: shown, store: [] })
     expect((await $.command.run(run('list'))).text).toBe('on\nb1     <1m  model  sleep 600')
   })
 
@@ -330,7 +386,7 @@ describe('bg-tasks', () => {
     expect(w.store.has('enabled')).toBe(false)
     // A notification redraws from what this window holds, with no store read in between.
     await $.prompt.submit({ text: notification('b1', 'completed'), origin: { kind: 'task-notification' } } as never)
-    expect(w.statuses.at(-1)).toBe('1 running · oldest <1m (sleep 700)')
+    expect(w.lines.at(-1)).toMatch(listed(1, 'sleep 700'))
     expect((await $.command.run(run('list'))).text).toBe('on\nb2     <1m  model  sleep 700')
   })
 
@@ -348,11 +404,11 @@ describe('bg-tasks', () => {
     w.storeSetFails = undefined
     redraw.release()
     await call
-    expect({ stored: w.store.get('enabled'), status: w.statuses.at(-1) }).toEqual({ stored: false, status: undefined })
+    expect({ stored: w.store.get('enabled'), lines: w.lines }).toEqual({ stored: false, lines: [] })
     expect((await $.command.run(run('list'))).text).toBe('off\nno background shell task is running')
   })
 
-  withSidebar('an open sidebar takes the task list and the status line stays empty', async ($, on) => {
+  withSidebar('an open sidebar takes the task list and the transcript gets no line', async ($, on) => {
     const w = world(on)
     const bar: Bar = { open: true, sections: [], clears: 0 }
     seatSidebar(on, bar)
@@ -370,9 +426,9 @@ describe('bg-tasks', () => {
     // Past an hour the age turns yellow, so a runaway task stands out.
     await w.clock.advance(61 * MINUTE)
     expect(bar.sections.at(-1)?.lines[0]?.parts?.[0]).toEqual({ text: ' 1h 1m', kind: 'warn' })
-    expect(w.statuses.at(-1)).toBe(undefined)
     await $.tool.call({ tool: 'TaskStop', task_id: 'b1' } as never)
     expect(bar.clears).toBe(1)
+    expect(w.lines).toEqual([])
   })
 
   // The sidebar caps a section at 5 buttons, so a list-level button list lost the stop of every task past the fifth.
@@ -458,14 +514,15 @@ describe('bg-tasks', () => {
     expect(killed.map(s => [s.title, s.lines[0]?.text])).toEqual([['task killed', 'sleep 120 · killed after 1m']])
   })
 
-  withSidebar('a closed sidebar leaves the status line as it was',async ($, on) => {
+  withSidebar('a closed sidebar sends the list to the transcript', async ($, on) => {
     const w = world(on)
     const bar: Bar = { open: false, sections: [], clears: 0 }
     seatSidebar(on, bar)
     await started($)
     await background($, 'npm run dev')
     expect(bar.sections).toEqual([])
-    expect(w.statuses.at(-1)).toBe('1 running · oldest <1m (npm run dev)')
+    expect(w.lines).toHaveLength(1)
+    expect(w.lines[0]).toMatch(listed(1, 'npm run dev'))
   })
 
   test('stop <id> stops the task a sidebar button names', async ($, on) => {
@@ -475,7 +532,7 @@ describe('bg-tasks', () => {
     expect((await $.command.run(run('stop b9'))).text).toBe('no running task with id b9')
     expect((await $.command.run(run('stop b1'))).text).toBe('stopped: sleep 600')
     expect(w.stopped).toEqual(['b1'])
-    expect(w.statuses.at(-1)).toBe(undefined)
+    expect(w.lines.at(-1)).toBe(EMPTY)
   })
 
   // A command the engine moved to the background on its own (here at its timeout) was neither the person's Ctrl+B nor the model's ask.
@@ -499,8 +556,8 @@ describe('bg-tasks', () => {
     expect((await $.command.run(run('list'))).text).toBe('on\nb1     <1m  model  npm run dev')
   })
 
-  // The pane shows each task's age, so the 30-second redraw that ages the status line must age the pane too.
-  test('an open pane ages its rows with the status line', async ($, on) => {
+  // The pane shows each task's age, so the 30-second redraw must age the pane too.
+  test('an open pane ages its rows on the tick', async ($, on) => {
     const w = world(on)
     await started($)
     await background($, 'npm run dev')
@@ -508,7 +565,6 @@ describe('bg-tasks', () => {
     const ui = await pane($)
     expect((await ui.find({ type: 'Button', key: 'stop:b1' }))?.props.label).toBe('[ stop ]    <1m  model  npm run dev')
     await w.clock.advance(12 * MINUTE)
-    expect(w.statuses.at(-1)).toBe('1 running · oldest 12m (npm run dev)')
     expect((await ui.find({ type: 'Button', key: 'stop:b1' }))?.props.label).toBe('[ stop ]    12m  model  npm run dev')
   })
 
@@ -794,8 +850,8 @@ describe('bg-tasks', () => {
     await started($)
     w.storeGetFails = undefined
     await background($, 'npm run dev')
-    await w.clock.advance(12 * MINUTE)
-    expect(w.statuses.at(-1)).toBe('1 running · oldest 12m (npm run dev)')
+    await w.clock.advance(61 * MINUTE)
+    expect(w.lines.at(-1)).toMatch(listed(1, 'npm run dev', true))
     expect(w.logs).toEqual([])
   })
 
@@ -805,8 +861,8 @@ describe('bg-tasks', () => {
     w.registerFails = true
     await started($)
     await background($, 'npm run dev')
-    await w.clock.advance(12 * MINUTE)
-    expect(w.statuses.at(-1)).toBe('1 running · oldest 12m (npm run dev)')
+    await w.clock.advance(61 * MINUTE)
+    expect(w.lines.at(-1)).toMatch(listed(1, 'npm run dev', true))
     expect(w.logs).toEqual(['the session start step failed, no implementation for command.register'])
   })
 
@@ -824,21 +880,21 @@ describe('bg-tasks', () => {
     await started($)
     await background($, 'npm run dev')
     await w.clock.advance(30_000)
-    expect(w.statuses.every(s => s === undefined)).toBe(true)
+    expect(w.lines).toEqual([])
     expect((await $.command.run(run('list'))).text).toBe('off\nno background shell task is running')
   })
 
-  // A -p run or the SDK draws no status line, pane or sidebar, so a tick there only reads the store and the
-  // clock, and a failed one sends the host a log line about a redraw nobody sees.
+  // A -p run or the SDK draws no pane or sidebar, so a tick there only reads the store and the clock, and a
+  // failed one sends the host a log line about a redraw nobody sees.
   test('a session that is not interactive sets no tick, and its list still ages', async ($, on) => {
     const w = world(on)
     await $.session.start({ surface: null, isInteractive: false, cwd: ROOT })
     await background($, 'npm run dev')
-    const shown = w.statuses.length
+    const shown = w.lines.length
     w.clockFails = true
     await w.clock.advance(12 * MINUTE)
     w.clockFails = undefined
-    expect({ statuses: w.statuses.length, logs: w.logs }).toEqual({ statuses: shown, logs: [] })
+    expect({ lines: w.lines.length, logs: w.logs }).toEqual({ lines: shown, logs: [] })
     expect((await $.command.run(run('list'))).text).toBe('on\nb1     12m  model  npm run dev')
   })
 
@@ -852,8 +908,8 @@ describe('bg-tasks', () => {
     await w.clock.advance(30_000)
     expect(w.logs).toEqual(['the redraw step failed, no implementation for clock.now'])
     w.clockFails = undefined
-    await w.clock.advance(12 * MINUTE)
-    expect(w.statuses.at(-1)).toBe('1 running · oldest 13m (npm run dev)')
+    await w.clock.advance(61 * MINUTE)
+    expect(w.lines.at(-1)).toMatch(listed(1, 'npm run dev', true))
   })
 
   // The person reads a press's result in the pane, which a failed redraw leaves as it was, so each press
