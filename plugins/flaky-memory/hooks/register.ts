@@ -192,6 +192,8 @@ export const register: Register = on => {
     const r = await next(e)
     if (tree === undefined || !finished(r)) return r
     try {
+      // A run that ended after the mod was turned off, here or in another window, records nothing.
+      if (!(await isEnabled($))) return r
       return withNotes(r, await learn($, state, tree, e.command, r))
     } catch (err) {
       $.ui.log(`this test run is not recorded: ${errorText(err)}`)

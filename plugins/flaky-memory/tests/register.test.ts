@@ -13,7 +13,7 @@ const run = (args: string): CommandRunInput => ({
 })
 
 /** What Bash prints next: its text, and whether it exits non-zero. */
-type Output = { text: string; failed?: boolean; interrupted?: boolean; stopped?: boolean }
+type Output = { text: string; failed?: boolean; interrupted?: boolean; stopped?: boolean; turnsOff?: boolean }
 
 type World = {
   clock: MockClock
@@ -59,7 +59,10 @@ function world(on: On, store: [string, unknown][] = []): World {
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('tool.call', { tool: 'Bash' }, (_, e) => {
     w.commands.push(e.command)
-    return bashResult(w.outputs.shift() ?? { text: '' }) as never
+    const o = w.outputs.shift() ?? { text: '' }
+    // The mod is turned off while the command runs: in another window, or by the person.
+    if (o.turnsOff === true) w.store.set('enabled', false)
+    return bashResult(o) as never
   })
   return w
 }
@@ -184,6 +187,20 @@ describe('flaky-memory', () => {
     const r = await $.tool.call({ tool: 'Bash', command: 'go test ./...' })
     expect(r.context).toBe(undefined)
     expect(w.store.size).toBe(0)
+    expect(w.logs).toEqual([])
+  })
+
+  test('a run that ends after the mod was turned off records and writes nothing', async ($, on) => {
+    const w = world(on)
+    w.outputs.push({ text: FAIL, failed: true }, { text: PASS })
+    await $.tool.call({ tool: 'Bash', command: 'go test ./...' })
+    await $.tool.call({ tool: 'Bash', command: 'go test ./...' })
+    const stored = w.store.get('runs:/src/app/.git')
+    // Another window turns the mod off while the third run is still going.
+    w.outputs.push({ text: FAIL, failed: true, turnsOff: true })
+    const r = await $.tool.call({ tool: 'Bash', command: 'go test ./...' })
+    expect(r.context).toBe(undefined)
+    expect(w.store.get('runs:/src/app/.git')).toEqual(stored)
     expect(w.logs).toEqual([])
   })
 
