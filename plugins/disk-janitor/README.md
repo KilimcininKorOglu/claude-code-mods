@@ -13,12 +13,7 @@ Build tools never clean up after themselves: `node_modules`, Rust's `target` and
    - **data**: `docker-data`, `data`, `training`, `dataset`, `datasets`, `models`, `uploads`, `media`, `storage`, `db`, `database`, `pgdata`, `volumes`, `backup`, `backups`, `dump`, `dumps`, `logs`, `git-clone`, `release`, `releases`, `artifacts`, `cache`. Never listed. The mod looks one level inside and lists an artifact there (`training/.venv`), never the data directory itself.
    - Any other name is not listed.
 3. It measures the listed directories with one `du -sk` call, by argv, in the background, so no prompt waits for it.
-4. The status line shows the total from 5 GB on, and more loudly from 20 GB on:
-
-       disk-janitor: artifacts 7.4 GB · /disk-janitor
-       disk-janitor: over 20 GB: artifacts 23.1 GB · /disk-janitor
-
-   With the [sidebar](../sidebar) open, that line goes there instead as a `build artifacts` section that stays for the session, and the status line stays clear. Only the size is coloured, yellow from 5 GB and red from 20 GB, and `· /disk-janitor` is faint; below 5 GB the section goes away. A second, faint line holds the last deletion: what went in green, `N skipped` in yellow, `N failed` in red. A `clean up` button opens the pane:
+4. The total is shown from 5 GB on, and more loudly from 20 GB on. With the [sidebar](../sidebar) open, it stands in a `build artifacts` section that stays for the session. Only the size is coloured, yellow from 5 GB and red from 20 GB, and `· /disk-janitor` is faint; below 5 GB the section goes away. A second, faint line holds the last deletion: what went in green, `N skipped` in yellow, `N failed` in red. A `clean up` button opens the pane:
 
        disk-janitor: build artifacts
        artifacts 7.4 GB · /disk-janitor
@@ -27,7 +22,11 @@ Build tools never clean up after themselves: `node_modules`, Rust's `target` and
 
    The button runs `/disk-janitor`, which opens the pane (and closes it if it is open). It deletes nothing by itself: the picks and the two presses stay in the pane.
 
-   Without the sidebar, the status line is drawn as above.
+   While the sidebar is closed or not installed, the total goes to the transcript as one line with the clock time, only when its colour changes: yellow from 5 GB, red from 20 GB, or no longer shown below 5 GB. A size that grows or shrinks within the same colour writes no line. After `/clear`, a resume or a fork the new transcript gets the line again; a compaction keeps the transcript, so it does not.
+
+       disk-janitor: artifacts 7.4 GB · /disk-janitor · 14:32
+       disk-janitor: over 20 GB: artifacts 23.1 GB · /disk-janitor · 15:10
+       disk-janitor: no artifacts over 5 GB · 15:24
 
 ## The pane
 
@@ -74,8 +73,8 @@ Function hooks are early access. Claude Code loads them by default, so there is 
 
 Validated with `claude plugin validate`:
 
-    ❯ ./register.tsx hooks: session.start, turn.complete, command.run{command=disk-janitor}, ui.render{component=Pane} (default matcher key: plugin), ui.close
-    ❯ ./register.tsx calls: $.clock.after (via refreshInBackground), $.clock.every, $.clock.now, $.command.register, $.fs.exists (via hasAnyMarker), $.fs.list (via insideData), $.fs.stat (via staleReason), $.process.run (via findArtifacts, measure, removeDir, repoRoot, staleReason), $.session.root (via repoRoot), $.sidebar.clear (via toSidebar), $.sidebar.isOpen (via toSidebar), $.sidebar.set (via toSidebar), $.ui.close (via openPane), $.ui.invalidate (via pressDelete, refresh, toggle), $.ui.log (via pressDelete, refreshInBackground), $.ui.open (via openPane), $.ui.panes (via openPane), $.ui.resolve, $.ui.status (via showTotal)
+    ❯ ./register.tsx hooks: session.start, classic.SessionStart, turn.complete, command.run{command=disk-janitor}, ui.render{component=Pane} (default matcher key: plugin), ui.close
+    ❯ ./register.tsx calls: $.clock.after (via refreshInBackground), $.clock.every, $.clock.now, $.command.register, $.fs.exists (via hasAnyMarker), $.fs.list (via insideData), $.fs.stat (via staleReason), $.process.run (via findArtifacts, measure, removeDir, repoRoot, staleReason), $.session.root (via repoRoot), $.sidebar.clear (via toSidebar), $.sidebar.isOpen (via toSidebar), $.sidebar.set (via toSidebar), $.ui.close (via openPane), $.ui.invalidate (via pressDelete, refresh, toggle), $.ui.log (via pressDelete, refreshInBackground, showTotal), $.ui.open (via openPane), $.ui.panes (via openPane), $.ui.resolve
 
 Reach L2: it runs processes and deletes directories.
 

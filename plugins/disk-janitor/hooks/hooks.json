@@ -1,5 +1,5 @@
 {
-  "description": "Measures the build artifacts of the repository, shows them on the status line from 5 GB, and deletes the ones you pick in the /disk-janitor pane; data directories are never listed.",
+  "description": "Measures the build artifacts of the repository, shows the total from 5 GB, and deletes the ones you pick in the /disk-janitor pane; data directories are never listed.",
   "modules": [
     "./register.tsx"
   ]

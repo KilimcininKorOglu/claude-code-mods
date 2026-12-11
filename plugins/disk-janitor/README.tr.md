@@ -18,12 +18,7 @@ Build araçları kendi çıktılarını hiçbir zaman temizlemez. `node_modules`
    - **veri**: `docker-data`, `data`, `training`, `dataset`, `datasets`, `models`, `uploads`, `media`, `storage`, `db`, `database`, `pgdata`, `volumes`, `backup`, `backups`, `dump`, `dumps`, `logs`, `git-clone`, `release`, `releases`, `artifacts`, `cache`. Bu dizinler hiçbir zaman listelenmez. Mod bir seviye içine bakar ve oradaki artifact'ları (`training/.venv`) listeler. Veri dizininin kendisi hiçbir zaman listelenmez.
    - Diğer adlar listelenmez.
 3. Listelenen dizinlerin boyutu arka planda ölçülür. Ölçüm argv ile tek bir `du -sk` çağrısıyla yapılır. Bu yüzden hiçbir prompt ölçümü beklemez.
-4. Status line, toplamı 5 GB'tan itibaren gösterir. 20 GB'tan itibaren daha belirgin bir uyarı yazar:
-
-       disk-janitor: artifacts 7.4 GB · /disk-janitor
-       disk-janitor: over 20 GB: artifacts 23.1 GB · /disk-janitor
-
-   [sidebar](../sidebar) açıksa bu satır status line yerine sidebar'da gösterilir. Satır, session boyunca kalan bir `build artifacts` section'ındadır. Status line ise boş kalır. Sadece boyut renklidir: 5 GB'tan itibaren sarı, 20 GB'tan itibaren kırmızı. `· /disk-janitor` gri renktedir. Toplam 5 GB'ın altına düşünce section kaldırılır. İkinci, gri bir satır son silme işlemini gösterir. Bu satırda silinen kısım yeşil, `N skipped` sarı, `N failed` kırmızı renktedir. Bir `clean up` butonu pane'i açar:
+4. Toplam 5 GB'tan itibaren gösterilir. 20 GB'tan itibaren daha belirgin bir uyarı yazılır. [sidebar](../sidebar) açıksa toplam, session boyunca kalan bir `build artifacts` section'ında durur. Sadece boyut renklidir: 5 GB'tan itibaren sarı, 20 GB'tan itibaren kırmızı. `· /disk-janitor` gri renktedir. Toplam 5 GB'ın altına düşünce section kaldırılır. İkinci, gri bir satır son silme işlemini gösterir. Bu satırda silinen kısım yeşil, `N skipped` sarı, `N failed` kırmızı renktedir. Bir `clean up` butonu pane'i açar:
 
        disk-janitor: build artifacts
        artifacts 7.4 GB · /disk-janitor
@@ -32,7 +27,11 @@ Build araçları kendi çıktılarını hiçbir zaman temizlemez. `node_modules`
 
    Buton `/disk-janitor` komutunu çalıştırır. Bu komut pane'i açar. Pane açıksa onu kapatır. Butonun kendisi hiçbir şeyi silmez. Seçimler ve iki Enter ile verilen onay pane'de yapılır.
 
-   Sidebar yoksa status line yukarıdaki gibi çizilir.
+   Sidebar kapalıysa ya da kurulu değilse toplam, transcript'e saatli tek bir satır olarak yazılır. Satır sadece renk değişince gelir: 5 GB'tan itibaren sarı, 20 GB'tan itibaren kırmızı ya da 5 GB'ın altında artık gösterilmiyor. Aynı renk içinde büyüyen ya da küçülen bir boyut satır yazmaz. `/clear`, resume ya da fork sonrasında yeni transcript satırı bir kez daha alır. Compaction transcript'i korur, bu yüzden satır tekrar yazılmaz.
+
+       disk-janitor: artifacts 7.4 GB · /disk-janitor · 14:32
+       disk-janitor: over 20 GB: artifacts 23.1 GB · /disk-janitor · 15:10
+       disk-janitor: no artifacts over 5 GB · 15:24
 
 ## Pane
 
@@ -85,8 +84,8 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 
 `claude plugin validate` ile doğrulandı:
 
-    ❯ ./register.tsx hooks: session.start, turn.complete, command.run{command=disk-janitor}, ui.render{component=Pane} (default matcher key: plugin), ui.close
-    ❯ ./register.tsx calls: $.clock.after (via refreshInBackground), $.clock.every, $.clock.now, $.command.register, $.fs.exists (via hasAnyMarker), $.fs.list (via insideData), $.fs.stat (via staleReason), $.process.run (via findArtifacts, measure, removeDir, repoRoot, staleReason), $.session.root (via repoRoot), $.sidebar.clear (via toSidebar), $.sidebar.isOpen (via toSidebar), $.sidebar.set (via toSidebar), $.ui.close (via openPane), $.ui.invalidate (via pressDelete, refresh, toggle), $.ui.log (via pressDelete, refreshInBackground), $.ui.open (via openPane), $.ui.panes (via openPane), $.ui.resolve, $.ui.status (via showTotal)
+    ❯ ./register.tsx hooks: session.start, classic.SessionStart, turn.complete, command.run{command=disk-janitor}, ui.render{component=Pane} (default matcher key: plugin), ui.close
+    ❯ ./register.tsx calls: $.clock.after (via refreshInBackground), $.clock.every, $.clock.now, $.command.register, $.fs.exists (via hasAnyMarker), $.fs.list (via insideData), $.fs.stat (via staleReason), $.process.run (via findArtifacts, measure, removeDir, repoRoot, staleReason), $.session.root (via repoRoot), $.sidebar.clear (via toSidebar), $.sidebar.isOpen (via toSidebar), $.sidebar.set (via toSidebar), $.ui.close (via openPane), $.ui.invalidate (via pressDelete, refresh, toggle), $.ui.log (via pressDelete, refreshInBackground, showTotal), $.ui.open (via openPane), $.ui.panes (via openPane), $.ui.resolve
 
 Reach L2: mod process çalıştırır ve dizin siler.
 
