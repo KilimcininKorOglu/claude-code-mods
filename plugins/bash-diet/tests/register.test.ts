@@ -72,6 +72,8 @@ type World = {
   park?: { at: string; arrive: () => void; gate: Promise<void> }
   /** Whether the engine answers a Bash call with a record whose stdout is not text, which fails the filter after the command ran. */
   malformed?: true
+  /** Whether the person stopped the run with Escape: the engine answers exit 137 with its interrupt line above what arrived. */
+  stopped?: true
   /** Whether the Bash tool or a session start fails on its own, beneath the mod. */
   failsBeneath?: true
   /** Whether the engine refuses the mod's command, which fails the mod's own session start step. */
@@ -228,6 +230,7 @@ function world(on: On): World {
     w.ran.push(e.command)
     if (w.failsBeneath === true) throw new Error('the command failed beneath')
     if (w.malformed === true) return { result: { stdout: null, stderr: 'warning: noise', interrupted: false }, text: 'warning: noise' } as never
+    if (w.stopped === true) return stoppedAnswer(w.stdout) as never
     if (w.exitCode !== 0) {
       const text = `Exit code ${w.exitCode}\n${w.stdout}`
       return { result: `Error: ${text}`, text, isError: true } as never
@@ -236,6 +239,15 @@ function world(on: On): World {
     return { result, text: w.stdout } as never
   })
   return w
+}
+
+/** The interrupt line Claude Code puts under the exit code of a run the person stopped (measured live). */
+const STOP_LINE = '[Request interrupted by user for tool use]'
+
+/** The engine's answer for a run the person stopped with Escape: exit 137, its interrupt line, then what arrived. */
+function stoppedAnswer(arrived: string): { result: string; text: string; isError: true } {
+  const text = `Exit code 137\n${STOP_LINE}${arrived === '' ? '' : `\n${arrived}`}`
+  return { result: `Error: ${text}`, text, isError: true }
 }
 
 /** The entries right under a directory of the world's files: a file, or a directory holding more. */
@@ -489,6 +501,58 @@ describe('bash-diet', () => {
       expect.stringMatching(/^the full output was not kept: no implementation for /),
       expect.stringMatching(/^the saving was not recorded: no implementation for /),
     ])
+  })
+
+  // A run the person stopped is one the filter must not touch: the engine already threw the call away, so a
+  // filtered text, a kept file or a counted saving would serve nobody, and the writes the stop cuts would
+  // leave red lines and temporary files behind.
+  test('a run the person stopped comes back as the engine answered, and nothing is written, counted or logged', async ($, on) => {
+    const w = world(on)
+    await started($)
+    const writes = [...w.writes]
+    const files = [...w.files.keys()]
+    const statuses = [...w.statuses]
+    w.stopped = true
+    w.stdout = `${'x'.repeat(600)}\n${'again\n'.repeat(30)}`
+    const r = await bash($, './build.sh')
+    expect(r.deny).toBe(undefined)
+    expect(r.isError).toBe(true)
+    expect(r.text).toBe(stoppedAnswer(w.stdout).text)
+    expect(w.writes).toEqual(writes)
+    expect([...w.files.keys()]).toEqual(files)
+    expect(w.statuses).toEqual(statuses)
+    expect(w.logs).toEqual([])
+    // The next run is filtered and counted as before.
+    w.stopped = undefined
+    w.exitCode = 2
+    expect((await bash($, './build.sh')).deny).toMatch(/\nagain \(×30\)\n/)
+    expect([...w.files.keys()].some(k => k.startsWith(GAIN_DIR))).toBe(true)
+  })
+
+  test('a run the person stopped before it printed anything comes back as the engine answered', async ($, on) => {
+    const w = world(on)
+    await started($)
+    const writes = [...w.writes]
+    w.stopped = true
+    w.stdout = ''
+    const r = await bash($, 'git log')
+    expect(w.ran).toEqual(['git log -10'])
+    expect(r.deny).toBe(undefined)
+    expect(r.text).toBe(`Exit code 137\n${STOP_LINE}`)
+    expect((r as { context?: readonly string[] }).context).toBe(undefined)
+    expect(w.writes).toEqual(writes)
+    expect(w.logs).toEqual([])
+  })
+
+  // The stop is read only as the line right under the exit code: a failed command can print the same text
+  // itself, as a search through a transcript does, and its output is filtered as any other.
+  test('a failed run that prints the interrupt line on a later line is still filtered', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.exitCode = 1
+    w.stdout = `${'x'.repeat(600)}\n${STOP_LINE}\n${'again\n'.repeat(30)}`
+    const r = await bash($, 'rg -n interrupted transcript.jsonl')
+    expect(r.deny).toMatch(new RegExp(`^Exit code 1\\nx{600}\\n\\[Request interrupted by user for tool use\\]\\nagain \\(×30\\)\\n`))
   })
 
   // The line naming the full output file is part of what the model reads, so the saving is measured with

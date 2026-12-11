@@ -113,6 +113,15 @@ export function failureOf(text: string): { exitCode: number; output: string } | 
   return m === null ? undefined : { exitCode: Number(m[1]), output: text.slice(m[0].length) }
 }
 
+/**
+ * Whether a failed call's error text is a run the person stopped: Claude Code puts its interrupt line
+ * right under the `Exit code N` header. A failed command whose own first output line is that exact text
+ * reads as stopped too and comes back as printed; one that prints it on a later line is still filtered.
+ */
+export function isStopped(text: string): boolean {
+  return /^Exit code \d+\n\[Request interrupted by user for tool use\](\n|$)/.test(text)
+}
+
 /** The path of the full output the engine kept when a result was too large, from its model text. */
 export function persistedPathOf(text: string): string | undefined {
   return /<persisted-output>[\s\S]*?Full output saved to: (\S+)/.exec(text)?.[1]

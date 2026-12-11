@@ -6,7 +6,7 @@ import { rulesOf, type Rule } from './dsl'
 import { catFailure, correctionsOf, discoverText, finish, learnFile, learnText, scan, scannerOf, unreadText, type BashCall } from './history'
 import type { FilterResult } from './filters/common'
 import { dayOf, gainFileName, gainReport, linesOfRecords, recordsOf, staleGainFiles, type GainRecord } from './gain'
-import { failureOf, joined, persistedPathOf, planFor, replaces, runFilter, type Plan } from './pipeline'
+import { failureOf, isStopped, joined, persistedPathOf, planFor, replaces, runFilter, type Plan } from './pipeline'
 import { PLAYWRIGHT_TOOL, resultWithoutEcho } from './playwright'
 import { costText } from './pricing'
 import { fullOutputLine, hashOf, isCut, needsFile, sha256Of, staleFiles } from './recall'
@@ -216,7 +216,7 @@ async function wholeText($: EngineInterface, text: string, persisted: string | u
 
 /**
  * The call's output, or undefined for one a filter must not touch: denied, backgrounded, interrupted,
- * an image, or an error that is not a command's exit (a timeout, a refused input).
+ * stopped by the person, an image, or an error that is not a command's exit (a timeout, a refused input).
  */
 async function outputOf($: EngineInterface, r: ToolCallResult<'Bash'>): Promise<Output | undefined> {
   if (r.deny !== undefined) return undefined
@@ -227,8 +227,12 @@ async function outputOf($: EngineInterface, r: ToolCallResult<'Bash'>): Promise<
   return text === undefined ? undefined : { text, exitCode: 0, isError: false, persisted: rec.persistedOutputPath }
 }
 
-/** A failed call's output from its error text, `Exit code N` and the output; undefined for another error. */
+/**
+ * A failed call's output from its error text, `Exit code N` and the output; undefined for a run the
+ * person stopped and for another error.
+ */
 async function failedOutput($: EngineInterface, errorText: string): Promise<Output | undefined> {
+  if (isStopped(errorText)) return undefined
   const failure = failureOf(errorText)
   if (failure === undefined) return undefined
   const persisted = persistedPathOf(failure.output)
