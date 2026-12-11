@@ -283,7 +283,19 @@ export function bareError(message: string): string {
   return message.replace(/^HooksError: /, '').replace(/^action-pin: /, '')
 }
 
-/** A sidebar section key: the subject cut to what the sidebar takes, so one file keeps one section. */
+/** FNV-1a of the text, as 8 hex digits. */
+function hashOf(text: string): string {
+  let hash = 0x811c9dc5
+  for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193)
+  return (hash >>> 0).toString(16).padStart(8, '0')
+}
+
+/**
+ * A sidebar section key: the subject in the characters the sidebar takes, so one file keeps one section. The
+ * sidebar refuses a key over 64 characters; a longer one keeps its first 55 and a hash of the whole subject,
+ * so two workflows whose paths share their first 64 characters keep two keys.
+ */
 export function sectionKey(text: string): string {
-  return text.replace(/[^A-Za-z0-9._:-]+/g, '-').slice(0, 64) || 'note'
+  const key = text.replace(/[^A-Za-z0-9._:-]+/g, '-') || 'note'
+  return key.length <= 64 ? key : `${key.slice(0, 55)}-${hashOf(text)}`
 }

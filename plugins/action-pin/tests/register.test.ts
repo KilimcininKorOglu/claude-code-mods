@@ -277,6 +277,12 @@ describe('action-pin', () => {
     await $.tool.call({ tool: 'Edit', file_path: `${long}/.github/workflows/ci.yml`, old_string: '', new_string: '  - uses: actions/checkout@v4' } as never)
     await $.tool.call({ tool: 'Edit', file_path: `${long}/.github/workflows/release.yml`, old_string: '', new_string: '  - uses: actions/checkout@v4' } as never)
     expect(bar.sections.map(s => s.key)).toEqual(['.github-workflows-ci.yml', '.github-workflows-release.yml'])
+    // Outside the root a workflow keeps its whole path, so each of these is longer than a key may be.
+    const outside = ['/Users/someone/Desktop/repositories/other-repo/.github/workflows/ci.yml', '/Users/someone/Desktop/repositories/other-repo/.github/workflows/release.yml', '/Users/someone/Desktop/elsewhere/other-repo/.github/workflows/ci.yml']
+    for (const file of outside) await $.tool.call({ tool: 'Edit', file_path: file, old_string: '', new_string: '  - uses: actions/checkout@v4' } as never)
+    const keys = bar.sections.map(s => s.key)
+    expect(new Set(keys).size).toBe(5)
+    for (const key of keys) expect(key.length).toBeLessThanOrEqual(64)
   })
 
   test('a workflow outside the session directory is shown against the git repository the session started in', async ($, on) => {
