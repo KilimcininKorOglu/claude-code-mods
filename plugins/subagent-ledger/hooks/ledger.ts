@@ -176,7 +176,7 @@ export function sidebarLines(runs: readonly Run[], limitK: number): Line[] {
   return lines
 }
 
-/** The status line, drawn while the sidebar is closed: the totals in one line. */
+/** The totals in one line, written to the transcript while the sidebar does not take the ledger. */
 export function totalText(runs: readonly Run[]): string | undefined {
   if (runs.length === 0) return undefined
   const turns = runs.reduce((sum, r) => sum + r.turns, 0)
