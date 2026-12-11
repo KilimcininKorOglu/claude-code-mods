@@ -80,7 +80,8 @@ async function setLimit($: EngineInterface, state: State, arg: string): Promise<
   if (limit === undefined) return limitText(undefined)
   state.limitK = limit
   await $.store.set(LIMIT_KEY, limit)
-  await show($, state)
+  // An off mod draws nothing; the stored limit applies once it is on.
+  if (state.enabled) await show($, state)
   return limitText(limit)
 }
 
