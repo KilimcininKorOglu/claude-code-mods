@@ -9,7 +9,7 @@ You type `/init && /initialize` and expect the second to run too; the engine run
 1. The engine hands everything after the first command's name to that command as its arguments. The mod splits them at each `&& /<name>`: the first command runs with its own arguments alone, and every `/<name>` after a `&&` becomes a step with its own arguments. A `&&` that no `/<name>` follows stays in the arguments, so `/commit build && test` keeps its text.
 2. Each step waits for what it started before the next one runs:
    - A command that hands the model a prompt (a skill or a prompt command) waits for its turn to end. A turn that ends with `answer` runs the next step. A turn that ends with `error`, `refusal` or `aborted` (Esc) stops the chain. A question the model asks with AskUserQuestion stays inside that turn, so the chain waits for the answer too.
-   - A command that opens a focused pane (`/disk-janitor`) waits until that pane closes.
+   - A command that opens a focused pane (`/bg-tasks`) waits until that pane closes.
    - A built-in dialog (`/cost`, `/model`) holds its command until it closes.
    - Any other command is done when it returns.
 3. A command that throws stops the chain.
@@ -69,7 +69,7 @@ Reach L2, it drives Claude: it runs the slash commands you chained.
 ## Limits
 
 - The `fail` tool stands in the tool list of every session, also with no chain, because a tool cannot be taken back once declared.
-- The steps after the first run as a plugin (`origin.kind: 'plugin'`), so a command that answers only the person refuses there. `/disk-janitor delete <path>` is one.
+- The steps after the first run as a plugin (`origin.kind: 'plugin'`), so a command that answers only the person refuses there.
 - A local command succeeds when it does not throw. The engine gives no other error signal, so a command that prints an error and returns counts as done.
 - A skill or prompt command succeeds when its turn ends with `answer` and the model did not call `fail`. A model that says it failed without calling the tool still counts as done: measured before the tool, `/fail && /exit`, where `/fail` answered `I could not write CLAUDE.md.`, ran `/exit`, and the session closed. A turn you stop with Esc does stop the chain: `/slow && /exit` stopped with `stopped after /slow: its turn ended with aborted; not run: /exit`, and the session stayed open.
 - `/exit` runs as a later step: the engine takes it from a plugin, and the session closes.

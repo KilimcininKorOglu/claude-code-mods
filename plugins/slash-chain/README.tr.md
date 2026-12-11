@@ -12,7 +12,7 @@
    - Arkasından `/<ad>` gelmeyen bir `&&` argümanlarda kalır. Bu yüzden `/commit build && test` metni değişmeden kalır.
 2. Her adım, bir sonraki adım çalışmadan önce başlattığı işin bitmesini bekler:
    - Modele bir prompt veren bir komut (bir skill ya da bir prompt komutu) kendi turn'ünün bitmesini bekler. `answer` ile biten bir turn sonraki adımı çalıştırır. `error`, `refusal` ya da `aborted` (Esc) ile biten bir turn zinciri durdurur. Modelin AskUserQuestion ile sorduğu bir soru o turn'ün içinde kalır. Bu yüzden zincir sorunun cevabını da bekler.
-   - Focus alan bir pane açan bir komut (`/disk-janitor`) o pane kapanana kadar bekler.
+   - Focus alan bir pane açan bir komut (`/bg-tasks`) o pane kapanana kadar bekler.
    - Yerleşik bir dialog (`/cost`, `/model`) kapanana kadar komutunu bekletir.
    - Diğer bütün komutlar döndüğünde biter.
 3. Hata fırlatan (throw eden) bir komut zinciri durdurur.
@@ -80,7 +80,7 @@ Reach L2: mod zincirlediğiniz slash komutlarını çalıştırır.
 ## Sınırlar
 
 - `fail` tool'u, zincir olmadığında da her session'ın tool listesinde durur, çünkü tanımlanmış bir tool geri alınamaz.
-- İlk adımdan sonraki adımlar plugin olarak çalışır (`origin.kind: 'plugin'`). Bu yüzden sadece kullanıcıya cevap veren bir komut bu adımlarda reddeder. `/disk-janitor delete <path>` bu komutlardan biridir.
+- İlk adımdan sonraki adımlar plugin olarak çalışır (`origin.kind: 'plugin'`). Bu yüzden sadece kullanıcıya cevap veren bir komut bu adımlarda reddeder.
 - Yerel bir komut hata fırlatmadığında başarılı sayılır. Engine başka bir hata işareti vermez. Bu yüzden bir hata yazıp normal şekilde dönen bir komut da bitmiş sayılır.
 - Bir skill ya da prompt komutu, turn'ü `answer` ile bittiğinde ve model `fail` çağırmadığında başarılı sayılır. Tool'u çağırmadan başarısız olduğunu söyleyen bir modelin adımı da bitmiş sayılır.
   - Tool eklenmeden önce ölçüldü: `/fail` komutu `I could not write CLAUDE.md.` cevabını verdi, ancak `/fail && /exit` zinciri `/exit` komutunu çalıştırdı ve session kapandı.
