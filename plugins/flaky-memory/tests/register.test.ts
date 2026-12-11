@@ -13,7 +13,7 @@ const run = (args: string): CommandRunInput => ({
 })
 
 /** What Bash prints next: its text, and whether it exits non-zero. */
-type Output = { text: string; failed?: boolean; interrupted?: boolean }
+type Output = { text: string; failed?: boolean; interrupted?: boolean; stopped?: boolean }
 
 type World = {
   clock: MockClock
@@ -37,6 +37,8 @@ function gitAnswer(w: World, argv: readonly string[]): { exitCode: number; stdou
 
 /** Bash's result as the engine hands it back: a failure as error text, a success as the run's fields. */
 function bashResult(o: Output): unknown {
+  // A run the person stopped with Escape, as Claude Code hands it to a tool.call hook (measured, 2.1.341).
+  if (o.stopped === true) return { result: 'Error: stopped', text: `Exit code 137\n[Request interrupted by user for tool use]\n${o.text}`, isError: true }
   if (o.failed === true) return { result: `Error: Exit code 1\n${o.text}`, text: `Exit code 1\n${o.text}`, isError: true }
   return { result: { stdout: o.text, stderr: '', interrupted: o.interrupted === true }, text: o.text }
 }
@@ -159,6 +161,15 @@ describe('flaky-memory', () => {
     await $.tool.call({ tool: 'Bash', command: 'go test ./...' })
     expect(w.git).toEqual([])
     expect(w.commands).toHaveLength(4)
+  })
+
+  test('a run the person stopped with Escape is not recorded, though it printed a failure', async ($, on) => {
+    const w = world(on)
+    w.outputs.push({ text: FAIL, stopped: true })
+    const r = await $.tool.call({ tool: 'Bash', command: 'go test ./...' })
+    expect(r.context).toBe(undefined)
+    expect(w.store.size).toBe(0)
+    expect(w.logs).toEqual([])
   })
 
   test('/flaky-memory lists, forgets one test or all, and refuses other words', async ($, on) => {

@@ -2,7 +2,7 @@ import type {} from '../types/sidebar'
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
 import { fingerprintOf, type TreeState } from './fingerprint'
 import { doneLines, doneLog, emptyHistory, findingsFor, isFlaky, listText, logText, noteText, readHistory, record, sectionKey, sidebarLines, type History, type Line } from './history'
-import { isTestCommand, parseOutput } from './parse'
+import { isStopped, isTestCommand, parseOutput } from './parse'
 
 const ENABLED_KEY = 'enabled'
 
@@ -54,10 +54,10 @@ async function loadHistory($: EngineInterface, project: string): Promise<History
   return emptyHistory()
 }
 
-/** A run that finished in the foreground; an interrupted or backgrounded one printed only part of its output. */
+/** A run that finished in the foreground; a stopped, interrupted or backgrounded one printed only part of its output. */
 function finished(r: ToolCallResult<'Bash'>): boolean {
   if (r.deny !== undefined) return false
-  if (r.isError === true) return true
+  if (r.isError === true) return !isStopped(r.text ?? '')
   return !r.result.interrupted && r.result.backgroundTaskId === undefined
 }
 

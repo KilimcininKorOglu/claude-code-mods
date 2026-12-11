@@ -8,6 +8,14 @@ export function isTestCommand(command: string): boolean {
   return TEST_COMMAND.test(command)
 }
 
+/**
+ * Whether a failed call's error text is a run the person stopped: Claude Code puts its interrupt line
+ * right under the `Exit code N` header, and the output printed before the stop follows it.
+ */
+export function isStopped(text: string): boolean {
+  return /^Exit code \d+\n\[Request interrupted by user for tool use\](\n|$)/.test(text)
+}
+
 /** The tests one run names, each id prefixed with its runner so two runners never share an id. */
 export type Outcome = { passed: string[]; failed: string[] }
 
