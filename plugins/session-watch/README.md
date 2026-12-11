@@ -31,7 +31,7 @@ How full the context is, what the session cost, which effort the last request we
 
     session-watch: ctx 56% · 557k / 1.0M · $0.11 · CR 557k · CW 502 · CH 99% · main*
 
-It holds the context fill, the cost, the cache split of the main loop's last request as the section's ctx line has it, and the branch; the split is the last response's the transcript recorded until the session's next request, and the branch is left out outside a git repository. A `*` after the branch marks a tree with changes. A new line is written only when the context's colour (green under 50%, yellow up to 80%, red above), the cache hit's colour or the git state (the branch, or a tree that turned clean or changed) differs from the last line, so a fill, a cost or a hit that drifts inside the same colour adds no line. Nothing goes to the transcript while the sidebar holds the section.
+It holds the context fill, the cost, the cache split of the main loop's last request as the section's ctx line has it, and the branch; the split is the last response's the transcript recorded until the session's next request, and the branch is left out outside a git repository. A `*` after the branch marks a tree with changes. A new line is written only when the context's colour (green under 50%, yellow up to 80%, red above) or the git state (the branch, or a tree that turned clean or changed) differs from the last line, so a fill or a cost that drifts inside the same colour adds no line. The cache hit's colour writes no line of its own, because it changes many times an hour. Nothing goes to the transcript while the sidebar holds the section.
 
 ## When it reads
 

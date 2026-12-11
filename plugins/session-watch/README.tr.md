@@ -65,7 +65,7 @@ Context'in ne kadar dolu olduğu, session'ın maliyeti, son isteğin hangi effor
 
     session-watch: ctx 56% · 557k / 1.0M · $0.11 · CR 557k · CW 502 · CH 99% · main*
 
-Satır şunları gösterir: context doluluğu, maliyet, ana loop'un son isteğinin cache dağılımı (section'daki ctx satırındaki gibi) ve branch. Session'ın bir sonraki isteğine kadar dağılım, transcript'in kaydettiği son cevabın dağılımıdır. Bir git repository'si dışında branch yazılmaz. Branch'ten sonraki `*`, değişiklik içeren bir working tree'yi gösterir. Yeni bir satır yalnızca context'in rengi (%50'nin altında yeşil, %80'e kadar sarı, üstünde kırmızı), cache hit'in rengi ya da git durumu (branch veya working tree'nin temiz ya da değişmiş olması) son satırdan farklıysa yazılır. Aynı renk içinde değişen doluluk, maliyet veya cache hit yeni satır yazmaz. Sidebar section'ı gösterdiği sürece transcript'e bir şey yazılmaz.
+Satır şunları gösterir: context doluluğu, maliyet, ana loop'un son isteğinin cache dağılımı (section'daki ctx satırındaki gibi) ve branch. Session'ın bir sonraki isteğine kadar dağılım, transcript'in kaydettiği son cevabın dağılımıdır. Bir git repository'si dışında branch yazılmaz. Branch'ten sonraki `*`, değişiklik içeren bir working tree'yi gösterir. Yeni bir satır yalnızca context'in rengi (%50'nin altında yeşil, %80'e kadar sarı, üstünde kırmızı) ya da git durumu (branch veya working tree'nin temiz ya da değişmiş olması) son satırdan farklıysa yazılır. Aynı renk içinde değişen doluluk veya maliyet yeni satır yazmaz. Cache hit'in rengi tek başına satır yazmaz, çünkü saatte birçok kez değişir. Sidebar section'ı gösterdiği sürece transcript'e bir şey yazılmaz.
 
 ## Ne zaman okur
 
