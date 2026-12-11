@@ -40,22 +40,18 @@ The project name is the primary repository name, also inside a git worktree, els
 
 ## What it shows
 
-**A status line under the prompt** while a save runs, and after it:
-
-    memory-save: saving… · 14:31
-    memory-save: +2 -1 · 14:32
-    memory-save: +3 -1 ~3 topic: history · 14:32
-    memory-save: no change · 14:32
-    memory-save: +2 1 refused · 14:32
-    memory-save: error: reply has no JSON object · 14:32
-
-While the [sidebar](../sidebar) is open, that state goes there instead, as a `MEMORY.md` section that stays for the session and is rewritten at each save, and the status line stays clear. There the line is coloured part by part: what a save wrote (`+2 -1 ~3 topic: …`) green, each `N skipped`, `N refused` and `N rule(s) retired` yellow, the `error:` front red with the message in the default colour, `saving…` and `no change` faint, and the clock faint. With the sidebar closed, or without that mod installed, the status line is drawn as above, in the engine's own colour.
-
-The section holds a second, faint line under the state: the last transcript line, without the `MEMORY.md:` front. The state says where the save stands, the second line says what it did:
+**A `MEMORY.md` section in the [sidebar](../sidebar)** while a save runs, and after it. The section stays for the session and is rewritten at each save:
 
     MEMORY.md
     topic: history · 14:32
     topic files only; appended to history.md
+
+The first line is the save's state, for example `saving… · 14:31`, `+2 -1 · 14:32`, `+3 -1 ~3 topic: history · 14:32`, `no change · 14:32`, `+2 1 refused · 14:32` or `error: reply has no JSON object · 14:32`. It is coloured part by part: what a save wrote (`+2 -1 ~3 topic: …`) green, each `N skipped`, `N refused` and `N rule(s) retired` yellow, the `error:` front red with the message in the default colour, `saving…` and `no change` faint, and the clock faint. The second, faint line is the last transcript line, without the `MEMORY.md:` front. The state says where the save stands, the second line says what it did.
+
+With the sidebar closed, or without that mod installed, the state goes to the transcript instead, and only when it changed. A `no change` or an `error:` state is written once, and again when a later save ends in another state. The first save after `/clear`, a resume or a fork writes its state again; a compaction keeps the same transcript, so it does not. `saving…` writes no line, and neither does a save that writes its own transcript line (below), because that line already says what the save did:
+
+    memory-save: no change · 14:32
+    memory-save: error: the fork got an API error, 529 (overloaded) · 14:40
 
 **One line in the transcript** when a save changed a file. The line is not sent to the model:
 
@@ -73,17 +69,17 @@ A save whose result is not in the template is never written.
 
 ## What is checked before a write
 
-- The reply is one JSON object. A reply the parser cannot read is left to the next turn: nothing is written, the reply is kept as evidence, and one transcript line says so without a status line. An op or a topic of another shape is refused alone, the rest of the reply is written, the status line counts it (`+2 1 refused`), the transcript line names it, and the next save tells the fork what it refused. One bad op no longer loses the whole save.
+- The reply is one JSON object. A reply the parser cannot read is left to the next turn: nothing is written, the reply is kept as evidence, one transcript line says so, and the state is cleared. An op or a topic of another shape is refused alone, the rest of the reply is written, the state counts it (`+2 1 refused`), the transcript line names it, and the next save tells the fork what it refused. One bad op no longer loses the whole save.
 - An `add` names a heading the file already has: one of the four sections, or a `### ` subheading of it, whatever its case. A bullet goes at the end of that heading's own block, so an add to a section lands before its first subheading. An add whose heading the file lacks is refused alone.
-- A removed or replaced line exists in the file exactly, or it differs only by a leading list marker from exactly one line. The fork writes every entry as a bullet, also one that stands in the file as a plain paragraph line. A remove or replace whose line the file does not have is skipped, and the other ops are written: the status line counts it (`+1 1 skipped`), the transcript line names it, and the next save tells the fork to copy such a line exactly, with its markup. A misquoted line (the fork added `**` around one, for example) used to stop the whole save.
+- A removed or replaced line exists in the file exactly, or it differs only by a leading list marker from exactly one line. The fork writes every entry as a bullet, also one that stands in the file as a plain paragraph line. A remove or replace whose line the file does not have is skipped, and the other ops are written: the state counts it (`+1 1 skipped`), the transcript line names it, and the next save tells the fork to copy such a line exactly, with its markup. A misquoted line (the fork added `**` around one, for example) used to stop the whole save.
 - A topic file name is lowercase, ends in `.md`, has no directory part and is not `memory.md`.
 - The result has the four sections in order, fewer than 200 lines and fewer than 50000 characters. A file that is already at or over a cap (one written before these checks, for example) is the exception: a save that makes it smaller in both measures is written, so the file comes back under the caps in steps instead of every save failing. A result over a cap is not lost either: the adds and the topic appends are dropped, the removes alone are written, and the dropped part is counted as refused. A remove or replace that would take the title or one of the four `## ` section lines is refused alone, so the template cannot break; a `### ` subheading may still go.
 - From 160 lines or 42000 characters the fork is told how many lines and characters this save must remove. Over a cap the note becomes a shrink-only save: add no new bullet, only move entries to a topic file.
-- A save that runs under that note does not remove a `## CRITICAL RULES` bullet. Such a remove is refused alone, and the fork is told to shorten the bullet with a replace op instead. A save below 160 lines and 42000 characters may remove a CRITICAL RULES bullet, because the fork removes it there only when the conversation shows the rule no longer holds. The removed bullet goes to `history.md` under `## Retired CRITICAL RULES`, the transcript line names it (`retired from CRITICAL RULES, kept in history.md: ...`), and the status line turns yellow (`1 rule(s) retired`), so you can put back a rule the fork removed by mistake. Measured before this check: a project at 160 lines lost a rule the user had chosen, because the offload note made the fork pick entries to move out.
-- No new bullet is longer than 600 characters. An `add` or `replace` whose bullet is longer is refused alone: the other ops are written, the status line counts it (`+1 1 refused`), the transcript line names it, and the next save tells the fork to split such a bullet or move its detail to a topic file.
+- A save that runs under that note does not remove a `## CRITICAL RULES` bullet. Such a remove is refused alone, and the fork is told to shorten the bullet with a replace op instead. A save below 160 lines and 42000 characters may remove a CRITICAL RULES bullet, because the fork removes it there only when the conversation shows the rule no longer holds. The removed bullet goes to `history.md` under `## Retired CRITICAL RULES`, the transcript line names it (`retired from CRITICAL RULES, kept in history.md: ...`), and the state turns yellow (`1 rule(s) retired`), so you can put back a rule the fork removed by mistake. Measured before this check: a project at 160 lines lost a rule the user had chosen, because the offload note made the fork pick entries to move out.
+- No new bullet is longer than 600 characters. An `add` or `replace` whose bullet is longer is refused alone: the other ops are written, the state counts it (`+1 1 refused`), the transcript line names it, and the next save tells the fork to split such a bullet or move its detail to a topic file.
 - `MEMORY.md` did not change while the fork ran.
 
-Two cases are left that write nothing and show an error on the status line: the fork gave no text to read (nothing to fork yet, an API error with its status and kind, a reply with no text, or a cut call), and `MEMORY.md` changed while the fork ran.
+Two cases are left that write nothing and show an error as the state: the fork gave no text to read (nothing to fork yet, an API error with its status and kind, a reply with no text, or a cut call), and `MEMORY.md` changed while the fork ran.
 
 The reply's JSON object is read from the last `}` back to the first `{` that opens an object of named fields and parses. A reply that writes a sentence before the JSON is still read, also one whose sentence holds braces of its own, for example a `{ tool: 'Edit' }` matcher.
 
@@ -117,7 +113,7 @@ The mod has no command. To stop the saves, disable it: `claude plugin disable me
 Validated with `claude plugin validate`:
 
     ❯ ./register.ts hooks: session.start, classic.SessionStart, prompt.submit, tool.call, turn.complete
-    ❯ ./register.ts calls: $.clock.after, $.clock.now (via report), $.env.get (via locate), $.fs.exists (via readFile), $.fs.list (via memoryContext), $.fs.read (via readFile), $.fs.write (via ask, save, templated, writeTopics), $.model.fork (via ask), $.process.run (via git), $.session.root (via locate), $.sidebar.clear (via clearReport), $.sidebar.set (via report), $.ui.log (via ask, git, logEvent), $.ui.status (via clearReport, report)
+    ❯ ./register.ts calls: $.clock.after, $.clock.now (via report), $.env.get (via locate), $.fs.exists (via readFile), $.fs.list (via memoryContext), $.fs.read (via readFile), $.fs.write (via ask, save, templated, writeTopics), $.model.fork (via ask), $.process.run (via git), $.session.root (via locate), $.sidebar.clear (via clearReport), $.sidebar.set (via report), $.ui.log (via ask, git, logChange, logEvent)
     ❯ ./register.ts env writes: nothing
     ❯ ./register.ts env reads: HOME
 
@@ -133,10 +129,9 @@ Reach L2, writes files, runs git and drives Claude.
 
 - The fork has no tools. It knows only the transcript and the current file.
 - A mod loaded in the middle of a session (`/reload-plugins`, an enable) loads the memory at the next `/clear`, compaction or session.
-- The test engine of `claude plugin test` cannot raise `classic.SessionStart`. The load is covered by unit tests of its text and by a live session check.
 - Every main-loop turn costs one fork: the transcript as cache reads, the current file and the rules as input, and the answer as output.
 - A save that fails is not retried. The next turn saves again.
-- A fork can come back without text: before the conversation's first reply, on an API error, or cut by an abort. The status line then names the reason.
+- A fork can come back without text: before the conversation's first reply, on an API error, or cut by an abort. The state then names the reason.
 
 ## Development
 
