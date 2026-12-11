@@ -407,13 +407,13 @@ async function withPlanFlags($: EngineInterface, command: string, plan: Plan): P
 }
 
 /** The repository the session started in (its root where git does not answer) and the config directory. */
-async function locate($: EngineInterface): Promise<Places> {
+async function locate($: EngineInterface, state: State): Promise<Places> {
   const root = await $.session.root()
   const home = await $.env.get('HOME')
   const configDir = await $.env.get('CLAUDE_CONFIG_DIR')
   if (configDir === undefined && home === undefined) throw new Error('neither CLAUDE_CONFIG_DIR nor HOME is set')
   const config = (configDir ?? `${home}/.claude`).replace(/\/+$/, '')
-  return { repo: await topLevelOf($, root), config, home: home ?? '' }
+  return { repo: await topLevelOf($, state, root), config, home: home ?? '' }
 }
 
 /**
@@ -431,7 +431,7 @@ function placesOf($: EngineInterface, state: State): Promise<Located> {
 /** Reads the session id before the places, so a session that cannot know its records runs no git for them. */
 async function readPlaces($: EngineInterface, state: State): Promise<Located> {
   const sessionId = await $.session.id()
-  const places = await locate($)
+  const places = await locate($, state)
   const gain = { dir: `${places.config}/bash-diet/gain`, sessionId, project: places.repo.split('/').pop() ?? places.repo }
   Object.assign(state, { places, files: ruleFilesOf(places), gain })
   return { places, gain }
@@ -448,13 +448,16 @@ async function located($: EngineInterface, state: State): Promise<boolean> {
   }
 }
 
-/** git's top level of `root`, or `root` itself where git fails or does not finish in time, so session.start goes on. */
-async function topLevelOf($: EngineInterface, root: string): Promise<string> {
+/**
+ * git's top level of `root`, or `root` itself where git fails or does not finish in time, so session.start
+ * goes on; a git the engine cut is said once, since the project rules are then read from the session root.
+ */
+async function topLevelOf($: EngineInterface, state: State, root: string): Promise<string> {
   try {
     const top = await $.process.run(['git', 'rev-parse', '--show-toplevel'], { cwd: root, timeoutMs: 5_000 })
     return top.exitCode === 0 ? top.stdout.trim() : root
-  } catch {
-    // A git that the engine cut at the limit is no reason to leave the mod without its command.
+  } catch (err) {
+    report($, state, 'git did not name the repository root, so the session root stands for it', err)
     return root
   }
 }

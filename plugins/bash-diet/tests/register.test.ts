@@ -1340,6 +1340,15 @@ describe('bash-diet', () => {
     expect(bar.sections).toHaveLength(2)
   })
 
+  // AGENTS.md rule 8: a git cut at its time limit falls back to the session root, said once.
+  test('a git that does not finish is said once, and the session root stands for the repository', async ($, on) => {
+    const w = world(on)
+    w.gitDown = true
+    await started($)
+    await started($)
+    expect(w.logs).toEqual([expect.stringMatching(/^git did not name the repository root, so the session root stands for it: /)])
+  })
+
   // The person asked for the report: a reading that fails fails the command, so the error reaches them.
   test('a report or a cost whose reading fails fails the command, and changes nothing stored', async ($, on) => {
     const w = world(on)
