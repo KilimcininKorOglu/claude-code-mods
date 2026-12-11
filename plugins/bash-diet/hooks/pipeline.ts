@@ -122,6 +122,14 @@ export function isStopped(text: string): boolean {
   return /^Exit code \d+\n\[Request interrupted by user for tool use\](\n|$)/.test(text)
 }
 
+/** Whether a failed `$` call was cut by the person's Escape: the engine ends its message with `: aborted`. */
+export function isAborted(message: string): boolean {
+  return /: aborted$/.test(message)
+}
+
+/** Thrown by a write the person's Escape cut after the command ended: the call is then left as it came. */
+export class StoppedCall extends Error {}
+
 /** The path of the full output the engine kept when a result was too large, from its model text. */
 export function persistedPathOf(text: string): string | undefined {
   return /<persisted-output>[\s\S]*?Full output saved to: (\S+)/.exec(text)?.[1]

@@ -16,11 +16,15 @@ const SIDEBAR: Plugin = {
 
 const withSidebar = (name: string, body: TestBody) => test(name, { plugins: [SIDEBAR] }, body)
 
-/** Whether the pane is open, and the sections it took. */
-type Bar = { open: boolean; sections: { key: string; title: string; lines: string[] }[] }
+/** Whether the pane is open, the sections it took, and whether the engine cuts the next draw, as Escape does. */
+type Bar = { open: boolean; sections: { key: string; title: string; lines: string[] }[]; cut?: true }
 
 function seatSidebar(on: On, bar: Bar): void {
   on('sidebar.set', (_, e) => {
+    if (bar.cut === true) {
+      bar.cut = undefined
+      return { deny: 'aborted' } as never
+    }
     const s = e as unknown as { key: string; title: string; lines: { text: string }[] }
     if (bar.open) bar.sections.push({ key: s.key, title: s.title, lines: s.lines.map(l => l.text) })
     return { value: bar.open }
@@ -74,6 +78,8 @@ type World = {
   malformed?: true
   /** Whether the person stopped the run with Escape: the engine answers exit 137 with its interrupt line above what arrived. */
   stopped?: true
+  /** The directory whose renames the engine cuts, as when the person presses Escape while the mod writes there. */
+  renameCut?: string
   /** Whether the Bash tool or a session start fails on its own, beneath the mod. */
   failsBeneath?: true
   /** Whether the engine refuses the mod's command, which fails the mod's own session start step. */
@@ -198,6 +204,7 @@ function world(on: On): World {
     const text = w.files.get(e.from)
     if (text === undefined) throw new Error(`ENOENT ${e.from}`)
     if (w.renameRefused === true) throw new Error(`EBUSY ${e.to}`)
+    if (w.renameCut !== undefined && e.to.startsWith(w.renameCut)) return { deny: 'aborted' } as never
     w.files.delete(e.from)
     put(w, e.to, text)
     return { value: undefined }
@@ -318,6 +325,50 @@ const bash = ($: Engine, command: string) => $.tool.call({ tool: 'Bash', command
 const started = ($: Engine) => $.session.start({ surface: null, isInteractive: true, cwd: '/Users/u/app' })
 
 const stdoutOf = (r: { result?: unknown }) => (r.result as { stdout: string }).stdout
+
+/** The files under a directory, with their content, so a test can tell that nothing there changed. */
+const filesUnder = (w: World, dir: string): Map<string, string> => new Map([...w.files].filter(([k]) => k.startsWith(`${dir}/`)))
+
+/** Where the person's Escape can cut a call after its command ended, and how the world cuts there. */
+const STOP_POINTS: readonly (readonly [string, (w: World, bar: Bar) => void])[] = [
+  ['the full output', w => { w.renameCut = DIR }],
+  ['the saving', w => { w.renameCut = GAIN_DIR }],
+  ['the drawn saving', (_, bar) => { bar.cut = true }],
+]
+
+/** A run whose output a filter shrinks: how it is run, two outputs that differ, and the engine's answer to it. */
+type StoppedRun = {
+  name: string
+  command: string
+  exitCode: number
+  rules?: string
+  first: string
+  second: string
+  keepsFile: boolean
+  answer: (stdout: string) => unknown
+}
+
+const STOPPED_RUNS: readonly StoppedRun[] = [
+  {
+    name: 'a failed run',
+    command: './build.sh',
+    exitCode: 2,
+    first: `${'x'.repeat(600)}\n${'again\n'.repeat(30)}`,
+    second: `${'y'.repeat(600)}\n${'again\n'.repeat(30)}`,
+    keepsFile: true,
+    answer: stdout => ({ result: `Error: Exit code 2\n${stdout}`, text: `Exit code 2\n${stdout}`, isError: true }),
+  },
+  {
+    name: 'a run that ended well',
+    command: 'mytool',
+    exitCode: 0,
+    rules: JSON.stringify({ filters: { cut: { match_command: '^mytool', truncate_lines_at: 100 } } }),
+    first: `${'a'.repeat(400)}\nok\n`,
+    second: `${'b'.repeat(400)}\nok\n`,
+    keepsFile: true,
+    answer: stdout => ({ result: { stdout, stderr: '', interrupted: false }, text: stdout }),
+  },
+]
 
 /** Output the generic cleanup shrinks: escapes and a repeated line. */
 const NOISY = `\u001b[32mstep\u001b[0m\n${'retrying\n'.repeat(40)}done\n`
@@ -541,6 +592,81 @@ describe('bash-diet', () => {
     expect(r.text).toBe(`Exit code 137\n${STOP_LINE}`)
     expect((r as { context?: readonly string[] }).context).toBe(undefined)
     expect(w.writes).toEqual(writes)
+    expect(w.logs).toEqual([])
+  })
+
+  // A stop can also land after the command ended, while the mod writes the full output, the saving or its
+  // drawn line: the engine throws the call away and hands the model its own refusal, so the filtered text
+  // reaches nobody. What the call already changed is taken back, exactly its own share: the counts and the
+  // drawn line of the call before stay, and the next call is counted as the second.
+  for (const [where, cut] of STOP_POINTS) {
+    for (const run of STOPPED_RUNS) {
+      if (where === 'the full output' && !run.keepsFile) continue
+      withSidebar(`a stop that cuts ${where} of ${run.name} takes back what the call changed`, async ($, on) => {
+        const w = world(on)
+        const bar: Bar = { open: true, sections: [] }
+        seatSidebar(on, bar)
+        if (run.rules !== undefined) put(w, GLOBAL_RULES, run.rules)
+        await started($)
+        w.exitCode = run.exitCode
+        w.stdout = run.first
+        await bash($, run.command)
+        const kept = filesUnder(w, TMP)
+        const gain = filesUnder(w, GAIN_DIR)
+        const drawn = bar.sections.at(-1)
+        expect(drawn?.lines[0]).toMatch(/^1 result\(s\) shrunk/)
+        w.stdout = run.second
+        cut(w, bar)
+        const r = await bash($, run.command)
+        expect(r).toEqual(run.answer(run.second))
+        expect(w.logs).toEqual([])
+        expect(filesUnder(w, TMP)).toEqual(kept)
+        expect(filesUnder(w, GAIN_DIR)).toEqual(gain)
+        expect(bar.sections.at(-1)).toEqual(drawn)
+        w.renameCut = undefined
+        await bash($, run.command)
+        expect(bar.sections.at(-1)?.lines[0]).toMatch(/^2 result\(s\) shrunk/)
+        expect([...filesUnder(w, GAIN_DIR).values()].join('').trim().split('\n')).toHaveLength(2)
+      })
+    }
+  }
+
+  // The first counted call of the day made the day file: taking it back leaves no file of that day.
+  withSidebar('a stop that cuts the first saving of the day leaves no saving file', async ($, on) => {
+    const w = world(on)
+    seatSidebar(on, { open: true, sections: [] })
+    await started($)
+    w.exitCode = 2
+    w.stdout = `${'x'.repeat(600)}\n${'again\n'.repeat(30)}`
+    const files = filesUnder(w, TMP)
+    w.renameCut = GAIN_DIR
+    await bash($, './build.sh')
+    expect(filesUnder(w, GAIN_DIR)).toEqual(new Map())
+    expect(filesUnder(w, TMP)).toEqual(files)
+    expect(w.logs).toEqual([])
+  })
+
+  // An earlier call with the same command and output points at the same full-output file, and the engine's
+  // own file belongs to the engine: a stopped call removes neither.
+  withSidebar('a stop keeps a full-output file an earlier call kept, and the engine kept', async ($, on) => {
+    const w = world(on)
+    seatSidebar(on, { open: true, sections: [] })
+    await started($)
+    w.exitCode = 2
+    w.stdout = `${'x'.repeat(600)}\n${'again\n'.repeat(30)}`
+    await bash($, './build.sh')
+    const kept = filesUnder(w, DIR)
+    expect(kept.size).toBe(1)
+    w.renameCut = GAIN_DIR
+    await bash($, './build.sh')
+    expect(filesUnder(w, DIR)).toEqual(kept)
+    w.exitCode = 0
+    const full = `head\n${'same\n'.repeat(5000)}tail\n`
+    w.files.set('/Users/u/.claude/out.txt', full)
+    w.stdout = full.slice(0, 300)
+    w.persisted = '/Users/u/.claude/out.txt'
+    await bash($, './build.sh')
+    expect(w.files.get('/Users/u/.claude/out.txt')).toBe(full)
     expect(w.logs).toEqual([])
   })
 

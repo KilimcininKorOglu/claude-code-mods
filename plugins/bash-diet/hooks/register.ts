@@ -6,7 +6,7 @@ import { rulesOf, type Rule } from './dsl'
 import { catFailure, correctionsOf, discoverText, finish, learnFile, learnText, scan, scannerOf, unreadText, type BashCall } from './history'
 import type { FilterResult } from './filters/common'
 import { dayOf, gainFileName, gainReport, linesOfRecords, recordsOf, staleGainFiles, type GainRecord } from './gain'
-import { failureOf, isStopped, joined, persistedPathOf, planFor, replaces, runFilter, type Plan } from './pipeline'
+import { failureOf, isAborted, isStopped, joined, persistedPathOf, planFor, replaces, runFilter, StoppedCall, type Plan } from './pipeline'
 import { PLAYWRIGHT_TOOL, resultWithoutEcho } from './playwright'
 import { costText } from './pricing'
 import { fullOutputLine, hashOf, isCut, needsFile, sha256Of, staleFiles } from './recall'
@@ -43,6 +43,18 @@ type State = {
   places?: Places
   /** The read of the places in flight, which a second caller waits for instead of reading again. */
   locating?: Promise<Located>
+}
+
+/**
+ * One Bash call the mod filters: whether the person's Escape threw it away, and what it changed so far, so
+ * a call cut after it wrote something takes back exactly its own share.
+ */
+type Call = {
+  stopped: () => boolean
+  /** The full-output file this call made; one that was there before stays. */
+  full?: string
+  record?: GainRecord
+  counted?: { raw: number; shown: number }
 }
 
 /** The places the mod reads and writes: the repository the session runs in, and the config directory. */
@@ -111,8 +123,22 @@ async function goOn<R>($: EngineInterface, state: State, step: string, failure: 
   return r
 }
 
+/**
+ * Whether a failed `$` call was cut by the person's Escape: the call was thrown away, or the engine ended
+ * the message with `: aborted`, also inside a write whose temporary file could not be removed after it.
+ */
+function wasCut(err: unknown, call?: Call): boolean {
+  if (call?.stopped() === true || isAborted(errorText(err))) return true
+  return err instanceof AggregateError && err.errors.some(e => isAborted(errorText(e)))
+}
+
+/** Throws StoppedCall when the person's Escape threw the call away, so nothing more is written for it. */
+function goOnUnlessStopped(call: Call): void {
+  if (call.stopped()) throw new StoppedCall()
+}
+
 /** The session's gain in the shared sidebar, or on the status line while the sidebar is closed. */
-async function showGain($: EngineInterface, state: State): Promise<void> {
+async function showGain($: EngineInterface, state: State, call?: Call): Promise<void> {
   const text = sessionText(state.calls, state.rawChars, state.shownChars)
   try {
     const taken = await $.sidebar.set({
@@ -124,8 +150,10 @@ async function showGain($: EngineInterface, state: State): Promise<void> {
       order: 22,
     })
     if (taken) { $.ui.status(undefined); return }
-  } catch {
-    // The sidebar mod is not installed: the status line carries the gain.
+  } catch (err) {
+    // A draw the person's Escape cut belongs to a call that is taken back; any other failure means the
+    // sidebar mod is not installed, and the status line carries the gain.
+    if (call !== undefined && wasCut(err, call)) throw new StoppedCall()
   }
   $.ui.status(state.calls === 0 ? undefined : text)
 }
@@ -181,23 +209,33 @@ async function pruneRecall($: EngineInterface, state: State): Promise<void> {
 }
 
 /** The path for the call's full output: the engine's own file, else a new one; undefined when none can be made. */
-async function fullPath($: EngineInterface, state: State, command: string, out: Output): Promise<string | undefined> {
+async function fullPath($: EngineInterface, state: State, call: Call, command: string, out: Output): Promise<string | undefined> {
   if (out.persisted !== undefined) return out.persisted
   try {
     return `${await recallDir($, state)}/${await hashOf(command, out.text)}.log`
   } catch (err) {
+    if (wasCut(err, call)) throw new StoppedCall()
     report($, state, 'the full output was not kept', err)
     return undefined
   }
 }
 
-/** Writes the call's full output to its path, unless the engine kept it there; false when writing failed. */
-async function keepFull($: EngineInterface, state: State, path: string, out: Output): Promise<boolean> {
+/**
+ * Writes the call's full output to its path, unless the engine kept it there; false when writing failed.
+ * A write the person's Escape cut throws StoppedCall, since the call is then thrown away. Only a file this
+ * call made is noted as its own: an earlier call with the same command and output points at the same path.
+ */
+async function keepFull($: EngineInterface, state: State, call: Call, path: string, out: Output): Promise<boolean> {
   if (path === out.persisted) return true
   try {
+    goOnUnlessStopped(call)
+    const existed = await $.fs.exists(path)
+    goOnUnlessStopped(call)
     await writeWhole($, path, out.text)
+    if (!existed) call.full = path
     return true
   } catch (err) {
+    if (err instanceof StoppedCall || wasCut(err, call)) throw new StoppedCall()
     report($, state, 'the full output was not kept', err)
     return false
   }
@@ -261,21 +299,21 @@ function unfiltered(r: ToolCallResult<'Bash'>, out: Output): string {
  * written yet. A masked result gets none, because that file would hold the credential values the filter
  * masked.
  */
-async function fullPathOf($: EngineInterface, state: State, command: string, out: Output, filtered: FilterResult): Promise<string | undefined> {
+async function fullPathOf($: EngineInterface, state: State, call: Call, command: string, out: Output, filtered: FilterResult): Promise<string | undefined> {
   if (filtered.redacted === true || !needsFile(filtered.elided, out.exitCode, out.text.length)) return undefined
-  return fullPath($, state, command, out)
+  return fullPath($, state, call, command, out)
 }
 
 /**
  * The text the model reads, with the line naming the full output file; undefined when that line eats the
  * saving, because it is part of what the model reads. The file is written only for a text that replaces.
  */
-async function withFullLine($: EngineInterface, state: State, command: string, out: Output, filtered: FilterResult, forced: boolean): Promise<string | undefined> {
-  const path = await fullPathOf($, state, command, out, filtered)
+async function withFullLine($: EngineInterface, state: State, call: Call, command: string, out: Output, filtered: FilterResult, forced: boolean): Promise<string | undefined> {
+  const path = await fullPathOf($, state, call, command, out, filtered)
   if (path === undefined) return filtered.text
   const text = `${filtered.text}\n${fullOutputLine(path, out.isError && isCut(out.text))}`
   if (!replaces(out.text, text, forced)) return undefined
-  return (await keepFull($, state, path, out)) ? text : filtered.text
+  return (await keepFull($, state, call, path, out)) ? text : filtered.text
 }
 
 /**
@@ -285,24 +323,71 @@ async function withFullLine($: EngineInterface, state: State, command: string, o
 const previewStays = (out: Output, filtered: FilterResult, text: string, before: string): boolean =>
   out.persisted !== undefined && filtered.redacted !== true && text.length >= before.length
 
-/** Filters one call's result, keeps its full output when something was left out, and counts the gain. */
-async function shrink($: EngineInterface, state: State, command: string, plan: Plan, flagged: boolean, r: ToolCallResult<'Bash'>): Promise<ToolCallResult<'Bash'>> {
+/**
+ * Filters one call's result, keeps its full output when something was left out, and counts the gain. Each
+ * step first checks that the person's Escape did not throw the call away, and notes in `call` what it
+ * changed, so a cut found later takes back exactly this call's share.
+ */
+async function shrink($: EngineInterface, state: State, call: Call, command: string, plan: Plan, flagged: boolean, r: ToolCallResult<'Bash'>): Promise<ToolCallResult<'Bash'>> {
   const out = await outputOf($, r)
   if (out === undefined) return r
   const filtered = runFilter(plan, out.text, out.exitCode, flagged)
   // A format flag makes git's own output unlike what the model asked for; a locale changes only its language.
   const forced = (flagged && plan.flags.length > 0) || filtered.redacted === true
   if (!replaces(out.text, filtered.text, forced)) return r
-  const text = await withFullLine($, state, command, out, filtered, forced)
+  goOnUnlessStopped(call)
+  const text = await withFullLine($, state, call, command, out, filtered, forced)
   if (text === undefined) return r
   const before = unfiltered(r, out)
   if (previewStays(out, filtered, text, before)) return r
   await seedGain($, state)
+  goOnUnlessStopped(call)
+  await recordGain($, state, call, plan.family, before.length, text.length)
+  goOnUnlessStopped(call)
   state.calls += 1
   state.rawChars += before.length
   state.shownChars += text.length
-  await Promise.all([showGain($, state), recordGain($, state, plan.family, before.length, text.length)])
+  call.counted = { raw: before.length, shown: text.length }
+  await showGain($, state, call)
   return shaped(r, out, text)
+}
+
+/** Removes this one record from the session's records, leaving any equal record of another call. */
+function dropRecord(state: State, record: GainRecord): void {
+  const at = state.records.indexOf(record)
+  if (at >= 0) state.records.splice(at, 1)
+}
+
+/** The day file a record of this session goes in. */
+const dayFileOf = (g: Gain, at: number): string => `${g.dir}/${gainFileName(at, g.sessionId)}`
+
+/** Writes this session's records of the record's day to its file, or removes the file when none is left. */
+async function writeDay($: EngineInterface, state: State, g: Gain, at: number): Promise<void> {
+  const day = state.records.filter(r => dayOf(r.at) === dayOf(at))
+  if (day.length === 0) await removeAll($, [dayFileOf(g, at)])
+  else await writeWhole($, dayFileOf(g, at), linesOfRecords(day))
+}
+
+/**
+ * Takes back what a call the person's Escape threw away changed: its counts and drawn line, its record and
+ * the full-output file it made. A step that fails is reported, since the saving then shows a call nobody read.
+ */
+async function takeBack($: EngineInterface, state: State, call: Call): Promise<void> {
+  try {
+    const { record, counted, full } = call
+    if (record !== undefined && state.gain !== undefined) {
+      dropRecord(state, record)
+      await writeDay($, state, state.gain, record.at)
+    }
+    if (full !== undefined) await removeAll($, [full])
+    if (counted === undefined) return
+    state.calls -= 1
+    state.rawChars -= counted.raw
+    state.shownChars -= counted.shown
+    await showGain($, state)
+  } catch (err) {
+    report($, state, 'the saving of a stopped call was not taken back', err)
+  }
 }
 
 /**
@@ -383,17 +468,27 @@ function ruleFilesOf(p: Places): RuleFile[] {
   ]
 }
 
-/** Writes this session's records of the day to its file; a failure is logged once. */
-async function recordGain($: EngineInterface, state: State, family: string, raw: number, shown: number): Promise<void> {
+/**
+ * Writes this session's records of the day to its file; a failure is logged once. A write the person's
+ * Escape cut takes its record back and throws StoppedCall, since the call is then thrown away.
+ */
+async function recordGain($: EngineInterface, state: State, call: Call, family: string, raw: number, shown: number): Promise<void> {
   const g = state.gain
   // Until the session's own records were read, writing the day file would put this record over them.
   if (g === undefined || !state.seeded) return
+  let record: GainRecord | undefined
   try {
     const at = await $.clock.now()
-    state.records.push({ at, project: g.project, family, raw, shown })
-    await writeWhole($, `${g.dir}/${gainFileName(at, g.sessionId)}`, linesOfRecords(state.records.filter(r => dayOf(r.at) === dayOf(at))))
+    goOnUnlessStopped(call)
+    record = { at, project: g.project, family, raw, shown }
+    state.records.push(record)
+    await writeDay($, state, g, at)
+    call.record = record
   } catch (err) {
-    report($, state, 'the saving was not recorded', err)
+    const cut = err instanceof StoppedCall || wasCut(err, call)
+    if (!cut) { report($, state, 'the saving was not recorded', err); return }
+    if (record !== undefined && call.record === undefined) dropRecord(state, record)
+    throw new StoppedCall()
   }
 }
 
@@ -430,6 +525,8 @@ async function readOwnGain($: EngineInterface, state: State, g: NonNullable<Stat
     state.shownChars += old.reduce((n, r) => n + r.shown, 0)
     state.seeded = true
   } catch (err) {
+    // A read the person's Escape cut is no failure: the next result that is counted reads them again.
+    if (wasCut(err)) return
     report($, state, 'the saving records of this session were not read', err)
   }
 }
@@ -709,24 +806,36 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
 }
 
 /** Filters one Bash call; everything the plan leaves alone runs as the model wrote it. */
-async function filterCall($: EngineInterface, state: State, e: ToolCallInput & { tool: 'Bash' }, next: (e: ToolCallInput) => Promise<ToolCallResult<'Bash'>>): Promise<ToolCallResult<'Bash'>> {
+/** The `next` of a tool call hook: its signal aborts when the person's Escape throws the call away. */
+type Next = ((e: ToolCallInput) => Promise<ToolCallResult<'Bash'>>) & { readonly signal: AbortSignal }
+
+/** Filters one Bash call; everything the plan leaves alone runs as the model wrote it. */
+async function filterCall($: EngineInterface, state: State, e: ToolCallInput & { tool: 'Bash' }, next: Next): Promise<ToolCallResult<'Bash'>> {
   if (e.run_in_background === true) return next(e)
   await readSettings($, state)
   const plan = state.enabled ? planFor(e.command, await activeRules($, state)) : undefined
   if (plan === undefined || (plan.target !== undefined && isExcluded(state.excludes, plan.target.words))) return next(e)
   const command = await withPlanFlags($, e.command, plan)
   const r = await next(command === e.command ? e : { ...e, command })
-  return shrunk($, state, e.command, plan, command !== e.command, r)
+  return shrunk($, state, { stopped: () => next.signal.aborted }, e.command, plan, command !== e.command, r)
 }
 
 /**
  * The filtered result, or the result as the command printed it when the filter failed, with one line; a
  * run the mod added flags to also tells the model so, since the output it reads is not the one it asked for.
+ * A call the person's Escape threw away comes back as the engine answered, with what it changed taken back
+ * and no line: the engine hands the model its own refusal, so the filtered text reaches nobody.
  */
-async function shrunk($: EngineInterface, state: State, command: string, plan: Plan, flagged: boolean, r: ToolCallResult<'Bash'>): Promise<ToolCallResult<'Bash'>> {
+async function shrunk($: EngineInterface, state: State, call: Call, command: string, plan: Plan, flagged: boolean, r: ToolCallResult<'Bash'>): Promise<ToolCallResult<'Bash'>> {
   try {
-    return await shrink($, state, command, plan, flagged, r)
+    const result = await shrink($, state, call, command, plan, flagged, r)
+    goOnUnlessStopped(call)
+    return result
   } catch (err) {
+    if (err instanceof StoppedCall || wasCut(err, call)) {
+      await takeBack($, state, call)
+      return r
+    }
     logOnce($, state, 'filter', `the filter step failed, ${errorText(err)}`)
     if (!flagged || r.deny !== undefined) return r
     return { ...r, context: [...(r.context ?? []), flagNote([...plan.env, ...plan.flags])] } as ToolCallResult<'Bash'>
