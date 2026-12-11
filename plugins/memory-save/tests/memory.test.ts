@@ -26,7 +26,7 @@ import {
 
 tier('user')
 
-/** The status line's text: the parts `changeParts` draws, read as one string. */
+/** The state line's text: the parts `changeParts` draws, read as one string. */
 const shortText = (...args: Parameters<typeof changeParts>): string => changeParts(...args).map(p => p.text).join('')
 
 const FILE = `# demo
@@ -491,14 +491,14 @@ describe('texts', () => {
     expect(appendTopic('demo', 'history.md', '# t\n\n- a\n', '- b')).toBe('# t\n\n- a\n\n- b\n')
   })
 
-  test('changeText and the status line name every change', async () => {
+  test('changeText and the state line name every change', async () => {
     const changes = { added: 12, removed: 1, replaced: 0, created: false, skipped: [], refused: [], retired: [] }
     const topics = [{ file: 'history.md', append: 'x' }]
     expect(changeText(changes, topics)).toBe('MEMORY.md: 12 added, 1 removed; appended to history.md')
     expect(shortText(changes, topics)).toBe('+12 -1 topic: history')
   })
 
-  test('the status line names at most three topic files and counts the rest', async () => {
+  test('the state line names at most three topic files and counts the rest', async () => {
     const changes = { added: 0, removed: 0, replaced: 2, created: false, skipped: [], refused: [], retired: [] }
     const topics = ['history.md', 'api.md', 'history.md', 'deploy.md', 'ci.md'].map(file => ({ file, append: 'x' }))
     expect(shortText(changes, topics)).toBe('~2 topic: history, api, deploy +1')

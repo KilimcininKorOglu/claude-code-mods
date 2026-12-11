@@ -725,7 +725,7 @@ function joinParts(parts: Part[], sep: string): Part[] {
 }
 
 /**
- * The short form for the status line, in parts: what was written green, and each part the save left
+ * The short form for the state line, in parts: what was written green, and each part the save left
  * out or a rule it retired yellow, so the person sees a rule leave and can put it back.
  */
 export function changeParts(changes: Changes, topics: TopicAppend[]): Part[] {

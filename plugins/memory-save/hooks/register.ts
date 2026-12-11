@@ -47,7 +47,12 @@ type State = {
   personSpoke: boolean
   /** Whether a main-loop tool ran since the last save was asked for; a subagent's tools do not count. */
   toolRan: boolean
+  /** The state the transcript last got while the sidebar did not take it; '' when none since the pane took one or the transcript began. */
+  logged: string
 }
+
+/** The transcript begins again at every start but a compaction. */
+const SAME_TRANSCRIPT = 'compact'
 
 /** The person's own input: Enter at the prompt (typed or queued) or the bridge. */
 const PERSON: ReadonlySet<string> = new Set(['composer', 'bridge'])
@@ -154,36 +159,45 @@ function logEvent($: EngineInterface, state: State, text: string): void {
 }
 
 /**
- * The save's state, on the shared sidebar while it is open, else on the status line, as before.
- * The sidebar also gets the last transcript line under the state, faint, because the status line
- * says where the save stands and the event says what it did. The state comes in parts, each in its
- * own colour, and the clock after them is faint. A sidebar mod that is not installed answers the same
- * as a closed one.
+ * The save's state, on the shared sidebar while it is open, else in the transcript. The sidebar also
+ * gets the last transcript line under the state, faint, because the state says where the save stands
+ * and the event says what it did. The state comes in parts, each in its own colour, and the clock after
+ * them is faint. A sidebar mod that is not installed answers the same as a closed one.
+ *
+ * `key` names the state (undefined for one that passes, like a save running); `hasEvent` says the
+ * transcript already got this state's own event line.
  */
-async function report($: EngineInterface, state: State, head: Part[]): Promise<void> {
+async function report($: EngineInterface, state: State, head: Part[], key?: string, hasEvent = false): Promise<void> {
   const clock: Part = { text: ` · ${clockText(await $.clock.now())}`, kind: 'dim' }
   const parts = [...head, clock]
   const line = parts.map(p => p.text).join('')
   const lines = [{ text: line, parts }, ...(state.event === undefined ? [] : [{ text: state.event, kind: 'dim' as const }])]
   try {
     if (await $.sidebar.set({ ...SECTION, title: 'MEMORY.md', lines, until: 'session', order: 20 })) {
-      $.ui.status(undefined)
+      state.logged = ''
       return
     }
   } catch {
     // The sidebar mod is not installed.
   }
-  $.ui.status(line)
+  logChange($, state, line, key, hasEvent)
 }
 
-/** Takes the state down from both channels, because a save that is left to the next turn shows nothing. */
-async function clearReport($: EngineInterface): Promise<void> {
+/** Writes the state into the transcript only when it differs from the state written there last. */
+function logChange($: EngineInterface, state: State, line: string, key: string | undefined, hasEvent: boolean): void {
+  if (key === undefined || key === state.logged) return
+  state.logged = key
+  if (!hasEvent) $.ui.log(line)
+}
+
+/** Takes the state down from the sidebar, because a save that is left to the next turn shows nothing. */
+async function clearReport($: EngineInterface, state: State): Promise<void> {
+  state.logged = ''
   try {
     await $.sidebar.clear(SECTION)
   } catch {
     // The sidebar mod is not installed.
   }
-  $.ui.status(undefined)
 }
 
 /** Where a reply that could not be read is kept, the last one only, so its cause can be seen. */
@@ -201,7 +215,7 @@ async function ask($: EngineInterface, state: State, project: string, dir: strin
   const parsed = parseReply(reply.text)
   if (parsed.ok) return parsed.reply
   // A reply the parser cannot read is left to the next turn: the evidence is kept and the person reads
-  // one transcript line, because a save the fork repeats every turn is no reason for a status line error.
+  // one transcript line, because a save the fork repeats every turn is no reason for an error state.
   await $.fs.write(`${dir}/${FAILED_REPLY}`, reply.text)
   logEvent($, state, `MEMORY.md: this turn's reply was not read (${parsed.error}); ${u.output_tokens} output tokens, kept in ${FAILED_REPLY}`)
   return undefined
@@ -211,7 +225,7 @@ async function ask($: EngineInterface, state: State, project: string, dir: strin
 async function reportNoChange($: EngineInterface, state: State, skipped: string[], refused: string[]): Promise<void> {
   const parts = [skipped.length > 0 ? skippedText(skipped) : '', refused.length > 0 ? `refused: ${refused.join('; ')}` : ''].filter(p => p !== '')
   if (parts.length > 0) logEvent($, state, `MEMORY.md: no change; ${parts.join('; ')}`)
-  return report($, state, noChangeParts(skipped.length, refused.length))
+  return report($, state, noChangeParts(skipped.length, refused.length), 'no change', parts.length > 0)
 }
 
 /** Asks the fork what to remember, then writes MEMORY.md and its topic files. */
@@ -222,7 +236,7 @@ async function save($: EngineInterface, state: State): Promise<void> {
   const file = `${dir}/MEMORY.md`
   const current = await templated($, state, project, dir)
   const reply = await ask($, state, project, dir, current)
-  if (reply === undefined) return clearReport($)
+  if (reply === undefined) return clearReport($, state)
   const result = fit(project, current, reply)
   if (!result.ok) throw new Error(result.error)
   if (!result.changed) {
@@ -236,7 +250,7 @@ async function save($: EngineInterface, state: State): Promise<void> {
   await writeTopics($, project, dir, result.topics)
   await $.fs.write(file, result.text)
   logEvent($, state, changeText(result.changes, result.topics))
-  await report($, state, changeParts(result.changes, result.topics))
+  await report($, state, changeParts(result.changes, result.topics), 'changed', true)
 }
 
 /** Returns the session's memory context, or undefined when the project has no MEMORY.md. */
@@ -249,18 +263,23 @@ async function memoryContext($: EngineInterface, state: State): Promise<string |
   return contextText(project, dir, memory, topicFiles(files))
 }
 
-/** Adds the memory context to the classic SessionStart result; a failure shows on the status line and adds nothing. */
+/** Reports an error as a state of its own, so a different error is written again. */
+function reportError($: EngineInterface, state: State, text: string): Promise<void> {
+  return report($, state, errorParts(text), `error ${text}`)
+}
+
+/** Adds the memory context to the classic SessionStart result; a failure is reported and adds nothing. */
 async function withMemory<R extends { additionalContext?: string[] }>($: EngineInterface, state: State, r: R): Promise<R> {
   try {
     const text = await memoryContext($, state)
     return text === undefined ? r : { ...r, additionalContext: [...(r.additionalContext ?? []), text] }
   } catch (err) {
-    await report($, state, errorParts(`memory not loaded: ${message(err)}`))
+    await reportError($, state, `memory not loaded: ${message(err)}`)
     return r
   }
 }
 
-/** Runs saves one at a time; a failed save shows its error on the status line and the queue goes on. */
+/** Runs saves one at a time; a failed save reports its error and the queue goes on. */
 async function drain($: EngineInterface, state: State): Promise<void> {
   if (state.running) {
     state.pending = true
@@ -272,7 +291,7 @@ async function drain($: EngineInterface, state: State): Promise<void> {
       state.pending = false
       // The fork runs in the background; the line says so until the result replaces it.
       await report($, state, [{ text: 'saving…', kind: 'dim' }])
-      await save($, state).catch((err: unknown) => report($, state, errorParts(message(err))))
+      await save($, state).catch((err: unknown) => reportError($, state, message(err)))
     } while (state.pending)
   } finally {
     state.running = false
@@ -280,7 +299,7 @@ async function drain($: EngineInterface, state: State): Promise<void> {
 }
 
 export const register: Register = on => {
-  const state: State = { running: false, pending: false, skipped: [], refused: [], personSpoke: false, toolRan: false }
+  const state: State = { running: false, pending: false, skipped: [], refused: [], personSpoke: false, toolRan: false, logged: '' }
 
   on('session.start', async ($, e, next) => {
     // A new start (a reload, an enable) looks the project up again.
@@ -294,6 +313,8 @@ export const register: Register = on => {
   on('classic.SessionStart', async ($, e, next) => {
     const r = await next(e)
     if (e.agent_id !== undefined) return r
+    // A new transcript has none of the states the old one got.
+    if (e.source !== SAME_TRANSCRIPT) state.logged = ''
     await ensureLocated($, state)
     return withMemory($, state, r)
   })

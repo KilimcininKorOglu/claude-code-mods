@@ -56,8 +56,10 @@ type World = {
   /** A string is a reply the fork answered with; a fork result is answered as it is. */
   replies: (string | ModelForkResult)[]
   prompts: string[]
+  /** The transcript's event lines. */
   logs: string[]
-  statuses: (string | undefined)[]
+  /** The transcript's state lines, the ones that end with the clock. */
+  lines: string[]
   clock: MockClock
   /** The directory the session started in, `session.cwd` when unset. */
   root?: string
@@ -66,6 +68,9 @@ type World = {
   /** When set, git answers by the directory it is asked from: the deepest of these top levels that holds it. */
   tops?: string[]
 }
+
+/** A state line ends with the clock; an event line does not. */
+const STATE_LINE = / · (?:\w{3} )?\d\d:\d\d$/
 
 const answer = (exitCode: number, stdout: string) => ({ value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode, stdout, stderr: '' } })
 
@@ -80,7 +85,7 @@ function gitAnswer(w: World, argv: readonly string[], dir: string) {
 
 function world(on: On, files: Record<string, string> = {}): World {
   const clock = mock.clock(on, { now: Date.parse('2026-09-18T12:00:00Z') })
-  const w: World = { files: new Map(Object.entries(files)), replies: [], prompts: [], logs: [], statuses: [], clock }
+  const w: World = { files: new Map(Object.entries(files)), replies: [], prompts: [], logs: [], lines: [], clock }
   mock.env(on, { HOME: '/Users/u' })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.root', () => ({ value: w.root ?? session.cwd }))
@@ -100,6 +105,10 @@ function world(on: On, files: Record<string, string> = {}): World {
     w.files.set(e.path, e.text)
     return { value: undefined }
   })
+  on('fs.list', (_, e) => ({
+    value: [...w.files.keys()].filter(p => p.startsWith(`${e.path}/`)).map(p => ({ name: p.slice(e.path.length + 1), kind: 'file' as const, size: 0, mtimeMs: 0, isLink: false })),
+  }))
+  on('classic.SessionStart', () => ({}))
   // A fork takes one second of the mock clock, so a test can end turns while it runs.
   on('model.fork', async (_, e) => {
     w.prompts.push(e.prompt)
@@ -108,11 +117,7 @@ function world(on: On, files: Record<string, string> = {}): World {
     return { value: typeof reply === 'string' ? { isAnswered: true, text: reply, usage } : reply }
   })
   on('ui.log', (_, e) => {
-    if (e.to !== 'debug') w.logs.push(e.text)
-    return { value: undefined }
-  })
-  on('ui.status', (_, e) => {
-    w.statuses.push(e.text)
+    if (e.to !== 'debug') (STATE_LINE.test(e.text) ? w.lines : w.logs).push(e.text)
     return { value: undefined }
   })
   return w
@@ -129,13 +134,15 @@ async function turnOf($: Engine, kind: string, t: TurnCompleteInput = turn(), to
 const spoken = ($: Engine, t: TurnCompleteInput = turn()): Promise<void> => turnOf($, 'composer', t)
 
 /** The save runs unawaited, so the test moves the clock past each fork before it looks. */
-async function settled(w: World, statuses: number): Promise<void> {
-  for (let i = 0; i < statuses; i++) await w.clock.advance(1000)
-  expect(w.statuses.length, 'the save did not finish').toBeGreaterThanOrEqual(statuses)
+async function settled(w: World, forks: number): Promise<void> {
+  for (let i = 0; i < forks; i++) await w.clock.advance(1000)
 }
 
+/** A main-loop session start of `source`. */
+const started = ($: Engine, source: string): Promise<unknown> => $.classic.SessionStart({ source } as never)
+
 describe('memory-save', () => {
-  test('adds a rule to MEMORY.md and shows it on the status line and in the log', async ($, on) => {
+  test('adds a rule to MEMORY.md and names it in the transcript once, with no state line', async ($, on) => {
     const w = world(on, { [FILE]: OLD })
     w.replies.push('{"ops":[{"op":"add","section":"CRITICAL RULES","text":"- Use pnpm."}],"topics":[]}')
     await $.session.start(session)
@@ -143,12 +150,49 @@ describe('memory-save', () => {
     await settled(w, 1)
     expect(w.files.get(FILE)).toContain('- Run `make test` before a commit.\n- Use pnpm.\n')
     expect(w.logs).toEqual(['MEMORY.md: 1 added'])
-    expect(w.statuses.at(-1)).toMatch(/^\+1 · \d\d:\d\d$/)
-    expect(w.statuses[0]).toMatch(/^saving… · \d\d:\d\d$/)
+    // The running save passes, and the change's own line already says what it wrote.
+    expect(w.lines).toEqual([])
     expect(w.prompts[0]).toContain('<memory_file>\n# app')
   })
 
-  withSidebar('an open sidebar takes the save state and the status line stays clear', async ($, on) => {
+  test('with no sidebar, a save writes a state line only when its state changes', async ($, on) => {
+    const w = world(on, { [FILE]: OLD })
+    w.replies.push(
+      '{"ops":[]}',
+      '{"ops":[]}',
+      { isAnswered: false, reason: 'api-error', status: 529, error: 'overloaded', usage },
+      { isAnswered: false, reason: 'api-error', status: 529, error: 'overloaded', usage },
+      { isAnswered: false, reason: 'empty-reply', usage },
+      '{"ops":[]}',
+    )
+    await $.session.start(session)
+    for (let i = 1; i <= 6; i++) {
+      await spoken($)
+      await settled(w, 1)
+    }
+    expect(w.lines).toHaveLength(4)
+    expect(w.lines[0]).toMatch(/^no change · /)
+    expect(w.lines[1]).toMatch(/^error: the fork got an API error, 529 \(overloaded\) · /)
+    expect(w.lines[2]).toMatch(/^error: the fork replied with no text · /)
+    expect(w.lines[3]).toMatch(/^no change · /)
+  })
+
+  test('a clear, a resume and a fork write the state into the new transcript, a compaction does not', async ($, on) => {
+    const w = world(on, { [FILE]: OLD })
+    w.replies.push(...Array.from({ length: 5 }, () => '{"ops":[]}'))
+    await $.session.start(session)
+    await spoken($)
+    await settled(w, 1)
+    for (const source of ['compact', 'clear', 'resume', 'fork']) {
+      await started($, source)
+      await spoken($)
+      await settled(w, 1)
+    }
+    expect(w.lines).toHaveLength(4)
+    expect(w.lines.every(l => l.startsWith('no change · '))).toBe(true)
+  })
+
+  withSidebar('an open sidebar takes the save state and the transcript gets no state line', async ($, on) => {
     const w = world(on, { [FILE]: OLD })
     const bar: Bar = { open: true, sections: [] }
     seatSidebar(on, bar)
@@ -162,7 +206,7 @@ describe('memory-save', () => {
     expect(bar.sections.at(-1)?.lines[0]).toMatch(/^\+1 · \d\d:\d\d$/)
     // The second line is the transcript line the same save wrote, without the section's own name.
     expect(bar.sections.at(-1)?.lines[1]).toBe('1 added')
-    expect(w.statuses.every(s => s === undefined)).toBe(true)
+    expect(w.lines).toEqual([])
   })
 
   test('a reload after a cd keeps saving to the memory of the project the session started in', async ($, on) => {
@@ -176,7 +220,7 @@ describe('memory-save', () => {
       w.replies.push(`{"ops":[{"op":"add","section":"CRITICAL RULES","text":"- Rule ${i}."}]}`)
       await $.session.start({ ...session, cwd })
       await spoken($)
-      await settled(w, 2 * (i + 1))
+      await settled(w, 1)
       expect(w.files.get(FILE), cwd).toContain(`- Rule ${i}.\n`)
     }
     expect([...w.files.keys()]).toEqual([FILE])
@@ -213,7 +257,8 @@ describe('memory-save', () => {
     await settled(w, 1)
     expect(w.files.size).toBe(0)
     expect(w.logs).toEqual([])
-    expect(w.statuses.at(-1)).toMatch(/^no change · /)
+    expect(w.lines).toHaveLength(1)
+    expect(w.lines[0]).toMatch(/^no change · /)
   })
 
   test('puts a file out of the template into it before the fork reads it, and keeps the old file', async ($, on) => {
@@ -228,7 +273,7 @@ describe('memory-save', () => {
     expect(w.prompts[0]).toContain('## Architecture & Config Facts\n\n### Unsorted: Overview\n\n- Old fact.\n\n## Active Warnings')
     expect(w.prompts[0]).toContain('MANDATORY SORT')
     expect(w.files.get(FILE)).toContain('## Active Warnings\n\n- New warning.\n\n## Topic Files')
-    expect(w.statuses.at(-1)).toMatch(/^\+1 · /)
+    expect(w.logs[1]).toBe('MEMORY.md: 1 added')
   })
 
   test('appends to a topic file and lists it', async ($, on) => {
@@ -241,14 +286,14 @@ describe('memory-save', () => {
     expect(w.files.get(FILE)).toContain('## Topic Files\n\n- `history.md`.\n')
   })
 
-  test('leaves an unreadable reply to the next turn: no status line, one transcript line', async ($, on) => {
+  test('leaves an unreadable reply to the next turn: no state line, one transcript line', async ($, on) => {
     const w = world(on, { [FILE]: OLD })
     w.replies.push('I saved it.')
     await $.session.start(session)
     await spoken($)
     await settled(w, 1)
     expect(w.files.get(FILE)).toBe(OLD)
-    expect(w.statuses.at(-1)).toBeUndefined()
+    expect(w.lines).toEqual([])
     expect(w.logs.at(-1)).toContain("this turn's reply was not read (reply has no JSON object); 2 output tokens")
   })
 
@@ -274,15 +319,15 @@ describe('memory-save', () => {
     )
     await $.session.start(session)
     await spoken($)
-    await settled(w, 2)
+    await settled(w, 1)
     expect(w.files.get(FILE)).toContain('- New.')
-    expect(w.statuses.at(-1)).toMatch(/^\+1 1 skipped · /)
     expect(w.logs).toEqual(['MEMORY.md: 1 added; 1 skipped, not in the file: - **Run `make test` before a commit.**'])
     await spoken($)
-    await settled(w, 4)
+    await settled(w, 1)
     expect(w.prompts[1]).toContain('MANDATORY EXACT COPY')
-    expect(w.statuses.at(-1)).toMatch(/^no change, 1 skipped · /)
     expect(w.logs.at(-1)).toBe('MEMORY.md: no change; 1 skipped, not in the file: - **Gone.**')
+    // Each state already got its own event line.
+    expect(w.lines).toEqual([])
   })
 
   test('shows the error when the fork has nothing to fork yet', async ($, on) => {
@@ -291,7 +336,8 @@ describe('memory-save', () => {
     await $.session.start(session)
     await spoken($)
     await settled(w, 1)
-    expect(w.statuses.at(-1)).toMatch(/^error: the fork had nothing to fork yet/)
+    expect(w.lines).toHaveLength(1)
+    expect(w.lines[0]).toMatch(/^error: the fork had nothing to fork yet/)
   })
 
   test('names the status and kind of an API error, and keeps no failed reply', async ($, on) => {
@@ -300,7 +346,8 @@ describe('memory-save', () => {
     await $.session.start(session)
     await spoken($)
     await settled(w, 1)
-    expect(w.statuses.at(-1)).toMatch(/^error: the fork got an API error, 529 \(overloaded\)/)
+    expect(w.lines).toHaveLength(1)
+    expect(w.lines[0]).toMatch(/^error: the fork got an API error, 529 \(overloaded\)/)
     expect(w.files.has(`${DIR}/memory-save.failed-reply.txt`)).toBe(false)
     expect(w.files.get(FILE)).toBe(OLD)
   })
@@ -311,7 +358,8 @@ describe('memory-save', () => {
     await $.session.start(session)
     await spoken($)
     await settled(w, 1)
-    expect(w.statuses.at(-1)).toMatch(/^error: the fork replied with no text/)
+    expect(w.lines).toHaveLength(1)
+    expect(w.lines[0]).toMatch(/^error: the fork replied with no text/)
   })
 
   test('refuses a bullet over the character cap and keeps the file', async ($, on) => {
@@ -321,7 +369,7 @@ describe('memory-save', () => {
     await spoken($)
     await settled(w, 1)
     expect(w.files.get(FILE)).toBe(OLD)
-    expect(w.statuses.at(-1)).toMatch(/^no change, 1 refused · /)
+    expect(w.lines).toEqual([])
     expect(w.logs.at(-1)).toContain('bullet of 702 characters, the limit is 600')
   })
 
@@ -341,7 +389,7 @@ describe('memory-save', () => {
     await turnOf($, 'task-notification', turn(), ['agent-1'])
     await w.clock.settle()
     expect(w.prompts).toEqual([])
-    expect(w.statuses).toEqual([])
+    expect(w.lines).toEqual([])
   })
 
   test('saves after a turn a plugin started when a main-loop tool ran in it', async ($, on) => {
