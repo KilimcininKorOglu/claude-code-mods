@@ -1,4 +1,0 @@
-{
-  "description": "After an edit that keeps browser data in localStorage or sessionStorage, names each line, so the model stores the data in a cookie instead.",
-  "modules": ["./register.ts"]
-}

@@ -1,4 +1,0 @@
-{
-  "description": "Writes a prompt longer than the limit (2000 characters by default) to a temp file and sends the model its first 200 characters with the path, so one paste does not fill the context.",
-  "modules": ["./register.ts"]
-}

@@ -1,4 +1,0 @@
-{
-  "description": "After a curl or wget an automated-client filter answered 403 or 429, gives the model the browser User-Agent to retry with, and the two cases where it must not.",
-  "modules": ["./register.ts"]
-}

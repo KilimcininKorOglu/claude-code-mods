@@ -1,6 +1,0 @@
-{
-  "description": "Lists the servers a Bash call of the model started in this repository and left listening on a port, with their age and session, and stops one with SIGTERM, then SIGKILL.",
-  "modules": [
-    "./register.ts"
-  ]
-}

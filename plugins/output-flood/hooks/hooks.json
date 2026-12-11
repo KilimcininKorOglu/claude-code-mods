@@ -1,4 +1,0 @@
-{
-  "description": "Measures how much context each Bash command spent and tells the model, past a size limit, which narrower command would have answered the same question.",
-  "modules": ["./register.ts"]
-}

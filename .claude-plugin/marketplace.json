@@ -75,83 +75,6 @@
       ]
     },
     {
-      "name": "gemini-compact",
-      "source": "./plugins/gemini-compact",
-      "description": "Moves compaction from Claude to Gemini: in summary mode Gemini summarizes the conversation and the newest messages stay verbatim, in prune mode every message stays and Gemini keeps, cuts or drops older tool calls. Off until /gemini-compact on; gemini-core holds the key, tier, model and thinking level.",
-      "category": "productivity",
-      "tags": [
-        "mods",
-        "function-hooks",
-        "hooks-module",
-        "compaction",
-        "gemini",
-        "context"
-      ]
-    },
-    {
-      "name": "gemini-advisor",
-      "source": "./plugins/gemini-advisor",
-      "description": "Gives the model a Gemini advisor tool it calls by itself: Gemini reads the conversation and the model's message and answers with a second opinion. Off until /gemini-advisor on; gemini-core holds the key, tier, model and thinking level.",
-      "category": "development",
-      "tags": [
-        "mods",
-        "function-hooks",
-        "hooks-module",
-        "advisor",
-        "gemini",
-        "tools"
-      ]
-    },
-    {
-      "name": "gemini-review",
-      "source": "./plugins/gemini-review",
-      "description": "Has Gemini review every git commit the model runs, from the staged diff and the conversation, and stops a commit with a blocking finding: a bug, data loss, a security hole or a committed secret. Off until /gemini-review on; gemini-core holds the key, tier, model and thinking level.",
-      "category": "development",
-      "tags": [
-        "mods",
-        "function-hooks",
-        "hooks-module",
-        "review",
-        "gemini",
-        "git"
-      ]
-    },
-    {
-      "name": "gemini-core",
-      "source": "./plugins/gemini-core",
-      "description": "Keeps the Gemini keys and tier of every Gemini mod, and each mod's model and thinking level, in one place: adds $.gemini, which builds their Gemini requests, reads the answers and moves to the next key after a quota or key error, and picks a model from Google's list.",
-      "category": "development",
-      "tags": [
-        "mods",
-        "function-hooks",
-        "hooks-module",
-        "gemini",
-        "settings"
-      ]
-    },
-    {
-      "name": "gemini-plan-review",
-      "source": "./plugins/gemini-plan-review",
-      "description": "Has Gemini review each plan before the approval dialog, from the plan and the conversation, and sends a plan with a blocking finding back to the model, at most twice. Off until /gemini-plan-review on; gemini-core holds the key, tier, model and thinking level.",
-      "category": "development",
-      "tags": [
-        "mods",
-        "function-hooks",
-        "hooks-module"
-      ]
-    },
-    {
-      "name": "disk-janitor",
-      "source": "./plugins/disk-janitor",
-      "description": "Measures the build artifacts of the repository, shows the total from 5 GB, and deletes the ones you pick in the /disk-janitor pane; data directories are never listed.",
-      "category": "development",
-      "tags": [
-        "mods",
-        "function-hooks",
-        "hooks-module"
-      ]
-    },
-    {
       "name": "prompt-deck",
       "source": "./plugins/prompt-deck",
       "description": "Learns the short prompts you send often in this project and draws them, with the ones you pin by hand, above the prompt; with the prompt box empty, a digit key sends one at once.",
@@ -188,17 +111,6 @@
       "name": "dep-sentinel",
       "source": "./plugins/dep-sentinel",
       "description": "Checks each package the model installs against its registry and OSV.dev, and stops a missing, brand-new, look-alike, outdated or vulnerable one, naming the latest version.",
-      "category": "development",
-      "tags": [
-        "mods",
-        "function-hooks",
-        "hooks-module"
-      ]
-    },
-    {
-      "name": "edit-loop",
-      "source": "./plugins/edit-loop",
-      "description": "Adds a note to the fifth edit of one file in one turn, so the model re-reads the code path and states the root cause instead of trying again.",
       "category": "development",
       "tags": [
         "mods",
@@ -284,17 +196,6 @@
       ]
     },
     {
-      "name": "prompt-offload",
-      "source": "./plugins/prompt-offload",
-      "description": "Writes a prompt longer than the limit (2000 characters by default) to a temp file and sends the model its first 200 characters with the path, so one paste does not fill the context.",
-      "category": "development",
-      "tags": [
-        "mods",
-        "function-hooks",
-        "hooks-module"
-      ]
-    },
-    {
       "name": "config-parse",
       "source": "./plugins/config-parse",
       "description": "Parses each JSON, YAML, TOML or .env file an Edit or Write touches, notes a parse error at once instead of at the next build, and says so again when a later edit fixes it.",
@@ -309,28 +210,6 @@
       "name": "error-poke",
       "source": "./plugins/error-poke",
       "description": "Sends one continue prompt after a turn an API error killed, so the half-done work carries on instead of the session going idle, at most 99 times in a row by default.",
-      "category": "development",
-      "tags": [
-        "mods",
-        "function-hooks",
-        "hooks-module"
-      ]
-    },
-    {
-      "name": "output-flood",
-      "source": "./plugins/output-flood",
-      "description": "Measures how much context each Bash command spent and tells the model, past a size limit, which narrower command would have answered the same question.",
-      "category": "development",
-      "tags": [
-        "mods",
-        "function-hooks",
-        "hooks-module"
-      ]
-    },
-    {
-      "name": "ua-fallback",
-      "source": "./plugins/ua-fallback",
-      "description": "After a curl or wget an automated-client filter answered 403 or 429, gives the model the browser User-Agent to retry with, and the two cases where it must not.",
       "category": "development",
       "tags": [
         "mods",
@@ -361,53 +240,9 @@
       ]
     },
     {
-      "name": "commit-cadence",
-      "source": "./plugins/commit-cadence",
-      "description": "Names the uncommitted files to you at the end of each turn, and tells the model at the next prompt to commit each finished piece as it lands.",
-      "category": "development",
-      "tags": [
-        "mods",
-        "function-hooks",
-        "hooks-module"
-      ]
-    },
-    {
-      "name": "storage-guard",
-      "source": "./plugins/storage-guard",
-      "description": "After an edit that keeps browser data in localStorage or sessionStorage, names each line, so the model stores the data in a cookie instead.",
-      "category": "development",
-      "tags": [
-        "mods",
-        "function-hooks",
-        "hooks-module"
-      ]
-    },
-    {
       "name": "context-restore",
       "source": "./plugins/context-restore",
       "description": "Hands a skill or command call the current text of its file when the file changed on disk after the session loaded it, and hands the model a rules file or the global CLAUDE.md that changed on disk.",
-      "category": "development",
-      "tags": [
-        "mods",
-        "function-hooks",
-        "hooks-module"
-      ]
-    },
-    {
-      "name": "mcp-doctor",
-      "source": "./plugins/mcp-doctor",
-      "description": "Tells you when an MCP server failed to connect or dropped, with the engine's reason and a reconnect button, and when it is back; claude.ai connectors are left out.",
-      "category": "development",
-      "tags": [
-        "mods",
-        "function-hooks",
-        "hooks-module"
-      ]
-    },
-    {
-      "name": "orphan-server",
-      "source": "./plugins/orphan-server",
-      "description": "Lists the servers a Bash call of the model started in this repository and left listening on a port, with their age and session, and stops one with SIGTERM, then SIGKILL.",
       "category": "development",
       "tags": [
         "mods",
@@ -430,17 +265,6 @@
       "name": "desk-notify",
       "source": "./plugins/desk-notify",
       "description": "Sends a desktop notification when a question or a plan waits for your answer, and when a turn ends or fails.",
-      "category": "development",
-      "tags": [
-        "mods",
-        "function-hooks",
-        "hooks-module"
-      ]
-    },
-    {
-      "name": "ask-autopick",
-      "source": "./plugins/ask-autopick",
-      "description": "Picks the recommended option of a question that waited unanswered for a set time, so a session you left does not stop. Off until you turn it on.",
       "category": "development",
       "tags": [
         "mods",
@@ -482,31 +306,9 @@
       ]
     },
     {
-      "name": "tool-coach",
-      "source": "./plugins/tool-coach",
-      "description": "Stops the model from repeating a tool call that just failed with the same input, until a file or command has changed something.",
-      "category": "development",
-      "tags": [
-        "mods",
-        "function-hooks",
-        "hooks-module"
-      ]
-    },
-    {
       "name": "effort-auto",
       "source": "./plugins/effort-auto",
       "description": "Has a small model rate how hard each prompt is and runs that turn and its subagents at the matching effort, within the levels you allow, on the models whose prompt cache survives an effort change.",
-      "category": "development",
-      "tags": [
-        "mods",
-        "function-hooks",
-        "hooks-module"
-      ]
-    },
-    {
-      "name": "council",
-      "source": "./plugins/council",
-      "description": "Asks a council of models about a hard problem, when the model calls its tool or you run /council <question>: Claude models, and Gemini models when gemini-core has a key, answer in parallel, and the model of the session writes one verdict from their answers.",
       "category": "development",
       "tags": [
         "mods",
