@@ -83,6 +83,7 @@ Reach L3: it reaches the network.
 - The gate reads the command text. A commit through a script or an alias that hides `git commit` is not stopped.
 - In `deny` mode a commit stops while any workflow finding is open, also one in another repository the session edited.
 - A git that does not run at the session's start (not installed, or cut at its time limit) leaves workflows shown against the session's directory, and you read `git did not run, so workflows are shown against <directory>: <reason>` once. A directory git names no repository for is no failure and writes no line. While the mod is off it writes no failure line at all.
+- An open finding outlives `/clear`, a resume and a forked session, because it describes the workflow on disk: its note reaches the new conversation's model, and in `deny` mode the gate still stops.
 - A workflow that is itself a link keeps its own name, so an edit through the link and an edit of the file it points to are two findings.
 
 ## Development

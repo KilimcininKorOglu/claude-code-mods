@@ -83,6 +83,7 @@ Reach L3: network'e erişir.
 - Gate komutun metnini okur. `git commit` komutunu gizleyen bir script ya da alias ile yapılan commit durdurulmaz.
 - `deny` modunda açık bir workflow sorunu olduğu sürece her commit durdurulur. Session'ın düzenlediği başka bir repository'deki sorun da buna dahildir.
 - Session başında git çalışmazsa (kurulu değilse ya da süre sınırında kesilirse) workflow'lar session'ın dizinine göre gösterilir ve size bir kez `git did not run, so workflows are shown against <dizin>: <neden>` satırı gösterilir. Git'in repository bulmadığı bir dizin hata sayılmaz ve satır yazılmaz. Mod kapalıyken hiçbir hata satırı yazılmaz.
+- Açık bir sorun `/clear`, resume ve fork edilen session sonrasında da kalır, çünkü diskteki workflow'un durumunu anlatır. Notu yeni konuşmanın modeline gider. `deny` modunda gate durdurmaya devam eder.
 - Kendisi bir link olan workflow kendi adını korur. Bu yüzden link üzerinden yapılan düzenleme ile link'in gösterdiği dosyanın düzenlenmesi iki ayrı sorun açar.
 
 ## Geliştirme
