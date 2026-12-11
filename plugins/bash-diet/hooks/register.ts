@@ -43,6 +43,8 @@ type State = {
   places?: Places
   /** The read of the places in flight, which a second caller waits for instead of reading again. */
   locating?: Promise<Located>
+  /** The gain line last written to the transcript while the sidebar did not take it. */
+  logged?: string
 }
 
 /**
@@ -137,7 +139,11 @@ function goOnUnlessStopped(call: Call): void {
   if (call.stopped()) throw new StoppedCall()
 }
 
-/** The session's gain in the shared sidebar, or on the status line while the sidebar is closed. */
+/**
+ * The session's gain in the shared sidebar. A pane that does not take it gets the same line in the
+ * transcript, only when its text changed since the last line written there, so a redraw of an unchanged
+ * gain adds nothing; a start with nothing shrunk writes nothing.
+ */
 async function showGain($: EngineInterface, state: State, call?: Call): Promise<void> {
   const text = sessionText(state.calls, state.rawChars, state.shownChars)
   try {
@@ -149,13 +155,17 @@ async function showGain($: EngineInterface, state: State, call?: Call): Promise<
       until: 'session',
       order: 22,
     })
-    if (taken) { $.ui.status(undefined); return }
+    if (taken) return
   } catch (err) {
     // A draw the person's Escape cut belongs to a call that is taken back; any other failure means the
-    // sidebar mod is not installed, and the status line carries the gain.
+    // sidebar mod is not installed, and the transcript carries the gain.
     if (call !== undefined && wasCut(err, call)) throw new StoppedCall()
   }
-  $.ui.status(state.calls === 0 ? undefined : text)
+  if (text === (state.logged ?? sessionText(0, 0, 0))) return
+  // A transcript line cannot be taken back, so a call the person threw away writes none.
+  if (call !== undefined) goOnUnlessStopped(call)
+  state.logged = text
+  $.ui.log(text)
 }
 
 /** The directory the full-output files go in; the first write there makes it. */

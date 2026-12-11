@@ -54,7 +54,11 @@ type World = {
   renameRefused?: true
   /** Removes that reject: `gone` as another window removed the file first, `stuck` with the file still there. */
   removeFails: Map<string, 'gone' | 'stuck'>
+  /** The log lines but the gain, which goes to `gains`. */
   logs: string[]
+  /** The gain lines written to the transcript while no sidebar took them. */
+  gains: string[]
+  /** What the mod put on the status line; AGENTS.md rule 2 leaves it empty. */
   statuses: (string | undefined)[]
   decisions: Record<string, 'allow' | 'ask' | 'deny'>
   /** The command of each permission check the mod asked for. */
@@ -125,7 +129,7 @@ function failingEnv(on: On, fails: (name: string) => boolean, unset: (name: stri
 }
 
 function world(on: On): World {
-  const w: World = { stdout: '', stderr: '', exitCode: 0, files: new Map(), ran: [], procs: [], stats: [], writes: [], removeFails: new Map(), logs: [], statuses: [], decisions: {}, checks: [], mtimes: new Map(), registered: false, clock: mock.clock(on, { now: new Date(2026, 8, 25, 14, 30).getTime() }), store: new Map(), spawned: [], unreadable: new Map(), readFails: new Set() }
+  const w: World = { stdout: '', stderr: '', exitCode: 0, files: new Map(), ran: [], procs: [], stats: [], writes: [], removeFails: new Map(), logs: [], gains: [], statuses: [], decisions: {}, checks: [], mtimes: new Map(), registered: false, clock: mock.clock(on, { now: new Date(2026, 8, 25, 14, 30).getTime() }), store: new Map(), spawned: [], unreadable: new Map(), readFails: new Set() }
   on('store.get', async (_, e) => {
     if (w.storeFails === true) throw new Error('the store is not readable')
     await passPark(w, `store:${e.key}`)
@@ -149,7 +153,11 @@ function world(on: On): World {
     w.registered = true
     return { value: { command: e.name } }
   })
-  on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
+  on('ui.log', (_, e) => {
+    if (/^\d+ result\(s\) shrunk/.test(e.text)) w.gains.push(e.text)
+    else w.logs.push(e.text)
+    return { value: undefined }
+  })
   on('ui.status', (_, e) => { w.statuses.push(e.text); return { value: undefined } })
   on('session.root', async () => {
     if (w.startFails === 'root') throw new Error('the session root is not readable')
@@ -380,7 +388,7 @@ describe('bash-diet', () => {
     w.stdout = NOISY
     const r = await bash($, './build.sh')
     expect(stdoutOf(r)).toBe('step\nretrying (×40)\ndone')
-    expect(w.statuses.at(-1)).toMatch(/^1 result\(s\) shrunk · \d+ → \d+ chars \(−\d+%\) · ~\d+ tokens estimated$/)
+    expect(w.gains.at(-1)).toMatch(/^1 result\(s\) shrunk · \d+ → \d+ chars \(−\d+%\) · ~\d+ tokens estimated$/)
     expect((await $.command.run(run(''))).text).toMatch(/^on · 1 result\(s\) shrunk/)
     expect(w.logs).toEqual([])
     expect(w.registered).toBe(true)
@@ -562,7 +570,7 @@ describe('bash-diet', () => {
     await started($)
     const writes = [...w.writes]
     const files = [...w.files.keys()]
-    const statuses = [...w.statuses]
+    const gains = [...w.gains]
     w.stopped = true
     w.stdout = `${'x'.repeat(600)}\n${'again\n'.repeat(30)}`
     const r = await bash($, './build.sh')
@@ -571,7 +579,7 @@ describe('bash-diet', () => {
     expect(r.text).toBe(stoppedAnswer(w.stdout).text)
     expect(w.writes).toEqual(writes)
     expect([...w.files.keys()]).toEqual(files)
-    expect(w.statuses).toEqual(statuses)
+    expect(w.gains).toEqual(gains)
     expect(w.logs).toEqual([])
     // The next run is filtered and counted as before.
     w.stopped = undefined
@@ -801,7 +809,7 @@ describe('bash-diet', () => {
     w.stdout = NOISY
     await bash($, './build.sh')
     expect((w.files.get(file) ?? '').split('\n')).toEqual([before, expect.stringContaining('"family":"other"')])
-    expect(w.statuses.at(-1)).toMatch(/^2 result\(s\) shrunk/)
+    expect(w.gains.at(-1)).toMatch(/^2 result\(s\) shrunk/)
     expect(w.logs).toEqual([])
   })
 
@@ -993,11 +1001,11 @@ describe('bash-diet', () => {
   test('a locale the mod set does not force a result that saves too little; git\'s own lines come back', async ($, on) => {
     const w = world(on)
     await started($)
-    const statuses = [...w.statuses]
+    const gains = [...w.gains]
     w.stdout = 'On branch main\nnothing to commit, working tree clean\n'
     expect(stdoutOf(await bash($, 'git status'))).toBe('On branch main\nnothing to commit, working tree clean\n')
     expect(w.ran).toEqual(['LC_ALL=C git status'])
-    expect(w.statuses).toEqual(statuses)
+    expect(w.gains).toEqual(gains)
   })
 
   test('a filter that fails after the mod set the locale tells the model the locale it set', async ($, on) => {
@@ -1012,7 +1020,7 @@ describe('bash-diet', () => {
   test('a filter step that fails after the command hands the output over as it came, with a note only for a flag the mod added', async ($, on) => {
     const w = world(on)
     await started($)
-    const statuses = [...w.statuses]
+    const gains = [...w.gains]
     w.malformed = true
     const flagged = await bash($, 'git log') as { result?: { stdout: unknown; stderr: string }; context?: readonly string[] }
     const plain = await bash($, './build.sh') as { result?: { stdout: unknown; stderr: string }; context?: readonly string[] }
@@ -1024,7 +1032,7 @@ describe('bash-diet', () => {
     expect(plain.context).toBe(undefined)
     expect(w.logs.filter(l => l.includes('step failed'))).toEqual([expect.stringMatching(/^the filter step failed, /)])
     // No saving is counted for a result the model got as it came.
-    expect(w.statuses).toEqual(statuses)
+    expect(w.gains).toEqual(gains)
   })
 
   test('a command or a session start that fails beneath the mod reaches the caller as it came, with no line from the mod', async ($, on) => {
@@ -1271,7 +1279,7 @@ describe('bash-diet', () => {
     const second = stdoutOf(await bash($, './build.sh'))
     // Yesterday's record, today's, the result shrunk while the file could not be read, and this one.
     const raw = 2 * old.raw + 2 * NOISY.length, shown = 2 * old.shown + first.length + second.length
-    expect(w.statuses.at(-1)).toBe(`4 result(s) shrunk · ${savingText(raw, shown)}`)
+    expect(w.gains.at(-1)).toBe(`4 result(s) shrunk · ${savingText(raw, shown)}`)
     await bash($, './build.sh')
     const kept = (w.files.get(today) ?? '').split('\n').filter(l => l !== '').map(l => JSON.parse(l) as Record<string, unknown>)
     expect(kept).toHaveLength(3)
@@ -1293,7 +1301,7 @@ describe('bash-diet', () => {
     w.stdout = NOISY
     await bash($, './build.sh')
     // Yesterday's record, today's and this one.
-    expect(w.statuses.at(-1)).toMatch(/^3 result\(s\) shrunk/)
+    expect(w.gains.at(-1)).toMatch(/^3 result\(s\) shrunk/)
     const kept = (w.files.get(today) ?? '').split('\n').filter(l => l !== '').map(l => JSON.parse(l) as Record<string, unknown>)
     expect(kept).toHaveLength(2)
     expect(kept[0]).toEqual(old)
@@ -1323,9 +1331,9 @@ describe('bash-diet', () => {
     expect(kept).toHaveLength(3)
   })
 
-  // AGENTS.md "State mods": the section stands in the sidebar and the status line is cleared while the pane
-  // holds it; a pane that does not take it leaves the saving on the status line.
-  withSidebar('an open pane takes the saving and clears the status line, and a closed one leaves it on the status line', async ($, on) => {
+  // AGENTS.md rule 2: the sidebar decides where a line goes, never whether. A pane that does not take the
+  // section gets the line in the transcript, only when its text changed; the status line is never used.
+  withSidebar('an open pane takes the saving, and a closed one gets it in the transcript once per change, never on the status line', async ($, on) => {
     const w = world(on)
     const bar: Bar = { open: true, sections: [] }
     seatSidebar(on, bar)
@@ -1333,11 +1341,14 @@ describe('bash-diet', () => {
     w.stdout = NOISY
     await bash($, './build.sh')
     expect(bar.sections.at(-1)).toEqual({ key: 'session', title: 'Bash output', lines: [expect.stringMatching(/^1 result\(s\) shrunk/)] })
-    expect(w.statuses).toEqual([undefined, undefined])
+    expect(w.gains).toEqual([])
     bar.open = false
     await bash($, './build.sh')
-    expect(w.statuses.at(-1)).toMatch(/^2 result\(s\) shrunk/)
-    expect(bar.sections).toHaveLength(2)
+    expect(w.gains).toEqual([expect.stringMatching(/^2 result\(s\) shrunk/)])
+    // The status command draws the same gain again: no second line.
+    await $.command.run(run(''))
+    expect(w.gains).toHaveLength(1)
+    expect(w.statuses).toEqual([])
   })
 
   // AGENTS.md rule 8: a git cut at its time limit falls back to the session root, said once.
