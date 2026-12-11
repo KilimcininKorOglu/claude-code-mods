@@ -54,7 +54,7 @@ Reach L0, draws and remembers.
     1. Reads:    each spawn's agent type, description and resolved model, each subagent turn's id, duration, end reason, model and token counts, and the agent id of each model request. It reads no prompt, no answer, no file and no tool result.
     2. Runs:     nothing
     3. Sends:    nothing to the model; the rows and the transcript lines are for the person only
-    4. Persists: in $.store, the on/off setting and the limit; the ledger itself lives in memory and ends with the session
+    4. Persists: in $.store, the on/off setting and the limit; the ledger itself lives in memory and ends with the conversation
     5. Hostile input: the only text drawn is the agent type, the spawn's own description, cut to 40 characters, and the model id the engine reports
 
 ## Limits

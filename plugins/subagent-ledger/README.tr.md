@@ -63,7 +63,7 @@ Reach L0: mod sadece ekrana çizer ve bellekte tutar.
     1. Okur:         her spawn'ın agent type'ını, açıklamasını ve seçilen modelini; her subagent turn'ünün id'sini, süresini, bitiş nedenini, modelini ve token sayılarını; her model isteğinin agent id'sini; prompt, cevap, dosya ya da tool sonucu okumaz
     2. Çalıştırır:   hiçbir şey
     3. Gönderir:     modele hiçbir şey; satırlar ve transcript satırları sadece sizin içindir
-    4. Saklar:       açık/kapalı ayarını ve sınırı $.store içinde; defterin kendisi bellekte tutulur ve session ile birlikte silinir
+    4. Saklar:       açık/kapalı ayarını ve sınırı $.store içinde; defterin kendisi bellekte tutulur ve konuşma bitince silinir
     5. Düşman girdi: ekrana yazılan metinler sadece agent type'ı, spawn'ın kendi açıklaması (40 karaktere kesilmiş) ve engine'in verdiği model id'sidir
 
 ## Sınırlar
