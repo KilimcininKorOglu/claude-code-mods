@@ -61,11 +61,11 @@ Context'in ne kadar dolu olduğu, session'ın maliyeti, son isteğin hangi effor
   - Bir repository dışında satır `git: this folder is not a git repository` gösterir.
   - Git başka bir dilde çalışsa da satır değişmez, çünkü git C locale'i ile çalıştırılır.
 
-**Bir status line.** Sidebar kapalıysa ya da yüklü değilse section'ın yerine status line kullanılır:
+**Bir transcript satırı.** Sidebar kapalıysa ya da yüklü değilse section'ın yerine transcript'e bir satır yazılır:
 
     session-watch: ctx 56% · 557k / 1.0M · $0.11 · CR 557k · CW 502 · CH 99% · main*
 
-Status line şunları gösterir: context doluluğu, maliyet, ana loop'un son isteğinin cache dağılımı (section'daki ctx satırındaki gibi) ve branch. Session'ın bir sonraki isteğine kadar dağılım, transcript'in kaydettiği son cevabın dağılımıdır. Bir git repository'si dışında branch yazılmaz. Branch'ten sonraki `*`, değişiklik içeren bir working tree'yi gösterir. Sidebar section'ı gösterdiği sürece status line temizlenir.
+Satır şunları gösterir: context doluluğu, maliyet, ana loop'un son isteğinin cache dağılımı (section'daki ctx satırındaki gibi) ve branch. Session'ın bir sonraki isteğine kadar dağılım, transcript'in kaydettiği son cevabın dağılımıdır. Bir git repository'si dışında branch yazılmaz. Branch'ten sonraki `*`, değişiklik içeren bir working tree'yi gösterir. Yeni bir satır yalnızca context'in rengi (%50'nin altında yeşil, %80'e kadar sarı, üstünde kırmızı), cache hit'in rengi ya da git durumu (branch veya working tree'nin temiz ya da değişmiş olması) son satırdan farklıysa yazılır. Aynı renk içinde değişen doluluk, maliyet veya cache hit yeni satır yazmaz. Sidebar section'ı gösterdiği sürece transcript'e bir şey yazılmaz.
 
 ## Ne zaman okur
 
@@ -92,7 +92,7 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 ## Kurulumdan sonra
 
 1. Claude Code'u yeniden başlatın.
-2. [sidebar](../sidebar) modunu yükleyin ve `/sidebar` ile açın. Sidebar yoksa mod status line'ı yazar.
+2. [sidebar](../sidebar) modunu yükleyin ve `/sidebar` ile açın. Sidebar yoksa mod durumunu, değiştiğinde transcript'e yazar.
 3. `git` yükleyin. Git yoksa git satırı hatayı gösterir.
 
 ## Nelere erişir
@@ -101,7 +101,7 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 
     ❯ ./register.ts hooks: session.start, turn.step, turn.complete, model.fork, model.complete, session.compact, tool.call{tool=Bash}, command.run{command=session-watch}
     ❯ ./register.ts calls: $.clock.after (via countCall, startTotals), $.clock.every, $.command.register, $.env.get (via configDirOf, readTail), $.fs.exists (via readOthers, readTail, transcriptsOf), $.fs.list (via readOthers, transcriptsOf), $.fs.read (via readOthers), $.fs.stat (via tailWithResponse, transcriptsOf), $.process.run (via livePids, readGit, tailWithResponse), $.process.spawn (via followOne, readTotals), $.session.id, $.session.model (via readNow), $.session.root, $.session.usage (via readNow), $.session.version, $.settings.read (via readTail), $.sidebar.set (via show), $.store.get (via keepTotals, startTotals), $.store.set (via keepTotals)
-    ❯ ./register.ts calls: $.ui.log (via refresh, seedFromTail, seedTotals, startTotals, tryFollow), $.ui.status (via show)
+    ❯ ./register.ts calls: $.ui.log (via readOthers, refresh, seedFromTail, seedTotals, show, startTotals, tryFollow)
     ❯ ./register.ts env writes: nothing
     ❯ ./register.ts env reads: CLAUDE_CODE_EFFORT_LEVEL, CLAUDE_CONFIG_DIR, HOME
 

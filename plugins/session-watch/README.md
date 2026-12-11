@@ -27,11 +27,11 @@ How full the context is, what the session cost, which effort the last request we
 - `sessions`: the other live Claude Code sessions of this machine, which spend the same account's usage limits: how many, the busy ones counted in yellow, the idle ones counted, then each busy one by name on its own indented line (at most three, the rest as `+N more`). Read from Claude Code's registry, `<config dir>/sessions/<pid>.json`; a file whose pid no longer runs (a crashed session leaves it) is left out, checked with one `ps`. No other session writes no line.
 - The git line: the branch (or `detached at <sha>`), the staged, modified, untracked and conflicted files, and the commits ahead of and behind the upstream (`↑1 ↓0`, or `no upstream`). Only the state is coloured: `clean` green, each count of changed files yellow and a conflict red, a commit count yellow above zero and faint at zero, and `no upstream` faint. Outside a repository it reads `git: this folder is not a git repository`, also where git itself speaks another language, because git runs in the C locale.
 
-**A status line** in place of the section while the sidebar is closed or not installed:
+**A transcript line** in place of the section while the sidebar is closed or not installed:
 
     session-watch: ctx 56% · 557k / 1.0M · $0.11 · CR 557k · CW 502 · CH 99% · main*
 
-It holds the context fill, the cost, the cache split of the main loop's last request as the section's ctx line has it, and the branch; the split is the last response's the transcript recorded until the session's next request, and the branch is left out outside a git repository. A `*` after the branch marks a tree with changes. The status line is cleared while the sidebar holds the section.
+It holds the context fill, the cost, the cache split of the main loop's last request as the section's ctx line has it, and the branch; the split is the last response's the transcript recorded until the session's next request, and the branch is left out outside a git repository. A `*` after the branch marks a tree with changes. A new line is written only when the context's colour (green under 50%, yellow up to 80%, red above), the cache hit's colour or the git state (the branch, or a tree that turned clean or changed) differs from the last line, so a fill, a cost or a hit that drifts inside the same colour adds no line. Nothing goes to the transcript while the sidebar holds the section.
 
 ## When it reads
 
@@ -58,7 +58,7 @@ Function hooks are early access. Claude Code loads them by default, so there is 
 ## After installing
 
 1. Restart Claude Code.
-2. Install the [sidebar](../sidebar) mod and open it with `/sidebar`. Without it the mod writes the status line.
+2. Install the [sidebar](../sidebar) mod and open it with `/sidebar`. Without it the mod writes its state to the transcript when it changes.
 3. Install `git`. Without it the git line reads the error.
 
 ## What it can reach
@@ -67,7 +67,7 @@ Validated with `claude plugin validate`:
 
     ❯ ./register.ts hooks: session.start, turn.step, turn.complete, model.fork, model.complete, session.compact, tool.call{tool=Bash}, command.run{command=session-watch}
     ❯ ./register.ts calls: $.clock.after (via countCall, startTotals), $.clock.every, $.command.register, $.env.get (via configDirOf, readTail), $.fs.exists (via readOthers, readTail, transcriptsOf), $.fs.list (via readOthers, transcriptsOf), $.fs.read (via readOthers), $.fs.stat (via tailWithResponse, transcriptsOf), $.process.run (via livePids, readGit, tailWithResponse), $.process.spawn (via followOne, readTotals), $.session.id, $.session.model (via readNow), $.session.root, $.session.usage (via readNow), $.session.version, $.settings.read (via readTail), $.sidebar.set (via show), $.store.get (via keepTotals, startTotals), $.store.set (via keepTotals)
-    ❯ ./register.ts calls: $.ui.log (via refresh, seedFromTail, seedTotals, startTotals, tryFollow), $.ui.status (via show)
+    ❯ ./register.ts calls: $.ui.log (via readOthers, refresh, seedFromTail, seedTotals, show, startTotals, tryFollow)
     ❯ ./register.ts env writes: nothing
     ❯ ./register.ts env reads: CLAUDE_CODE_EFFORT_LEVEL, CLAUDE_CONFIG_DIR, HOME
 
