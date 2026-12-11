@@ -24,8 +24,12 @@ type World = {
   notIgnored: Set<string>
   sizes: Map<string, number>
   removed: string[]
+  /** Transcript lines that report an event, such as a deletion. */
   logs: string[]
-  statuses: (string | undefined)[]
+  /** Transcript lines that report the total's state; each ends in the clock time it was written. */
+  lines: string[]
+  /** How many measurements started: each asks git for the repository first. */
+  scans: number
   panes: UiPane[]
   inGit: boolean
   /** The shell's directory, which a Bash `cd` moves; the session started in `ROOT`. */
@@ -34,7 +38,15 @@ type World = {
   tops?: string[]
 }
 
-const dir = (name: string): FsEntry => ({ name, kind: 'dir', size: 0, mtimeMs: 0, isLink: false })
+/** A state line ends in the clock time it was written; an event line does not. */
+const STATE_LINE = / · \d\d:\d\d$/
+
+/** The state line for a total over 5 GB, written at any clock time. */
+const totalLine = (text: string) => new RegExp(`^${text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')} · /disk-janitor · \\d\\d:\\d\\d$`)
+
+const UNDER = /^no artifacts over 5 GB · \d\d:\d\d$/
+
+const dir = (name: string): FsEntry =>({ name, kind: 'dir', size: 0, mtimeMs: 0, isLink: false })
 
 type Answer = { exitCode: number; stdout: string; stderr: string; isStdoutTruncated: false; isStderrTruncated: false }
 
@@ -49,7 +61,10 @@ function topAnswer(w: World, dir: string): Answer {
 
 function processAnswer(w: World, argv: readonly string[], dir: string): Answer {
   const ok = (stdout: string) => answer(0, stdout)
-  if (argv[1] === 'rev-parse') return topAnswer(w, dir)
+  if (argv[1] === 'rev-parse') {
+    w.scans++
+    return topAnswer(w, dir)
+  }
   if (argv[1] === 'ls-files') return ok(w.ignored)
   if (argv[1] === 'check-ignore') return w.notIgnored.has(argv.at(-1) ?? '') ? answer(1, '') : ok('')
   if (argv[0] === 'du') return ok(argv.slice(3).map(p => `${w.sizes.get(p) ?? 0}\t${p}`).join('\n'))
@@ -74,7 +89,8 @@ function world(on: On): World {
     sizes: new Map([[`${ROOT}/node_modules`, 2 * GB], [`${ROOT}/target`, 4 * GB], [`${ROOT}/dist`, 1024], [`${ROOT}/data/venv`, 512 * 1024]]),
     removed: [],
     logs: [],
-    statuses: [],
+    lines: [],
+    scans: 0,
     panes: [],
     inGit: true,
   }
@@ -89,8 +105,8 @@ function world(on: On): World {
   on('fs.exists', (_, e) => ({ value: w.files.has(e.path) }))
   on('fs.list', (_, e) => ({ value: w.dirs.get(e.path ?? '') ?? [] }))
   on('fs.stat', (_, e) => ({ value: { kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: w.links.has(e.path), realPath: e.path } }))
-  on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
-  on('ui.status', (_, e) => { w.statuses.push(e.text); return { value: undefined } })
+  on('ui.log', (_, e) => { (STATE_LINE.test(e.text) ? w.lines : w.logs).push(e.text); return { value: undefined } })
+  on('classic.SessionStart', () => ({}))
   on('ui.panes', () => ({ value: w.panes }))
   on('ui.open', (_, e) => { w.panes.push({ id: e.id, title: e.title ?? e.id, isShown: true, isFocused: true, isPlaced: true }); return { value: { isPlaced: true as const } } })
   on('ui.close', (_, e) => { w.panes = w.panes.filter(p => p.id !== e.id); return { value: undefined } })
@@ -159,7 +175,8 @@ describe('disk-janitor', () => {
   test('lists the artifacts with their sizes, never a data directory, and shows the total over 5 GB', async ($, on) => {
     const w = world(on)
     await started($, w)
-    expect(w.statuses.at(-1)).toBe('artifacts 6.5 GB · /disk-janitor')
+    expect(w.lines).toHaveLength(1)
+    expect(w.lines[0]).toMatch(totalLine('artifacts 6.5 GB'))
     expect((await $.command.run(run('list'))).text).toBe([
       `${ROOT} · 4 artifact dir(s) · 6.5 GB`,
       'node_modules  2.0 GB',
@@ -180,7 +197,7 @@ describe('disk-janitor', () => {
       lines: [{ text: 'artifacts 6.5 GB · /disk-janitor', parts: [{ text: 'artifacts ' }, { text: '6.5 GB', kind: 'warn' }, { text: ' · /disk-janitor', kind: 'dim' }] }],
       buttons: [{ label: 'clean up', command: 'disk-janitor' }],
     })
-    expect(w.statuses.at(-1)).toBe(undefined)
+    expect(w.lines).toEqual([])
     // The button runs the command as a plugin: it opens the pane, and deletes nothing by itself.
     expect((await $.command.run(run('', { kind: 'plugin' } as PromptOrigin))).text).toBe('pane open: Enter picks a row, the delete button asks twice, Esc closes')
     // The pane's rescan runs on a timer now; it settles before the person picks and deletes.
@@ -192,8 +209,9 @@ describe('disk-janitor', () => {
     await ui.press({ key: 'delete' })
     await ui.press({ key: 'delete' })
     await w.clock.settle()
-    // Under 5 GB the section goes down, so the last write is the clear.
+    // Under 5 GB the section goes down, so the last write is the clear; the open sidebar took it, so the transcript gets no state line.
     expect(bar.cleared).toEqual(['artifacts'])
+    expect(w.lines).toEqual([])
   })
 
   withSidebar('over 20 GB the total is red, and the deletion stands under it', async ($, on) => {
@@ -225,7 +243,9 @@ describe('disk-janitor', () => {
     await w.clock.settle()
     expect(w.removed).toEqual([`${ROOT}/node_modules`, `${ROOT}/data/venv`])
     expect(w.logs).toEqual(['deleted 2 dir(s), 2.5 GB: node_modules (2.0 GB), data/venv (512 MB) · kept, data: data'])
-    expect(w.statuses.at(-1)).toBe(undefined)
+    // The 4 GB left is under 5 GB: the state changed, so the transcript gets one more state line.
+    expect(w.lines).toHaveLength(2)
+    expect(w.lines[1]).toMatch(UNDER)
     // The rescan keeps target unpicked, as the person left it.
     expect((await ui.find({ type: 'Button', key: 'row:target' }))?.props.label).toBe('[ ] target  4.0 GB')
   })
@@ -260,36 +280,70 @@ describe('disk-janitor', () => {
     expect((await $.command.run(run(''))).text).toBe('pane open: Enter picks a row, the delete button asks twice, Esc closes')
     expect((await $.command.run(run(''))).text).toBe('pane closed')
     await w.clock.settle()
-    const measured = w.statuses.length
+    const measured = w.scans
     await $.turn.complete(turn)
     await w.clock.settle()
-    expect(w.statuses.length).toBe(measured)
+    expect(w.scans).toBe(measured)
   })
 
   test('an interactive session measures every 60 s, waits while the delete button is armed, and does nothing outside git', async ($, on) => {
     const w = world(on)
     await started($, w)
-    const measured = w.statuses.length
+    const measured = w.scans
     await w.clock.advance(59_000)
     await w.clock.settle()
-    expect(w.statuses.length).toBe(measured)
+    expect(w.scans).toBe(measured)
     w.inGit = false
     await w.clock.advance(1000)
     await w.clock.settle()
-    expect(w.statuses.length).toBe(measured + 1)
-    expect(w.statuses.at(-1)).toBe(undefined)
+    expect(w.scans).toBe(measured + 1)
+    expect(w.lines.at(-1)).toMatch(UNDER)
     expect((await $.command.run(run('list'))).text).toBe('not measured yet, or not in a git repository')
     w.inGit = true
     await w.clock.advance(60_000)
     await w.clock.settle()
-    expect(w.statuses.at(-1)).toBe('artifacts 6.5 GB · /disk-janitor')
+    expect(w.lines.at(-1)).toMatch(totalLine('artifacts 6.5 GB'))
     // An armed delete button stays armed: the second press deletes, not arms again.
     const ui = await pane($)
     await ui.press({ key: 'delete' })
-    const armed = w.statuses.length
+    const armed = w.scans
     await w.clock.advance(60_000)
     await w.clock.settle()
-    expect(w.statuses.length).toBe(armed)
+    expect(w.scans).toBe(armed)
     expect((await ui.find({ type: 'Button', key: 'delete' }))?.props.label).toBe('Press again to delete 3 dir(s), 6.5 GB')
+  })
+
+  test('with no sidebar, the total goes to the transcript only when its colour changes', async ($, on) => {
+    const w = world(on)
+    await started($, w)
+    const remeasure = async (targetGb: number) => {
+      w.sizes.set(`${ROOT}/target`, targetGb * GB)
+      await w.clock.advance(60_000)
+      await w.clock.settle()
+    }
+    // The same yellow total, then a bigger one that stays yellow: no new line.
+    await remeasure(4)
+    await remeasure(5)
+    // Red from 20 GB; a red total that grows writes nothing more.
+    await remeasure(30)
+    await remeasure(31)
+    // Under 5 GB the total is no longer shown, and the transcript says so once.
+    await remeasure(1)
+    await remeasure(2)
+    expect(w.lines).toHaveLength(3)
+    expect(w.lines[0]).toMatch(totalLine('artifacts 6.5 GB'))
+    expect(w.lines[1]).toMatch(totalLine('over 20 GB: artifacts 32.5 GB'))
+    expect(w.lines[2]).toMatch(UNDER)
+  })
+
+  test('a clear, a resume and a fork write the total into the new transcript, a compaction does not', async ($, on) => {
+    const w = world(on)
+    await started($, w)
+    for (const source of ['compact', 'clear', 'resume', 'fork']) {
+      await $.classic.SessionStart({ source } as never)
+      await w.clock.settle()
+    }
+    expect(w.lines).toHaveLength(4)
+    for (const line of w.lines) expect(line).toMatch(totalLine('artifacts 6.5 GB'))
   })
 })

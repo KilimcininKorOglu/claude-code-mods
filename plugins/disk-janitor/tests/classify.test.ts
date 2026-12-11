@@ -26,7 +26,7 @@ describe('classify', () => {
     expect(parseDu('1048576\t/r/node_modules\n12\t/r/dist\ndu: cannot read x\n')).toEqual(new Map([['/r/node_modules', 1048576], ['/r/dist', 12]]))
   })
 
-  test('sizes and the status line thresholds', async () => {
+  test('sizes and the total line thresholds', async () => {
     expect(sizeText(12)).toBe('12 KB')
     expect(sizeText(512 * 1024)).toBe('512 MB')
     expect(sizeText(3.44 * 1024 * 1024)).toBe('3.4 GB')

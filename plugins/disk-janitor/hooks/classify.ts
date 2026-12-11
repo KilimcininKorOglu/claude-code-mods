@@ -85,7 +85,7 @@ export function sizeText(kb: number): string {
   return `${kb} KB`
 }
 
-/** At this total the status line shows the artifacts, and at the second it says so louder. */
+/** At this total the mod shows the artifacts, and at the second it says so louder. */
 export const WARN_KB = 5 * KB_PER_GB
 export const LOUD_KB = 20 * KB_PER_GB
 
@@ -105,7 +105,7 @@ export function statusTone(totalKb: number): 'warn' | 'error' {
   return totalKb >= LOUD_KB ? 'error' : 'warn'
 }
 
-/** The status line for a total in parts, only the size coloured and the command faint, or undefined under 5 GB. */
+/** The total's line in parts, only the size coloured and the command faint, or undefined under 5 GB. */
 export function statusLine(totalKb: number): Line | undefined {
   if (totalKb < WARN_KB) return undefined
   const head = totalKb >= LOUD_KB ? 'over 20 GB: artifacts ' : 'artifacts '

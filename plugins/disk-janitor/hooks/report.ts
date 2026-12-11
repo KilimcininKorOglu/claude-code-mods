@@ -39,6 +39,16 @@ export function deletedShort(o: Outcome): Line {
   return partsLine(parts)
 }
 
+/** What the transcript says when no total is shown: under 5 GB, or nothing measured. */
+export const NOTHING_SHOWN = 'no artifacts over 5 GB'
+
+/** The transcript line for the total's state, ending in the local clock time it was written. */
+export function stateText(line: Line | undefined, nowMs: number): string {
+  const d = new Date(nowMs)
+  const clock = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+  return `${line?.text ?? NOTHING_SHOWN} · ${clock}`
+}
+
 /**
  * The picks after a new scan: a path listed before keeps the person's choice,
  * a new one starts picked when it is certain.

@@ -1,7 +1,7 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, PromptOrigin, Register } from 'claude-code'
-import { baseName, classOfRule, ignoredDirs, nameRule, parseDu, sizeText, statusLine, type Class, type Line } from './classify'
-import { carriedSelection, deletedShort, listText, reportText, rowText, totalKb, type Outcome } from './report'
+import { baseName, classOfRule, ignoredDirs, nameRule, parseDu, sizeText, statusLine, statusTone, type Class, type Line } from './classify'
+import { carriedSelection, deletedShort, listText, NOTHING_SHOWN, reportText, rowText, stateText, totalKb, type Outcome } from './report'
 import { MAX_FOUND, type Found, type Scan } from './scan'
 
 const PANE_ID = 'disk-janitor'
@@ -23,10 +23,13 @@ type Elements = ReturnType<EngineInterface['ui']['resolve']>
 
 /**
  * The last scan, the paths picked in the pane, whether the delete button was
- * pressed once, whether a scan or a deletion runs, and the last background
- * error.
+ * pressed once, whether a scan or a deletion runs, the last background
+ * error, and the total's state the transcript was last told.
  */
-type State = { scan?: Scan; selected: Set<string>; confirm: boolean; busy: boolean; scannedAt: number; lastError?: string; event?: Line }
+type State = { scan?: Scan; selected: Set<string>; confirm: boolean; busy: boolean; scannedAt: number; lastError?: string; event?: Line; logged: string }
+
+/** The starts that open a new transcript; a first start is drawn by its own scan, a compaction keeps the transcript. */
+const NEW_TRANSCRIPT: readonly string[] = ['clear', 'resume', 'fork']
 
 /** The section this mod owns in the shared sidebar. */
 const SECTION = { consumer: 'disk-janitor', key: 'artifacts' }
@@ -131,8 +134,8 @@ async function removeDir($: EngineInterface, root: string, f: Found): Promise<st
 /**
  * Writes the total into the shared sidebar and answers whether it took it. Under 5 GB there is
  * nothing to show and the section goes down. The section carries the last deletion under the total,
- * faint. A closed sidebar, and a sidebar mod that is not installed, both answer false, so the status
- * line is drawn instead.
+ * faint. A closed sidebar, and a sidebar mod that is not installed, both answer false, so the transcript
+ * gets the state instead.
  */
 async function toSidebar($: EngineInterface, state: State, line: Line | undefined): Promise<boolean> {
   try {
@@ -149,10 +152,21 @@ async function toSidebar($: EngineInterface, state: State, line: Line | undefine
   }
 }
 
-/** Shows the measured total on the one channel that takes it. */
+/**
+ * Shows the measured total in the sidebar, or else in the transcript. The transcript gets a line only
+ * when the total's colour changed (yellow, red, or not shown), never for a size that drifts within it.
+ */
 async function showTotal($: EngineInterface, state: State): Promise<void> {
-  const line = state.scan === undefined ? undefined : statusLine(totalKb(state.scan))
-  $.ui.status((await toSidebar($, state, line)) ? undefined : line?.text)
+  const kb = state.scan === undefined ? 0 : totalKb(state.scan)
+  const line = state.scan === undefined ? undefined : statusLine(kb)
+  if (await toSidebar($, state, line)) {
+    state.logged = NOTHING_SHOWN
+    return
+  }
+  const key = line === undefined ? NOTHING_SHOWN : statusTone(kb)
+  if (key === state.logged) return
+  state.logged = key
+  $.ui.log(stateText(line, await $.clock.now()))
 }
 
 /** Measures the session's repository, shows the total and redraws the pane; a running measurement or deletion is left to finish. */
@@ -308,7 +322,7 @@ function paneTree(els: Elements, state: State, onToggle: (path: string) => void,
 }
 
 export const register: Register = on => {
-  const state: State = { selected: new Set(), confirm: false, busy: false, scannedAt: -Infinity }
+  const state: State = { selected: new Set(), confirm: false, busy: false, scannedAt: -Infinity, logged: NOTHING_SHOWN }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
@@ -319,6 +333,15 @@ export const register: Register = on => {
     })
     refreshInBackground($, state)
     if (e.isInteractive) $.clock.every(TICK_MS, () => tick($, state))
+    return r
+  })
+
+  // A /clear, a resume or a fork opens a new transcript, which gets the total's state again.
+  on('classic.SessionStart', async ($, e, next) => {
+    const r = await next(e)
+    if (e.agent_id !== undefined || !NEW_TRANSCRIPT.includes(e.source)) return r
+    state.logged = NOTHING_SHOWN
+    await showTotal($, state)
     return r
   })
 
