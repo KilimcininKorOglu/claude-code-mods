@@ -8,11 +8,13 @@ Bu mod limitleri session boyunca ekranda tutar ve her reset'e kalan süreyi gös
 
 ## Ne gösterir
 
-**Prompt'un altında bir status line.** Status line her turn'den sonra ve her 60 saniyede bir güncellenir:
+**[sidebar](../sidebar) içinde bir section.** Section her turn'den sonra ve her 60 saniyede bir güncellenir. Her limit için bir satır, altında da hız satırı gösterir:
 
-    limit-watch: 5h 9%, reset in 2h 36m · 7d 15%, reset in 5d 10h · measuring the pace
+    5h 9%, reset in 2h 36m
+    7d 15%, reset in 5d 10h
+    measuring the pace
 
-Son kısım şunlardan biridir:
+Hız satırı şunlardan biridir:
 
 - `5h hits 100% in ~1h 40m`: şu anki hızla bu limit, reset'inden önce dolar. Birden çok limit doluyorsa ilk dolan limit yazılır.
 - `no limit fills before its reset`: şu anki hızla her limit dolmadan önce reset olur ya da hızı sıfırdır.
@@ -21,11 +23,15 @@ Son kısım şunlardan biridir:
 
 Modele özel haftalık limit, 7 günlük limitten sonra modelin adıyla yazılır: `7d Fable 25%, reset in 6d 9h`. Hızı, 7 günlük limitin hızı gibi hesaplanır.
 
-Bir API key ile açılan session hiçbir limit göstermez. Bu durumda status line `no usage limits reported yet` gösterir. Yeni bir session da Claude ilk cevabını verene kadar bu metni gösterir.
+Sadece yüzde renklidir: %80'in altında yeşil, %80'den itibaren sarı, %95'ten itibaren kırmızı. Bu sınırlar pane'deki bar'ın sınırlarıyla aynıdır. Reset'e kalan süre gri renktedir. Hız satırında `limit reached` kırmızı, `hits 100% in` ifadesinin `~<süre>` kısmı sarı renktedir. Hiçbir limit dolmuyorsa satırın tamamı yeşil, hız hâlâ ölçülüyorsa gri renktedir.
 
-**[sidebar](../sidebar) içinde bir section.** Sidebar açıkken bu section status line'ın yerine geçer. Section aynı bilgileri, her limit için bir satırda gösterir. Sadece yüzde renklidir: %80'in altında yeşil, %80'den itibaren sarı, %95'ten itibaren kırmızı. Bu sınırlar pane'deki bar'ın sınırlarıyla aynıdır. Reset'e kalan süre gri renktedir.
+Bir API key ile açılan session hiçbir limit göstermez. Bu durumda section `no usage limits reported yet` gösterir. Yeni bir session da Claude ilk cevabını verene kadar bu metni gösterir.
 
-Limit satırlarının altında hız satırı bulunur: `limit reached` kırmızı, `hits 100% in` ifadesinin `~<süre>` kısmı sarı renktedir. Hiçbir limit dolmuyorsa satırın tamamı yeşil, hız hâlâ ölçülüyorsa gri renktedir. Bu sırada status line temizlenir. Sidebar kapalıysa ya da yüklü değilse status line yukarıdaki gibi kalır.
+**Bir transcript satırı.** Sidebar kapalıysa ya da yüklü değilse section'ın yerine transcript'e bir satır yazılır. Bu satır reset'leri ve dolma zamanını geri sayım olarak değil, saat olarak gösterir:
+
+    limit-watch: 5h 9%, resets 22:40 · 7d 15%, resets Tue 09:00 · measuring the pace
+
+Yeni bir satır yalnızca durum değişince yazılır: bir limitin rengi değişince, bir limit reset olunca, hız satırının söylediği değişince (doluyor, dolmuyor, ölçülüyor, doldu), bir limit eklenince ya da çıkınca, `/limit-watch on` çalışınca ve `/clear`, resume ya da fork ile yeni bir konuşma başlayınca. Yalnızca yüzde veya süre değişirse satır yazılmaz.
 
 **`/limit-watch` ile açılıp kapanan bir pane.** Pane her limit için bir blok gösterir:
 
@@ -36,7 +42,7 @@ Limit satırlarının altında hız satırı bulunur: `limit reached` kırmızı
 
 Bar, pane'in genişliğini doldurur. Bar %80'in altında yeşil, %80'den itibaren sarı, %95'ten itibaren kırmızıdır. Hız ölçülürken hız satırı, ne kadar daha örnek gerektiğini gösterir.
 
-**`/limit-watch on` ve `/limit-watch off`.** Bu komutlar modun bütün izleme işini başlatır ve durdurur. Mod kapalıyken hiçbir örnek alınmaz: status line, sidebar section'ı, pane ve uyarı gösterilmez. Açık bir pane ve sidebar section'ı kaldırılır.
+**`/limit-watch on` ve `/limit-watch off`.** Bu komutlar modun bütün izleme işini başlatır ve durdurur. Mod kapalıyken hiçbir örnek alınmaz: sidebar section'ı, transcript satırı, pane ve uyarı gösterilmez. Açık bir pane ve sidebar section'ı kaldırılır.
 
 Ayar, bütün pencerelerin ortak kullandığı store'da saklanır. Bu yüzden bir pencerede çalıştırılan `off`, diğer pencereleri de ayarı okuyan bir sonraki hook'ta durdurur. Ayar, Claude Code yeniden başlatıldığında da korunur. Mod kapalıyken argümansız `/limit-watch` komutu pane açmaz ve `off.` cevabını verir.
 
@@ -71,7 +77,7 @@ Not, ana loop'un bir sonraki tool sonucuyla gelir. Önce hiçbir tool çalışma
 - Her okuma bir örnektir (`{ at, percent }`) ve `$.store` içinde saklanır. Böylece Claude Code yeniden başlatıldığında hız bilgisi korunur.
 - 5 saatlik limit ve spend limit, hızı örneklerinden hesaplar: yakın bir aralıktaki bütün örneklerden en küçük kareler yöntemiyle geçirilen doğrunun eğimi, saat başına yüzde olarak. Her örnek hesaba katılır. Bu yüzden aralığın iki ucundan birindeki tek bir tam sayı adımı hızı tek başına belirlemez. Aralık, 5 saatlik limit için son bir saat, spend limit için son 24 saattir. Böylece hız, şu anki çalışma temponuzu izler. Hız sadece örnekler en az 10 dakikaya (5 saatlik limit) ya da 2 saate (spend limit) yayıldığında gösterilir. Daha kısa bir aralık, yüzdedeki tek bir adımın iki katına çıkarabileceği bir hız verir.
 - 7 günlük limit ve modele özel her haftalık limit, hızı döngünün şimdiye kadarki ortalaması olarak hesaplar: yüzde, döngünün başından beri geçen süreye bölünür (`resetsAt` eksi 7 gün). Geceler, boş saatler ve hiçbir session'ın çalışmadığı süre de bu süreye dahildir. Bu yüzden bu hız için örnek gerekmez. Hız, döngünün ikinci gününden itibaren gösterilir. Bu kural eklenmeden önce ölçüldü: 2,4 yoğun saatten sonra %4 kullanım, `7d hits 100% in ~2d 8h` olarak okundu, çünkü o saatlerin hızı iki güne aralıksız yayıldı. Aynı okumanın döngü ortalaması limiti yaklaşık 6 günde doldurur.
-- Status line'ın son kısmı, %100'e kalan süreyi `(100 - percent) / pace` ile hesaplar. Bu süreden önce reset olan bir limit dolan limit sayılmaz.
+- Hız satırı, %100'e kalan süreyi `(100 - percent) / pace` ile hesaplar. Bu süreden önce reset olan bir limit dolan limit sayılmaz.
 - `resetsAt` 5 dakikadan fazla kayarsa yeni bir döngü başlar. `resetsAt` değeri olmayan bir limitte yüzde yarım puandan fazla düşerse yeni bir döngü başlar. Yeni bir döngü, o limitin örneklerini ve uyarılarını temizler.
 - Bilinmeyen biçimde saklanmış bir değer tek bir log satırıyla gösterilir ve örnekler baştan başlar.
 
@@ -89,15 +95,15 @@ Modu yerel bir checkout'tan tek bir session için yüklemek için:
 ## Kurulumdan sonra
 
 1. Claude Code'u yeniden başlatın.
-2. Bir Claude aboneliğiyle giriş yapın (`/login`). Bir API key ile açılan session hiçbir limit göstermez ve status line `no usage limits reported yet` olarak kalır.
-3. Bir prompt gönderin. Limitler son API cevabından alınır. Bu yüzden status line ilk cevaptan sonra dolar. Pane'i `/limit-watch` ile açın.
+2. Bir Claude aboneliğiyle giriş yapın (`/login`). Bir API key ile açılan session hiçbir limit göstermez ve section `no usage limits reported yet` olarak kalır.
+3. Bir prompt gönderin. Limitler son API cevabından alınır. Bu yüzden section ilk cevaptan sonra dolar. Pane'i `/limit-watch` ile açın.
 
 ## Nelere erişir
 
 `claude plugin validate` ile doğrulandı:
 
-    ❯ ./register.tsx hooks: session.start, turn.complete, tool.describe{tool=/"^mcp__limit-watch__limits$"/}, tool.check{tool=/"^mcp__limit-watch__limits$"/}, tool.call{tool=/"^mcp__limit-watch__limits$"/}, tool.call, prompt.submit, command.run{command=limit-watch}, ui.render{component=Pane} (default matcher key: plugin)
-    ❯ ./register.tsx calls: $.clock.every, $.clock.now, $.command.register, $.http.fetch (via fetchScoped), $.session.authorize (via fetchScoped), $.session.usage (via sample), $.sidebar.clear (via clearDrawings), $.sidebar.set (via toSidebar), $.store.get, $.store.set (via runCommand, sample), $.tool.register, $.ui.close (via clearDrawings, runCommand), $.ui.invalidate (via sample), $.ui.log, $.ui.open (via runCommand), $.ui.panes (via clearDrawings, runCommand), $.ui.resolve, $.ui.status (via clearDrawings, sample)
+    ❯ ./register.tsx hooks: session.start, turn.complete, classic.SessionStart, tool.describe{tool=/"^mcp__limit-watch__limits$"/}, tool.check{tool=/"^mcp__limit-watch__limits$"/}, tool.call{tool=/"^mcp__limit-watch__limits$"/}, tool.call, prompt.submit, command.run{command=limit-watch}, ui.render{component=Pane} (default matcher key: plugin)
+    ❯ ./register.tsx calls: $.clock.every, $.clock.now, $.command.register, $.http.fetch (via fetchScoped), $.session.authorize (via fetchScoped), $.session.usage (via sample), $.sidebar.clear (via clearDrawings), $.sidebar.set (via toSidebar), $.store.get, $.store.set (via refreshScoped, runCommand, sample, scopedFailed), $.tool.register, $.ui.close (via clearDrawings, runCommand), $.ui.invalidate (via sample), $.ui.log, $.ui.open (via runCommand), $.ui.panes (via clearDrawings, runCommand), $.ui.resolve
 
 Reach L3: mod network'e erişir.
 

@@ -6,11 +6,13 @@ A Claude subscription has a 5-hour limit, a 7-day limit and per-model weekly lim
 
 ## What it shows
 
-**A status line under the prompt**, updated after every turn and every 60 seconds:
+**A section in the [sidebar](../sidebar)**, updated after every turn and every 60 seconds, with one line per limit and the pace line under them:
 
-    limit-watch: 5h 9%, reset in 2h 36m · 7d 15%, reset in 5d 10h · measuring the pace
+    5h 9%, reset in 2h 36m
+    7d 15%, reset in 5d 10h
+    measuring the pace
 
-The last part is one of these:
+The pace line is one of these:
 
 - `5h hits 100% in ~1h 40m`: at the current pace this limit fills before its reset. When more than one limit fills, the first one is named.
 - `no limit fills before its reset`: every limit resets before the current pace fills it, or its pace is flat.
@@ -19,9 +21,15 @@ The last part is one of these:
 
 A per-model weekly limit comes after the 7-day limit, named after its model: `7d Fable 25%, reset in 6d 9h`. It is paced like the 7-day limit.
 
-An API key session reports no limits. The status line then reads `no usage limits reported yet`. A new session also shows this until Claude answers once.
+Only the percentage is coloured (green under 80%, yellow from 80%, red from 95%, the same steps as the pane's bar), and the reset countdown is faint. On the pace line `limit reached` is red and the `~<time>` of `hits 100% in` yellow; the whole line is green when no limit fills and faint while the pace is still measured.
 
-**A section in the [sidebar](../sidebar)** instead of that status line while the sidebar is open: the same parts, one line per limit, with only the percentage coloured (green under 80%, yellow from 80%, red from 95%, the same steps as the pane's bar) and the reset countdown faint, and the pace line under them: `limit reached` red, the `~<time>` of `hits 100% in` yellow, the whole line green when no limit fills and faint while the pace is still measured. The status line is cleared then. With the sidebar closed, or without that mod installed, the status line stays as above.
+An API key session reports no limits. The section then reads `no usage limits reported yet`. A new session also shows this until Claude answers once.
+
+**A transcript line** in place of the section while the sidebar is closed or not installed. It gives the resets and the fill time as clock times, never as a countdown:
+
+    limit-watch: 5h 9%, resets 22:40 · 7d 15%, resets Tue 09:00 · measuring the pace
+
+A new line is written only when the state changes: a limit's colour, a limit's reset, what the pace line says (filling, none filling, measuring, reached), a limit that appears or drops out, `/limit-watch on`, and a new conversation after `/clear`, a resume or a fork. A percentage or a time that drifts writes no line.
 
 **A pane, opened and closed with `/limit-watch`**, with one block per limit:
 
@@ -32,7 +40,7 @@ An API key session reports no limits. The status line then reads `no usage limit
 
 The bar fills the width of the pane. It is green below 80%, yellow from 80% and red from 95%. While the pace is measured, the pace line says how much more sampling it needs.
 
-**`/limit-watch on` and `/limit-watch off`** stop and start the whole watcher. While it is off nothing is sampled: no status line, no sidebar section, no pane and no warnings, and an open pane and the standing section are dropped. The setting lives in the store every window shares, so an `off` in one window also stops the others at their next hook that acts on it, and it survives a restart. While the watcher is off, a bare `/limit-watch` answers `off.` instead of opening the pane.
+**`/limit-watch on` and `/limit-watch off`** stop and start the whole watcher. While it is off nothing is sampled: no sidebar section, no transcript line, no pane and no warnings, and an open pane and the standing section are dropped. The setting lives in the store every window shares, so an `off` in one window also stops the others at their next hook that acts on it, and it survives a restart. While the watcher is off, a bare `/limit-watch` answers `off.` instead of opening the pane.
 
 **A tool the model reads, `mcp__limit-watch__limits`**, listed from the session's start without ToolSearch and run without an approval prompt, because it only reads. Each call samples the limits again, so the model gets them as they stand at that moment, and answers one line per limit:
 
@@ -60,7 +68,7 @@ The note comes with the next tool result of the main loop, or with the next prom
 - Every reading is one sample `{ at, percent }`, kept in `$.store` so that a restart keeps the pace.
 - The 5-hour and spend limits read the pace from their samples: the slope of a least-squares line through every sample of a recent span, in percent per hour. Every sample weighs in, so one step of the whole-number percentage at either end does not set the pace alone. The span is the last hour for the 5-hour limit and the last 24 hours for the spend limit, so the pace follows how you work now. A pace is shown only when its samples span at least 10 minutes (5-hour limit) or 2 hours (spend limit). A shorter span gives a pace that one step of the percentage can double.
 - The 7-day limit and each per-model weekly limit read the pace as the average of its whole cycle so far: the percentage divided by the time since the cycle began, `resetsAt` minus 7 days. Nights and idle hours are part of that time, and so is the time no session ran, so the pace needs no samples. It is shown from the cycle's second day on. Measured before this rule: 4% after 2.4 busy hours read as `7d hits 100% in ~2d 8h`, because the pace of those hours was stretched over two days without a break; the cycle average of the same reading fills the limit in about 6 days.
-- The status line tail uses `(100 - percent) / pace` as the time to 100%. A limit that resets before that time does not count as filling.
+- The pace line uses `(100 - percent) / pace` as the time to 100%. A limit that resets before that time does not count as filling.
 - A new cycle starts when `resetsAt` moves by more than 5 minutes, or, for a limit without `resetsAt`, when the percentage falls by more than half a point. A new cycle clears the samples and the warnings of that limit.
 - A stored value of an unknown shape is reported with one log line, and the samples start over.
 
@@ -78,15 +86,15 @@ Load it from a local checkout for one session:
 ## After installing
 
 1. Restart Claude Code.
-2. Sign in with a Claude subscription (`/login`). A session on an API key reports no limits, and the status line stays at `no usage limits reported yet`.
-3. Send one prompt. The limits come from the last API response, so the status line fills after the first answer. Open the pane with `/limit-watch`.
+2. Sign in with a Claude subscription (`/login`). A session on an API key reports no limits, and the section stays at `no usage limits reported yet`.
+3. Send one prompt. The limits come from the last API response, so the section fills after the first answer. Open the pane with `/limit-watch`.
 
 ## What it can reach
 
 Validated with `claude plugin validate`:
 
-    ❯ ./register.tsx hooks: session.start, turn.complete, tool.describe{tool=/"^mcp__limit-watch__limits$"/}, tool.check{tool=/"^mcp__limit-watch__limits$"/}, tool.call{tool=/"^mcp__limit-watch__limits$"/}, tool.call, prompt.submit, command.run{command=limit-watch}, ui.render{component=Pane} (default matcher key: plugin)
-    ❯ ./register.tsx calls: $.clock.every, $.clock.now, $.command.register, $.http.fetch (via fetchScoped), $.session.authorize (via fetchScoped), $.session.usage (via sample), $.sidebar.clear (via clearDrawings), $.sidebar.set (via toSidebar), $.store.get, $.store.set (via runCommand, sample), $.tool.register, $.ui.close (via clearDrawings, runCommand), $.ui.invalidate (via sample), $.ui.log, $.ui.open (via runCommand), $.ui.panes (via clearDrawings, runCommand), $.ui.resolve, $.ui.status (via clearDrawings, sample)
+    ❯ ./register.tsx hooks: session.start, turn.complete, classic.SessionStart, tool.describe{tool=/"^mcp__limit-watch__limits$"/}, tool.check{tool=/"^mcp__limit-watch__limits$"/}, tool.call{tool=/"^mcp__limit-watch__limits$"/}, tool.call, prompt.submit, command.run{command=limit-watch}, ui.render{component=Pane} (default matcher key: plugin)
+    ❯ ./register.tsx calls: $.clock.every, $.clock.now, $.command.register, $.http.fetch (via fetchScoped), $.session.authorize (via fetchScoped), $.session.usage (via sample), $.sidebar.clear (via clearDrawings), $.sidebar.set (via toSidebar), $.store.get, $.store.set (via refreshScoped, runCommand, sample, scopedFailed), $.tool.register, $.ui.close (via clearDrawings, runCommand), $.ui.invalidate (via sample), $.ui.log, $.ui.open (via runCommand), $.ui.panes (via clearDrawings, runCommand), $.ui.resolve
 
 Reach L3, network.
 
