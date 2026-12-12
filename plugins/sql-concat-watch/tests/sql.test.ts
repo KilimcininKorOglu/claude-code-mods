@@ -1,6 +1,6 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 
-import { bareError, denyText, doneLines, failsClosed, isGuarded, lineOf, modeOf, noteText, placesOf, sidebarLines, sqlLines, stillBuilt } from '../hooks/sql'
+import { bareError, denyText, doneLines, failsClosed, isGuarded, lineOf, modeOf, noteText, placesOf, sectionKey, sidebarLines, sqlLines, stillBuilt } from '../hooks/sql'
 
 tier('user')
 
@@ -156,5 +156,15 @@ describe('sql', () => {
     expect(denyText(['src/db.ts:14'])).toBe(
       'stopped: 1 place(s) build SQL from strings: src/db.ts:14. Pass the values as query parameters (?, $1, :name), then run the command again; there is no way around this gate.',
     )
+  })
+
+  test('a lossy or over-64 path keys apart from one that sanitises the same', () => {
+    // The replace maps `/` to `-`, so two different paths can sanitise to one key; the hash keeps them apart.
+    expect(sectionKey('src/db/q.ts')).not.toBe(sectionKey('src-db-q.ts'))
+    // Two paths past 64 that share their first 64 characters must still key apart, and the key stays within 64.
+    const a = `${'a/'.repeat(40)}one.ts`
+    const b = `${'a/'.repeat(40)}two.ts`
+    expect(sectionKey(a)).not.toBe(sectionKey(b))
+    expect(sectionKey(a).length).toBeLessThanOrEqual(64)
   })
 })

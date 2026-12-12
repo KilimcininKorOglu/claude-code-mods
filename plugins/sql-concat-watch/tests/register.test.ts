@@ -111,7 +111,7 @@ describe('sql-concat-watch', () => {
     await started($)
     w.file = `${QUERY}\n`
     await edit($, 'src/users.ts', 'const q = ""', QUERY)
-    expect(bar.sections).toEqual([{ key: 'src-users.ts', lines: ['src/users.ts:1'] }])
+    expect(bar.sections).toEqual([{ key: 'src-users.ts-79589d49', lines: ['src/users.ts:1'] }])
     expect(w.logs).toEqual([])
   })
 
@@ -189,7 +189,7 @@ describe('sql-concat-watch', () => {
     await edit($, 'src/users.ts', 'const q = ""', QUERY)
     w.file = 'const q = "SELECT * FROM users WHERE id = ?"\n'
     await edit($, 'src/other.ts', 'x', 'const y = 1')
-    expect(bar.sections.at(-1)).toEqual({ key: 'src-users.ts', lines: ['src/users.ts', 'src/users.ts:1'] })
+    expect(bar.sections.at(-1)).toEqual({ key: 'src-users.ts-79589d49', lines: ['src/users.ts', 'src/users.ts:1'] })
   })
 
   test('a partial fix keeps the finding open with the places the file holds now, and a comment closes it', async ($, on) => {
