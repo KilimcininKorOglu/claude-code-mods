@@ -280,17 +280,23 @@ describe('prompt-deck', () => {
 
   test('a git that cannot run is reported, while a clean no-repo and off stay silent', async ($, on) => {
     const w = world(on)
-    // A clean "not a git repository" (git exits 128) is the documented fallback, not a failure: no line.
-    w.top = '/Users/elsewhere'
+    // Off plus a git that cannot run: the mod writes nothing (rule 1).
+    w.store.enabled = false
+    w.gitFails = true
     await started($)
     expect(w.logs).toEqual([])
-    // git missing (the process cannot run at all): the root is a guess, reported once while on.
-    w.gitFails = true
+    // Turned on, the guessed root is reported once; a reload with git still broken does not repeat it.
+    w.store.enabled = true
     await $.session.start({ surface: null, isInteractive: true, cwd: '/Users/u/app' })
-    expect(w.logs.some(l => l.includes('project root'))).toBe(true)
-    // Off writes nothing, not even this line.
+    await $.session.start({ surface: null, isInteractive: true, cwd: '/Users/u/app' })
+    const reported = w.logs.filter(l => l.includes('project root'))
+    expect(reported).toHaveLength(1)
+    // Rule 11: the engine prints the mod name in front, so the line itself must not repeat it.
+    expect(reported[0]).not.toContain('prompt-deck')
+    // A clean "not a git repository" (git exits non-zero) is the fallback, not a failure: no line.
     w.logs.length = 0
-    w.store.enabled = false
+    w.gitFails = undefined
+    w.top = '/Users/elsewhere'
     await $.session.start({ surface: null, isInteractive: true, cwd: '/Users/u/app' })
     expect(w.logs).toEqual([])
   })

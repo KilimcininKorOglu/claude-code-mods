@@ -13,7 +13,7 @@ type Elements = ReturnType<EngineInterface['ui']['resolve']>
  * The deck of this project as last read or written, so a band draw reads no store; the project's name
  * the person reads, and its root path, which keys the store, so two checkouts of one name keep two decks.
  */
-type State = { counts: Counts; pins: string[]; enabled: boolean; project: string; root: string }
+type State = { counts: Counts; pins: string[]; enabled: boolean; project: string; root: string; rootReported: boolean }
 
 /** The person's own prompts: typed at the terminal or sent from a phone. */
 function isPersons(origin: PromptOrigin): boolean {
@@ -25,15 +25,15 @@ function isPersons(origin: PromptOrigin): boolean {
  * reload runs the session start again at the shell's directory, which a Bash `cd` moved, so git is asked
  * from `$.session.root()`, never from `$.session.cwd()`.
  */
-async function resolveRoot($: EngineInterface): Promise<{ root: string; failed?: string }> {
+async function resolveRoot($: EngineInterface): Promise<{ root: string; failed: boolean }> {
   const start = await $.session.root()
   try {
     const r = await $.process.run(['git', 'rev-parse', '--show-toplevel'], { cwd: start, timeoutMs: 10_000 })
     // A non-zero exit is git saying there is no repository: the session's directory is the project.
-    return r.exitCode === 0 && r.stdout.trim() !== '' ? { root: r.stdout.trim() } : { root: start }
-  } catch (err) {
+    return r.exitCode === 0 && r.stdout.trim() !== '' ? { root: r.stdout.trim(), failed: false } : { root: start, failed: false }
+  } catch {
     // git is missing or the command could not run: the root is a guess, so the caller reports it.
-    return { root: start, failed: String(err) }
+    return { root: start, failed: true }
   }
 }
 
@@ -161,7 +161,7 @@ function bandTree(els: Elements, prompts: readonly string[], columns: number, on
 }
 
 export const register: Register = on => {
-  const state: State = { counts: {}, pins: [], enabled: true, project: '', root: '' }
+  const state: State = { counts: {}, pins: [], enabled: true, project: '', root: '', rootReported: false }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
@@ -170,8 +170,12 @@ export const register: Register = on => {
     state.root = resolved.root
     state.project = projectName(state.root)
     await loadDeck($, state)
-    // A root git could not find is a guess; report it once, unless the mod is off (rule 1).
-    if (resolved.failed !== undefined && state.enabled) $.ui.log(`could not find the project root (${resolved.failed}); using ${state.project}`)
+    // A root git could not find is a guess; report it once while on (rule 1), not again on a reload.
+    if (!resolved.failed) state.rootReported = false
+    else if (state.enabled && !state.rootReported) {
+      $.ui.log(`could not find the project root; using the session directory ${state.project}`)
+      state.rootReported = true
+    }
     $.ui.invalidate('ui.render')
     return r
   })
