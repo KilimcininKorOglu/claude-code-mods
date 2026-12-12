@@ -240,8 +240,11 @@ export const register: Register = on => {
       state.pins.delete(e.agentId)
       return next(e)
     }
+    // Read the store so an off from another window clears the section here (readSettings runs turnOff)
+    // instead of this turn's end redrawing it as the last turn.
+    await readSettings($, state)
     state.rating = undefined
-    if (state.current !== undefined) {
+    if (state.enabled && state.current !== undefined) {
       state.last = state.current
       state.current = undefined
       await drawLine($, state, false)

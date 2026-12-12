@@ -339,3 +339,22 @@ withSidebar('an open sidebar holds this turn\'s effort while it runs and the las
   await $.command.run(run('off'))
   expect(cleared).toEqual([{ consumer: 'effort-auto', key: 'effort' }])
 })
+
+withSidebar('a turn that ends after another window turned the mod off clears the section instead of drawing it', async ($, on) => {
+  const w = world(on)
+  const sections: { lines: { text: string }[] }[] = []
+  const cleared: unknown[] = []
+  on('sidebar.set', (_, e) => { sections.push(e as never); return { value: true } })
+  on('sidebar.clear', (_, e) => { cleared.push(e); return { value: undefined } })
+  await started($)
+  await prompt($, 'hard work')
+  await step($)
+  // Another window turns the mod off while the turn runs; the store is shared.
+  w.store.set('enabled', false)
+  await turnEnds($)
+  // Rule 1: an off mod writes no section. The turn's end reads the store, finds it off and clears.
+  expect(sections.map(s => s.lines.map(l => l.text).join(' | '))).toEqual([
+    'this turn max · session high | allowed low · medium · high · xhigh · max',
+  ])
+  expect(cleared).toEqual([{ consumer: 'effort-auto', key: 'effort' }])
+})
