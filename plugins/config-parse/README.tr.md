@@ -67,6 +67,7 @@ Reach L2: mod dosya okur ve bir process çalıştırır.
 - Yorumlu bir JSON dosyası, modun tanımadığı bir adla kaydedilmişse bozuk olarak gösterilir. Bu, 1. maddedeki listenin dışındaki bir `.json` adıdır. Böyle bir dosya katı kurallarla okunur.
 - YAML ve TOML için `python3` gerekir. `python3` olmayan bir bilgisayarda bu dosyalar hiçbir zaman kontrol edilmez.
 - Edit ve Write dışında yapılan bir düzenleme fark edilmez, örneğin Bash'te çalışan bir `sed`.
+- Session başında git çalışmazsa (kurulu değilse ya da süre sınırında kesilirse) dosyalar session'ın dizinine göre gösterilir ve size bir kez `git did not run, so files are shown against <dizin>: <neden>` satırı gösterilir. Git'in repository bulmadığı bir dizin hata sayılmaz ve satır yazılmaz. Mod kapalıyken hiçbir hata satırı yazılmaz.
 
 ## Geliştirme
 

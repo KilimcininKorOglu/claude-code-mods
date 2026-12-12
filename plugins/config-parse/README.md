@@ -67,6 +67,7 @@ Reach L2: it reads files and runs a process.
 - A JSON file with comments under a name the mod does not know as JSON with comments (a `.json` name outside the list in item 1) is reported as broken, because that name is read strictly.
 - YAML and TOML need `python3`; on a machine without it those files are never checked.
 - An edit made outside Edit and Write, for example by a Bash `sed`, is not seen.
+- A git that does not run at the session's start (not installed, or cut at its time limit) leaves files shown against the session's directory, and you read `git did not run, so files are shown against <directory>: <reason>` once. A directory git names no repository for is no failure and writes no line. While the mod is off it writes no failure line at all.
 
 ## Development
 
