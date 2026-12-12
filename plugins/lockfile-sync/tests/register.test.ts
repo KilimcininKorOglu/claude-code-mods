@@ -252,6 +252,19 @@ describe('lockfile-sync', () => {
     expect(r.context?.[0]).toContain('changes düzen/package.json but not package-lock.json')
   })
 
+  // Rule 8: a git that cannot name the repository at the session start leaves files shown against the session's
+  // directory; the person learns it once while the mod is on, and nothing while off (rule 1).
+  test('a session start whose git cannot run names the fallback once while on, nothing while off', async ($, on) => {
+    const w = world(on)
+    w.gitThrows = true
+    await $.session.start({ surface: null, isInteractive: true, cwd: ROOT })
+    expect(w.logs.filter(l => l.includes('git did not run, so files are shown against'))).toHaveLength(1)
+    w.store.set('enabled', false)
+    w.logs.length = 0
+    await $.session.start({ surface: null, isInteractive: true, cwd: ROOT })
+    expect(w.logs).toEqual([])
+  })
+
   // README item 1: a commit run through bash -c, or one whose message names a flag, is a commit like any other.
   test('a commit run through bash -c or with a flag in its message gets the note', async ($, on) => {
     const w = world(on)

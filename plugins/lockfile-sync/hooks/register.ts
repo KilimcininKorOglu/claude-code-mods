@@ -62,14 +62,15 @@ async function shownAll($: EngineInterface, state: State): Promise<Stale[]> {
  * The repository the session started in, so a session opened in a subdirectory still names its own files
  * bare; the session's own directory where git does not answer.
  */
-async function homeRootOf($: EngineInterface, start: string): Promise<string> {
+async function homeRootOf($: EngineInterface, start: string): Promise<{ root: string; failed?: string }> {
   try {
     const top = await $.process.run(['git', 'rev-parse', '--show-toplevel'], { cwd: start, timeoutMs: 10_000 })
     const root = top.stdout.trim()
-    return top.exitCode === 0 && root !== '' ? root : start
-  } catch {
-    // No git here, or the command did not run: only the session's own directory counts as its repository.
-    return start
+    // A non-zero exit is git saying this is no repository, not a failure to report: the session's directory counts.
+    return { root: top.exitCode === 0 && root !== '' ? root : start }
+  } catch (err) {
+    // The command did not run: paths fall back to the session's own directory, and the start reports it once.
+    return { root: start, failed: `git did not run, so files are shown against ${start}: ${failureLine(err as { message?: string })}` }
   }
 }
 
@@ -507,13 +508,17 @@ async function bashFailed($: EngineInterface, state: State, command: string, why
  * command in place. Every failure is thrown afterwards in one error for the hook's `.catch` to report.
  */
 async function startSteps($: EngineInterface, state: State): Promise<void> {
+  let gitFailed: string | undefined
   const settled = await Promise.allSettled([
     $.command.register({ name: 'lockfile-sync', description: 'Manifests a commit changes without their lockfile: status, on, off, mode note | deny (lockfile-sync)', argumentHint: '[on | off | mode note | mode deny]' }),
     readSettings($, state),
     // The directory the session started in: a reload runs the start again at the shell's directory, which a Bash
     // `cd` moved, in `e.cwd` and in `$.session.cwd()` alike.
-    $.session.root().then(async start => { state.home = await homeRootOf($, start) }),
+    $.session.root().then(async start => { const home = await homeRootOf($, start); state.home = home.root; gitFailed = home.failed }),
   ])
+  // A git that could not name the repository leaves files shown against the session's directory: say so once while
+  // the mod is on (rule 8), and nothing while off (rule 1).
+  if (state.enabled && gitFailed !== undefined) logOnce($, state, 'repository root', gitFailed)
   const failed = settled.filter((s): s is PromiseRejectedResult => s.status === 'rejected')
   if (failed.length > 0) throw new Error(failed.map(f => failureLine(f.reason as { message?: string })).join('; '))
 }
