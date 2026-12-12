@@ -91,6 +91,8 @@ async function aliasEnv($: EngineInterface): Promise<Route['env']> {
  */
 async function readSettings($: EngineInterface, state: State): Promise<void> {
   const was = state.enabled
+  const hadPlan = state.route.plan
+  const hadCode = state.route.code
   state.enabled = (await $.store.get(ENABLED_KEY)) === true
   const plan = storedModel(await $.store.get(PLAN_KEY), DEFAULT_PLAN)
   const code = storedModel(await $.store.get(CODE_KEY), DEFAULT_CODE)
@@ -100,6 +102,8 @@ async function readSettings($: EngineInterface, state: State): Promise<void> {
   // status names the mode at once. Not on the first read: a session starts with no known mode until its
   // first prompt, and that read only learns the stored setting.
   if (!was && state.enabled && state.started) return seedMode($, state)
+  // A model another window set reaches the open section here, as `/plan-split plan|code` would redraw it.
+  if (state.enabled && state.inSidebar && (plan !== hadPlan || code !== hadCode)) await draw($, state)
 }
 
 const sidesText = (route: Route): string => `plan mode on ${resolved(route.plan, route.env)}, every other mode on ${resolved(route.code, route.env)}`

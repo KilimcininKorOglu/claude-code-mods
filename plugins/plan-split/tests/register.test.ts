@@ -284,6 +284,24 @@ describe('plan-split', () => {
     await $.command.run(run('off'))
     expect(cleared).toEqual(['models'])
   })
+
+  withSidebar('a plan model another window changed redraws the open section at the next read', async ($, on) => {
+    const w = world(on)
+    const sections: { text: string }[][] = []
+    on('sidebar.set', (_, e) => {
+      sections.push((e as unknown as { lines: { text: string }[] }).lines)
+      return { value: true }
+    })
+    on('sidebar.clear', () => ({ value: undefined }))
+    await started($)
+    await planTool($, 'EnterPlanMode')
+    await step($)
+    expect(sections.at(-1)?.map(l => l.text)).toEqual(['plan · claude-fable-5-1[1m]', 'plan fable · code opus'])
+    // Another window changes the plan model; this window reads it at its next command.
+    w.store.set('plan', 'haiku')
+    await $.command.run(run(''))
+    expect(sections.at(-1)?.map(l => l.text)).toEqual(['plan · claude-fable-5-1[1m]', 'plan haiku · code opus'])
+  })
 })
 
 describe('the planla trigger (a prompt that starts with the word planla enters plan mode)', () => {
