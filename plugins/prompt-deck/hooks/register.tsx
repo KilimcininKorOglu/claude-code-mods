@@ -25,14 +25,15 @@ function isPersons(origin: PromptOrigin): boolean {
  * reload runs the session start again at the shell's directory, which a Bash `cd` moved, so git is asked
  * from `$.session.root()`, never from `$.session.cwd()`.
  */
-async function resolveRoot($: EngineInterface): Promise<string> {
+async function resolveRoot($: EngineInterface): Promise<{ root: string; failed?: string }> {
   const start = await $.session.root()
   try {
     const r = await $.process.run(['git', 'rev-parse', '--show-toplevel'], { cwd: start, timeoutMs: 10_000 })
-    return r.exitCode === 0 && r.stdout.trim() !== '' ? r.stdout.trim() : start
-  } catch {
-    // git is missing, or the command did not run: the session's directory is the project.
-    return start
+    // A non-zero exit is git saying there is no repository: the session's directory is the project.
+    return r.exitCode === 0 && r.stdout.trim() !== '' ? { root: r.stdout.trim() } : { root: start }
+  } catch (err) {
+    // git is missing or the command could not run: the root is a guess, so the caller reports it.
+    return { root: start, failed: String(err) }
   }
 }
 
@@ -165,9 +166,12 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const r = await next(e)
     await $.command.register({ name: 'prompt-deck', description: 'Prompts you send often in this project, on the keys 1-5: list, add <text>, remove <n>, clear, on, off (prompt-deck)', argumentHint: '[list | add <text> | remove <n> | clear | on | off]' })
-    state.root = await resolveRoot($)
+    const resolved = await resolveRoot($)
+    state.root = resolved.root
     state.project = projectName(state.root)
     await loadDeck($, state)
+    // A root git could not find is a guess; report it once, unless the mod is off (rule 1).
+    if (resolved.failed !== undefined && state.enabled) $.ui.log(`could not find the project root (${resolved.failed}); using ${state.project}`)
     $.ui.invalidate('ui.render')
     return r
   })

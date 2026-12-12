@@ -277,4 +277,21 @@ describe('prompt-deck', () => {
     expect((await $.command.run(run('add fresh'))).text).toBe('pinned at 1 of 5')
     expect(w.store['pins:/Users/u/app']).toEqual(['fresh'])
   })
+
+  test('a git that cannot run is reported, while a clean no-repo and off stay silent', async ($, on) => {
+    const w = world(on)
+    // A clean "not a git repository" (git exits 128) is the documented fallback, not a failure: no line.
+    w.top = '/Users/elsewhere'
+    await started($)
+    expect(w.logs).toEqual([])
+    // git missing (the process cannot run at all): the root is a guess, reported once while on.
+    w.gitFails = true
+    await $.session.start({ surface: null, isInteractive: true, cwd: '/Users/u/app' })
+    expect(w.logs.some(l => l.includes('project root'))).toBe(true)
+    // Off writes nothing, not even this line.
+    w.logs.length = 0
+    w.store.enabled = false
+    await $.session.start({ surface: null, isInteractive: true, cwd: '/Users/u/app' })
+    expect(w.logs).toEqual([])
+  })
 })
