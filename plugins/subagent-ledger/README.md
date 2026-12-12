@@ -55,7 +55,7 @@ Reach L0, draws and remembers.
     2. Runs:     nothing
     3. Sends:    nothing to the model; the rows and the transcript lines are for the person only
     4. Persists: in $.store, the on/off setting and the limit; the ledger itself lives in memory and ends with the conversation
-    5. Hostile input: the only text drawn is the agent type, the spawn's own description, cut to 40 characters, and the model id the engine reports
+    5. Hostile input: the only text drawn is the agent type, the spawn's own description, cut to 40 characters, and the model id the engine reports; a control character in any of them is collapsed to a space, so a newline forges no row in the command answer
 
 ## Limits
 

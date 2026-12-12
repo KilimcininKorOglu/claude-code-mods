@@ -64,7 +64,7 @@ Reach L0: mod sadece ekrana çizer ve bellekte tutar.
     2. Çalıştırır:   hiçbir şey
     3. Gönderir:     modele hiçbir şey; satırlar ve transcript satırları sadece sizin içindir
     4. Saklar:       açık/kapalı ayarını ve sınırı $.store içinde; defterin kendisi bellekte tutulur ve konuşma bitince silinir
-    5. Düşman girdi: ekrana yazılan metinler sadece agent type'ı, spawn'ın kendi açıklaması (40 karaktere kesilmiş) ve engine'in verdiği model id'sidir
+    5. Düşman girdi: ekrana yazılan metinler sadece agent type'ı, spawn'ın kendi açıklaması (40 karaktere kesilmiş) ve engine'in verdiği model id'sidir; bunların herhangi birindeki bir kontrol karakteri boşluğa indirilir, böylece bir newline komut cevabında sahte satır üretemez
 
 ## Sınırlar
 
