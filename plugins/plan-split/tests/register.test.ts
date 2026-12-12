@@ -107,6 +107,17 @@ describe('split', () => {
     expect(resolved('claude-sonnet-5-5', ENV)).toBe('claude-sonnet-5-5')
   })
 
+  test('an empty, oversized or malformed alias env var is treated as unset, so the bare alias is used', () => {
+    // An alias variable the environment holds is hostile input: empty, 5000 chars, or multiline would
+    // otherwise be sent as the model of every request and fill the section and the log.
+    expect(resolved('opus', { ANTHROPIC_DEFAULT_OPUS_MODEL: '' })).toBe('opus')
+    expect(resolved('opus', { ANTHROPIC_DEFAULT_OPUS_MODEL: 'x'.repeat(5000) })).toBe('opus')
+    expect(resolved('opus', { ANTHROPIC_DEFAULT_OPUS_MODEL: 'a\nb' })).toBe('opus')
+    expect(routeFor('default', { plan: 'fable', code: 'opus', env: { ANTHROPIC_DEFAULT_OPUS_MODEL: '' } })).toBe('opus')
+    // A Bedrock id carries a colon, which MODEL_NAME would reject, so a usable pinned id must still pass.
+    expect(resolved('opus', { ANTHROPIC_DEFAULT_OPUS_MODEL: 'anthropic.claude-opus-4-v1:0' })).toBe('anthropic.claude-opus-4-v1:0')
+  })
+
   test('a model setting takes an alias or an id and refuses anything else', () => {
     expect(parseModel(' claude-fable-5-2[1m] ')).toEqual({ model: 'claude-fable-5-2[1m]' })
     expect(parseModel('')).toEqual({ error: 'expects a model: an alias (fable, opus, sonnet, haiku) or a model id' })

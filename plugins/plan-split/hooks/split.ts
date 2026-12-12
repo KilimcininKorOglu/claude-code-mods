@@ -26,11 +26,25 @@ export function storedModel(value: unknown, fallback: string): string {
 /** Settings the turn.step hook routes from, as the last read of the store and the environment left them. */
 export type Route = { plan: string; code: string; env: Readonly<Record<string, string | undefined>> }
 
+/** The longest pinned model id or ARN an alias env var may hold; anything longer reads as unset. */
+const ENV_MODEL_MAX = 200
+
+/**
+ * The id an alias env var holds, when it is usable. A Bedrock id (`…-v1:0`), a Vertex id (`…@date`) and an
+ * inference-profile ARN all pass, so the value is not checked against MODEL_NAME. An empty, oversized, or
+ * whitespace- or control-character-bearing value is hostile input and reads as unset, so the bare alias is
+ * used instead of sending that value as the model of every request and filling the section and the log.
+ */
+function envModel(value: string | undefined): string | undefined {
+  if (value === undefined || value.length === 0 || value.length > ENV_MODEL_MAX) return undefined
+  return /[\s\u0000-\u001f\u007f]/.test(value) ? undefined : value
+}
+
 /** The model id behind a setting: an alias with its environment variable set reads as that id. */
 export function resolved(model: string, env: Route['env']): string {
   const lower = model.toLowerCase()
   if (!(ALIASES as readonly string[]).includes(lower)) return model
-  return env[envName(lower)] ?? lower
+  return envModel(env[envName(lower)]) ?? lower
 }
 
 /**
