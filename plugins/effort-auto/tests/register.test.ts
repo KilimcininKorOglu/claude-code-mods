@@ -276,6 +276,19 @@ describe('effort-auto', () => {
     expect(w.sent).toEqual(['high'])
     expect(w.logs).toEqual(["the rater did not answer (api-error), so this turn keeps the session's effort"])
   })
+
+  test('a rated prompt a hook beneath drops does not carry its level into a later notification', async ($, on) => {
+    const w = world(on)
+    await started($)
+    // The prompt is rated max, but a hook beneath drops it, so its turn never runs.
+    w.drop = 'held by a hook beneath'
+    await prompt($, 'redesign the cache layer')
+    w.drop = undefined
+    // A task notification is not rated and must run at the session's effort, not the dropped prompt's.
+    await prompt($, 'task done', 'task-notification')
+    await step($)
+    expect(w.sent).toEqual(['high'])
+  })
 })
 
 /** sidebar as an inline plugin: it adds `$.sidebar`, whose calls the world answers. */

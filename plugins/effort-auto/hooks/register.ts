@@ -200,8 +200,11 @@ export const register: Register = on => {
     await readSettings($, state)
     const typed = e.origin.kind === 'composer' || e.origin.kind === 'bridge'
     const cacheSafe = state.model === undefined || keepsCacheAcrossEffort(state.model)
-    if (state.enabled && typed && e.turnId === undefined && cacheSafe) {
-      state.rating = await rate($, e.text, state.allowed)
+    // A fresh prompt's rating replaces the last one, so a prompt that is not rated (a notification, a
+    // prompt on a cache-losing model) clears a rating a dropped prompt left behind. A prompt over a
+    // running turn keeps it, because that turn's requests read it.
+    if (e.turnId === undefined) {
+      state.rating = state.enabled && typed && cacheSafe ? await rate($, e.text, state.allowed) : undefined
     }
     return next(e)
   })
