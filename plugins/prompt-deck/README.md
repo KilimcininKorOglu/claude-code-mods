@@ -50,7 +50,7 @@ Reach L2, runs git and drives Claude: a press submits a prompt.
     2. Runs:     git rev-parse --show-toplevel, once per session, to find the project's root
     3. Sends:    a stored prompt as a user turn, as the person's own words, only on the person's press; nothing leaves the machine
     4. Persists: in $.store, per project, up to 200 short prompts with their use counts and last use time, up to 5 pinned prompts, and the on/off setting
-    5. Hostile input: only prompts from the composer or Remote Control are counted, and every /prompt-deck command runs only from the composer or Remote Control, so a notification, a peer, a schedule or another plugin cannot pin, toggle, clear or read the deck; a malformed stored deck is read as empty, never run as a command
+    5. Hostile input: only prompts from the composer or Remote Control are counted, and every /prompt-deck command runs only from the composer or Remote Control, so a notification, a peer, a schedule or another plugin cannot pin, toggle, clear or read the deck; a corrupt stored deck drops every bad entry, so a broken value or a slash command cannot reach the band
 
 ## Limits
 
@@ -59,7 +59,7 @@ Reach L2, runs git and drives Claude: a press submits a prompt.
 - Two prompts that differ only in case or punctuation count apart.
 - The on/off setting is one setting for every project.
 - Every `/prompt-deck` command runs only from your own hand (the composer or Remote Control); one reached through slash-chain or self-command is refused.
-- When git cannot run at all, the deck is keyed under the session directory and the mod reports it once; a directory that is simply not a git repository finds no root and is not reported.
+- When git cannot run at all, the deck is keyed under the session directory and the mod reports it once per failure; a directory that is simply not a git repository uses the session directory with no report.
 
 ## Development
 

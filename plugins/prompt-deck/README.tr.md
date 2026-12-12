@@ -58,7 +58,7 @@ Reach L2: mod git çalıştırır ve bir tuşa basıldığında Claude'a prompt 
     2. Çalıştırır:   projenin kökünü bulmak için her session'da bir kez git rev-parse --show-toplevel
     3. Gönderir:     saklanan bir prompt'u sizin mesajınız gibi, kullanıcı turn'ü olarak, sadece siz bastığınızda; makineden dışarı hiçbir şey çıkmaz
     4. Saklar:       $.store içinde, her proje için kullanım sayıları ve son kullanım zamanlarıyla en fazla 200 kısa prompt, en fazla 5 sabitlenmiş prompt; açık/kapalı ayarı
-    5. Düşman girdi: sadece composer'dan ya da Remote Control'den gelen prompt'lar sayılır ve her /prompt-deck komutu sadece composer'dan ya da Remote Control'den çalışır; bu yüzden bir notification, bir peer, bir schedule ya da başka bir plugin deck'i sabitleyemez, açıp kapatamaz, silemez ya da okuyamaz; bozuk bir deck store'dan boş okunur, komut olarak çalıştırılmaz
+    5. Düşman girdi: sadece composer'dan ya da Remote Control'den gelen prompt'lar sayılır ve her /prompt-deck komutu sadece composer'dan ya da Remote Control'den çalışır; bu yüzden bir notification, bir peer, bir schedule ya da başka bir plugin deck'i sabitleyemez, açıp kapatamaz, silemez ya da okuyamaz; bozuk bir deck'in her kötü girdisi atılır, bu yüzden bozuk bir değer ya da bir slash komutu banda ulaşamaz
 
 ## Sınırlar
 
@@ -66,8 +66,8 @@ Reach L2: mod git çalıştırır ve bir tuşa basıldığında Claude'a prompt 
 - Bant sadece terminalde çizilir, çünkü engine `AbovePrompt` olayını sadece terminalde tetikler.
 - Sadece büyük-küçük harf ya da noktalama farkı olan iki prompt ayrı ayrı sayılır.
 - Açık/kapalı ayarı bütün projeler için ortak tek bir ayardır.
-- Her `/prompt-deck` komutu sadece sizin elinizden (composer ya da Remote Control) çalışır; slash-chain ya da self-command ile gelen bir komut reddedilir.
-- Git hiç çalışmazsa deck session'ın dizini altında anahtarlanır ve mod bunu bir kez söyler; git repository'si olmayan bir dizin ise bir kök bulamaz ve söylenmez.
+- Her `/prompt-deck` komutu sadece siz yazdığınızda (composer ya da Remote Control) çalışır; slash-chain ya da self-command ile gelen bir komut reddedilir.
+- Git hiç çalışmazsa deck'in key'i session'ın dizini olur ve mod bunu bir kez söyler; git repository'si olmayan bir dizin ise session'ın dizinini sessizce kullanır.
 
 ## Geliştirme
 
