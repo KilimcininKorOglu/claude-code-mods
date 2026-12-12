@@ -1,7 +1,7 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
 import { callKeys, isSource, keyLines, newKeys } from './keys'
-import { addFile, bareError, denyText, doneLines, doneLog, doneTitle, errorText, failsClosed, heldKeys, isGuarded, isLocalePath, LOCALE_DIRS, LOCALE_EXT, logText, modeOf, noteText, openNote, sectionKey, shownPath, sidebarLines, verdict, type Catalog, type Line, type Lines, type Mode } from './locale'
+import { addFile, bareError, denyText, doneLines, doneLog, doneTitle, errorText, failsClosed, fileLang, heldKeys, isGuarded, isLocalePath, LOCALE_DIRS, LOCALE_EXT, logText, modeOf, noteText, openNote, sectionKey, shownPath, sidebarLines, verdict, type Catalog, type Line, type Lines, type Mode } from './locale'
 
 const ENABLED_KEY = 'enabled'
 const MODE_KEY = 'mode'
@@ -38,7 +38,7 @@ type Open = { path: string; keys: string[]; lines: Lines }
  * are the settings as the store held them at the last read. `lastErrors` is the last failure line of each
  * step, so a failure that repeats is said once.
  */
-type State = { enabled: boolean; mode: Mode; catalog?: Catalog; unread: string[]; open: Map<string, Open>; root?: string; shownRoot?: string; owed: boolean; lastErrors: Map<string, string> }
+type State = { enabled: boolean; mode: Mode; catalog?: Catalog; unread: string[]; partialLangs: Set<string>; scanUnknown: boolean; open: Map<string, Open>; root?: string; shownRoot?: string; owed: boolean; lastErrors: Map<string, string> }
 
 /**
  * Reads the on/off setting and the mode from the store, which every window shares, so a change made in
@@ -93,24 +93,50 @@ async function goOn<R>($: EngineInterface, state: State, step: string, line: str
 }
 
 /**
- * Finds the locale files under `dir`, reading at most MAX_FILES of them and no deeper than MAX_DEPTH. A file
- * too big, a directory too deep and the files past the count limit are not silently dropped: each is named in
- * `unread` as a `skipped` limit, so the person knows the scan was partial. A limit the person cannot lift does
- * not hold a finding open, so these do not count against a close.
+/** The walk's running result: the files to read, the files it could not read, and the languages left partly read. */
+type Scan = { out: Found[]; unread: Unread[]; langs: Set<string>; unknown: boolean }
+
+/** Records the language of a skipped locale file, so a key only it holds is not read missing for that language. */
+function skipFileLang(scan: Scan, root: string, path: string): void {
+  const lang = fileLang(path.slice(root.length + 1))?.lang
+  if (lang !== undefined) scan.langs.add(lang)
+}
+
+/** Records the language of a skipped directory; one with no language segment leaves the whole scan unprovable. */
+function skipDirLang(scan: Scan, root: string, path: string): void {
+  const lang = fileLang(path.slice(root.length + 1))?.lang
+  if (lang !== undefined) scan.langs.add(lang)
+  else scan.unknown = true
+}
+
+/** Reads a locale file, or names it skipped and records its language: over the size limit, or past the read count. */
+function takeFile(scan: Scan, cwd: string, root: string, path: string, size: number): void {
+  if (size > MAX_BYTES) {
+    scan.unread.push({ where: path.slice(cwd.length + 1), why: `it is larger than ${MAX_BYTES} bytes`, kind: 'skipped' })
+    skipFileLang(scan, root, path)
+  } else if (scan.out.length >= MAX_FILES) {
+    if (!scan.unread.some(u => u.why === TOO_MANY)) scan.unread.push({ where: path.slice(cwd.length + 1), why: TOO_MANY, kind: 'skipped' })
+    skipFileLang(scan, root, path)
+  } else scan.out.push({ root, path })
+}
+
+/**
+ * Finds the locale files under `dir`, reading at most MAX_FILES of them and no deeper than MAX_DEPTH. The read
+ * count bounds reading, not listing: the walk keeps going past the count so every file's language is known. A
+ * file too big, a directory too deep and the files past the count are not silently dropped: each is named in
+ * `unread` as a `skipped` limit, and its language is recorded so that language is left out of the missing
+ * check. A limit the person cannot lift neither holds a finding open nor reads a key missing.
  */
-async function walkLocales($: EngineInterface, cwd: string, root: string, dir: string, depth: number, out: Found[], unread: Unread[]): Promise<void> {
+async function walkLocales($: EngineInterface, cwd: string, root: string, dir: string, depth: number, scan: Scan): Promise<void> {
   for (const entry of await $.fs.list(dir)) {
-    if (out.length >= MAX_FILES) {
-      if (!unread.some(u => u.why === TOO_MANY)) unread.push({ where: dir.slice(cwd.length + 1), why: TOO_MANY, kind: 'skipped' })
-      return
-    }
     const path = `${dir}/${entry.name}`
-    if (entry.kind === 'file' && LOCALE_EXT.test(entry.name)) {
-      if (entry.size <= MAX_BYTES) out.push({ root, path })
-      else unread.push({ where: path.slice(cwd.length + 1), why: `it is larger than ${MAX_BYTES} bytes`, kind: 'skipped' })
-    } else if (entry.kind === 'dir' && entry.name !== 'node_modules') {
-      if (depth < MAX_DEPTH) await walkLocales($, cwd, root, path, depth + 1, out, unread)
-      else unread.push({ where: path.slice(cwd.length + 1), why: `it is nested deeper than ${MAX_DEPTH} levels`, kind: 'skipped' })
+    if (entry.kind === 'file' && LOCALE_EXT.test(entry.name)) takeFile(scan, cwd, root, path, entry.size)
+    else if (entry.kind === 'dir' && entry.name !== 'node_modules') {
+      if (depth < MAX_DEPTH) await walkLocales($, cwd, root, path, depth + 1, scan)
+      else {
+        scan.unread.push({ where: path.slice(cwd.length + 1), why: `it is nested deeper than ${MAX_DEPTH} levels`, kind: 'skipped' })
+        skipDirLang(scan, root, path)
+      }
     }
   }
 }
@@ -127,26 +153,25 @@ async function isDir($: EngineInterface, path: string): Promise<boolean> {
 type Unread = { where: string; why: string; kind: 'failed' | 'skipped' }
 
 /** Reads every locale file it finds; a directory or file that fails is named in `unread` and skipped. */
-async function loadCatalog($: EngineInterface, cwd: string): Promise<{ catalog: Catalog; unread: Unread[] }> {
-  const found: Found[] = []
-  const unread: Unread[] = []
+async function loadCatalog($: EngineInterface, cwd: string): Promise<{ catalog: Catalog; scan: Scan }> {
+  const scan: Scan = { out: [], unread: [], langs: new Set(), unknown: false }
   for (const dir of LOCALE_DIRS) {
     const root = `${cwd}/${dir}`
     try {
-      if (await isDir($, root)) await walkLocales($, cwd, root, root, 1, found, unread)
+      if (await isDir($, root)) await walkLocales($, cwd, root, root, 1, scan)
     } catch (err) {
-      unread.push({ where: dir, why: errorText(err), kind: 'failed' })
+      scan.unread.push({ where: dir, why: errorText(err), kind: 'failed' })
     }
   }
   const catalog: Catalog = new Map()
-  for (const f of found) {
+  for (const f of scan.out) {
     try {
       addFile(catalog, f.path.slice(f.root.length + 1), await $.fs.read(f.path))
     } catch (err) {
-      unread.push({ where: f.path.slice(cwd.length + 1), why: errorText(err), kind: 'failed' })
+      scan.unread.push({ where: f.path.slice(cwd.length + 1), why: errorText(err), kind: 'failed' })
     }
   }
-  return { catalog, unread }
+  return { catalog, scan }
 }
 
 /** The directory the session started in, read from the engine until `session.start` has recorded it. */
@@ -156,10 +181,14 @@ async function rootOf($: EngineInterface, state: State): Promise<string> {
 
 async function catalogOf($: EngineInterface, state: State): Promise<Catalog> {
   if (state.catalog !== undefined) return state.catalog
-  const { catalog, unread } = await loadCatalog($, await rootOf($, state))
-  if (unread.length > 0) logOnce($, state, 'locales', `some locale files were not read: ${unread.slice(0, 3).map(u => `${u.where}: ${u.why}`).join(' · ')}`)
+  const { catalog, scan } = await loadCatalog($, await rootOf($, state))
+  if (scan.unread.length > 0) logOnce($, state, 'locales', `some locale files were not read: ${scan.unread.slice(0, 3).map(u => `${u.where}: ${u.why}`).join(' · ')}`)
   // Only a read or parse failure holds findings open; a scan limit is named to the person but closes nothing.
-  state.unread = unread.filter(u => u.kind === 'failed').map(u => u.where)
+  state.unread = scan.unread.filter(u => u.kind === 'failed').map(u => u.where)
+  // A language a scan limit left partly read, and `scanUnknown` when a skipped directory named no language: a
+  // key such a language might hold is read neither missing nor added, so a limit never blocks a commit falsely.
+  state.partialLangs = scan.langs
+  state.scanUnknown = scan.unknown
   state.catalog = catalog
   return catalog
 }
@@ -214,7 +243,10 @@ async function measureClaim($: EngineInterface, state: State, path: string, clai
   // An empty catalog (every locale directory gone) proves nothing, so it is not a complete read: a key is not
   // counted as added and the finding stays open, as it does while a file is unread.
   const complete = state.unread.length === 0 && catalog.size > 0
-  const v = verdict(catalog, claim, now?.used, complete)
+  // A language a scan limit left partly read is left out of the missing check; an unattributable skip leaves
+  // every language out, so a limit the person cannot lift never reads a key missing or blocks a commit.
+  const excluded = state.scanUnknown ? new Set(catalog.keys()) : state.partialLangs
+  const v = verdict(catalog, claim, now?.used, complete, excluded)
   return { v, keys: heldKeys(v, prior, complete), lines: now?.lines ?? lines }
 }
 
@@ -383,7 +415,7 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
 }
 
 export const register: Register = on => {
-  const state: State = { enabled: true, mode: 'note', unread: [], open: new Map(), owed: false, lastErrors: new Map() }
+  const state: State = { enabled: true, mode: 'note', unread: [], partialLangs: new Set(), scanUnknown: false, open: new Map(), owed: false, lastErrors: new Map() }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)

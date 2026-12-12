@@ -473,6 +473,28 @@ describe('i18n-watch', () => {
     expect(w.logs.at(-1)).toBe('every locale now has the keys src/Cart.vue lacked: checkout.fee')
   })
 
+  // A key defined only in a file a scan limit skipped must not be read missing for that file's language: the
+  // mod cannot prove the language lacks it. A fully read language that truly lacks it is still named, and the
+  // finding never falsely closes as "every locale now has the keys".
+  test('a key only in a skipped file is not read missing for its language, but a read one still is', async ($, on) => {
+    const w = world(on, {
+      'locales/en/common.json': '{"greeting":"Hi"}',
+      'locales/en/checkout.json': '{"fee":"Fee"}',
+      'locales/tr/strings.json': '{"greeting":"Merhaba"}',
+    })
+    w.big = new Set(['checkout.json'])
+    await started($)
+    // en has a skipped file, so checkout.fee is not read missing for en; tr is fully read and genuinely lacks it.
+    const r = await edit(w, $, 'src/Cart.vue', '', "{{ $t('checkout.fee') }}")
+    expect(r.context).toEqual(['i18n-watch: this edit uses translation keys the locale files lack: checkout.fee:1 (missing in tr). Add them to each locale file.'])
+    await $.command.run(run('mode deny'))
+    expect((await bash($, 'git commit -m x')).result).toBe(undefined)
+    // The person adds the key to the fully read language; the finding closes without a false "every locale" green.
+    w.files.set(`${ROOT}/locales/tr/strings.json`, '{"greeting":"Merhaba","checkout":{"fee":"Ucret"}}')
+    expect((await bash($, 'git commit -m x')).result).toBe('ok')
+    expect(w.logs.some(l => l.includes('every locale now has'))).toBe(false)
+  })
+
   test('a setting another window stored applies here at the next hook that acts on it', async ($, on) => {
     const w = world(on, LOCALES)
     await started($)

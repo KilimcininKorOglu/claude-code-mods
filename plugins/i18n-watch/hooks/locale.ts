@@ -15,6 +15,9 @@ export type Catalog = Map<string, Set<string>>
 /** A key and the languages that lack it, `all` when no language has it. */
 export type Missing = { key: string; langs: string[] | 'all' }
 
+/** No language is excluded from the missing check. */
+const EMPTY_LANGS: ReadonlySet<string> = new Set()
+
 /** Whether an edit of `path` can change the catalog. */
 export function isLocalePath(path: string): boolean {
   return LOCALE_EXT.test(path) && LOCALE_DIRS.some(d => path.includes(`/${d}/`))
@@ -129,11 +132,14 @@ export function addFile(catalog: Catalog, rel: string, text: string): void {
 }
 
 /** The keys some language lacks; nothing when the catalog has no language. */
-export function missingKeys(catalog: Catalog, keys: string[]): Missing[] {
+export function missingKeys(catalog: Catalog, keys: string[], excluded: ReadonlySet<string> = EMPTY_LANGS): Missing[] {
   const langs = [...catalog.keys()].sort()
+  // A language with a skipped file might hold the key in the part that was not read, so it cannot be counted
+  // lacking. `all` stays measured against every language, so an excluded one keeps a key from reading "every locale".
+  const checkable = langs.filter(l => !excluded.has(l))
   const out: Missing[] = []
   for (const key of keys) {
-    const lacking = langs.filter(l => catalog.get(l)?.has(key) !== true)
+    const lacking = checkable.filter(l => catalog.get(l)?.has(key) !== true)
     if (lacking.length > 0) out.push({ key, langs: lacking.length === langs.length ? 'all' : lacking })
   }
   return out
@@ -216,12 +222,20 @@ function namedPlain(keys: string[]): string {
  */
 export type Verdict = { missing: Missing[]; gone: string[]; added: string[] }
 
-export function verdict(catalog: Catalog, claim: readonly string[], used: Set<string> | undefined, complete = true): Verdict {
+/** A key an excluded language might still hold in its skipped file: it is neither missing nor proven added. */
+function unprovable(catalog: Catalog, key: string, excluded: ReadonlySet<string>): boolean {
+  for (const lang of excluded) if (catalog.get(lang)?.has(key) !== true) return true
+  return false
+}
+
+export function verdict(catalog: Catalog, claim: readonly string[], used: Set<string> | undefined, complete = true, excluded: ReadonlySet<string> = EMPTY_LANGS): Verdict {
   const gone = used === undefined ? [] : claim.filter(k => !used.has(k))
   const alive = claim.filter(k => !gone.includes(k))
-  const missing = alive.length === 0 ? [] : missingKeys(catalog, alive)
-  // A locale file that is there and was not read proves nothing, so no key counts as added while one is unread.
-  const added = complete ? alive.filter(k => !missing.some(m => m.key === k)) : []
+  const missing = alive.length === 0 ? [] : missingKeys(catalog, alive, excluded)
+  // A key is added only when it is proven present everywhere: not while a locale file is unread (incomplete),
+  // and not while an excluded language's skipped file might still lack it, which would close a finding as a
+  // false "every locale now has the keys".
+  const added = complete ? alive.filter(k => !missing.some(m => m.key === k) && !unprovable(catalog, k, excluded)) : []
   return { missing, gone, added }
 }
 
