@@ -964,4 +964,12 @@ describe('context-restore', () => {
     expect((await $.command.run(run(''))).text).toBe('on · every skill and command call is checked against its file, 0 rules file(s) watched')
   })
 
+  test('an off mod writes nothing at the session start, even when every place it reads fails', async ($, on) => {
+    const w = world(on)
+    for (const event of ['session.root', 'env.get', 'clock.now']) w.fail.add(event)
+    w.store.set('enabled', false)
+    await started($)
+    expect(w.registered).toEqual(['context-restore'])
+    expect(w.logs).toEqual([])
+  })
 })

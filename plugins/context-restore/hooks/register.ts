@@ -118,6 +118,34 @@ async function startTime($: EngineInterface, state: State): Promise<number | und
   return state.startedAt
 }
 
+/**
+ * The session start read without a line, for an off mod: the clock is still read so the true start is kept
+ * for a later turn-on (it decides staleness of a file with an opaque placeholder), but off writes nothing,
+ * so a clock that cannot be read leaves the start unset and the first read after turn-on sets it.
+ */
+async function startTimeQuiet($: EngineInterface, state: State): Promise<void> {
+  if (state.startedAt !== undefined) return
+  try {
+    state.startedAt = await $.clock.now()
+  } catch {
+    // Off writes no line; the session counts as started when a hook first reads the clock after turn-on.
+  }
+}
+
+/**
+ * The on/off setting at the session start, read without a line on failure: an unreadable store counts as on,
+ * so the places are warmed up and the command works, and the setting is read again (and its failure said)
+ * at each hook that acts on it.
+ */
+async function startEnabled($: EngineInterface, state: State): Promise<boolean> {
+  try {
+    state.enabled = (await $.store.get(ENABLED_KEY)) !== false
+  } catch {
+    state.enabled = true
+  }
+  return state.enabled
+}
+
 /** What the mod did, told to the person: the sidebar while it is open, else one transcript line. */
 async function toPerson($: EngineInterface, state: State, line: Line): Promise<void> {
   state.last = line.text
@@ -345,13 +373,18 @@ export const register: Register = on => {
   const state: State = { enabled: true, rules: new Map(), pending: new Set(), stashed: [], reads: new Map(), lastErrors: new Map() }
 
   // The command comes first, so a place read that fails or runs out of time leaves it registered; each place
-  // is read here and again at the first hook that needs it, and the setting at each hook that acts on it.
+  // is read here and again at the first hook that needs it, and the setting at each hook that acts on it. Off
+  // reads only the clock, silently, so it keeps the true session start for a later turn-on and writes nothing.
   on('session.start', async ($, e, next) => {
     const r = await next(e)
     await $.command.register({ name: 'context-restore', description: 'The current text of a changed skill, command or rules file: status, on, off (context-restore)', argumentHint: '[on | off]', immediate: true })
-    await startTime($, state)
-    await rootDir($, state)
-    await configDir($, state)
+    if (await startEnabled($, state)) {
+      await startTime($, state)
+      await rootDir($, state)
+      await configDir($, state)
+    } else {
+      await startTimeQuiet($, state)
+    }
     return r
   }).catch(($, e, next) => goOn($, state, 'session start', next, () => next(e)))
 
@@ -361,8 +394,8 @@ export const register: Register = on => {
   // The engine loads each skill and command once and hands that copy at every call, also after its file changed.
   on('skill.prompt', async ($, e, next) => {
     const r = await next(e)
-    await startTime($, state)
     if ((await settingOf($, state)) !== true) return r
+    await startTime($, state)
     try {
       const text = await callText($, state, e.skill, e.text, r.text)
       return text === r.text ? r : { ...r, text }
@@ -375,9 +408,9 @@ export const register: Register = on => {
   // A subagent's reads live in its own context, so only the main loop's count.
   on('tool.call', { tool: 'Read' }, async ($, e, next) => {
     const r = await next(e)
-    await startTime($, state)
     if (e.agentId !== undefined || r.deny !== undefined || r.isError === true) return r
     if ((await settingOf($, state)) === false) return r
+    await startTime($, state)
     try {
       await recordRead($, state, e.file_path)
     } catch (err) {
@@ -387,18 +420,21 @@ export const register: Register = on => {
   }).catch(($, e, next) => goOn($, state, 'read', next, () => next(e)))
 
   on('prompt.attachment', { type: 'instructions' }, async ($, e, next) => {
-    await startTime($, state)
-    if ((await settingOf($, state)) !== false) await recordRules($, state, e.text)
+    if ((await settingOf($, state)) !== false) {
+      await startTime($, state)
+      await recordRules($, state, e.text)
+    }
     return next(e)
   })
 
   // The notes go to the model alone; the person reads one line naming the files. Both count as sent only once
   // the prompt entered: a prompt that fails or is dropped beneath leaves them owed to the next one.
   on('prompt.submit', async ($, e, next) => {
-    await startTime($, state)
+    const setting = await settingOf($, state)
+    // Off anchors nothing; on (or an unread setting) anchors the session start, also on a prompt with nothing recorded.
+    if (setting !== false) await startTime($, state)
     // No rules file was recorded or waits to be, so there is nothing to compare.
     if (state.rules.size === 0 && state.pending.size === 0 && state.stashed.length === 0) return next(e)
-    const setting = await settingOf($, state)
     if (setting !== false) {
       await recordPending($, state)
       await recordStashed($, state)
