@@ -162,7 +162,7 @@ Reach L3: mod network'e erişen process'ler çalıştırır.
 - Bir merge commit'inin birleşik diff'i okunmaz.
 - `deny` modunu atlamanın bir yolu yoktur. Bir sorun düzeltilemiyorsa gate'i `/lockfile-sync mode note` ile siz kapatırsınız.
 - Gate, lockfile'daki herhangi bir working tree değişikliğini düzeltme sayar. Değişikliğin içeriğini kontrol etmez.
-- Sorunlar session'ın belleğinde durur. Yeniden başlatma ya da hook'ların yeniden yüklenmesi onları siler. Bir sorun ancak sonraki bir commit o manifest'in dependency'lerini lockfile olmadan değiştirirse yeniden açılır.
+- Sorunlar session'ın belleğinde durur. Bir `/clear` ya da bir compaction onları korur, çünkü lockfile diskte hâlâ geridedir. Sonraki main loop turn'ünün sonunda yeniden ölçülürler ve hâlâ duran ne varsa modele gönderilir. Yeniden başlatma ya da hook'ların yeniden yüklenmesi hiçbirini tutmaz. Bir sorun ancak sonraki bir commit o manifest'in dependency'lerini lockfile olmadan değiştirirse yeniden açılır.
 
 ## Geliştirme
 

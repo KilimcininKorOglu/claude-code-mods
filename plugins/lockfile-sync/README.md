@@ -152,7 +152,7 @@ Reach L3, runs processes that reach the network.
 - A merge commit's combined diff is not read.
 - The `deny` mode has no bypass. When a finding cannot be fixed, you turn the gate off with `/lockfile-sync mode note`.
 - The gate reads any change to the lockfile in the working tree as the fix; it does not check what that change holds.
-- Findings live in the session's memory. A restart or a hooks reload drops them. A finding opens again only when a later commit changes that manifest's dependencies without its lockfile.
+- Findings live in the session's memory. A `/clear` or a compaction keeps them, because the lockfile is still behind on disk: the next main-loop turn's end measures them again and sends the model what still stands. A restart or a hooks reload starts with none. A finding opens again only when a later commit changes that manifest's dependencies without its lockfile.
 
 ## Development
 
