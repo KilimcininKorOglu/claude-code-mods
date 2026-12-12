@@ -16,7 +16,7 @@ const GIT_COMMAND = /\bgit\b/
  * What the hooks share: the repository the session started in, the session id, the token totals, the main
  * loop's last effort setting and the effort that request went out with, the engine's version, the last git state, and the last refresh error.
  */
-type State = { root: string; sid: string; split: Split; seeding: boolean; effort: Effort; sent?: Effort; last?: Split; tailError?: string; version: string; git?: GitState; lastError?: string; followError?: string; others?: OtherSession[]; othersError?: string; follow: Map<string, Follow>; logged?: string }
+type State = { root: string; sid: string; split: Split; seeding: boolean; effort: Effort; sent?: Effort; last?: Split; tailError?: string; version: string; git?: GitState; lastError?: string; followError?: string; others?: OtherSession[]; othersError?: string; follow: Map<string, Follow>; logged?: string; started?: boolean; gen: number }
 
 /** A transcript and its size when the reading began. */
 type Transcript = { path: string; size: number }
@@ -54,6 +54,7 @@ const followedThinking = (state: State): number => [...state.follow.values()].re
  * each of its requests; the turn's end reads every transcript, the subagents' too.
  */
 async function followThinking($: EngineInterface, state: State, main: boolean): Promise<void> {
+  const gen = state.gen
   const before = followedThinking(state)
   const files = await transcriptsOf($, state)
   const mainPath = files.find(f => f.path.endsWith(`/${state.sid}.jsonl`))?.path
@@ -61,8 +62,8 @@ async function followThinking($: EngineInterface, state: State, main: boolean): 
     for (const f of files) if (!main || f.path === mainPath) await followOne($, state, f)
   } finally {
     // A file that failed leaves the scanners that already read it advanced, so what they gained is added
-    // even then and not lost.
-    state.split = { ...state.split, thinking: state.split.thinking + followedThinking(state) - before }
+    // even then and not lost; a conversation begun mid-read drops it, its tokens being the old one's.
+    if (state.gen === gen) state.split = { ...state.split, thinking: state.split.thinking + followedThinking(state) - before }
   }
 }
 
@@ -71,8 +72,8 @@ async function tryFollow($: EngineInterface, state: State, main: boolean): Promi
   try {
     await followThinking($, state, main)
   } catch (err) {
-    const text = `the thinking tokens were not read: ${err instanceof Error ? err.message : String(err)}`
     // Its own dedup, not the refresh's lastError, so a persistent failure logs once, not once a turn.
+    const text = `the thinking tokens were not read: ${err instanceof Error ? err.message : String(err)}`
     if (text !== state.followError) $.ui.log(text)
     state.followError = text
   }
@@ -117,10 +118,14 @@ async function keepTotals($: EngineInterface, state: State): Promise<void> {
 }
 
 /** Adds the transcripts' totals under the turns counted while they were read, then keeps and draws them. */
-async function seedTotals($: EngineInterface, state: State, files: readonly Transcript[]): Promise<void> {
+async function seedTotals($: EngineInterface, state: State, files: readonly Transcript[], gen: number): Promise<void> {
   try {
-    state.split = sumSplits(await readTotals($, files), state.split)
+    const seeded = await readTotals($, files)
+    // A /clear, resume or fork begun while the reading ran left these the old conversation's totals.
+    if (state.gen !== gen) return
+    state.split = sumSplits(seeded, state.split)
   } catch (err) {
+    if (state.gen !== gen) return
     $.ui.log(`the token totals count from the module's load, because the transcripts were not read: ${err instanceof Error ? err.message : String(err)}`)
   }
   state.seeding = false
@@ -133,6 +138,9 @@ async function seedTotals($: EngineInterface, state: State, files: readonly Tran
  * sizes are read now, so a turn that ends after this point is counted once, by `turn.complete`.
  */
 async function startTotals($: EngineInterface, state: State): Promise<void> {
+  // A new conversation is not mid-seed until the reading below starts, so a switch to a kept id or a throw
+  // leaves seeding off and the per-turn keepTotals running.
+  state.seeding = false
   const kept = storedSplits(await $.store.get(TOTALS_KEY))[state.sid]
   state.split = kept ?? NO_SPLIT
   try {
@@ -140,11 +148,39 @@ async function startTotals($: EngineInterface, state: State): Promise<void> {
     startFollow(state, files)
     if (kept !== undefined) return
     state.seeding = true
-    // The reading outlives the session.start dispatch, so it runs from a timer.
-    $.clock.after(0, () => void seedTotals($, state, files))
+    // The reading outlives the session.start dispatch, so it runs from a timer; the generation it was
+    // started in is passed so a conversation begun before it ends drops its result (AGENTS.md rule 3).
+    const gen = state.gen
+    $.clock.after(0, () => void seedTotals($, state, files, gen))
   } catch (err) {
     $.ui.log(`the token totals count from the module's load, because the transcripts were not found: ${err instanceof Error ? err.message : String(err)}`)
   }
+}
+
+/**
+ * Switches to a new conversation. A /clear, resume or fork begins one with a new id, delivered only
+ * through classic.SessionStart (AGENTS.md rule 13); the old conversation's totals are kept first, then
+ * the conversation state is reset and the new one seeded under its id. git and the other sessions are not
+ * conversation state, so a refresh re-reads them. Returns whether the conversation changed, so a reload's
+ * second start (the same id) and the startup classic event, which also fire it, change nothing.
+ */
+async function beginConversation($: EngineInterface, state: State, sid: string): Promise<boolean> {
+  if (state.sid === sid) return false
+  // Keep the old conversation's totals only when there is one and they are whole; a switch mid-seed would
+  // store a partial count its own timer then drops on the generation check, leaving the id stuck with it.
+  if (state.sid !== '' && !state.seeding) await keepTotals($, state)
+  state.sid = sid
+  state.gen += 1
+  state.last = undefined
+  state.sent = undefined
+  state.effort = undefined
+  state.logged = undefined
+  state.tailError = undefined
+  state.lastError = undefined
+  state.followError = undefined
+  // startTotals sets split, seeding and the follow map for the new id.
+  await startTotals($, state)
+  return true
 }
 
 /**
@@ -306,18 +342,31 @@ async function commandText($: EngineInterface, state: State): Promise<string> {
 }
 
 export const register: Register = on => {
-  const state: State = { root: '', sid: '', split: NO_SPLIT, seeding: false, effort: undefined, version: '', follow: new Map() }
+  const state: State = { root: '', sid: '', split: NO_SPLIT, seeding: false, effort: undefined, version: '', follow: new Map(), gen: 0 }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
     state.root = await $.session.root()
-    state.sid = await $.session.id()
     state.version = (await $.session.version()).version
-    await startTotals($, state)
+    // A reload runs session.start again; beginConversation seeds only for a new id, so a reload of the
+    // same conversation keeps the totals it holds and reads no transcript again.
+    await beginConversation($, state, await $.session.id())
+    // The command and the timer are re-declared each start, as the other state mods do, so a reload that
+    // dropped them restores them; `started` lets classic.SessionStart seed only after this ran.
+    state.started = true
     await $.command.register({ name: 'session-watch', description: 'This session\'s context, tokens, cost, model, version and git state (session-watch)', immediate: true })
     // A -p run draws nothing, so only an interactive session refreshes on a timer.
     if (e.isInteractive) $.clock.every(TICK_MS, () => void refresh($, state))
     await refresh($, state)
+    return r
+  })
+
+  // /clear, resume and fork begin a new conversation, delivered only here (AGENTS.md rule 13); on a new id
+  // the totals switch to it. The id comes from the event, the authoritative new session id. It runs
+  // only after session.start set the root, because the two settle in no fixed order.
+  on('classic.SessionStart', async ($, e, next) => {
+    const r = await next(e)
+    if (state.started && (await beginConversation($, state, e.session_id))) await refresh($, state)
     return r
   })
 
@@ -357,21 +406,26 @@ export const register: Register = on => {
   // A plugin's own model calls and a compaction's summary are requests no transcript records, so they
   // count here, as /cost counts them. The engine's own side calls reach no hook and stay out.
   // A model call is an op event: its hooks resolve to `{ value }` or `{ deny }`, not the bare result.
+  // The generation is read before the call, so a conversation begun while it ran drops its usage, which
+  // belongs to the old one (AGENTS.md rule 3).
   on('model.fork', async ($, e, next) => {
+    const gen = state.gen
     const r = await next(e)
-    await countCall($, state, usageOf(valueOf(r)))
+    if (state.gen === gen) await countCall($, state, usageOf(valueOf(r)))
     return r
   })
 
   on('model.complete', async ($, e, next) => {
+    const gen = state.gen
     const r = await next(e)
-    await countCall($, state, usageOf(valueOf(r)))
+    if (state.gen === gen) await countCall($, state, usageOf(valueOf(r)))
     return r
   })
 
   on('session.compact', async ($, e, next) => {
+    const gen = state.gen
     const r = await next(e)
-    await countCall($, state, usageOf(r))
+    if (state.gen === gen) await countCall($, state, usageOf(r))
     return r
   })
 

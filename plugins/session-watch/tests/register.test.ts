@@ -442,4 +442,51 @@ describe('session-watch', () => {
     // Seed 30 + 5, plus the main transcript's gained 12; the subagent's 4 is lost to its failed read.
     expect(tokens?.text).toContain('· TH 47 ·')
   })
+
+  test('a /clear re-keys the session: the own registry file is not another session, and later turns land under the new id', async ($, on) => {
+    const w = world(on)
+    const reg = '/Users/u/.claude/sessions'
+    w.files.set(`${reg}/100.json`, JSON.stringify({ pid: 100, sessionId: SID, status: 'busy', cwd: '/work' }))
+    w.live = [100]
+    await started($, w)
+    await $.turn.complete(turn())
+    expect(Object.keys(w.store.totals as object)).toEqual([SID])
+    // /clear begins a new conversation; Claude Code gives it a new id and rewrites the registry file to it.
+    w.sid = 's-new'
+    w.files.set(`${reg}/100.json`, JSON.stringify({ pid: 100, sessionId: 's-new', status: 'busy', cwd: '/work' }))
+    await $.classic.SessionStart({ source: 'clear', session_id: 's-new' } as never)
+    await w.clock.advance(0)
+    // The command lists no other session: the own file now carries this session's new id.
+    const lines = (await $.command.run(run)).text?.split('\n') ?? []
+    expect(lines.some(l => l.startsWith('sessions'))).toBe(false)
+    // A turn after the clear lands under the new id; the old id's totals stay.
+    await $.turn.complete(turn())
+    expect(w.store.totals).toHaveProperty('s-new')
+    expect(w.store.totals).toHaveProperty(SID)
+  })
+
+  test('the startup classic event does not seed before session.start has set the root', async ($, on) => {
+    const w = world(on)
+    w.files.set(MAIN, `${response('msg_1', 100, 200)}\n`)
+    // On a startup the classic event can arrive before session.start; seeding then would read from an unset
+    // root and pin the totals at zero, so it waits for the start.
+    await $.classic.SessionStart({ source: 'startup', session_id: SID } as never)
+    await $.session.start({ surface: null, isInteractive: false, cwd: '/work' })
+    await w.clock.advance(0)
+    expect(w.store.totals).toEqual({ [SID]: { input: 100, output: 200, cacheRead: 100, cacheWrite: 10, thinking: 0 } })
+  })
+
+  test('a /clear during the transcript reading adds the old conversation\'s tokens to nothing', async ($, on) => {
+    const w = world(on)
+    w.files.set(MAIN, `${response('msg_1', 500, 700)}\n`)
+    await $.session.start({ surface: null, isInteractive: false, cwd: '/work' })
+    // Before the reading's timer runs, a /clear begins a new conversation.
+    w.sid = 's-new'
+    await $.classic.SessionStart({ source: 'clear', session_id: 's-new' } as never)
+    await w.clock.advance(0)
+    await $.turn.complete(turn())
+    const totals = w.store.totals as Record<string, { input: number }>
+    // The turn's 1000 alone, not the old transcript's 500 leaked into the new id (AGENTS.md rule 3).
+    expect(totals['s-new']?.input).toBe(1000)
+  })
 })
