@@ -360,4 +360,20 @@ describe('subagent-ledger', () => {
     await $.command.run(run('limit 10'))
     expect(bar.sections).toEqual([])
   })
+
+  // AGENTS.md rule 2: a pane that opens then closes with the same state adds no second transcript line.
+  withSidebar('a pane that opens and closes with the same state adds no second transcript line', async ($, on) => {
+    const w = world(on)
+    const bar: Bar = { open: false, sections: [], cleared: 0 }
+    seatSidebar(on, bar)
+    await started($)
+    await spawn($, 'Explore', 'x')
+    await $.turn.complete(turn({ agentId: 'a-Explore' }))
+    bar.open = true
+    await $.turn.complete(turn({ agentId: 'a-Explore' }))
+    const before = w.logs.length
+    bar.open = false
+    await $.turn.complete(turn({ agentId: 'a-Explore' }))
+    expect(w.logs.length).toBe(before)
+  })
 })

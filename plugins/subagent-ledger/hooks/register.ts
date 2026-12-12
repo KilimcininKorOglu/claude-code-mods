@@ -30,11 +30,7 @@ async function show($: EngineInterface, state: State): Promise<void> {
   // A session with no subagent has nothing to show, so draw no empty titled section.
   if (runs.length === 0) return
   try {
-    if (await $.sidebar.set({ ...SECTION, title: 'subagents', lines: sidebarLines(runs, state.limitK), until: 'session', order: 20 })) {
-      // A pane closed later gets the state again.
-      state.shown = undefined
-      return
-    }
+    if (await $.sidebar.set({ ...SECTION, title: 'subagents', lines: sidebarLines(runs, state.limitK), until: 'session', order: 20 })) return
   } catch {
     // The sidebar mod is not installed.
   }
