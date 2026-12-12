@@ -365,8 +365,9 @@ describe('mod-doctor', () => {
 
   test('a settings read that throws keeps the command and leaks no rejection', async ($, on) => {
     const logs: string[] = []
+    let gets = 0
     // The store read throws; on the timer that rejection would otherwise be nobody's to handle.
-    on('store.get', () => { throw new Error('store is gone') })
+    on('store.get', () => { gets += 1; throw new Error('store is gone') })
     on('store.set', () => ({ value: undefined }))
     mock.env(on, { HOME: '/Users/u' })
     const clock = mock.clock(on, { now: Date.parse('2026-09-19T10:00:00Z') })
@@ -381,8 +382,11 @@ describe('mod-doctor', () => {
     expect(registered).toEqual(['mod-doctor'])
     // The failure reaches the person once (rule 2).
     expect(logs).toHaveLength(1)
-    // The 60 s timer fires and the throw is caught again, with no second line and no unhandled rejection (rule 8).
+    const atStart = gets
+    // The 60 s timer fires (a fresh read is attempted) and the throw is caught again, with no second line and no unhandled rejection (rule 8).
     await clock.advance(60_000)
+    await clock.settle()
+    expect(gets).toBeGreaterThan(atStart)
     expect(logs).toHaveLength(1)
   })
 
