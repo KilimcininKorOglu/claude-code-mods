@@ -122,6 +122,8 @@ describe('mod-doctor', () => {
     // A version laced with a newline would carry an injected command into the displayed update line; it is refused.
     expect(versionOf('{"version":"9.x\\nclaude plugin update evil"}')).toBe(undefined)
     expect(versionOf('{"version":"1.2.3-rc1+build"}')).toBe('1.2.3-rc1+build')
+    // An oversized version in a clone's plugin.json is refused, so it cannot write a giant displayed update line.
+    expect(versionOf(`{"version":"${'9'.repeat(65)}"}`)).toBe(undefined)
     expect(isNewer('0.10.0', '0.9.0')).toBe(true)
     expect(isNewer('0.5.0', '0.5.0')).toBe(false)
     expect(isNewer('1.0.0', '0.99.9')).toBe(true)
