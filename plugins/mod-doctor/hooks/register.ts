@@ -267,4 +267,23 @@ export const register: Register = on => {
     if (e.agentId === undefined) await measureAgain($, state)
     return r
   })
+
+  /*
+   * A /clear, a resume or a fork begins a new conversation, which this mod reaches only here (the function
+   * session.start does not fire again). Its count, findings and what was said belong to the one before and
+   * must not reach the new one, so they are dropped and the finding is measured again (rule 13). A compaction
+   * keeps the conversation, so its source is left alone.
+   */
+  on('classic.SessionStart', async ($, e, next) => {
+    const r = await next(e)
+    const source = (e as { source?: unknown }).source
+    if (source === 'clear' || source === 'resume' || source === 'fork') {
+      state.said = ''
+      state.behind = []
+      state.count = 0
+      state.failed = false
+      await measureAgain($, state)
+    }
+    return r
+  })
 }

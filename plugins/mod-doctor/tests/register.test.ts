@@ -386,6 +386,23 @@ describe('mod-doctor', () => {
     expect(logs).toHaveLength(1)
   })
 
+  test('a clear begins a new conversation, so the finding is said again', async ($, on) => {
+    const w = world(on, RECORD)
+    on('classic.SessionStart', () => ({}))
+    await started($)
+    // The finding reaches the new conversation's transcript once.
+    expect(w.logs).toHaveLength(1)
+    // The same finding at a turn's end says nothing more.
+    await $.turn.complete(turn())
+    expect(w.logs).toHaveLength(1)
+    // A /clear begins a new conversation: what was said belongs to the one before, so the finding is said again (rule 13).
+    await $.classic.SessionStart({ source: 'clear' } as never)
+    expect(w.logs).toHaveLength(2)
+    // A compaction keeps the conversation, so it does not repeat the finding.
+    await $.classic.SessionStart({ source: 'compact' } as never)
+    expect(w.logs).toHaveLength(2)
+  })
+
   test('while off a settings read that throws is silent', async ($, on) => {
     const logs: string[] = []
     let armed = false
