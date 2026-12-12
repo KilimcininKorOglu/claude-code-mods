@@ -54,8 +54,8 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 
 `claude plugin validate` ile doğrulandı:
 
-    ❯ ./register.ts hooks: session.start, command.run{command=context-restore}, skill.prompt, tool.call{tool=Read}, prompt.attachment{type=instructions}, prompt.submit
-    ❯ ./register.ts calls: $.clock.now (via startTime), $.command.register, $.env.get (via readConfig), $.fs.exists (via firstThere, mtimeOf, pluginDirs), $.fs.read (via changedRule, pluginDirs, readBody, recordRule), $.fs.stat (via mtimeOf), $.session.root (via rootDir), $.sidebar.set (via toPerson), $.store.get (via readSettings, settingOf), $.store.set (via setEnabled), $.ui.log (via logOnce, toPerson)
+    ❯ ./register.ts hooks: session.start, command.run{command=context-restore}, skill.prompt, tool.call{tool=Read}, prompt.attachment{type=instructions}, prompt.submit, classic.SessionStart
+    ❯ ./register.ts calls: $.clock.now (via startTime, startTimeQuiet), $.command.register, $.env.get (via readConfig), $.fs.exists (via firstThere, mtimeOf, pluginDirs), $.fs.read (via changedRule, pluginDirs, readBody, recordRule), $.fs.stat (via mtimeOf), $.session.root (via rootDir), $.sidebar.set (via toPerson), $.store.get (via readSettings, settingOf, startEnabled), $.store.set (via setEnabled), $.ui.log (via logOnce, toPerson)
     ❯ ./register.ts env reads: CLAUDE_CONFIG_DIR, HOME
 
 Reach L1: mod dosya okur.
