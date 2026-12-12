@@ -82,6 +82,8 @@ Her okuma, session'ın başladığı dizinde bir kez `git status --porcelain=v2 
 
     /session-watch    section'ın satırları, şimdi okunmuş hâliyle
 
+Mod her zaman açıktır. Bir enabled ayarı ve bir off komutu yoktur, çünkü yalnızca bu session'ın durumunu gösterir ve sakladığı token toplamları dışında hiçbir şey yazmaz.
+
 ## Kurulum
 
     claude plugin marketplace add KilimcininKorOglu/claude-code-mods
@@ -99,7 +101,7 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 
 `claude plugin validate` ile doğrulandı:
 
-    ❯ ./register.ts hooks: session.start, turn.step, turn.complete, model.fork, model.complete, session.compact, tool.call{tool=Bash}, command.run{command=session-watch}
+    ❯ ./register.ts hooks: session.start, classic.SessionStart, turn.step, turn.complete, model.fork, model.complete, session.compact, tool.call{tool=Bash}, command.run{command=session-watch}
     ❯ ./register.ts calls: $.clock.after (via countCall, startTotals), $.clock.every, $.command.register, $.env.get (via configDirOf, readTail), $.fs.exists (via readOthers, readTail, transcriptsOf), $.fs.list (via readOthers, transcriptsOf), $.fs.read (via readOthers), $.fs.stat (via tailWithResponse, transcriptsOf), $.process.run (via livePids, readGit, tailWithResponse), $.process.spawn (via followOne, readTotals), $.session.id, $.session.model (via readNow), $.session.root, $.session.usage (via readNow), $.session.version, $.settings.read (via readTail), $.sidebar.set (via show), $.store.get (via keepTotals, startTotals), $.store.set (via keepTotals)
     ❯ ./register.ts calls: $.ui.log (via readOthers, refresh, seedFromTail, seedTotals, show, startTotals, tryFollow)
     ❯ ./register.ts env writes: nothing
@@ -111,7 +113,7 @@ Reach L2: mod git, ps, head ve tail çalıştırır.
     2. Çalıştırır:   her okumada session'ın başlangıç dizininde git status --porcelain=v2 --branch; her okumada diğer session'ların pid'leri için ps -o pid= -p <pid'ler>; her transcript için bir kez head -c <boyut>; hiçbir hook'un vermediği thinking token'ları için ana loop'un her isteğinden sonra onun transcript'inde ve her turn sonunda büyüyen her transcript'te tail -c +<offset>; session başında bir kez, son kaydedilen effort ve dağılım için ana loop'un transcript'inde tail -c 262144, cevap bulunmazsa 1048576 ve 4000000 ile yeniden, bir cevap bulunana kadar her okumada tekrar; interaktif bir session'da 10 saniyelik bir timer
     3. Gönderir:     makineden dışarı hiçbir şey çıkmaz
     4. Saklar:       son 20 session'ın token toplamlarını $.store içinde
-    5. Düşman girdi: git'in çıktısı satır biçimine göre parse edilir ve sadece sayılır; bir transcript satırı JSON olarak parse edilir ve sadece dört token sayısı eklenir, başka tipte bir sayı hiçbir şey eklemez; başka biçimde saklanmış bir değer yok sayılır
+    5. Düşman girdi: git'in çıktısı satır biçimine göre parse edilir ve sadece sayılır; bir transcript satırı JSON olarak parse edilir ve sadece beş token sayısı eklenir, başka tipte bir sayı hiçbir şey eklemez; bir kayıt dosyası JSON olarak parse edilir ve pid'i tam sayı değilse ya da session id'si string değilse atlanır; başka biçimde saklanmış bir değer yok sayılır
 
 ## Sınırlar
 

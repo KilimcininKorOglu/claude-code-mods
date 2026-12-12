@@ -48,6 +48,8 @@ Each reading runs `git status --porcelain=v2 --branch` once in the directory the
 
     /session-watch    the section's lines, read now
 
+The mod is always on. It has no enabled setting and no off command, because it only shows this session's state and writes nothing but the token totals it keeps.
+
 ## Install
 
     claude plugin marketplace add KilimcininKorOglu/claude-code-mods
@@ -65,7 +67,7 @@ Function hooks are early access. Claude Code loads them by default, so there is 
 
 Validated with `claude plugin validate`:
 
-    ❯ ./register.ts hooks: session.start, turn.step, turn.complete, model.fork, model.complete, session.compact, tool.call{tool=Bash}, command.run{command=session-watch}
+    ❯ ./register.ts hooks: session.start, classic.SessionStart, turn.step, turn.complete, model.fork, model.complete, session.compact, tool.call{tool=Bash}, command.run{command=session-watch}
     ❯ ./register.ts calls: $.clock.after (via countCall, startTotals), $.clock.every, $.command.register, $.env.get (via configDirOf, readTail), $.fs.exists (via readOthers, readTail, transcriptsOf), $.fs.list (via readOthers, transcriptsOf), $.fs.read (via readOthers), $.fs.stat (via tailWithResponse, transcriptsOf), $.process.run (via livePids, readGit, tailWithResponse), $.process.spawn (via followOne, readTotals), $.session.id, $.session.model (via readNow), $.session.root, $.session.usage (via readNow), $.session.version, $.settings.read (via readTail), $.sidebar.set (via show), $.store.get (via keepTotals, startTotals), $.store.set (via keepTotals)
     ❯ ./register.ts calls: $.ui.log (via readOthers, refresh, seedFromTail, seedTotals, show, startTotals, tryFollow)
     ❯ ./register.ts env writes: nothing
@@ -77,7 +79,7 @@ Reach L2, it runs git, ps, head and tail.
     2. Runs:     git status --porcelain=v2 --branch in the session's start directory, at each reading; ps -o pid= -p <pids> on the other sessions' pids, at each reading; head -c <size> on each transcript, once; tail -c +<offset> on the main loop's transcript after each of its requests and on every transcript that grew at each turn's end, for the thinking tokens no hook reports; tail -c 262144 on the main loop's transcript at the session's start, for its last recorded effort and split, again with 1048576 and 4000000 when no response is found, and again at each reading until one is; one 10 second timer in an interactive session
     3. Sends:    nothing leaves the machine
     4. Persists: the token totals of the last 20 sessions in $.store
-    5. Hostile input: git's output is parsed by line shape and only counted; a transcript row is parsed as JSON and only its four token counts are added, a count of another type adding nothing; a stored value of another shape reads as none
+    5. Hostile input: git's output is parsed by line shape and only counted; a transcript row is parsed as JSON and only its five token counts are added, a count of another type adding nothing; a registry file is parsed as JSON and skipped when its pid is not a whole number or its session id is not a string; a stored value of another shape reads as none
 
 ## Limits
 
