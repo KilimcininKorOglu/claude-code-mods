@@ -218,4 +218,21 @@ describe('prompt-deck', () => {
     expect(w.entered.at(-1)?.text).toBe('devam et')
     expect(w.logs.at(-1)).toBe('the prompt was dropped: a stop is pending')
   })
+
+  test('a command from a plugin or an automation changes nothing; the person owns it', async ($, on) => {
+    const w = world(on, { 'pins:/Users/u/app': ['keep'] })
+    await started($)
+    const from = (origin: PromptOrigin) => (args: string): CommandRunInput => ({ command: 'prompt-deck', args, origin, presentation: { isFullscreen: false, columns: 80 } })
+    const plugin = from({ kind: 'plugin', name: 'self-command' })
+    // A plugin cannot pin, toggle or clear the deck: the store stays as it was.
+    await $.command.run(plugin('add injected'))
+    await $.command.run(plugin('off'))
+    await $.command.run(plugin('clear'))
+    expect(w.store['pins:/Users/u/app']).toEqual(['keep'])
+    expect(w.store.enabled).toBe(undefined)
+    // The person's own hand, at the terminal or from Remote Control, still works.
+    expect((await $.command.run(run('add mine'))).text).toBe('pinned at 2 of 5')
+    expect((await $.command.run(from({ kind: 'bridge' })('add phone'))).text).toBe('pinned at 3 of 5')
+    expect(w.store['pins:/Users/u/app']).toEqual(['keep', 'mine', 'phone'])
+  })
 })

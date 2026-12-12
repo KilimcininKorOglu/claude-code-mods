@@ -5,6 +5,8 @@ const ENABLED_KEY = 'enabled'
 
 const USAGE = 'expects nothing (the band), list, add <text>, remove <n>, clear, on or off'
 
+const NOT_YOURS = 'this runs only from your own prompt, not from a plugin or an automation'
+
 type Elements = ReturnType<EngineInterface['ui']['resolve']>
 
 /**
@@ -161,8 +163,11 @@ export const register: Register = on => {
     return r
   })
 
-  // The engine prints the plugin name in front of command text, so the texts do not repeat it.
-  on('command.run', { command: 'prompt-deck' }, async ($, e) => ({ text: await runCommand($, state, String(e.args ?? '')) }))
+  // The engine prints the plugin name in front of command text, so the texts do not repeat it. The
+  // command runs only from the person's own hand, so a plugin or an automation cannot pin, toggle or read.
+  on('command.run', { command: 'prompt-deck' }, async ($, e) => (
+    isPersons(e.origin) ? { text: await runCommand($, state, String(e.args ?? '')) } : { text: NOT_YOURS }
+  ))
 
   // Each prompt of the person reads the deck first, so the band after this turn draws what the store holds.
   on('prompt.submit', async ($, e, next) => {
