@@ -139,6 +139,8 @@ async function clearShown($: EngineInterface, state: State): Promise<void> {
 /** Measures, then draws the finding or takes the old one down. */
 async function check($: EngineInterface, state: State): Promise<void> {
   const behind = await measure($, state)
+  // A measure that finished after the mod was turned off belongs to the state it started in; it draws nothing (rule 3).
+  if (!state.enabled) return
   if (behind === undefined || behind.length === 0) await clearShown($, state)
   else await toPerson($, state)
 }

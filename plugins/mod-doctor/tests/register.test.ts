@@ -306,4 +306,46 @@ describe('mod-doctor', () => {
     expect(bar.cleared).toBe(1)
     expect(bar.sections).toHaveLength(1)
   })
+
+  withSidebar('an off during an in-flight measure does not redraw the section', async ($, on) => {
+    const bar: Bar = { open: true, sections: [], cleared: 0 }
+    seatSidebar(on, bar)
+    const store = new Map<string, unknown>()
+    on('store.get', (_, e) => ({ value: store.get(e.key) }))
+    on('store.set', (_, e) => { store.set(e.key, e.value); return { value: undefined } })
+    mock.env(on, { HOME: '/Users/u' })
+    const clock = mock.clock(on, { now: Date.parse('2026-09-19T10:00:00Z') })
+    on('session.start', (_, e) => ({ cwd: e.cwd }))
+    on('session.root', () => ({ value: '/work' }))
+    on('command.register', (_, e) => ({ value: { command: e.name } }))
+    on('ui.log', () => ({ value: undefined }))
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    // The record read parks once the gate is armed, so an off can land while the measure is in flight.
+    let armed = false
+    let reachedGate = false
+    let openGate: () => void = () => {}
+    const gate = new Promise<void>(resolve => { openGate = resolve })
+    on('fs.read', async (_, e) => {
+      if (armed && e.path.endsWith('installed_plugins.json')) { reachedGate = true; await gate }
+      if (e.path.endsWith('installed_plugins.json')) return { value: RECORD }
+      const rest = e.path.split('/marketplaces/')[1] ?? ''
+      const market = rest.split('/')[0] ?? ''
+      if (e.path.endsWith('marketplace.json')) return answer(MANIFESTS[market])
+      const version = CLONE[rest.slice(0, rest.length - '/.claude-plugin/plugin.json'.length)]
+      return answer(version === undefined ? undefined : JSON.stringify({ version }))
+    })
+    await started($)
+    expect(bar.sections).toHaveLength(1)
+    armed = true
+    const pending = $.turn.complete(turn())
+    await clock.settle()
+    expect(reachedGate).toBe(true)
+    // The measure read the mod as on, then the person turned it off and the section came down.
+    await $.command.run(run('off'))
+    expect(bar.cleared).toBe(1)
+    openGate()
+    await pending
+    // The late measure belongs to the state it started in; off, it draws nothing (rule 3).
+    expect(bar.sections).toHaveLength(1)
+  })
 })
