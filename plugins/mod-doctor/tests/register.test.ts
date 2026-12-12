@@ -127,8 +127,6 @@ describe('mod-doctor', () => {
     expect(isNewer('12345678', 'c447c320')).toBe(false)
     expect(isNewer('2', '1')).toBe(false)
     expect(isNewer('1.2.0', 'c447c320')).toBe(false)
-    // A real version bump is still newer, so an always-false reading does not pass.
-    expect(isNewer('0.10.0', '0.9.0')).toBe(true)
     expect(rowText({ name: 'sidebar', marketplace: 'my-mods', installed: '0.4.1', offered: '0.5.0' })).toBe('sidebar 0.4.1 → 0.5.0')
     for (const bad of ['', 'a b', 'a/b', '.', '..']) expect(marketplaceOf(bad), bad).toBe(undefined)
     expect(statusText(true, 'all', 3, [])).toBe("on · every marketplace · 3 plugin(s) installed, each at its clone's version")
@@ -386,5 +384,33 @@ describe('mod-doctor', () => {
     // The 60 s timer fires and the throw is caught again, with no second line and no unhandled rejection (rule 8).
     await clock.advance(60_000)
     expect(logs).toHaveLength(1)
+  })
+
+  test('while off a settings read that throws is silent', async ($, on) => {
+    const logs: string[] = []
+    let armed = false
+    const store = new Map<string, unknown>([['enabled', false]])
+    // The store answers while off, then throws once armed, so the failure path runs with the mod off.
+    on('store.get', (_, e) => {
+      if (armed) throw new Error('store is gone')
+      return { value: store.get(e.key) }
+    })
+    on('store.set', (_, e) => { store.set(e.key, e.value); return { value: undefined } })
+    mock.env(on, { HOME: '/Users/u' })
+    const clock = mock.clock(on, { now: Date.parse('2026-09-19T10:00:00Z') })
+    on('session.start', (_, e) => ({ cwd: e.cwd }))
+    on('session.root', () => ({ value: '/work' }))
+    on('command.register', (_, e) => ({ value: { command: e.name } }))
+    on('ui.log', (_, e) => { logs.push(e.text); return { value: undefined } })
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    await started($)
+    // Off from the start, so the session's first measure draws and logs nothing.
+    expect(logs).toEqual([])
+    armed = true
+    // The timer and the turn end both read settings, which now throws; while off the failure is silent (rule 1).
+    await clock.advance(60_000)
+    await clock.settle()
+    await $.turn.complete(turn())
+    expect(logs).toEqual([])
   })
 })

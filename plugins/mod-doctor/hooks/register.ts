@@ -155,7 +155,8 @@ function messageOf(err: unknown): string {
  * minute writes one line, not sixty (rule 2, rule 8).
  */
 function reportFailure($: EngineInterface, state: State, err: unknown): void {
-  if (state.failed) return
+  // While off the mod writes nothing, so a failed read on the last-known-off state is silent (rule 1).
+  if (!state.enabled || state.failed) return
   state.failed = true
   $.ui.log(`could not measure the installed plugins: ${messageOf(err)}`)
 }
