@@ -27,7 +27,7 @@ Measured in live sessions with the `sonnet` model: after `/compact` the note rea
     /pin-note <note>           pins a note; the text is kept as typed, several lines too
     /pin-note drop <n>         takes note n out
 
-While the mod is off, `/pin-note <note>` and `drop` are refused. `on`, `off` and `drop <n>` are the only command words, so a note may start with `drop` when no number alone follows it.
+While the mod is off, `/pin-note <note>` and `drop` are refused. `on`, `off` and `drop <n>` are the only command words, so a note may start with `drop` when no number alone follows it. A note or `drop` reaches the pinned set only from your own hand: a `/pin-note` you type, or one you send over Remote Control. One run by another plugin or an automated caller is refused, because the notes go to the model as your own instructions.
 
 ## Install
 
@@ -54,13 +54,14 @@ Reach L0, no network, no files, no processes.
     2. Runs:         nothing
     3. Sends:        nothing off the machine; the notes go into the model's context as you typed them
     4. Persists:     the on/off setting and each session's notes in $.store
-    5. Hostile input: a note is your own text and the model reads it as your instruction; nothing else is read
+    5. Hostile input: only a /pin-note you run yourself pins or drops a note; one from another plugin or an automated caller is refused, so the model reads only your own text
 
 ## Limits
 
 - The notes are sent again only at a compaction and at `/clear`. A note you want gone from the context must be dropped and the context compacted, because a note the model already read stays in the conversation.
 - Every session's notes stay in `$.store` under its id; nothing deletes the notes of an old session.
 - There is no limit on the number or length of notes, and every note goes into the context after each compaction.
+- A `--fork-session` start is a new session with its own id and no pinned notes, so the parent's notes are not re-sent in the fork; pin them again there.
 
 ## Development
 

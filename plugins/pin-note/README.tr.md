@@ -39,7 +39,7 @@ Bu mod, `/pin-note` ile sabitlediğiniz notları session boyunca saklar. Her com
     /pin-note <not>            bir notu sabitler; metin yazıldığı gibi saklanır, birkaç satır olabilir
     /pin-note drop <n>         n numaralı notu çıkarır
 
-Mod kapalıyken `/pin-note <not>` ve `drop` reddedilir. Komut kelimeleri sadece `on`, `off` ve `drop <n>`'dir. Bu yüzden `drop` ile başlayan bir not, ardından tek başına bir sayı gelmediği sürece not olarak kabul edilir.
+Mod kapalıyken `/pin-note <not>` ve `drop` reddedilir. Komut kelimeleri sadece `on`, `off` ve `drop <n>`'dir. Bu yüzden `drop` ile başlayan bir not, ardından tek başına bir sayı gelmediği sürece not olarak kabul edilir. Bir not ya da `drop`, sabitlenmiş kümeyi yalnızca kendi elinizden değiştirir: yazdığınız bir `/pin-note` ya da Remote Control üzerinden gönderdiğiniz bir komut. Başka bir plugin'in veya otomatik bir çağıranın çalıştırdığı reddedilir, çünkü notlar modele sizin kendi talimatınız olarak gider.
 
 ## Kurulum
 
@@ -66,13 +66,14 @@ Reach L0: mod network, dosya ve process kullanmaz.
     2. Çalıştırır:   hiçbir şey
     3. Gönderir:     makineden dışarı hiçbir şey; notlar modelin context'ine yazdığınız gibi girer
     4. Saklar:       açık/kapalı ayarını ve her session'ın notlarını $.store içinde
-    5. Düşman girdi: bir not sizin kendi metninizdir ve model onu sizin talimatınız olarak okur; başka hiçbir şey okunmaz
+    5. Düşman girdi: bir notu yalnızca kendi çalıştırdığınız /pin-note sabitler ya da düşürür; başka bir plugin'den veya otomatik bir çağırandan gelen reddedilir, böylece model yalnızca sizin kendi metninizi okur
 
 ## Sınırlar
 
 - Notlar sadece compaction'da ve `/clear`'da yeniden gönderilir. Bir notun context'ten çıkması için önce `drop` ile çıkarılması, ardından context'in compact edilmesi gerekir. Modelin okuduğu bir not konuşmada kalır.
 - Her session'ın notları `$.store` içinde session'ın id'si altında kalır. Eski session'ların notları hiçbir zaman silinmez.
 - Not sayısı ve not uzunluğu için bir sınır yoktur. Her not her compaction'dan sonra context'e girer.
+- Bir `--fork-session` başlangıcı, kendi id'si olan ve sabitlenmiş notu olmayan yeni bir session'dır. Bu yüzden parent'ın notları fork içinde yeniden gönderilmez; notları orada yeniden sabitleyin.
 
 ## Geliştirme
 
