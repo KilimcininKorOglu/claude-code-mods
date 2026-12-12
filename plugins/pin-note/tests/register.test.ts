@@ -112,4 +112,13 @@ describe('pin-note', () => {
     expect(await command($, 'off')).toBe('off: /pin-note on to pin notes and have them sent again · 1 pinned note(s):\n1. kept')
     expect((await restart($, 'compact')).additionalContext).toBeUndefined()
   })
+
+  test('off writes nothing on a /clear: the notes stay under the old session id', async ($, on) => {
+    const w = world(on, { enabled: false, 'pins:s1': ['kept'] })
+    await started($)
+    // A /clear while off must not carry the notes to the new session's store key (rule 1: off writes nothing).
+    expect((await restart($, 'clear', 's2')).additionalContext).toBeUndefined()
+    expect(w.store['pins:s2']).toBeUndefined()
+    expect(w.store).toEqual({ enabled: false, 'pins:s1': ['kept'] })
+  })
 })

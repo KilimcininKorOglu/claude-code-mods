@@ -50,13 +50,14 @@ async function runCommand($: EngineInterface, state: State, action: Action): Pro
 }
 
 /**
- * Follows the session the engine names: /clear starts a new one and the notes go with it; any other new
- * session (a resume) takes the notes stored under its own id.
+ * Follows the session the engine names: while on, /clear starts a new one and the notes go with it; any
+ * other new session (a resume, a fork) takes the notes stored under its own id. While off the mod writes
+ * nothing, so /clear carries nothing: the notes stay under the old id until the mod is turned on again.
  */
 async function follow($: EngineInterface, state: State, sessionId: string, source: string): Promise<void> {
   if (sessionId === state.sessionId) return
   state.sessionId = sessionId
-  if (source === 'clear') await savePins($, state)
+  if (source === 'clear' && state.enabled) await savePins($, state)
   else state.pins = await loadPins($, sessionId)
 }
 
@@ -79,9 +80,10 @@ export const register: Register = on => {
   on('classic.SessionStart', async ($, e, next) => {
     const r = await next(e)
     if (e.agent_id !== undefined) return r
+    // Read the setting before follow, so an off mod (here or in another window) writes nothing on /clear.
+    await readSettings($, state)
     await follow($, state, e.session_id, e.source)
     if (state.pins.length === 0 || (e.source !== 'compact' && e.source !== 'clear')) return r
-    await readSettings($, state)
     if (!state.enabled) return r
     $.ui.log(sentText(state.pins.length, e.source))
     return { ...r, additionalContext: [...(r.additionalContext ?? []), contextText(state.pins, e.source)] }
