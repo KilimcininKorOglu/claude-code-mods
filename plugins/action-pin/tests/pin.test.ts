@@ -1,12 +1,24 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 
-import { bareError, commitUrl, denyText, doneLines, failsClosed, isGuarded, isWorkflow, logText, modeOf, noteText, openRefs, refOf, shownPath, sidebarLines, unpinnedUse, unpinnedUses } from '../hooks/pin'
+import { bareError, commitUrl, denyText, doneLines, failsClosed, isGuarded, isWorkflow, logText, modeOf, noteText, openRefs, refOf, sectionKey, shownPath, sidebarLines, unpinnedUse, unpinnedUses } from '../hooks/pin'
 
 tier('user')
 
 const SHA = 'a'.repeat(40)
 
 describe('pin', () => {
+  test('two workflows whose sanitised paths would be equal keep two sidebar keys inside the 64-character limit', () => {
+    // `/` and `-` both sanitise to `-`, so these two paths would key the same without the hash of the whole
+    // path; the sidebar refuses a key over 64 characters (board.ts isName).
+    const a = sectionKey('.github/workflows/a b.yml')
+    const b = sectionKey('.github/workflows/a-b.yml')
+    expect(a).not.toBe(b)
+    const long = `.github/workflows/${'x'.repeat(70)}.yml`
+    for (const key of [a, b, sectionKey(long)]) expect(key).toMatch(/^[A-Za-z0-9._:-]{1,64}$/)
+    // The same path keys the same, so one workflow keeps one section.
+    expect(sectionKey(long)).toBe(sectionKey(long))
+  })
+
   test('an engine failure loses the prefixes the engine put in front of it, and keeps the rest', async () => {
     // Measured live with api.github.com unreachable: a `$` call fails behind the mod's own name.
     const refused = '$.http.fetch(https://api.github.com/repos/actions/cache/commits/main) failed: ECONNREFUSED: ECONNREFUSED: Unable to connect. Is the computer able to access the url?'

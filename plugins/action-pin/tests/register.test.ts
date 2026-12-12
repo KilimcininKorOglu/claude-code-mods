@@ -1,5 +1,6 @@
 import { describe, expect, test, tier, type Engine, type Plugin, type TestBody } from 'claude-code/testing'
 import type { CommandRunInput, On } from 'claude-code'
+import { sectionKey } from '../hooks/pin'
 
 tier('user')
 
@@ -216,7 +217,7 @@ describe('action-pin', () => {
     seatSidebar(on, bar)
     await started($)
     await edit($, WORKFLOW, '', '  - uses: actions/checkout@v4')
-    expect(bar.sections).toEqual([{ key: '.github-workflows-ci.yml', lines: [WORKFLOW, `actions/checkout@v4 → ${SHA}`] }])
+    expect(bar.sections).toEqual([{ key: sectionKey(WORKFLOW), lines: [WORKFLOW, `actions/checkout@v4 → ${SHA}`] }])
     expect(w.logs).toEqual([])
   })
 
@@ -271,12 +272,12 @@ describe('action-pin', () => {
     world(on)
     const bar: Bar = { open: true, sections: [] }
     seatSidebar(on, bar)
-    // An absolute path this long is cut at 64 characters, so it would give both workflows one key.
+    // Inside the root each workflow is shown by its short relative path, so the two keep distinct keys.
     const long = '/Users/someone/Desktop/repositories/long-example-project.example.com'
     await $.session.start({ surface: null, isInteractive: true, cwd: long })
     await $.tool.call({ tool: 'Edit', file_path: `${long}/.github/workflows/ci.yml`, old_string: '', new_string: '  - uses: actions/checkout@v4' } as never)
     await $.tool.call({ tool: 'Edit', file_path: `${long}/.github/workflows/release.yml`, old_string: '', new_string: '  - uses: actions/checkout@v4' } as never)
-    expect(bar.sections.map(s => s.key)).toEqual(['.github-workflows-ci.yml', '.github-workflows-release.yml'])
+    expect(bar.sections.map(s => s.key)).toEqual([sectionKey('.github/workflows/ci.yml'), sectionKey('.github/workflows/release.yml')])
     // Outside the root a workflow keeps its whole path, so each of these is longer than a key may be.
     const outside = ['/Users/someone/Desktop/repositories/other-repo/.github/workflows/ci.yml', '/Users/someone/Desktop/repositories/other-repo/.github/workflows/release.yml', '/Users/someone/Desktop/elsewhere/other-repo/.github/workflows/ci.yml']
     for (const file of outside) await $.tool.call({ tool: 'Edit', file_path: file, old_string: '', new_string: '  - uses: actions/checkout@v4' } as never)

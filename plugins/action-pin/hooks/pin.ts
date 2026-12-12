@@ -291,11 +291,12 @@ function hashOf(text: string): string {
 }
 
 /**
- * A sidebar section key: the subject in the characters the sidebar takes, so one file keeps one section. The
- * sidebar refuses a key over 64 characters; a longer one keeps its first 55 and a hash of the whole subject,
- * so two workflows whose paths share their first 64 characters keep two keys.
+ * A sidebar section key. The sidebar takes 1 to 64 of [A-Za-z0-9._:-] (board.ts isName), and the replace is
+ * lossy (`/` and `-` both map to `-`), so two different workflows could key the same and overwrite each
+ * other's section. A subject the replace leaves unchanged and inside the limit keys as itself; any other
+ * keeps a 55-character prefix and the hash of the whole subject, so one workflow keeps one section.
  */
 export function sectionKey(text: string): string {
-  const key = text.replace(/[^A-Za-z0-9._:-]+/g, '-') || 'note'
-  return key.length <= 64 ? key : `${key.slice(0, 55)}-${hashOf(text)}`
+  const key = text.replace(/[^A-Za-z0-9._:-]+/g, '-')
+  return key === text && key.length > 0 && key.length <= 64 ? key : `${key.slice(0, 55) || 'note'}-${hashOf(text)}`
 }
