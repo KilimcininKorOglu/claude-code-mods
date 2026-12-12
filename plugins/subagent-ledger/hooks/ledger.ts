@@ -105,8 +105,7 @@ function headOf(text: string, count: number): string {
 
 /** The label of one run: the work it was given, or its agent type when the spawn named none. */
 export function labelOf(run: Run): string {
-  // Collapse control characters so a newline in the spawn description forges no row in the command answer.
-  const full = (run.description === '' ? run.type : run.description).replace(/[\u0000-\u001f\u007f]+/g, ' ')
+  const full = run.description === '' ? run.type : run.description
   return headOf(full, MAX_LABEL) === full ? full : `${headOf(full, MAX_LABEL - 1)}…`
 }
 
@@ -114,7 +113,8 @@ export function labelOf(run: Run): string {
 export function rowText(run: Run): string {
   const model = run.model === '' ? '' : `${shortModel(run.model)} · `
   const stopped = run.status === 'stopped' ? ' · stopped' : ''
-  return `${labelOf(run)} · ${model}${run.turns} turn · ${fmtDuration(run.ms)} · ${splitText(run.tokens, run.split)}${stopped}`
+  // Collapse control characters so a newline in the description or model forges no row in the command answer.
+  return `${labelOf(run)} · ${model}${run.turns} turn · ${fmtDuration(run.ms)} · ${splitText(run.tokens, run.split)}${stopped}`.replace(/[\u0000-\u001f\u007f]+/g, ' ')
 }
 
 /** The runs the pane draws, the costliest first. */
