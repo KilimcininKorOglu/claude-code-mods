@@ -144,6 +144,10 @@ describe('other sessions', () => {
     expect(otherSessionOf(JSON.stringify({ pid: 7, sessionId: 'a', status: 'busy' }), 'a')).toBe(undefined)
     expect(otherSessionOf('not json', 'a')).toBe(undefined)
     expect(otherSessionOf(JSON.stringify({ sessionId: 'b' }), 'a')).toBe(undefined)
+    // A registry file's pid is hostile: ps is run on it, so a float, zero or negative one names no session.
+    expect(otherSessionOf(JSON.stringify({ pid: 7.5, sessionId: 'b', status: 'busy', cwd: '/x/app' }), 'a')).toBe(undefined)
+    expect(otherSessionOf(JSON.stringify({ pid: 0, sessionId: 'b', status: 'busy', cwd: '/x/app' }), 'a')).toBe(undefined)
+    expect(otherSessionOf(JSON.stringify({ pid: -5, sessionId: 'b', status: 'busy', cwd: '/x/app' }), 'a')).toBe(undefined)
   })
 
   test('no other session writes no line; each busy one gets its own line, and past three the rest are counted', () => {

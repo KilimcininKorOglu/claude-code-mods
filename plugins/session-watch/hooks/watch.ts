@@ -434,6 +434,11 @@ export function gitLine(git: GitState | undefined): Line {
 /** Another live session, from its registry file under `<config dir>/sessions/<pid>.json`. */
 export type OtherSession = { pid: number; sessionId: string; busy: boolean; place: string }
 
+/** A positive integer pid, or undefined: a registry file's pid field is not trusted to be one, and ps is run on it. */
+function intPid(v: unknown): number | undefined {
+  return typeof v === 'number' && Number.isInteger(v) && v > 0 ? v : undefined
+}
+
 /**
  * A registry file of another session, or undefined for this session's own, a file of another shape, or
  * one without a pid. `place` is the session's name, else its start directory's last part.
@@ -445,9 +450,10 @@ export function otherSessionOf(text: string, ownId: string): OtherSession | unde
   } catch {
     return undefined
   }
-  if (typeof j.pid !== 'number' || typeof j.sessionId !== 'string' || j.sessionId === ownId) return undefined
+  const pid = intPid(j.pid)
+  if (pid === undefined || typeof j.sessionId !== 'string' || j.sessionId === ownId) return undefined
   const dir = typeof j.cwd === 'string' ? (j.cwd.split('/').filter(Boolean).at(-1) ?? j.cwd) : '?'
-  return { pid: j.pid, sessionId: j.sessionId, busy: j.status === 'busy', place: typeof j.name === 'string' && j.name !== '' ? j.name : dir }
+  return { pid, sessionId: j.sessionId, busy: j.status === 'busy', place: typeof j.name === 'string' && j.name !== '' ? j.name : dir }
 }
 
 /** At most this many busy sessions are named on the line; the rest are counted. */
