@@ -205,6 +205,24 @@ describe('i18n-watch', () => {
     expect(w.logs.at(-1), 'no git').toBe('keys src/C.vue uses that the locale files lack: checkout.vat:1 (missing in de, tr)')
   })
 
+  // rule 8: a git that cannot name the repository is reported, so the person knows paths fall back to the
+  // session directory, instead of the failure being swallowed in silence.
+  test('a git that cannot name the repository is reported while the mod is on', async ($, on) => {
+    const w = world(on, LOCALES)
+    w.topFails = true
+    await started($)
+    expect(w.logs.some(l => l.startsWith(`git did not run, so files are shown against ${ROOT}:`))).toBe(true)
+  })
+
+  // rule 1: a mod that is off writes nothing, not even the git fallback line.
+  test('a git that cannot name the repository is silent while the mod is off', async ($, on) => {
+    const w = world(on, LOCALES)
+    w.store.set('enabled', false)
+    w.topFails = true
+    await started($)
+    expect(w.logs).toEqual([])
+  })
+
   test('an edit before any session start reads the locales under the directory the session started in', async ($, on) => {
     const w = world(on, LOCALES)
     w.root = ROOT

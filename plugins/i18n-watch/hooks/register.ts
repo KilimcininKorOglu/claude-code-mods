@@ -48,16 +48,16 @@ async function readSettings($: EngineInterface, state: State): Promise<void> {
 
 /**
  * The git repository the session started in, so a file in a sibling directory of a session opened in a
- * subdirectory still reads short; the directory the session started in where git does not answer.
+ * subdirectory still reads short; the directory the session started in where git names no repository. A git
+ * that did not run (missing, or cut at its time limit) also falls back, and says why in `failed`.
  */
-async function shownRootOf($: EngineInterface, start: string): Promise<string> {
+async function shownRootOf($: EngineInterface, start: string): Promise<{ root: string; failed?: string }> {
   try {
     const top = await $.process.run(['git', 'rev-parse', '--show-toplevel'], { cwd: start })
     const root = top.stdout.trim()
-    return top.exitCode === 0 && root !== '' ? root : start
-  } catch {
-    // No git here, or the command did not run: paths are shown against the session's directory.
-    return start
+    return { root: top.exitCode === 0 && root !== '' ? root : start }
+  } catch (err) {
+    return { root: start, failed: `git did not run, so files are shown against ${start}: ${failureLine(err as { message?: string })}` }
   }
 }
 
@@ -311,6 +311,7 @@ async function bashFailed($: EngineInterface, state: State, command: string, why
  * `.catch` to report.
  */
 async function startSteps($: EngineInterface, state: State): Promise<void> {
+  let gitFailed: string | undefined
   const settled = await Promise.allSettled([
     $.command.register({ name: 'i18n-watch', description: 'Translation keys an edit uses that locale files lack: status, on, off, mode (i18n-watch)', argumentHint: '[on | off | mode note | deny]' }),
     readSettings($, state),
@@ -318,9 +319,14 @@ async function startSteps($: EngineInterface, state: State): Promise<void> {
     // the directory the session started in.
     $.session.root().then(async start => {
       state.root = start
-      state.shownRoot = await shownRootOf($, start)
+      const shown = await shownRootOf($, start)
+      state.shownRoot = shown.root
+      gitFailed = shown.failed
     }),
   ])
+  // Report a git that could not name the repository once, so the person knows paths fall back to the start
+  // directory; a mod that is off says nothing (rule 1).
+  if (state.enabled && gitFailed !== undefined) logOnce($, state, 'repository root', gitFailed)
   const failed = settled.filter((s): s is PromiseRejectedResult => s.status === 'rejected')
   if (failed.length > 0) throw new Error(failed.map(f => failureLine(f.reason as { message?: string })).join('; '))
 }
