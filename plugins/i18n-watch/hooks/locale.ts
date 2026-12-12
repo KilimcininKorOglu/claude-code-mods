@@ -147,7 +147,9 @@ export type Lines = Record<string, number>
 
 /** One key as every text names it: the key, and the line it is called on when that was measured. */
 function at(key: string, lines: Lines): string {
-  const line = lines[key]
+  // hasOwnProperty, not `lines[key]`: a key named like a prototype member (toString, constructor) would
+  // otherwise read the inherited function and print its source in place of a line number.
+  const line = Object.prototype.hasOwnProperty.call(lines, key) ? lines[key] : undefined
   return line === undefined ? key : `${key}:${line}`
 }
 

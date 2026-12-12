@@ -46,7 +46,9 @@ export function keyLines(text: string): Record<string, number> {
     for (let i = at; i < end; i += 1) if (text[i] === '\n') line += 1
     at = end
     const key = unescape(m[2] ?? '')
-    if (key.trim() !== '' && !key.startsWith('.') && out[key] === undefined) out[key] = line
+    // hasOwnProperty, not `out[key] === undefined`: a key named like a prototype member (toString, constructor)
+    // reads the inherited function through the plain object and would never record its own line.
+    if (key.trim() !== '' && !key.startsWith('.') && !Object.prototype.hasOwnProperty.call(out, key)) out[key] = line
   }
   return out
 }

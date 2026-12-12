@@ -1,6 +1,6 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 
-import { callKeys, newKeys } from '../hooks/keys'
+import { callKeys, keyLines, newKeys } from '../hooks/keys'
 import { addFile, bareError, denyText, doneLines, fileLang, heldKeys, isGuarded, jsonKeys, missingKeys, modeOf, noteText, phpKeys, poKeys, sectionKey, sidebarLines, verdict, yamlKeys, type Catalog } from '../hooks/locale'
 
 tier('user')
@@ -21,6 +21,15 @@ describe('keys', () => {
 
   test('only keys the old text did not call are new', () => {
     expect(newKeys("t('a'); t('b')", "t('a'); t('b'); t('c')")).toEqual(['c'])
+  })
+
+  // A plain object inherits toString, constructor and the rest, so a Lines map keyed by the key text must not
+  // read those as a key's line; a key named like a prototype member would otherwise print the function source.
+  test('a key named like a prototype member gets its own line, never an inherited one', () => {
+    expect(keyLines("t('toString')\nt('constructor')")).toEqual({ toString: 1, constructor: 2 })
+    expect(noteText([{ key: 'toString', langs: 'all' }], {})).toBe(
+      'i18n-watch: this edit uses translation keys the locale files lack: toString (missing in every locale). Add them to each locale file.',
+    )
   })
 })
 
