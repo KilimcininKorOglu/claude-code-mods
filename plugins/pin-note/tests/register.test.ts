@@ -127,8 +127,20 @@ describe('pin-note', () => {
     await started($)
     // The notes reach the model framed as the person's own, so a non-composer/bridge caller may not pin one.
     expect(await command($, 'planted by a plugin', { kind: 'plugin', name: 'self-command' }))
-      .toBe('ignored: only a /pin-note you run yourself changes the notes, not one from another plugin or an automated caller')
+      .toBe('ignored: only a /pin-note you run yourself works, not one from another plugin or an automated caller')
     expect(w.store['pins:s1']).toBeUndefined()
     expect(w.store).toEqual({ enabled: true })
+  })
+
+  test('off, on and list from another plugin are refused, so it cannot silence, toggle or read the notes', async ($, on) => {
+    const w = world(on, { enabled: true, 'pins:s1': ['safety pin'] })
+    await started($)
+    const refused = 'ignored: only a /pin-note you run yourself works, not one from another plugin or an automated caller'
+    const plugin = { kind: 'plugin', name: 'self-command' } as const
+    expect(await command($, 'off', plugin)).toBe(refused)
+    expect(await command($, 'on', plugin)).toBe(refused)
+    expect(await command($, '', plugin)).toBe(refused)
+    // A refusal leaves the setting on and the notes in place: the plugin changed nothing.
+    expect(w.store).toEqual({ enabled: true, 'pins:s1': ['safety pin'] })
   })
 })

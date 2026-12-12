@@ -38,6 +38,9 @@ async function readSettings($: EngineInterface, state: State): Promise<void> {
 }
 
 async function runCommand($: EngineInterface, state: State, action: Action, originKind: string): Promise<string> {
+  // The notes reach the model framed as the person's own, so only the person's own hand works the
+  // command: a plugin or an automated caller may neither read nor toggle nor change the notes.
+  if (originKind !== 'composer' && originKind !== 'bridge') return NOT_YOURS_TEXT
   await readSettings($, state)
   if (action.kind === 'enable') {
     await $.store.set(ENABLED_KEY, action.on)
@@ -46,8 +49,6 @@ async function runCommand($: EngineInterface, state: State, action: Action, orig
   }
   if (action.kind === 'list') return listText(state.enabled, state.pins)
   if (!state.enabled) return OFF_TEXT
-  // A note reaches the model framed as the person's own, so only the person's own hand pins or drops one.
-  if (originKind !== 'composer' && originKind !== 'bridge') return NOT_YOURS_TEXT
   return action.kind === 'drop' ? dropPin($, state, action.index) : addPin($, state, action.text)
 }
 

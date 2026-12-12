@@ -27,7 +27,7 @@ Measured in live sessions with the `sonnet` model: after `/compact` the note rea
     /pin-note <note>           pins a note; the text is kept as typed, several lines too
     /pin-note drop <n>         takes note n out
 
-While the mod is off, `/pin-note <note>` and `drop` are refused. `on`, `off` and `drop <n>` are the only command words, so a note may start with `drop` when no number alone follows it. A note or `drop` reaches the pinned set only from your own hand: a `/pin-note` you type, or one you send over Remote Control. One run by another plugin or an automated caller is refused, because the notes go to the model as your own instructions.
+While the mod is off, `/pin-note <note>` and `drop` are refused. `on`, `off` and `drop <n>` are the only command words, so a note may start with `drop` when no number alone follows it. Every `/pin-note` works only from your own hand: a `/pin-note` you type, or one you send over Remote Control. A run by another plugin or an automated caller is refused for every word — a note, `drop`, `on`, `off` or the bare list — so it can neither read nor toggle nor change the notes, because they go to the model as your own instructions.
 
 ## Install
 
@@ -54,7 +54,7 @@ Reach L0, no network, no files, no processes.
     2. Runs:         nothing
     3. Sends:        nothing off the machine; the notes go into the model's context as you typed them
     4. Persists:     the on/off setting and each session's notes in $.store
-    5. Hostile input: only a /pin-note you run yourself pins or drops a note; one from another plugin or an automated caller is refused, so the model reads only your own text
+    5. Hostile input: only a /pin-note you run yourself works; one from another plugin or an automated caller is refused for every subcommand, so it cannot read, toggle or change the notes and the model reads only your own text
 
 ## Limits
 

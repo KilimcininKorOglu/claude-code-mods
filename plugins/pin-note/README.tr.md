@@ -39,7 +39,7 @@ Bu mod, `/pin-note` ile sabitlediğiniz notları session boyunca saklar. Her com
     /pin-note <not>            bir notu sabitler; metin yazıldığı gibi saklanır, birkaç satır olabilir
     /pin-note drop <n>         n numaralı notu çıkarır
 
-Mod kapalıyken `/pin-note <not>` ve `drop` reddedilir. Komut kelimeleri sadece `on`, `off` ve `drop <n>`'dir. Bu yüzden `drop` ile başlayan bir not, ardından tek başına bir sayı gelmediği sürece not olarak kabul edilir. Bir not ya da `drop`, sabitlenmiş kümeyi yalnızca kendi elinizden değiştirir: yazdığınız bir `/pin-note` ya da Remote Control üzerinden gönderdiğiniz bir komut. Başka bir plugin'in veya otomatik bir çağıranın çalıştırdığı reddedilir, çünkü notlar modele sizin kendi talimatınız olarak gider.
+Mod kapalıyken `/pin-note <not>` ve `drop` reddedilir. Komut kelimeleri sadece `on`, `off` ve `drop <n>`'dir. Bu yüzden `drop` ile başlayan bir not, ardından tek başına bir sayı gelmediği sürece not olarak kabul edilir. Her `/pin-note` yalnızca kendi elinizden çalışır: yazdığınız bir `/pin-note` ya da Remote Control üzerinden gönderdiğiniz bir komut. Başka bir plugin'in veya otomatik bir çağıranın çalıştırdığı her kelime — bir not, `drop`, `on`, `off` ya da düz liste — reddedilir, böylece notları ne okuyabilir, ne açıp kapatabilir, ne de değiştirebilir, çünkü notlar modele sizin kendi talimatınız olarak gider.
 
 ## Kurulum
 
@@ -66,7 +66,7 @@ Reach L0: mod network, dosya ve process kullanmaz.
     2. Çalıştırır:   hiçbir şey
     3. Gönderir:     makineden dışarı hiçbir şey; notlar modelin context'ine yazdığınız gibi girer
     4. Saklar:       açık/kapalı ayarını ve her session'ın notlarını $.store içinde
-    5. Düşman girdi: bir notu yalnızca kendi çalıştırdığınız /pin-note sabitler ya da düşürür; başka bir plugin'den veya otomatik bir çağırandan gelen reddedilir, böylece model yalnızca sizin kendi metninizi okur
+    5. Düşman girdi: yalnızca kendi çalıştırdığınız /pin-note çalışır; başka bir plugin'den veya otomatik bir çağırandan gelen her alt-komut için reddedilir, böylece notları ne okuyabilir ne değiştirebilir ve model yalnızca sizin kendi metninizi okur
 
 ## Sınırlar
 

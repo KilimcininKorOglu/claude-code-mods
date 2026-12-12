@@ -32,11 +32,12 @@ export function listText(enabled: boolean, pins: readonly string[]): string {
 export const OFF_TEXT = 'off: turn it on with /pin-note on first'
 
 /**
- * The answer to an add or a drop that did not come from the person's own hand. The notes reach the model
+ * The answer to any /pin-note that did not come from the person's own hand. The notes reach the model
  * framed as the person's own instructions, so only a /pin-note the person types (composer) or sends over
- * Remote Control (bridge) changes them; a call from another plugin or an automated caller is refused.
+ * Remote Control (bridge) works; a call from another plugin or an automated caller is refused for every
+ * subcommand, so it can neither read nor toggle nor change the notes.
  */
-export const NOT_YOURS_TEXT = 'ignored: only a /pin-note you run yourself changes the notes, not one from another plugin or an automated caller'
+export const NOT_YOURS_TEXT = 'ignored: only a /pin-note you run yourself works, not one from another plugin or an automated caller'
 
 /** The command's answer to a new note; the model reads it as it is pinned. */
 export function addedText(index: number, text: string): string {
