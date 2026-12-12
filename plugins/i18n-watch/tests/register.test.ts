@@ -234,6 +234,24 @@ describe('i18n-watch', () => {
     expect(w.logs.some(l => l.includes('locales/big.json') && l.includes('larger than'))).toBe(true)
   })
 
+  // An empty catalog (every locale directory gone) cannot prove a key present, so an open finding must not
+  // close green as though the locales gained the keys; it stays open until a locale is read again.
+  withSidebar('an open finding is not closed green when the locale directory is gone', async ($, on) => {
+    const w = world(on, LOCALES)
+    const bar: Bar = { open: true, sections: [], cleared: [] }
+    seatSidebar(on, bar)
+    await started($)
+    await edit(w, $, 'src/Cart.vue', '', "{{ $t('checkout.fee') }}")
+    const open = (): boolean => bar.sections.some(s => s.key === sectionKey('src/Cart.vue') && s.title === 'missing translation keys')
+    expect(open()).toBe(true)
+    // The locale directory disappears; a new turn drops the cached catalog, so the next measure reloads empty.
+    for (const k of [...w.files.keys()]) if (k.includes('/locales/')) w.files.delete(k)
+    await $.turn.start({ text: 'go', turnId: 't2' } as never)
+    // An edit to another file re-measures the open finding against the now-empty catalog.
+    await edit(w, $, 'src/Other.vue', '', 'nothing here')
+    expect(open()).toBe(true)
+  })
+
   test('an edit before any session start reads the locales under the directory the session started in', async ($, on) => {
     const w = world(on, LOCALES)
     w.root = ROOT

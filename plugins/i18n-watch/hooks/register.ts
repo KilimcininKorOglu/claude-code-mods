@@ -205,7 +205,9 @@ async function usedNow($: EngineInterface, path: string): Promise<{ used: Set<st
 async function measureClaim($: EngineInterface, state: State, path: string, claim: readonly string[], prior: readonly string[], lines: Lines) {
   const now = await usedNow($, path)
   const catalog = await catalogOf($, state)
-  const complete = state.unread.length === 0
+  // An empty catalog (every locale directory gone) proves nothing, so it is not a complete read: a key is not
+  // counted as added and the finding stays open, as it does while a file is unread.
+  const complete = state.unread.length === 0 && catalog.size > 0
   const v = verdict(catalog, claim, now?.used, complete)
   return { v, keys: heldKeys(v, prior, complete), lines: now?.lines ?? lines }
 }
