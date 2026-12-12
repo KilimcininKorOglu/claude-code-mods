@@ -15,14 +15,28 @@ export const MIN_USES = 3
 /** The band draws at most this many prompts, on the hotkeys 1 to 5. */
 export const BAND_SIZE = 5
 
-/** A stored counts value coerced to a map, so a corrupt store (an array, a primitive) reads as empty. */
-export function asCounts(raw: unknown): Counts {
-  return typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? (raw as Counts) : {}
+/** True for a stored counts entry that is a `{ n: number; last: number }` and not a corrupt shape. */
+function isUse(v: unknown): v is { n: number; last: number } {
+  return typeof v === 'object' && v !== null && typeof (v as { n: unknown }).n === 'number' && typeof (v as { last: unknown }).last === 'number'
 }
 
-/** A stored pins value coerced to an array of strings, so a corrupt store never crashes the band draw. */
+/** A stored counts value coerced to a map, dropping every corrupt entry, so a bad store reads as empty. */
+export function asCounts(raw: unknown): Counts {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return {}
+  const out: Counts = {}
+  for (const [k, v] of Object.entries(raw)) if (isUse(v)) out[k] = v
+  return out
+}
+
+/** A stored pins value coerced to the pins the deck can draw, so a corrupt store never crashes the band. */
 export function asPins(raw: unknown): string[] {
-  return Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string') : []
+  if (!Array.isArray(raw)) return []
+  const out: string[] = []
+  for (const x of raw) {
+    const pin = typeof x === 'string' ? normalizePin(x) : undefined
+    if (pin !== undefined) out.push(pin)
+  }
+  return out
 }
 
 /** The prompt as it is counted, or undefined for a prompt the deck does not keep. */

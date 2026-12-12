@@ -1,6 +1,6 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 
-import { band, countsKey, fit, listText, MAX_KEPT, normalize, normalizePin, pinsKey, projectName, record, removeAt, type Counts } from '../hooks/deck'
+import { asCounts, asPins, band, countsKey, fit, listText, MAX_KEPT, normalize, normalizePin, pinsKey, projectName, record, removeAt, type Counts } from '../hooks/deck'
 
 tier('user')
 
@@ -59,6 +59,20 @@ describe('deck', () => {
     expect(rest?.pins).toEqual([])
     expect(Object.keys(rest?.counts ?? {})).toHaveLength(5)
     expect(removeAt(c, ['pin1'], 2)?.pins).toEqual(['pin1'])
+  })
+
+  test('reads a corrupt stored deck as empty, dropping every bad entry', async () => {
+    // counts: keep only {n: number, last: number}; drop null, a non-object, and a bad shape.
+    expect(asCounts({ good: { n: 5, last: 1 }, bad: null, worse: { n: 'x' }, odd: 3 })).toEqual({ good: { n: 5, last: 1 } })
+    expect(asCounts(7)).toEqual({})
+    expect(asCounts([])).toEqual({})
+    expect(asCounts(null)).toEqual({})
+    // pins: keep only what normalizePin accepts; drop non-strings, a slash command, a multi-line value; trim.
+    expect(asPins(['  ok  ', '/clear', 'a\nb', 7, ''])).toEqual(['ok'])
+    expect(asPins(7)).toEqual([])
+    expect(asPins(null)).toEqual([])
+    // A corrupt deck never crashes the band draw.
+    expect(band(asCounts({ a: null }), asPins(['/x', 9]))).toEqual([])
   })
 
   test('the store key of the pinned prompts names the project', async () => {
