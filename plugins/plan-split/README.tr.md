@@ -42,6 +42,7 @@ Bir ayar, Claude Code'un bir alias'ı (`fable`, `opus`, `sonnet`, `haiku`) ya da
 
 - `ANTHROPIC_DEFAULT_FABLE_MODEL` (ve `OPUS`, `SONNET`, `HAIKU` değişkenleri) tanımlıysa alias bu değişkendeki id'ye karşılık gelir, `[1m]` son eki de dahil.
 - Değişken tanımlı değilse alias engine'e yazıldığı gibi gönderilir ve o ailenin en yeni modeli cevap verir. Ölçüldü: `sonnet`, `claude-sonnet-5-5` olarak cevap verdi.
+- Boş, 200 karakterden uzun ya da içinde boşluk veya kontrol karakteri taşıyan bir değişken tanımsız sayılır, bu yüzden çıplak alias kullanılır. `:`, `@` ya da `/` içeren sabitlenmiş bir id (Bedrock, Vertex ya da inference-profile id'si) yine geçer.
 
 Bu yüzden alias yeni model sürümlerini takip eder, model id'si ise sabit kalır.
 
@@ -57,7 +58,7 @@ Bu yüzden plandan koda her geçiş, kod modelinde bir tam cache yazımına mal 
 
 ## Komut
 
-    /plan-split               durum: açık ya da kapalı, iki model ve ana loop'un şu anki modu
+    /plan-split               durum: açık ya da kapalı, iki model ve ana loop bir mod öğrendiğinde o mod
     /plan-split on            sonraki istekten itibaren istekleri moda göre ilgili modele gönderir
     /plan-split off           her istek yeniden session'ın modelinde kalır
     /plan-split plan <model>  plan modunun modeli, varsayılan fable
@@ -82,8 +83,8 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 
 `claude plugin validate` ile doğrulandı:
 
-    ❯ ./register.ts hooks: session.start, command.run{command=plan-split}, prompt.submit, classic.UserPromptSubmit, classic.PostToolUse, tool.call{tool=/"^(EnterPlanMode|ExitPlanMode)$"/}, turn.step
-    ❯ ./register.ts calls: $.clock.sleep (via enterPlanMode), $.command.register, $.env.get (via aliasEnv), $.sidebar.clear (via dropSection), $.sidebar.set (via toPerson), $.state.get (via enterPlanMode), $.store.get (via readSettings), $.store.set (via setModel, switchTo), $.tool.call (via enterPlanMode), $.ui.log (via planTrigger, toPerson)
+    ❯ ./register.ts hooks: session.start, classic.SessionStart, command.run{command=plan-split}, prompt.submit, classic.UserPromptSubmit, classic.PostToolUse, tool.call{tool=/"^(EnterPlanMode|ExitPlanMode)$"/}, turn.step
+    ❯ ./register.ts calls: $.clock.sleep (via enterPlanMode), $.command.register, $.env.get (via aliasEnv), $.sidebar.clear (via dropSection), $.sidebar.set (via toPerson), $.state.get (via enterPlanMode, seedMode), $.store.get (via readSettings), $.store.set (via setModel, switchTo), $.tool.call (via enterPlanMode), $.ui.log (via planTrigger, toPerson)
 
 Reach L2: mod Claude'un kendi isteklerinin modelini değiştirir ve plan moduna girer.
 
@@ -91,7 +92,7 @@ Reach L2: mod Claude'un kendi isteklerinin modelini değiştirir ve plan moduna 
     2. Çalıştırır:   bir prompt planla ile başladığında tek bir EnterPlanMode çağrısı; process çalıştırmaz
     3. Gönderir:     kendisi hiçbir şey göndermez; ana loop'un her isteğinin hangi modele gideceğini Claude Code'un kendi API bağlantısı üzerinden belirler ve planla ile başlayan bir prompt'a sabit tek bir bağlam satırı ekler
     4. Saklar:       açık/kapalı ayarını ve iki model ayarını $.store içinde
-    5. Düşman girdi: bir model ayarı bir alias ya da model id'si olmalıdır (harf, rakam, `.`, `-`, `[`, `]`); başka her metin reddedilir. Bir prompt plan modunu yalnızca ilk kelimesi `planla` ise ve bir turn başlatıyorsa başlatır; mesaj komutu dışındaki hiçbir slash komutunun metni ve ilk kelimeden sonraki hiçbir prompt metni plan modunu başlatmaz
+    5. Düşman girdi: bir model ayarı bir alias ya da model id'si olmalıdır (harf, rakam, `.`, `-`, `[`, `]`); başka her metin reddedilir. Boş, 200 karakterden uzun ya da içinde boşluk veya kontrol karakteri taşıyan bir alias env değişkeni tanımsız sayılır. Bir prompt plan modunu yalnızca ilk kelimesi `planla` ise ve bir turn başlatıyorsa başlatır; mesaj komutu dışındaki hiçbir slash komutunun metni ve ilk kelimeden sonraki hiçbir prompt metni plan modunu başlatmaz
 
 ## Sınırlar
 

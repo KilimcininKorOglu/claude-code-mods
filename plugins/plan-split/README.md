@@ -38,7 +38,7 @@ The first request of the turn already runs on the plan model, because the mod mo
 
 ## Models
 
-A setting is a Claude Code alias (`fable`, `opus`, `sonnet`, `haiku`) or a model id (`claude-fable-5-2`). An alias reads the same way Claude Code reads it: with `ANTHROPIC_DEFAULT_FABLE_MODEL` (and the `OPUS`, `SONNET`, `HAIKU` variables) set, the alias stands for that id, `[1m]` suffix included; without the variable, the alias goes to the engine as written and answers on the newest model of that family (measured: `sonnet` answered as `claude-sonnet-5-5`). So an alias follows new model releases, and a model id stays fixed.
+A setting is a Claude Code alias (`fable`, `opus`, `sonnet`, `haiku`) or a model id (`claude-fable-5-2`). An alias reads the same way Claude Code reads it: with `ANTHROPIC_DEFAULT_FABLE_MODEL` (and the `OPUS`, `SONNET`, `HAIKU` variables) set, the alias stands for that id, `[1m]` suffix included; without the variable, the alias goes to the engine as written and answers on the newest model of that family (measured: `sonnet` answered as `claude-sonnet-5-5`). So an alias follows new model releases, and a model id stays fixed. A variable that is empty, longer than 200 characters, or holds whitespace or a control character is read as unset, so the bare alias is used; a pinned id with `:`, `@` or `/` (a Bedrock, Vertex or inference-profile id) still passes.
 
 ## Cost of a switch
 
@@ -46,7 +46,7 @@ A model reads only its own prompt cache. Measured: the first request after a swi
 
 ## Command
 
-    /plan-split               the status: on or off, both models, the mode the main loop is in now
+    /plan-split               the status: on or off, both models, and the mode the main loop is in once it knows one
     /plan-split on            route by mode from the next request on
     /plan-split off           every request keeps the session's model again
     /plan-split plan <model>  the plan mode model, default fable
@@ -71,8 +71,8 @@ Function hooks are early access. Claude Code loads them by default, so there is 
 
 Validated with `claude plugin validate`:
 
-    ❯ ./register.ts hooks: session.start, command.run{command=plan-split}, prompt.submit, classic.UserPromptSubmit, classic.PostToolUse, tool.call{tool=/"^(EnterPlanMode|ExitPlanMode)$"/}, turn.step
-    ❯ ./register.ts calls: $.clock.sleep (via enterPlanMode), $.command.register, $.env.get (via aliasEnv), $.sidebar.clear (via dropSection), $.sidebar.set (via toPerson), $.state.get (via enterPlanMode), $.store.get (via readSettings), $.store.set (via setModel, switchTo), $.tool.call (via enterPlanMode), $.ui.log (via planTrigger, toPerson)
+    ❯ ./register.ts hooks: session.start, classic.SessionStart, command.run{command=plan-split}, prompt.submit, classic.UserPromptSubmit, classic.PostToolUse, tool.call{tool=/"^(EnterPlanMode|ExitPlanMode)$"/}, turn.step
+    ❯ ./register.ts calls: $.clock.sleep (via enterPlanMode), $.command.register, $.env.get (via aliasEnv), $.sidebar.clear (via dropSection), $.sidebar.set (via toPerson), $.state.get (via enterPlanMode, seedMode), $.store.get (via readSettings), $.store.set (via setModel, switchTo), $.tool.call (via enterPlanMode), $.ui.log (via planTrigger, toPerson)
 
 Reach L2: it changes the model of Claude's own requests and enters plan mode.
 
@@ -80,7 +80,7 @@ Reach L2: it changes the model of Claude's own requests and enters plan mode.
     2. Runs:     one EnterPlanMode call when a prompt starts with planla; no process
     3. Sends:    nothing of its own; it names the model each main-loop request goes to, through Claude Code's own API connection, and adds one fixed line of context to a planla prompt
     4. Persists: in $.store, the on/off setting and the two model settings
-    5. Hostile input: a model setting must be an alias or a model id (letters, digits, `.`, `-`, `[`, `]`); any other text is refused. A prompt starts plan mode only when its own first word is `planla` and it starts a turn; the text of any slash command other than the message command, and any prompt text after the first word, never does
+    5. Hostile input: a model setting must be an alias or a model id (letters, digits, `.`, `-`, `[`, `]`); any other text is refused. An alias env variable that is empty, over 200 characters, or holds whitespace or a control character is read as unset. A prompt starts plan mode only when its own first word is `planla` and it starts a turn; the text of any slash command other than the message command, and any prompt text after the first word, never does
 
 ## Limits
 
