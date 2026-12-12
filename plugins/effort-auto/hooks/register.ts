@@ -240,13 +240,15 @@ export const register: Register = on => {
       state.pins.delete(e.agentId)
       return next(e)
     }
-    // Read the store so an off from another window clears the section here (readSettings runs turnOff)
-    // instead of this turn's end redrawing it as the last turn.
-    await readSettings($, state)
+    // Free this turn's state before the store read, so a read that fails does not strand the section:
+    // the next turn finds current clear and redraws. The read then applies an off from another window
+    // (readSettings runs turnOff), and the last turn is drawn only while the mod is still on.
+    const ended = state.current
     state.rating = undefined
-    if (state.enabled && state.current !== undefined) {
-      state.last = state.current
-      state.current = undefined
+    state.current = undefined
+    await readSettings($, state)
+    if (state.enabled && ended !== undefined) {
+      state.last = ended
       await drawLine($, state, false)
     }
     return next(e)

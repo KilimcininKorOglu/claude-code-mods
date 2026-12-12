@@ -16,11 +16,11 @@ const USAGE = { input_tokens: 90, output_tokens: 2, cache_read_input_tokens: 0, 
  * `sent` holds the effort each model request went out with; `logs` holds the transcript lines; `store`
  * is the store every window shares, which a test writes as another window.
  */
-type World = { reply: string | null; refused: boolean; drop?: string; asked: { model: string; effort?: string; system?: string; prompt: string }[]; sent: (string | number | undefined)[]; logs: string[]; store: Map<string, unknown> }
+type World = { reply: string | null; refused: boolean; drop?: string; storeFails: boolean; asked: { model: string; effort?: string; system?: string; prompt: string }[]; sent: (string | number | undefined)[]; logs: string[]; store: Map<string, unknown> }
 
 function world(on: On): World {
-  const w: World = { reply: 'max', refused: false, asked: [], sent: [], logs: [], store: new Map() }
-  on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
+  const w: World = { reply: 'max', refused: false, storeFails: false, asked: [], sent: [], logs: [], store: new Map() }
+  on('store.get', (_, e) => (w.storeFails ? { deny: 'the store cannot be read' } as never : { value: w.store.get(e.key) }))
   on('store.set', (_, e) => {
     w.store.set(e.key, e.value)
     return { value: undefined }
@@ -357,4 +357,23 @@ withSidebar('a turn that ends after another window turned the mod off clears the
     'this turn max · session high | allowed low · medium · high · xhigh · max',
   ])
   expect(cleared).toEqual([{ consumer: 'effort-auto', key: 'effort' }])
+})
+
+withSidebar("a store read that fails at a turn's end still frees the section for the next turn", async ($, on) => {
+  const w = world(on)
+  const sections: { lines: { text: string }[] }[] = []
+  on('sidebar.set', (_, e) => { sections.push(e as never); return { value: true } })
+  on('sidebar.clear', () => ({ value: undefined }))
+  await started($)
+  await prompt($, 'hard work')
+  await step($)
+  // The store read at the turn's end fails (a locked or unreadable store).
+  w.storeFails = true
+  await turnEnds($)
+  w.storeFails = false
+  // The next turn must still redraw, so the turn's end must have freed this turn's section even though
+  // the store read failed.
+  await prompt($, 'hard work')
+  await step($)
+  expect(sections.length).toBe(2)
 })
