@@ -176,6 +176,35 @@ describe('plan-split', () => {
     expect((await $.command.run(run(''))).text).toBe('on: plan mode on claude-fable-5-1[1m], every other mode on claude-opus-5-5[1m] · mode now plan')
   })
 
+  test('a /clear drops the old conversation mode and model, so the next request announces its model again', async ($, on) => {
+    const w = world(on)
+    on('classic.SessionStart', () => ({}))
+    await started($)
+    await planTool($, 'EnterPlanMode')
+    await step($)
+    expect(w.logs).toEqual(['plan mode: the main loop runs on claude-fable-5-1[1m]'])
+    await ($ as unknown as { classic: { SessionStart: (i: unknown) => Promise<unknown> } }).classic.SessionStart({ source: 'clear', surface: null, isInteractive: true, cwd: '/w' })
+    await planTool($, 'EnterPlanMode')
+    await step($)
+    // Without the reset the stale model would equal the route and suppress the second announcement.
+    expect(w.logs).toEqual([
+      'plan mode: the main loop runs on claude-fable-5-1[1m]',
+      'plan mode: the main loop runs on claude-fable-5-1[1m]',
+    ])
+  })
+
+  test('a compaction keeps the mode, so a mid-turn request still routes to its side', async ($, on) => {
+    const w = world(on)
+    on('classic.SessionStart', () => ({}))
+    await started($)
+    await planTool($, 'EnterPlanMode')
+    await step($)
+    await ($ as unknown as { classic: { SessionStart: (i: unknown) => Promise<unknown> } }).classic.SessionStart({ source: 'compact', surface: null, isInteractive: true, cwd: '/w' })
+    await step($)
+    // Compaction is the same conversation: the plan mode and model stay, so the request keeps routing to the plan model.
+    expect(w.sent).toEqual(['claude-fable-5-1[1m]', 'claude-fable-5-1[1m]'])
+  })
+
   test('a request with no known mode keeps the session model', async ($, on) => {
     const w = world(on)
     await started($)

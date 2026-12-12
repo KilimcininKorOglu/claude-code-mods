@@ -56,7 +56,7 @@ async function draw($: EngineInterface, state: State, log?: string): Promise<voi
   await toPerson($, state, sectionLines(state.route, state.mode, state.model), log)
 }
 
-/** Drops the section and the conversation's mode and model, when the mod is turned off. */
+/** Drops the section and the conversation's mode and model, when the mod is turned off or a new conversation begins. */
 async function dropSection($: EngineInterface, state: State): Promise<void> {
   state.model = undefined
   state.mode = undefined
@@ -192,6 +192,17 @@ export const register: Register = on => {
     await readSettings($, state)
     state.started = true
     return r
+  })
+
+  // A /clear, a resume or a fork begins a new conversation: the old mode, model and section belong to the one
+  // before and must not reach the new one. A compaction is the same conversation, so it keeps them. A hooks
+  // reload arrives as a fresh module with a fresh state, so it needs no reset here.
+  on('classic.SessionStart', async ($, e, next) => {
+    if (e.source === 'clear' || e.source === 'resume' || e.source === 'fork') {
+      await dropSection($, state)
+      state.entered = false
+    }
+    return next(e)
   })
 
   // The engine prints the plugin name in front of command text, so the texts do not repeat it.
