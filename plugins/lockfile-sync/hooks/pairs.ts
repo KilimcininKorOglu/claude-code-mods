@@ -527,10 +527,16 @@ function hashOf(text: string): string {
 
 /**
  * A sidebar section key: a tag of the repository's root and the manifests of this commit, cut to what the
- * sidebar takes, so two repositories that leave the same lockfile out keep two entries.
+ * sidebar takes, so two repositories that leave the same lockfile out keep two entries. The sidebar takes 1 to
+ * 64 of [A-Za-z0-9._:-] (board.ts isName), and the replace is lossy (`/` maps to `-`), so two commits in one
+ * repository whose manifest paths sanitise or truncate the same could key alike; a hash of an unambiguous text
+ * keeps them apart when the readable key is lossy or over 64.
  */
 export function sectionKey(root: string, stale: readonly Stale[]): string {
-  return `${hashOf(root)}-${stale.map(s => s.manifest).join('-')}`.replace(/[^A-Za-z0-9._:-]+/g, '-').slice(0, 64)
+  const readable = `${hashOf(root)}-${stale.map(s => s.manifest).join('-')}`
+  const safe = readable.replace(/[^A-Za-z0-9._:-]+/g, '-')
+  if (safe === readable && safe.length <= 64) return safe
+  return `${safe.slice(0, 55)}-${hashOf([root, ...stale.map(s => s.manifest)].join('\0'))}`
 }
 
 /**

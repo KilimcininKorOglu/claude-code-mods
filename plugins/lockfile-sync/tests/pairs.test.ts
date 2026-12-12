@@ -1,6 +1,6 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 
-import { changedFiles, commitDirs, denyText, isCommit, isGuarded, isManifest, lockCandidates, modeOf, noteText, repoOf, touchesDependencies } from '../hooks/pairs'
+import { changedFiles, commitDirs, denyText, isCommit, isGuarded, isManifest, lockCandidates, modeOf, noteText, repoOf, sectionKey, type Stale, touchesDependencies } from '../hooks/pairs'
 
 tier('user')
 
@@ -266,5 +266,23 @@ describe('pairs', () => {
     ]) {
       expect(isGuarded(command), command).toBe(false)
     }
+  })
+})
+
+describe('section key', () => {
+  const s = (manifest: string): Stale[] => [{ manifest, lock: `${manifest}.lock` }]
+
+  test('keeps two findings of one repo apart when their manifest paths sanitise the same', () => {
+    const root = '/Users/u/app'
+    // `web/api/package.json` and `web-api/package.json` both sanitise to `...web-api-package.json`; the
+    // slash and the dash are the only difference, so a lossy key would collide and one would overwrite the other.
+    expect(sectionKey(root, s('web/api/package.json'))).not.toBe(sectionKey(root, s('web-api/package.json')))
+  })
+
+  test('stays within the 64 the sidebar takes and keeps a plain key for a root manifest', () => {
+    const root = '/Users/u/app'
+    expect(sectionKey(root, s('package.json'))).toMatch(/^[0-9a-f]{8}-package\.json$/)
+    const deep = 'packages/one/two/three/four/five/six/seven/eight/nine/ten/package.json'
+    expect(sectionKey(root, s(deep)).length).toBeLessThanOrEqual(64)
   })
 })
