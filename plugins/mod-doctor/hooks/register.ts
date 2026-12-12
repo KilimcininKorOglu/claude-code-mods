@@ -1,6 +1,6 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register } from 'claude-code'
-import { ALL, configDirOf, installedOf, isNewer, logText, marketplaceOf, marketplaceText, missingText, sidebarLines, sourcesOf, statusText, versionOf, type Installed, type Mod } from './doctor'
+import { ALL, configDirOf, installedOf, isNewer, logText, marketplaceOf, marketplaceText, missingText, offStatusText, sidebarLines, sourcesOf, statusText, versionOf, type Installed, type Mod } from './doctor'
 
 const ENABLED_KEY = 'enabled'
 const MARKETPLACE_KEY = 'marketplace'
@@ -162,7 +162,8 @@ async function setScope($: EngineInterface, state: State, arg: string): Promise<
   if (name === undefined) return marketplaceText(undefined)
   state.scope = name
   await $.store.set(MARKETPLACE_KEY, name)
-  await check($, state)
+  // While off the scope is stored but nothing is measured or drawn (rule 1).
+  if (state.enabled) await check($, state)
   return marketplaceText(name)
 }
 
@@ -198,6 +199,8 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
   if (arg === 'on' || arg === 'off') return setEnabled($, state, arg === 'on')
   if (arg.startsWith('marketplace')) return setScope($, state, arg.slice(11).trim())
   if (arg !== '' && arg !== 'status') return USAGE
+  // While off the status answer measures and draws nothing; it names the setting and the scope (rule 1).
+  if (!state.enabled) return offStatusText(state.scope)
   // The person asked, so the answer is measured now rather than read from the session's start.
   const behind = await measure($, state)
   if (behind === undefined) return missingText(state.scope)

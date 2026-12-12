@@ -186,6 +186,11 @@ export function statusText(enabled: boolean, scope: string, count: number, mods:
   return `${head}\n${mods.map(rowText).join('\n')}\n${fixText(mods)}`
 }
 
+/** The `/mod-doctor` answer while the mod is off: the setting and the scope, with nothing measured. */
+export function offStatusText(scope: string): string {
+  return `off · ${scopeText(scope)}`
+}
+
 /** The answer when the host keeps no install record of what was asked for. */
 export function missingText(scope: string): string {
   return `no installed plugin of ${scopeText(scope)} was read; the marketplace name may be another one`

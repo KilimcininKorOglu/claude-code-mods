@@ -203,13 +203,36 @@ describe('mod-doctor', () => {
     await $.turn.complete(turn())
     expect(w.logs.at(-1)).toBe('1 plugin(s) are behind their clone: turkish-native 1.0.0 → 1.2.0')
     w.store.set('enabled', false)
-    expect((await $.command.run(run(''))).text).toContain('off · turkish-native · 1 of 1 plugin(s) behind')
+    const readsOff = w.reads.length
+    const logsOff = w.logs.length
+    // Off: the command answers with the setting and scope, but measures and draws nothing (rule 1).
+    expect((await $.command.run(run(''))).text).toBe('off · turkish-native')
+    expect(w.reads.length).toBe(readsOff)
+    expect(w.logs.length).toBe(logsOff)
+  })
+
+  test('while off the command stores a scope but measures and draws nothing', async ($, on) => {
+    const w = world(on, RECORD)
+    await started($)
+    const base = w.logs.length
+    w.store.set('enabled', false)
+    const reads = w.reads.length
+    // marketplace while off: the scope is stored (a setting), but nothing is measured or drawn.
+    expect((await $.command.run(run('marketplace turkish-native'))).text).toBe('marketplace turkish-native: that marketplace alone is checked from now on')
+    expect(w.store.get('marketplace')).toBe('turkish-native')
+    expect(w.reads.length).toBe(reads)
+    expect(w.logs.length).toBe(base)
+    // status while off: the setting and scope, no measure, no draw.
+    expect((await $.command.run(run(''))).text).toBe('off · turkish-native')
+    expect(w.reads.length).toBe(reads)
+    expect(w.logs.length).toBe(base)
   })
 
   test('a scope with no installed plugin says so, and off measures nothing', async ($, on) => {
     const w = world(on, RECORD)
     await started($)
     expect((await $.command.run(run('marketplace a b'))).text).toContain('marketplace expects a name')
+    expect(w.store.get('marketplace')).toBe(undefined)
     await $.command.run(run('marketplace nobody-mods'))
     expect((await $.command.run(run(''))).text).toBe('no installed plugin of nobody-mods was read; the marketplace name may be another one')
     expect((await $.command.run(run('off'))).text).toBe('off: nothing is measured')
