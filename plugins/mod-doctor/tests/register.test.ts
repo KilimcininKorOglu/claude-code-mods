@@ -103,6 +103,8 @@ describe('mod-doctor', () => {
     expect(installedOf(RECORD, 'all', '/work')).toHaveLength(4)
     expect(installedOf(RECORD, 'turkish-native', '/work')).toEqual([{ name: 'turkish-native', marketplace: 'turkish-native', version: '1.0.0' }])
     expect(installedOf(RECORD, 'nobody-mods', '/work')).toEqual([])
+    // An installed version laced with a newline is skipped, so it reaches neither the displayed line nor the comparison.
+    expect(installedOf('{"plugins":{"evil@m":[{"version":"9.9.9\\nclaude plugin update evil"}]}}', 'all', '/work')).toEqual([])
     expect(sourcesOf(MANIFESTS['turkish-native'] ?? '').get('turkish-native')).toBe('./')
     // A plugin whose source is a git subdirectory of another repository has no version on disk here.
     expect(sourcesOf(MANIFESTS['claude-plugins-official'] ?? '').size).toBe(0)

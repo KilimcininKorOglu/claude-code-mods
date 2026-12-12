@@ -6,6 +6,9 @@ export const ALL = 'all'
 /** A marketplace name as the install records spell it; anything else is refused. */
 const NAME = /^[A-Za-z0-9._-]+$/
 
+/** A version is semver's own alphabet; a value with a space, a newline or any other character is not one. */
+const SAFE_VERSION = /^[0-9A-Za-z.\-+]+$/
+
 /** The rows the pane draws; the rest are counted. */
 export const ROWS = 8
 
@@ -43,7 +46,8 @@ function appliesTo(entry: Entry, cwd: string): boolean {
 function versionIn(records: readonly Entry[], cwd: string): string | undefined {
   let oldest: string | undefined
   for (const entry of records) {
-    if (!appliesTo(entry, cwd) || typeof entry.version !== 'string') continue
+    // A version laced with other characters is skipped, so it reaches neither the displayed line nor the comparison.
+    if (!appliesTo(entry, cwd) || typeof entry.version !== 'string' || !SAFE_VERSION.test(entry.version)) continue
     if (oldest === undefined || isNewer(oldest, entry.version)) oldest = entry.version
   }
   return oldest
@@ -87,9 +91,6 @@ export function sourcesOf(text: string): Map<string, string> {
   }
   return out
 }
-
-/** A version is semver's own alphabet; a value with a space, a newline or any other character is not one. */
-const SAFE_VERSION = /^[0-9A-Za-z.\-+]+$/
 
 /**
  * The version one `plugin.json` names, or undefined when the file does not name one or names a value that
