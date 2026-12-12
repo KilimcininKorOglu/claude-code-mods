@@ -350,7 +350,7 @@ describe('subagent-ledger', () => {
     expect(bar.sections).toEqual([])
   })
 
-  // AGENTS.md rule 1: a session with no subagent has nothing to show, so on and a limit change draw no section.
+  // The mod's own contract: a session with no subagent has nothing to show, so on and a limit change draw no section.
   withSidebar('with no subagent, on and a limit change draw no section', async ($, on) => {
     world(on)
     const bar: Bar = { open: true, sections: [], cleared: 0 }
