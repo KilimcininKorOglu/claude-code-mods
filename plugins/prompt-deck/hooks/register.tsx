@@ -1,5 +1,5 @@
 import type { EngineInterface, PromptOrigin, Register } from 'claude-code'
-import { BAND_SIZE, band, countsKey, fit, listText, normalize, normalizePin, pinsKey, projectName, record, removeAt, type Counts } from './deck'
+import { BAND_SIZE, asCounts, asPins, band, countsKey, fit, listText, normalize, normalizePin, pinsKey, projectName, record, removeAt, type Counts } from './deck'
 
 const ENABLED_KEY = 'enabled'
 
@@ -41,8 +41,8 @@ async function resolveRoot($: EngineInterface): Promise<string> {
  * another window applies here at the next hook that acts on it. The band's draw reads the copy this keeps.
  */
 async function loadDeck($: EngineInterface, state: State): Promise<void> {
-  state.counts = ((await $.store.get(countsKey(state.root))) as Counts | undefined) ?? {}
-  state.pins = ((await $.store.get(pinsKey(state.root))) as string[] | undefined) ?? []
+  state.counts = asCounts(await $.store.get(countsKey(state.root)))
+  state.pins = asPins(await $.store.get(pinsKey(state.root)))
   const enabled = (await $.store.get(ENABLED_KEY)) !== false
   const flipped = enabled !== state.enabled
   state.enabled = enabled
@@ -74,7 +74,7 @@ async function addCommand($: EngineInterface, state: State, text: string): Promi
 
 /** Counts one use, from the stored counts, so another session of the same project is kept. */
 async function countUse($: EngineInterface, state: State, text: string): Promise<void> {
-  const stored = ((await $.store.get(countsKey(state.root))) as Counts | undefined) ?? {}
+  const stored = asCounts(await $.store.get(countsKey(state.root)))
   await saveCounts($, state, record(stored, text, await $.clock.now()))
 }
 

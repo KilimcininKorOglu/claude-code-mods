@@ -15,6 +15,16 @@ export const MIN_USES = 3
 /** The band draws at most this many prompts, on the hotkeys 1 to 5. */
 export const BAND_SIZE = 5
 
+/** A stored counts value coerced to a map, so a corrupt store (an array, a primitive) reads as empty. */
+export function asCounts(raw: unknown): Counts {
+  return typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? (raw as Counts) : {}
+}
+
+/** A stored pins value coerced to an array of strings, so a corrupt store never crashes the band draw. */
+export function asPins(raw: unknown): string[] {
+  return Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string') : []
+}
+
 /** The prompt as it is counted, or undefined for a prompt the deck does not keep. */
 export function normalize(text: string): string | undefined {
   const t = text.trim()

@@ -266,4 +266,15 @@ describe('prompt-deck', () => {
     await $.command.run(run('list'))
     expect(await ui.find({ type: 'Button', key: 'deck:1' })).toBe(undefined)
   })
+
+  test('a malformed stored deck does not crash the band', async ($, on) => {
+    // A corrupt store (hand-edited or from a bad version): pins is not an array, counts is not an object.
+    const w = world(on, { 'pins:/Users/u/app': 7, 'counts:/Users/u/app': [] })
+    await started($)
+    const ui = await band($)
+    expect(await ui.find({ type: 'Button', key: 'deck:1' })).toBe(undefined)
+    // The person can still pin, which writes a well-formed value over the corrupt one.
+    expect((await $.command.run(run('add fresh'))).text).toBe('pinned at 1 of 5')
+    expect(w.store['pins:/Users/u/app']).toEqual(['fresh'])
+  })
 })
