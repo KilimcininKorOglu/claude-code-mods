@@ -364,7 +364,9 @@ async function measureAll($: EngineInterface, state: State): Promise<void> {
  */
 async function madeCommit($: EngineInterface, before: string | undefined, after: Repo): Promise<boolean> {
   if (after.head === '') return false
-  if (before !== undefined) return before !== after.head
+  // A HEAD that did not move made no commit. A moved HEAD may be a checkout or a reset in the same command, so the
+  // reflog, not the move alone, says whether the last move was a commit.
+  if (before !== undefined && before === after.head) return false
   const last = await git($, after.root, ['reflog', '-1', '--format=%gs'])
   return last.ok && last.out.startsWith('commit')
 }

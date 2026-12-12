@@ -171,7 +171,7 @@ function world(on: On): World {
     argv: [], logs: [], commitFails: false, showFails: false, notRepo: false, lockDirty: false, staged: ['package.json'],
     lockCommit: 'a1b2c3', sinceLock: DEP_DIFF,
     // A failure no check reads, so the manifest's diff decides unless a test says otherwise.
-    tool: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 2, stdout: '', stderr: 'unrelated' }, treeMoved: false, store: new Map(), reflog: '',
+    tool: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 2, stdout: '', stderr: 'unrelated' }, treeMoved: false, store: new Map(), reflog: 'commit: bump',
     gitFailsBefore: new Set(), gitFailsAfter: new Set(), committed: false,
   }
   on('store.get', (_, e) => {
@@ -233,6 +233,7 @@ describe('lockfile-sync', () => {
     expect(w.argv).toEqual([
       `git -C ${ROOT} rev-parse --show-toplevel --verify -q HEAD`,
       `git -C ${ROOT} rev-parse --show-toplevel --verify -q HEAD`,
+      'git reflog -1 --format=%gs',
       'git -c core.quotepath=false show --format= --name-status --no-renames HEAD',
       'git diff --quiet HEAD -- package.json package-lock.json',
       'npm ci --dry-run --ignore-scripts',
@@ -923,6 +924,16 @@ describe('lockfile-sync', () => {
     w.commits = [LIB]
     w.reflog = 'clone: from https://example.com/lib.git'
     const r = await $.tool.call({ tool: 'Bash', command: `git clone https://example.com/lib.git ${LIB} && cd ${LIB} && git commit -m bump` })
+    expect(r.context).toBe(undefined)
+    expect(w.logs).toEqual([])
+  })
+
+  // An existing repository whose HEAD moved by a checkout in the same command, not a commit, gets no note: the
+  // command made no commit there, so the reflog, not the moved HEAD alone, decides.
+  test('a command that commits then checks out another branch gets no note for the checked-out HEAD', async ($, on) => {
+    const w = world(on)
+    w.reflog = 'checkout: moving from main to other'
+    const r = await $.tool.call({ tool: 'Bash', command: 'git commit -m bump && git checkout other' })
     expect(r.context).toBe(undefined)
     expect(w.logs).toEqual([])
   })
