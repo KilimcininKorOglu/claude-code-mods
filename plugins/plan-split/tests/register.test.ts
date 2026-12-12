@@ -145,13 +145,35 @@ describe('split', () => {
 })
 
 describe('plan-split', () => {
-  test('is off after an install, and leaves every request on the session model', async ($, on) => {
+  test('is off after an install, tracks no mode from any of its three writers, and leaves every request on the session model', async ($, on) => {
     const w = world(on, {})
+    on('classic.UserPromptSubmit', () => ({}))
+    on('classic.PostToolUse', () => ({}))
     await started($)
+    // Each of the three mode writers fires while off; none may record a mode (rule 1 measures nothing).
     await planTool($, 'EnterPlanMode')
+    await ($ as unknown as { classic: { UserPromptSubmit: (i: unknown) => Promise<unknown> } }).classic.UserPromptSubmit({ permission_mode: 'plan', prompt: 'x', cwd: '/w' })
+    await ($ as unknown as { classic: { PostToolUse: (i: unknown) => Promise<unknown> } }).classic.PostToolUse({ permission_mode: 'plan', tool_name: 'Read', cwd: '/w' })
     await step($)
     expect(w.sent).toEqual(['claude-opus-5-5'])
-    expect((await $.command.run(run(''))).text).toBe('off: plan mode on claude-fable-5-1[1m], every other mode on claude-opus-5-5[1m] · mode now plan')
+    expect((await $.command.run(run(''))).text).toBe('off: plan mode on claude-fable-5-1[1m], every other mode on claude-opus-5-5[1m]')
+  })
+
+  test('turning on seeds the mode from the engine, so the status names it at once', async ($, on) => {
+    const w = world(on, {})
+    w.engineMode = 'plan'
+    await started($)
+    expect((await $.command.run(run('on'))).text).toBe('on: plan mode on claude-fable-5-1[1m], every other mode on claude-opus-5-5[1m]')
+    expect((await $.command.run(run(''))).text).toBe('on: plan mode on claude-fable-5-1[1m], every other mode on claude-opus-5-5[1m] · mode now plan')
+  })
+
+  test('a window that learns on from the store seeds the mode, so its status names it at once', async ($, on) => {
+    const w = world(on, {})
+    w.engineMode = 'plan'
+    await started($)
+    // Another window turns the mod on; this window learns it at the next read and seeds the mode as `on` would.
+    w.store.set('enabled', true)
+    expect((await $.command.run(run(''))).text).toBe('on: plan mode on claude-fable-5-1[1m], every other mode on claude-opus-5-5[1m] · mode now plan')
   })
 
   test('a request with no known mode keeps the session model', async ($, on) => {
