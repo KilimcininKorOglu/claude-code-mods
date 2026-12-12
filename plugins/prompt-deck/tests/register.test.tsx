@@ -235,4 +235,23 @@ describe('prompt-deck', () => {
     expect((await $.command.run(from({ kind: 'bridge' })('add phone'))).text).toBe('pinned at 3 of 5')
     expect(w.store['pins:/Users/u/app']).toEqual(['keep', 'mine', 'phone'])
   })
+
+  test('a failing count does not drop the pressed prompt', async ($, on) => {
+    const store: Record<string, unknown> = { 'pins:/Users/u/app': ['devam et'] }
+    const failSet = ((ev: string, ...rest: unknown[]) => ev === 'store.set'
+      ? (on as unknown as (e: string, h: unknown) => unknown)('store.set', (_: unknown, e: { key: string; value: unknown }) => {
+        if (e.key.startsWith('counts:')) throw new Error('disk full')
+        store[e.key] = e.value
+        return { value: undefined }
+      })
+      : (on as unknown as (...a: unknown[]) => unknown)(ev, ...rest)) as unknown as On
+    const w = world(failSet, store)
+    await started($)
+    const ui = await band($)
+    await ui.press({ key: 'deck:1' })
+    await w.clock.settle()
+    // The press still reaches the engine; the count failure is reported, never swallowed.
+    expect(w.entered.at(-1)?.text).toBe('devam et')
+    expect(w.logs.some(l => l.includes('not counted'))).toBe(true)
+  })
 })

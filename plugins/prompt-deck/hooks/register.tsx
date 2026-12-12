@@ -96,9 +96,14 @@ function sendPrompt($: EngineInterface, text: string): void {
  * counts nothing, and the band goes.
  */
 async function sendPressed($: EngineInterface, state: State, text: string): Promise<void> {
-  await loadDeck($, state)
-  if (state.enabled) await countUse($, state, text)
-  else $.ui.invalidate('ui.render')
+  try {
+    await loadDeck($, state)
+    if (state.enabled) await countUse($, state, text)
+    else $.ui.invalidate('ui.render')
+  } catch (err) {
+    // Counting is secondary: a failed count is reported, and the pressed prompt still goes out.
+    $.ui.log(`the press was not counted: ${String(err)}`)
+  }
   sendPrompt($, text)
 }
 
