@@ -145,11 +145,17 @@ const MAX_NAMED = 10
 /** Where each key is called, by line, so a finding says which line holds it. */
 export type Lines = Record<string, number>
 
+/**
+ * The line a key was called on, or undefined. hasOwnProperty, not `lines[key]`: a key named like a prototype
+ * member (toString, constructor) would otherwise read the inherited function in place of a line number.
+ */
+function lineOf(lines: Lines, key: string): number | undefined {
+  return Object.prototype.hasOwnProperty.call(lines, key) ? lines[key] : undefined
+}
+
 /** One key as every text names it: the key, and the line it is called on when that was measured. */
 function at(key: string, lines: Lines): string {
-  // hasOwnProperty, not `lines[key]`: a key named like a prototype member (toString, constructor) would
-  // otherwise read the inherited function and print its source in place of a line number.
-  const line = Object.prototype.hasOwnProperty.call(lines, key) ? lines[key] : undefined
+  const line = lineOf(lines, key)
   return line === undefined ? key : `${key}:${line}`
 }
 
@@ -184,7 +190,7 @@ const partsLine = (parts: Part[]): Line => ({ text: parts.map(p => p.text).join(
 
 /** One missing key's row: the key red, its line faint, every locale red and a partial list of locales yellow. */
 function missingLine(m: Missing, lines: Lines): Line {
-  const line = lines[m.key]
+  const line = lineOf(lines, m.key)
   const where = line === undefined ? [] : [part(`:${line}`, 'dim')]
   const langs = m.langs === 'all' ? part('every locale', 'error') : part(m.langs.join(', '), 'warn')
   return partsLine([part(m.key, 'error'), ...where, part(' (missing in ', 'dim'), langs, part(')', 'dim')])

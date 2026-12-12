@@ -30,6 +30,8 @@ describe('keys', () => {
     expect(noteText([{ key: 'toString', langs: 'all' }], {})).toBe(
       'i18n-watch: this edit uses translation keys the locale files lack: toString (missing in every locale). Add them to each locale file.',
     )
+    // The sidebar path reads the same line map, so it is guarded too.
+    expect(sidebarLines('f.vue', [{ key: 'toString', langs: 'all' }], {}).at(-1)?.text).toBe('toString (missing in every locale)')
   })
 })
 
