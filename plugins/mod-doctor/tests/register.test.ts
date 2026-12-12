@@ -105,6 +105,9 @@ describe('mod-doctor', () => {
     expect(installedOf(RECORD, 'nobody-mods', '/work')).toEqual([])
     // An installed version laced with a newline is skipped, so it reaches neither the displayed line nor the comparison.
     expect(installedOf('{"plugins":{"evil@m":[{"version":"9.9.9\\nclaude plugin update evil"}]}}', 'all', '/work')).toEqual([])
+    // A plugin id must be exactly two safe names; a `..` marketplace would build a clone path outside the host's clones.
+    expect(installedOf('{"plugins":{"evil@..":[{"version":"1.0.0"}]}}', 'all', '/work')).toEqual([])
+    expect(installedOf('{"plugins":{"a@b@c":[{"version":"1.0.0"}]}}', 'all', '/work')).toEqual([])
     expect(sourcesOf(MANIFESTS['turkish-native'] ?? '').get('turkish-native')).toBe('./')
     // A plugin whose source is a git subdirectory of another repository has no version on disk here.
     expect(sourcesOf(MANIFESTS['claude-plugins-official'] ?? '').size).toBe(0)
@@ -122,7 +125,7 @@ describe('mod-doctor', () => {
     // A marketplace that versions by commit sha never asks for an update.
     expect(isNewer('d51a9f10', 'c447c320')).toBe(false)
     expect(rowText({ name: 'sidebar', marketplace: 'my-mods', installed: '0.4.1', offered: '0.5.0' })).toBe('sidebar 0.4.1 → 0.5.0')
-    for (const bad of ['', 'a b', 'a/b']) expect(marketplaceOf(bad), bad).toBe(undefined)
+    for (const bad of ['', 'a b', 'a/b', '.', '..']) expect(marketplaceOf(bad), bad).toBe(undefined)
     expect(statusText(true, 'all', 3, [])).toBe("on · every marketplace · 3 plugin(s) installed, each at its clone's version")
   })
 

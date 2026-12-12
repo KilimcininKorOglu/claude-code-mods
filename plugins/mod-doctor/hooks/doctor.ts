@@ -6,6 +6,11 @@ export const ALL = 'all'
 /** A marketplace name as the install records spell it; anything else is refused. */
 const NAME = /^[A-Za-z0-9._-]+$/
 
+/** A plugin or marketplace name that is safe in a clone path: the name alphabet, and not `.` or `..`. */
+function isSafeName(name: string): boolean {
+  return NAME.test(name) && name !== '.' && name !== '..'
+}
+
 /** A version is semver's own alphabet; a value with a space, a newline or any other character is not one. */
 const SAFE_VERSION = /^[0-9A-Za-z.\-+]+$/
 
@@ -54,6 +59,21 @@ function versionIn(records: readonly Entry[], cwd: string): string | undefined {
 }
 
 /**
+ * One plugin from its install record id and records, or undefined when the id is not exactly
+ * `<plugin>@<marketplace>` of two safe names, or no usable version is in force. A `..` name would build a
+ * clone path outside the host's clones.
+ */
+function rowOf(id: string, records: Entry[], cwd: string): Installed | undefined {
+  const segments = id.split('@')
+  if (segments.length !== 2) return undefined
+  const [name, marketplace] = segments
+  const version = versionIn(records, cwd)
+  if (name === undefined || marketplace === undefined || version === undefined) return undefined
+  if (!isSafeName(name) || !isSafeName(marketplace)) return undefined
+  return { name, marketplace, version }
+}
+
+/**
  * The plugins installed, read from the install record of the host. `scope` is one marketplace's name, or
  * `all` for every one of them. `cwd` is the directory the session started in.
  */
@@ -61,11 +81,10 @@ export function installedOf(text: string, scope: string, cwd: string): Installed
   const all = (JSON.parse(text) as { plugins?: Record<string, Entry[]> }).plugins ?? {}
   const out: Installed[] = []
   for (const [id, records] of Object.entries(all)) {
-    const [name, marketplace] = id.split('@')
-    const version = versionIn(records, cwd)
-    if (name === undefined || marketplace === undefined || version === undefined) continue
-    if (scope !== ALL && marketplace !== scope) continue
-    out.push({ name, marketplace, version })
+    const row = rowOf(id, records, cwd)
+    if (row === undefined) continue
+    if (scope !== ALL && row.marketplace !== scope) continue
+    out.push(row)
   }
   return out
 }
@@ -124,7 +143,7 @@ export function isNewer(offered: string, installed: string): boolean {
 
 /** The scope a `/mod-doctor marketplace <word>` argument names, or undefined when it is not one. */
 export function marketplaceOf(arg: string): string | undefined {
-  return arg.length > 0 && arg.length <= 64 && NAME.test(arg) ? arg : undefined
+  return arg.length <= 64 && isSafeName(arg) ? arg : undefined
 }
 
 /** The answer of `/mod-doctor marketplace <name>`, or of an argument it cannot read. */
