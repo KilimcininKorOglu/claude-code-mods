@@ -20,7 +20,7 @@ import { SYSTEM } from './system'
 /** Every ecosystem's table; a later table's key wins over an earlier one's. */
 const TABLES: FilterTable[] = [GIT, GH, RUST, GO, PYTHON, JS, SYSTEM, CLOUD, JVM, RUBY, PHP, DOTNET, APPLE, FORMAT, BUNDLE, MAKE]
 
-const FILTERS: FilterTable = Object.assign({}, ...TABLES)
+const FILTERS: FilterTable = Object.assign(Object.create(null) as FilterTable, ...TABLES)
 
 /** The filter for a classified command: `tool sub` first, then `tool` alone, or undefined. */
 export function filterFor(c: Classified): Filter | undefined {

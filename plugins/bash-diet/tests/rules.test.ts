@@ -2,7 +2,9 @@ import { describe, expect, test, tier } from 'claude-code/testing'
 
 import { BUILTIN_RULES, BUILTIN_SPECS } from '../hooks/builtin-rules'
 import { applyRule, ruleFor, ruleOf, rulesOf, type Rule, type RuleSpec } from '../hooks/dsl'
+import { filterFor } from '../hooks/filters/index'
 import { planFor, runFilter } from '../hooks/pipeline'
+import type { Classified } from '../hooks/rules'
 
 tier('user')
 
@@ -101,6 +103,16 @@ describe('rule language', () => {
     const r = rulesOf(text, 'project')
     expect(r.rules.map(x => x.name)).toEqual(['good'])
     expect(r.errors).toEqual(['proto: unknown field constructor', 'proto: unknown field toString', 'proto: unknown field __proto__'])
+  })
+
+  // FILTERS is indexed by the tool name, so an object-prototype name (valueOf, constructor) must find no
+  // filter and fall to the generic plan, not a prototype value the filter table never held.
+  test('a filter lookup for an object-prototype tool name finds nothing and the command gets the generic plan', () => {
+    const c = (tool: string): Classified => ({ tool, sub: '', args: [], nameEnd: 0 })
+    expect(filterFor(c('valueOf'))).toBe(undefined)
+    expect(filterFor(c('constructor'))).toBe(undefined)
+    expect(filterFor(c('hasOwnProperty'))).toBe(undefined)
+    expect(planFor('valueOf a')?.family).toBe('other')
   })
 
   test('every built-in rule compiles and a command with its own filter never reaches one', () => {
