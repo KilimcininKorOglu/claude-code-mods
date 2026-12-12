@@ -113,7 +113,7 @@ async function scratchIndex($: EngineInterface, run: Run, top: string): Promise<
   if (real === undefined) return undefined
   const index = `${real}.git-commit-${crypto.randomUUID()}`
   run.temps.push(index)
-  const copied = (await $.fs.exists(real)) ? await $.process.run(['cp', real, index]).catch(() => undefined) : { exitCode: 0 }
+  const copied = (await $.fs.exists(real).catch(() => true)) ? await $.process.run(['cp', real, index]).catch(() => undefined) : { exitCode: 0 }
   if (copied?.exitCode !== 0) return undefined
   run.scratches.set(top, index)
   return index
@@ -140,7 +140,7 @@ async function directoryFindings($: EngineInterface, operands: readonly string[]
   for (const operand of operands.filter(o => blanketReason(o) === undefined)) {
     const path = joinPath(dir, operand)
     const stat = await $.fs.stat(path).catch(() => undefined)
-    if (stat?.kind === 'dir' && !(await $.fs.exists(`${path}/.git`))) out.push(blanketFinding(operand, 'is a directory'))
+    if (stat?.kind === 'dir' && !(await $.fs.exists(`${path}/.git`).catch(() => false))) out.push(blanketFinding(operand, 'is a directory'))
   }
   return out
 }
@@ -280,7 +280,7 @@ async function judgeCheckout($: EngineInterface, state: State, run: Run, call: G
   if (kind === 'branch') return branchFindings(label, asked)
   if (typeof kind === 'string') return []
   const dir = dirOf(run, call)
-  const isPath = dir !== undefined && (await $.fs.exists(joinPath(dir, kind.operand)))
+  const isPath = dir !== undefined && (await $.fs.exists(joinPath(dir, kind.operand)).catch(() => false))
   return isPath || dir === undefined ? [] : branchFindings(label, asked)
 }
 

@@ -40,6 +40,7 @@ type World = {
   content: Record<string, string[]>
   ignored: Record<string, { source: string; line: string; pattern: string }>
   dirs: Set<string>
+  existsThrows: Set<string>
   files: Record<string, string>
   indexes: Map<string, Set<string>>
   removed: string[]
@@ -136,7 +137,7 @@ function hostAnswer(w: World, argv: readonly string[]): Answer {
 function world(on: On): World {
   const w: World = {
     store: new Map(), logs: [], ran: [], gitCalls: [], subjects: ['feat(a): add x', 'fix(b): stop y', 'docs: note z'], status: '## main\0',
-    staged: [], modified: [], untracked: [], content: {}, ignored: {}, dirs: new Set(), files: {}, indexes: new Map(), removed: [], realAdds: [],
+    staged: [], modified: [], untracked: [], content: {}, ignored: {}, dirs: new Set(), existsThrows: new Set(), files: {}, indexes: new Map(), removed: [], realAdds: [],
   }
   on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
   on('store.set', (_, e) => {
@@ -147,7 +148,10 @@ function world(on: On): World {
   on('session.cwd', () => ({ value: ROOT }))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
-  on('fs.exists', (_, e) => ({ value: e.path === INDEX || w.dirs.has(e.path) || w.files[e.path] !== undefined }))
+  on('fs.exists', (_, e) => {
+    if (w.existsThrows.has(e.path)) throw new Error('refused')
+    return { value: e.path === INDEX || w.dirs.has(e.path) || w.files[e.path] !== undefined }
+  })
   on('fs.stat', (_, e) => {
     if (!w.dirs.has(e.path) && w.files[e.path] === undefined) throw new Error('ENOENT')
     return { value: { kind: w.dirs.has(e.path) ? 'dir' : 'file', size: 0, mtimeMs: 0, isLink: false } } as never
@@ -372,6 +376,16 @@ describe('push, branches and config', () => {
     expect((await bash($, 'git branch --show-current')).result).toBe('ok')
     await say($, 'yeni bir branch aç')
     expect((await bash($, 'git checkout -b feature')).result).toBe('ok')
+  })
+
+  test('a checkout whose path git cannot resolve is denied, not run, when the gate read throws', async ($, on) => {
+    const w = world(on)
+    // $.fs.exists rejects for a refused or network location; the gate must fall back, not crash or let it run.
+    w.existsThrows.add(`${ROOT}/netpath`)
+    await started($)
+    await say($, 'commitle')
+    expect((await bash($, 'git checkout netpath')).deny).toContain('creates, switches or renames a branch')
+    expect(w.ran).toEqual([])
   })
 
   test('a git config write and -c core.hooksPath stop, and a read runs', async ($, on) => {
