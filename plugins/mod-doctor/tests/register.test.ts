@@ -122,8 +122,13 @@ describe('mod-doctor', () => {
     expect(isNewer('0.10.0', '0.9.0')).toBe(true)
     expect(isNewer('0.5.0', '0.5.0')).toBe(false)
     expect(isNewer('1.0.0', '0.99.9')).toBe(true)
-    // A marketplace that versions by commit sha never asks for an update.
+    // A marketplace that versions by commit sha never asks for an update: a dotless tag is opaque, never newer.
     expect(isNewer('d51a9f10', 'c447c320')).toBe(false)
+    expect(isNewer('12345678', 'c447c320')).toBe(false)
+    expect(isNewer('2', '1')).toBe(false)
+    expect(isNewer('1.2.0', 'c447c320')).toBe(false)
+    // A real version bump is still newer, so an always-false reading does not pass.
+    expect(isNewer('0.10.0', '0.9.0')).toBe(true)
     expect(rowText({ name: 'sidebar', marketplace: 'my-mods', installed: '0.4.1', offered: '0.5.0' })).toBe('sidebar 0.4.1 → 0.5.0')
     for (const bad of ['', 'a b', 'a/b', '.', '..']) expect(marketplaceOf(bad), bad).toBe(undefined)
     expect(statusText(true, 'all', 3, [])).toBe("on · every marketplace · 3 plugin(s) installed, each at its clone's version")

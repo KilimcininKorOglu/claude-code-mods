@@ -126,11 +126,12 @@ function parts(version: string): number[] {
 }
 
 /**
- * Whether `offered` is newer than `installed`, by the numbers of each part. Two versions of another
- * shape read as equal, so a version this mod cannot compare never asks for an update. A marketplace that
- * versions its plugins by commit sha therefore reports nothing.
+ * Whether `offered` is newer than `installed`, by the numbers of each part. A comparable version carries at
+ * least one dot; a dotless tag (a commit sha, a bare number) is opaque and never newer, so a marketplace
+ * that versions its plugins by commit sha reports nothing.
  */
 export function isNewer(offered: string, installed: string): boolean {
+  if (!offered.includes('.') || !installed.includes('.')) return false
   const a = parts(offered)
   const b = parts(installed)
   for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
