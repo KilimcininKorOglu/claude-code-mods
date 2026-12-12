@@ -1,7 +1,7 @@
 import { describe, expect, test, tier, type Engine, type Plugin, type TestBody } from 'claude-code/testing'
 import type { CommandRunInput, On } from 'claude-code'
 
-import { verdict } from '../hooks/locale'
+import { sectionKey, verdict } from '../hooks/locale'
 import { keyLines } from '../hooks/keys'
 
 tier('user')
@@ -313,8 +313,24 @@ describe('i18n-watch', () => {
     seatSidebar(on, bar)
     await started($)
     await edit(w, $, 'src/Cart.vue', '', "{{ $t('checkout.fee') }}")
-    expect(bar.sections).toEqual([{ key: 'src-Cart.vue', title: 'missing translation keys', lines: ['src/Cart.vue', 'checkout.fee:1 (missing in every locale)'] }])
+    expect(bar.sections).toEqual([{ key: sectionKey('src/Cart.vue'), title: 'missing translation keys', lines: ['src/Cart.vue', 'checkout.fee:1 (missing in every locale)'] }])
     expect(w.logs).toEqual([])
+  })
+
+  // `src/Cart.vue` and the root file `src-Cart.vue` both sanitize to `src-Cart.vue`: a bare key would give them
+  // one section, and closing one would clear the other's open finding from the pane.
+  withSidebar('two files that sanitize to one key keep separate sections, and closing one leaves the other', async ($, on) => {
+    const w = world(on, LOCALES)
+    const bar: Bar = { open: true, sections: [], cleared: [] }
+    seatSidebar(on, bar)
+    await started($)
+    await edit(w, $, 'src/Cart.vue', '', "{{ $t('checkout.fee') }}")
+    await edit(w, $, 'src-Cart.vue', '', "{{ $t('checkout.fee') }}")
+    expect(new Set(bar.sections.map(s => s.key)).size).toBe(2)
+    // Close the subdirectory file; the root file's finding is still open and must stay in the pane.
+    await edit(w, $, 'src/Cart.vue', "{{ $t('checkout.fee') }}", '<p />', '<p />')
+    expect(bar.cleared).toEqual([sectionKey('src/Cart.vue')])
+    expect(bar.sections.some(s => s.title === 'missing translation keys')).toBe(true)
   })
 
   withSidebar('a locale edit that adds every missing key clears the entry and writes a new one', async ($, on) => {
@@ -325,9 +341,9 @@ describe('i18n-watch', () => {
     await edit(w, $, 'src/Cart.vue', '', "{{ $t('checkout.fee') }}")
     for (const lang of ['en', 'tr', 'de']) w.files.set(`${ROOT}/locales/${lang}.json`, '{"checkout":{"fee":"Fee"}}')
     await edit(w, $, 'locales/de.json', '{}', '{"checkout":{"fee":"Fee"}}')
-    expect(bar.cleared).toEqual(['src-Cart.vue'])
+    expect(bar.cleared).toEqual([sectionKey('src/Cart.vue')])
     expect(bar.sections.at(-1)).toEqual({
-      key: 'src-Cart.vue',
+      key: sectionKey('src/Cart.vue'),
       title: 'translation keys added',
       lines: ['src/Cart.vue', 'checkout.fee'],
     })

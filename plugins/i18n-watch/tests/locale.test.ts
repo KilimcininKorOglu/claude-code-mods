@@ -1,7 +1,7 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 
 import { callKeys, newKeys } from '../hooks/keys'
-import { addFile, bareError, denyText, doneLines, fileLang, heldKeys, isGuarded, jsonKeys, missingKeys, modeOf, noteText, phpKeys, poKeys, sidebarLines, verdict, yamlKeys, type Catalog } from '../hooks/locale'
+import { addFile, bareError, denyText, doneLines, fileLang, heldKeys, isGuarded, jsonKeys, missingKeys, modeOf, noteText, phpKeys, poKeys, sectionKey, sidebarLines, verdict, yamlKeys, type Catalog } from '../hooks/locale'
 
 tier('user')
 
@@ -109,6 +109,17 @@ describe('locale files', () => {
     const read = verdict(catalog, ['a', 'b', 'c'], new Set(['a', 'c']), true)
     expect(read.added).toEqual(['a'])
     expect(heldKeys(read, ['a', 'b'], true)).toEqual(['c'])
+  })
+
+  // The sidebar key names one file's section. `/` and `-` both sanitize to `-`, and the key is cut to 64, so a
+  // bare key would hand two different files one section; one file closing would then clear the other's.
+  test('a section key stays within the sidebar bounds and never merges two files', () => {
+    expect(sectionKey('src/Cart.vue')).not.toBe(sectionKey('src-Cart.vue'))
+    const deep = `a/${'x'.repeat(70)}`
+    expect(sectionKey(`${deep}/Header.tsx`)).not.toBe(sectionKey(`${deep}/Footer.tsx`))
+    for (const key of [sectionKey('src/Cart.vue'), sectionKey(`${deep}/Header.tsx`), sectionKey('')]) {
+      expect(key).toMatch(/^[A-Za-z0-9._:-]{1,64}$/)
+    }
   })
 })
 
