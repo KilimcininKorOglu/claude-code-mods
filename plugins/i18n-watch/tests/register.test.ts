@@ -159,7 +159,7 @@ describe('i18n-watch', () => {
     expect(keyLines("t('a')\n\nt('b')")).toEqual({ a: 1, b: 3 })
     const catalog = new Map([['en', new Set(['a'])]])
     // The code dropped `b`, `a` is in every locale, so nothing is missing and the finding closes.
-    expect(verdict(catalog, ['a', 'b'], new Set(['a']))).toEqual({ missing: [], gone: ['b'], added: ['a'] })
+    expect(verdict(catalog, ['a', 'b'], new Set(['a']))).toEqual({ missing: [], gone: ['b'], added: ['a'], cleared: [] })
     // A file that could not be read drops no key.
     expect(verdict(catalog, ['b'], undefined).missing).toEqual([{ key: 'b', langs: 'all' }])
   })
@@ -488,11 +488,43 @@ describe('i18n-watch', () => {
     const r = await edit(w, $, 'src/Cart.vue', '', "{{ $t('checkout.fee') }}")
     expect(r.context).toEqual(['i18n-watch: this edit uses translation keys the locale files lack: checkout.fee:1 (missing in tr). Add them to each locale file.'])
     await $.command.run(run('mode deny'))
-    expect((await bash($, 'git commit -m x')).result).toBe(undefined)
-    // The person adds the key to the fully read language; the finding closes without a false "every locale" green.
+    // tr is fully read and genuinely lacks the key, so the gate shuts and names only tr, not en and not every locale.
+    expect((await bash($, 'git commit -m x')).deny).toContain('src/Cart.vue (checkout.fee:1)')
+    // The person adds the key to the fully read language. en's skipped file stays unread, so the mod cannot prove
+    // every locale has the key: the finding closes as `cleared`, never as a false "every locale now has the keys".
     w.files.set(`${ROOT}/locales/tr/strings.json`, '{"greeting":"Merhaba","checkout":{"fee":"Ucret"}}')
     expect((await bash($, 'git commit -m x')).result).toBe('ok')
-    expect(w.logs.some(l => l.includes('every locale now has'))).toBe(false)
+    expect(w.logs.at(-1)).toBe('src/Cart.vue keys no longer reported missing, a scan limit left some locales unchecked: checkout.fee')
+  })
+
+  // The read count bounds reading, not listing: the walk keeps going past 200 files so a language with a file
+  // past the count is left out of the missing check like one with an over-size file, and a fully read language
+  // that lacks the key is still named. Otherwise a 300-file repo would get no finding at all.
+  test('a key only in a file past the read count is not read missing for its language, but a read one still is', async ($, on) => {
+    const files: Record<string, string> = { 'locales/tr/strings.json': '{"greeting":"Merhaba"}' }
+    for (let i = 0; i < 205; i++) files[`locales/zz/n${String(i).padStart(3, '0')}.json`] = '{"greeting":"Hallo"}'
+    // Sorts after every n*.json, so it is among the files past the read count and never read.
+    files['locales/zz/zzz-last.json'] = '{"checkout":{"fee":"Gebuhr"}}'
+    const w = world(on, files)
+    await started($)
+    const r = await edit(w, $, 'src/Cart.vue', '', "{{ $t('checkout.fee') }}")
+    expect(r.context).toEqual(['i18n-watch: this edit uses translation keys the locale files lack: checkout.fee:1 (missing in tr). Add them to each locale file.'])
+  })
+
+  // A directory at the depth limit names no language, so the scan cannot say which language its files belong to.
+  // Every language is then left out of the missing check, the strongest exclusion, so the mod reports nothing.
+  test('a directory at the depth limit with no language segment leaves every language out, so nothing is reported', async ($, on) => {
+    const w = world(on, {
+      'locales/en.json': '{"greeting":"Hi"}',
+      'locales/tr.json': '{"greeting":"Merhaba"}',
+      'locales/shared/web/pages/deep/x.json': '{}',
+    })
+    await started($)
+    const r = await edit(w, $, 'src/Cart.vue', '', "{{ $t('checkout.fee') }}")
+    // No language could be attributed to the skipped directory, so no locale is proven to lack the key: no note.
+    expect(r.context).toBe(undefined)
+    await $.command.run(run('mode deny'))
+    expect((await bash($, 'git commit -m x')).result).toBe('ok')
   })
 
   test('a setting another window stored applies here at the next hook that acts on it', async ($, on) => {

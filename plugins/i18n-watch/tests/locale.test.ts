@@ -114,7 +114,7 @@ describe('locale files', () => {
   test('while a locale file is unread no key counts as added, and only a key the code dropped leaves the finding', () => {
     const catalog: Catalog = new Map([['en', new Set(['a', 'b'])]])
     const unread = verdict(catalog, ['a', 'b', 'c'], new Set(['a', 'c']), false)
-    expect(unread).toEqual({ missing: [{ key: 'c', langs: 'all' }], gone: ['b'], added: [] })
+    expect(unread).toEqual({ missing: [{ key: 'c', langs: 'all' }], gone: ['b'], added: [], cleared: [] })
     expect(heldKeys(unread, ['a', 'b'], false)).toEqual(['c', 'a'])
     // With every locale file read, a key every locale has leaves the finding.
     const read = verdict(catalog, ['a', 'b', 'c'], new Set(['a', 'c']), true)

@@ -263,7 +263,7 @@ async function measureFile($: EngineInterface, state: State, file: string, open:
   }
   state.open.delete(file)
   await dropEntry($, file)
-  await toPerson($, file, doneTitle(v.added, v.gone), doneLines(file, v.added, v.gone), doneLog(file, v.added, v.gone))
+  await toPerson($, file, doneTitle(v.added, v.gone, v.cleared), doneLines(file, v.added, v.gone, v.cleared), doneLog(file, v.added, v.gone, v.cleared))
 }
 
 /** Measures every finding still open, and reports the ones it closed. */

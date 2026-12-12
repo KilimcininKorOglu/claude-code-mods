@@ -220,7 +220,7 @@ function namedPlain(keys: string[]): string {
  * calling, and the ones every locale gained. `used` is the keys the file calls now, or undefined when
  * the file could not be read, where every key counts as still called.
  */
-export type Verdict = { missing: Missing[]; gone: string[]; added: string[] }
+export type Verdict = { missing: Missing[]; gone: string[]; added: string[]; cleared: string[] }
 
 /** A key an excluded language might still hold in its skipped file: it is neither missing nor proven added. */
 function unprovable(catalog: Catalog, key: string, excluded: ReadonlySet<string>): boolean {
@@ -232,11 +232,13 @@ export function verdict(catalog: Catalog, claim: readonly string[], used: Set<st
   const gone = used === undefined ? [] : claim.filter(k => !used.has(k))
   const alive = claim.filter(k => !gone.includes(k))
   const missing = alive.length === 0 ? [] : missingKeys(catalog, alive, excluded)
-  // A key is added only when it is proven present everywhere: not while a locale file is unread (incomplete),
-  // and not while an excluded language's skipped file might still lack it, which would close a finding as a
-  // false "every locale now has the keys".
-  const added = complete ? alive.filter(k => !missing.some(m => m.key === k) && !unprovable(catalog, k, excluded)) : []
-  return { missing, gone, added }
+  const settled = complete ? alive.filter(k => !missing.some(m => m.key === k)) : []
+  // A key is added only when it is proven present everywhere; a key no longer missing only because an excluded
+  // language's skipped file might still hold it is `cleared`, not added, so a finding never closes as a false
+  // "every locale now has the keys". Neither counts while a locale file is unread (incomplete).
+  const added = settled.filter(k => !unprovable(catalog, k, excluded))
+  const cleared = settled.filter(k => unprovable(catalog, k, excluded))
+  return { missing, gone, added, cleared }
 }
 
 /**
@@ -257,29 +259,36 @@ function unreadText(unread: readonly string[]): string {
   return ` These locale files could not be read, so no key counts as added until they are repaired: ${named.join(' · ')}.`
 }
 
-/** The title of a closed finding, by what closed it. */
-export function doneTitle(added: readonly string[], gone: readonly string[]): string {
-  if (gone.length === 0) return 'translation keys added'
-  return added.length === 0 ? 'translation keys gone' : 'translation keys resolved'
+/**
+ * The title of a closed finding, by what closed it. `cleared` keys closed it without proof a locale has them,
+ * because a scan limit left the only language that could lack them unread, so the title names no gain there.
+ */
+export function doneTitle(added: readonly string[], gone: readonly string[], cleared: readonly string[] = []): string {
+  if (added.length === 0 && gone.length === 0) return 'translation keys no longer reported missing'
+  if (gone.length === 0 && cleared.length === 0) return 'translation keys added'
+  if (added.length === 0 && cleared.length === 0) return 'translation keys gone'
+  return 'translation keys resolved'
 }
 
-function doneParts(file: string, added: string[], gone: string[]): string[] {
+function doneParts(file: string, added: string[], gone: string[], cleared: string[]): string[] {
   const parts: string[] = []
   if (added.length > 0) parts.push(`every locale now has the keys ${file} lacked: ${namedPlain(added)}`)
   if (gone.length > 0) parts.push(`${file} no longer uses: ${namedPlain(gone)}`)
+  if (cleared.length > 0) parts.push(`${file} keys no longer reported missing, a scan limit left some locales unchecked: ${namedPlain(cleared)}`)
   return parts
 }
 
-/** The transcript line of a finding that closed: the keys the locales gained, the keys the code dropped. */
-export function doneLog(file: string, added: string[], gone: string[]): string {
-  return doneParts(file, added, gone).join(' · ')
+/** The transcript line of a finding that closed: the keys the locales gained, dropped, or no longer flag. */
+export function doneLog(file: string, added: string[], gone: string[], cleared: string[] = []): string {
+  return doneParts(file, added, gone, cleared).join(' · ')
 }
 
 /** The sidebar lines of a closed finding: the file, then each key with what happened to it. */
-export function doneLines(file: string, added: string[], gone: string[]): Line[] {
+export function doneLines(file: string, added: string[], gone: string[], cleared: string[] = []): Line[] {
   const addedRows = added.slice(0, MAX_NAMED).map((text): Line => ({ text, kind: 'ok' }))
   const goneRows = gone.slice(0, MAX_NAMED).map(k => partsLine([part(k, 'ok'), part(' (no longer used)', 'dim')]))
-  return [{ text: file, kind: 'ok' }, ...addedRows, ...goneRows]
+  const clearedRows = cleared.slice(0, MAX_NAMED).map(k => partsLine([part(k, 'ok'), part(' (no longer reported missing)', 'dim')]))
+  return [{ text: file, kind: 'ok' }, ...addedRows, ...goneRows, ...clearedRows]
 }
 
 /** One shell word, a quoted run counted with it, so `user.name="A B"` is one word. */
