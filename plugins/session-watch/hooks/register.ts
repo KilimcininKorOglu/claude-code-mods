@@ -16,7 +16,7 @@ const GIT_COMMAND = /\bgit\b/
  * What the hooks share: the repository the session started in, the session id, the token totals, the main
  * loop's last effort setting and the effort that request went out with, the engine's version, the last git state, and the last refresh error.
  */
-type State = { root: string; sid: string; split: Split; seeding: boolean; effort: Effort; sent?: Effort; last?: Split; tailError?: string; version: string; git?: GitState; lastError?: string; others?: OtherSession[]; othersError?: string; follow: Map<string, Follow>; logged?: string }
+type State = { root: string; sid: string; split: Split; seeding: boolean; effort: Effort; sent?: Effort; last?: Split; tailError?: string; version: string; git?: GitState; lastError?: string; followError?: string; others?: OtherSession[]; othersError?: string; follow: Map<string, Follow>; logged?: string }
 
 /** A transcript and its size when the reading began. */
 type Transcript = { path: string; size: number }
@@ -57,8 +57,13 @@ async function followThinking($: EngineInterface, state: State, main: boolean): 
   const before = followedThinking(state)
   const files = await transcriptsOf($, state)
   const mainPath = files.find(f => f.path.endsWith(`/${state.sid}.jsonl`))?.path
-  for (const f of files) if (!main || f.path === mainPath) await followOne($, state, f)
-  state.split = { ...state.split, thinking: state.split.thinking + followedThinking(state) - before }
+  try {
+    for (const f of files) if (!main || f.path === mainPath) await followOne($, state, f)
+  } finally {
+    // A file that failed leaves the scanners that already read it advanced, so what they gained is added
+    // even then and not lost.
+    state.split = { ...state.split, thinking: state.split.thinking + followedThinking(state) - before }
+  }
 }
 
 /** Follows the transcripts, and says a failed read once instead of failing the hook. */
@@ -67,8 +72,9 @@ async function tryFollow($: EngineInterface, state: State, main: boolean): Promi
     await followThinking($, state, main)
   } catch (err) {
     const text = `the thinking tokens were not read: ${err instanceof Error ? err.message : String(err)}`
-    if (text !== state.lastError) $.ui.log(text)
-    state.lastError = text
+    // Its own dedup, not the refresh's lastError, so a persistent failure logs once, not once a turn.
+    if (text !== state.followError) $.ui.log(text)
+    state.followError = text
   }
 }
 

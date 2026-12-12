@@ -412,4 +412,34 @@ describe('session-watch', () => {
     // The test engine reports a world hook that throws as a missing implementation.
     expect(failures(w)).toEqual(['cannot read the session: no implementation for session.usage'])
   })
+
+  test('a thinking read that keeps failing is said once across turns, not once a turn', async ($, on) => {
+    const w = world(on)
+    w.files.set(MAIN, `${response('msg_1', 1, 50, 30)}\n`)
+    await started($, w)
+    // The transcript grows each turn, but its tail cannot be read.
+    w.tailFail = MAIN
+    w.files.set(MAIN, `${w.files.get(MAIN) ?? ''}${response('msg_2', 1, 40, 10)}\n`)
+    await $.turn.complete(turn())
+    w.files.set(MAIN, `${w.files.get(MAIN) ?? ''}${response('msg_3', 1, 40, 10)}\n`)
+    await $.turn.complete(turn())
+    expect(failures(w).filter(l => l.startsWith('the thinking tokens were not read'))).toHaveLength(1)
+  })
+
+  withSidebar('a transcript whose tail fails keeps the thinking the ones read before it gained', async ($, on) => {
+    const w = world(on)
+    seatSidebar(on, w)
+    w.bar.open = true
+    w.files.set(MAIN, `${response('msg_1', 1, 50, 30)}\n`)
+    w.files.set(SUB, `${response('sub_1', 1, 20, 5)}\n`)
+    await started($, w)
+    // The main transcript gains thinking and is read first; the subagent transcript, read after, fails.
+    w.tailFail = SUB
+    w.files.set(MAIN, `${w.files.get(MAIN) ?? ''}${response('msg_2', 1, 40, 12)}\n`)
+    w.files.set(SUB, `${w.files.get(SUB) ?? ''}${response('sub_2', 1, 9, 4)}\n`)
+    await $.turn.complete(turn())
+    const tokens = (w.bar.lines.at(-1) ?? [])[1]
+    // Seed 30 + 5, plus the main transcript's gained 12; the subagent's 4 is lost to its failed read.
+    expect(tokens?.text).toContain('· TH 47 ·')
+  })
 })
