@@ -219,7 +219,21 @@ describe('parse', () => {
   test('shows a path against the session directory and keys one section per file', async () => {
     expect(shownPath('/Users/u/app/src/a.json', '/Users/u/app/')).toBe('src/a.json')
     expect(shownPath('/other/a.json', '/Users/u/app')).toBe('/other/a.json')
-    expect(sectionKey('src/a.json')).toBe('src-a.json')
+    // A path in the characters the sidebar takes keys as itself; a lossy one keeps a prefix and a hash.
+    expect(sectionKey('package.json')).toBe('package.json')
+    expect(sectionKey('src/a.json')).toMatch(/^src-a\.json-[0-9a-f]{8}$/)
+  })
+
+  test('two files whose sanitised paths would be equal keep two sidebar keys inside the 64-character limit', () => {
+    // `/` and `-` both sanitise to `-`, so config/app.json and config-app.json would key the same without
+    // the hash of the whole path; the sidebar refuses a key over 64 characters (board.ts isName).
+    const a = sectionKey('config/app.json')
+    const b = sectionKey('config-app.json')
+    expect(a).not.toBe(b)
+    const long = `packages/${'x'.repeat(70)}/app.json`
+    for (const key of [a, b, sectionKey(long)]) expect(key).toMatch(/^[A-Za-z0-9._:-]{1,64}$/)
+    // The same path keys the same, so one file keeps one section.
+    expect(sectionKey(long)).toBe(sectionKey(long))
   })
 
   test('a failed gate stops the command only while the mod is on, in deny mode, with a finding open', () => {

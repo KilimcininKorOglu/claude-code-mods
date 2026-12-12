@@ -332,7 +332,20 @@ function label(kind: Kind): string {
   return kind === 'env' ? 'a .env file' : kind.toUpperCase()
 }
 
-/** A sidebar section key: the subject cut to what the sidebar takes, so one file keeps one section. */
+/** FNV-1a over the whole subject, 8 hex digits, so a lossy or long key stays one per subject. */
+function hashOf(text: string): string {
+  let hash = 0x811c9dc5
+  for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193)
+  return (hash >>> 0).toString(16).padStart(8, '0')
+}
+
+/**
+ * A sidebar section key. The sidebar takes 1 to 64 of [A-Za-z0-9._:-] (board.ts isName), and the replace
+ * is lossy (`/` and `-` both map to `-`), so two different files could key the same and overwrite each
+ * other's section. A subject the replace leaves unchanged and inside the limit keys as itself; any other
+ * keeps a 55-character prefix and the hash of the whole subject, so one file keeps one section.
+ */
 export function sectionKey(text: string): string {
-  return text.replace(/[^A-Za-z0-9._:-]+/g, '-').slice(0, 64) || 'note'
+  const key = text.replace(/[^A-Za-z0-9._:-]+/g, '-')
+  return key === text && key.length > 0 && key.length <= 64 ? key : `${key.slice(0, 55) || 'note'}-${hashOf(text)}`
 }
