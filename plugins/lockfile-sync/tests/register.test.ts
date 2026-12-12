@@ -50,7 +50,7 @@ const MANIFEST = '{\n  "dependencies": {\n    "left-pad": "^1.3.0"\n  }\n}\n'
  * One repository: `head` moves to `next` when a commit runs in it; `names` is the commit's name-status;
  * `lockDirty` says the working tree changed its lockfile.
  */
-type RepoState = { head: string; next: string; names: string; lockDirty: boolean; showFails?: boolean; topFails?: boolean }
+type RepoState = { head: string; next: string; names: string; lockDirty: boolean; showFails?: boolean; topFails?: boolean; quoted?: string }
 
 /**
  * The repository at ROOT is the world itself, and `lib` the one at LIB. `files` are the files on disk and `dirs`
@@ -118,7 +118,9 @@ function gitShow(w: World, r: RepoState, cmd: string): Ran {
   if (w.showFails || r.showFails === true) return failed('bad')
   if (cmd.endsWith('Cargo.toml')) return ok(cmd.includes('HEAD:') ? CARGO : CARGO_DIFF)
   if (cmd.includes('HEAD:')) return ok(MANIFEST)
-  return ok(cmd.includes('--name-status') ? r.names : DEP_DIFF)
+  if (!cmd.includes('--name-status')) return ok(DEP_DIFF)
+  // git quotes a path with a byte over 127 unless core.quotepath=false; `quoted` is that form when the test sets it.
+  return ok(cmd.includes('core.quotepath=false') ? r.names : (r.quoted ?? r.names))
 }
 
 /** The index, whether the pair's files are off HEAD, or the manifest's diff since the lockfile's commit. */
@@ -231,13 +233,23 @@ describe('lockfile-sync', () => {
     expect(w.argv).toEqual([
       `git -C ${ROOT} rev-parse --show-toplevel --verify -q HEAD`,
       `git -C ${ROOT} rev-parse --show-toplevel --verify -q HEAD`,
-      'git show --format= --name-status --no-renames HEAD',
+      'git -c core.quotepath=false show --format= --name-status --no-renames HEAD',
       'git diff --quiet HEAD -- package.json package-lock.json',
       'npm ci --dry-run --ignore-scripts',
       'git show --format= --unified=20 --no-color --no-ext-diff HEAD -- package.json',
       'git show HEAD:package.json',
     ])
     expect(w.logs).toEqual(['this commit changes package.json but not package-lock.json'])
+  })
+
+  // git quotes a path with a byte over 127 (a non-ASCII directory) unless core.quotepath=false, and the quoted
+  // form breaks the manifest's base name, so the commit would go unchecked. The mod asks for the raw path.
+  test('a manifest in a non-ASCII directory is read, not left git-quoted', async ($, on) => {
+    const w = world(on)
+    w.names = 'M\tdüzen/package.json\n'
+    w.quoted = 'M\t"d\\303\\274zen/package.json"\n'
+    const r = await $.tool.call({ tool: 'Bash', command: 'git commit -m bump' })
+    expect(r.context?.[0]).toContain('changes düzen/package.json but not package-lock.json')
   })
 
   // README item 1: a commit run through bash -c, or one whose message names a flag, is a commit like any other.

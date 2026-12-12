@@ -395,7 +395,9 @@ async function committedRoots($: EngineInterface, state: State, before: Before):
 
 /** The note for the commit the command made in this repository, or undefined when every changed manifest has its lockfile along. */
 async function commitNote($: EngineInterface, state: State, root: string): Promise<string | undefined> {
-  const names = await git($, root, ['show', '--format=', '--name-status', '--no-renames', 'HEAD'])
+  // `-c core.quotepath=false` so a path with a byte over 127 (a non-ASCII directory) comes raw, not git-quoted
+  // as "d\303\274...", which would break a manifest's base name and leave the commit unchecked.
+  const names = await git($, root, ['-c', 'core.quotepath=false', 'show', '--format=', '--name-status', '--no-renames', 'HEAD'])
   if (!names.ok) throw new Error('git show --name-status HEAD failed')
   const files = changedFiles(names.out)
   const changed = new Set(files)
