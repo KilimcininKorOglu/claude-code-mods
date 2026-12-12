@@ -1,5 +1,5 @@
 import type {} from '../types/sidebar'
-import type { EngineInterface, Register, TurnStepInput } from 'claude-code'
+import type { EngineInterface, ModelCompleteResult, Register, TurnStepInput } from 'claude-code'
 import { allowedLine, effortLine, keepsCacheAcrossEffort, levelFor, levelsOf, parseLevels, RATE_TIMEOUT_MS, RATER_MODEL, RATER_SYSTEM, raterPrompt, ratingOf, type Level, type Line, type Rating, type TurnEffort } from './effort'
 
 const ENABLED_KEY = 'enabled'
@@ -98,8 +98,11 @@ async function readSettings($: EngineInterface, state: State): Promise<void> {
  * answer with a level. The rater rates on the whole scale; a rated level the person does not allow is
  * moved to the nearest allowed one, and so is a level the rater calls named that the prompt does not hold.
  */
+/** A rater call the engine refuses to send (a blocked model, a bad cap) reads as an unanswered one. */
+const RATER_REFUSED: ModelCompleteResult = { isAnswered: false, reason: 'api-error', status: null, error: 'unknown', usage: { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } }
+
 async function rate($: EngineInterface, text: string, allowed: Level[]): Promise<Rating | undefined> {
-  const r = await $.model.complete({ model: RATER_MODEL, system: RATER_SYSTEM, prompt: raterPrompt(text), effort: 'low', maxTokens: 16, timeoutMs: RATE_TIMEOUT_MS })
+  const r = await $.model.complete({ model: RATER_MODEL, system: RATER_SYSTEM, prompt: raterPrompt(text), effort: 'low', maxTokens: 16, timeoutMs: RATE_TIMEOUT_MS }).catch(() => RATER_REFUSED)
   if (!r.isAnswered) {
     $.ui.log(`the rater did not answer (${r.reason}), so this turn keeps the session's effort`)
     return undefined

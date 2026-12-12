@@ -16,10 +16,10 @@ const USAGE = { input_tokens: 90, output_tokens: 2, cache_read_input_tokens: 0, 
  * `sent` holds the effort each model request went out with; `logs` holds the transcript lines; `store`
  * is the store every window shares, which a test writes as another window.
  */
-type World = { reply: string | null; asked: { model: string; effort?: string; system?: string; prompt: string }[]; sent: (string | number | undefined)[]; logs: string[]; store: Map<string, unknown> }
+type World = { reply: string | null; refused: boolean; drop?: string; asked: { model: string; effort?: string; system?: string; prompt: string }[]; sent: (string | number | undefined)[]; logs: string[]; store: Map<string, unknown> }
 
 function world(on: On): World {
-  const w: World = { reply: 'max', asked: [], sent: [], logs: [], store: new Map() }
+  const w: World = { reply: 'max', refused: false, asked: [], sent: [], logs: [], store: new Map() }
   on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
   on('store.set', (_, e) => {
     w.store.set(e.key, e.value)
@@ -28,10 +28,11 @@ function world(on: On): World {
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
-  on('prompt.submit', (_, e) => ({ text: e.text }))
+  on('prompt.submit', (_, e) => (w.drop === undefined ? { text: e.text } : { drop: w.drop }))
   on('turn.complete', (_, e) => ({ text: e.answer }))
   on('model.complete', (_, e) => {
     w.asked.push({ model: e.model, effort: e.effort, system: e.system, prompt: e.prompt })
+    if (w.refused) return { deny: 'the model is blocked' } as never
     return { value: w.reply === null ? { isAnswered: false, reason: 'api-error', status: 529, error: 'overloaded', usage: USAGE } : { isAnswered: true, text: w.reply, usage: USAGE } } as never
   })
   on('turn.step', async function* (_, e) {
@@ -264,6 +265,16 @@ describe('effort-auto', () => {
     expect(w.sent).toEqual(['high'])
     expect((await $.command.run(run(''))).text).toBe('off')
     expect((await $.command.run(run('x'))).text).toBe('expects nothing (the status), on, off, or levels all | <level ...>')
+  })
+
+  test('a rater call the engine refuses keeps the prompt and runs the turn at the session\'s effort', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.refused = true
+    expect((await prompt($, 'hard work')).text).toBe('hard work')
+    await step($)
+    expect(w.sent).toEqual(['high'])
+    expect(w.logs).toEqual(["the rater did not answer (api-error), so this turn keeps the session's effort"])
   })
 })
 
