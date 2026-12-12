@@ -15,10 +15,10 @@ const MEASURE_MS = 60_000
 
 /**
  * The on/off setting, the scope read, how many plugins are installed in it, which are behind, the host's
- * config directory, the directory the session started in, what was last said to the person, and whether
- * a measure after the session's start is under way.
+ * config directory, the directory the session started in, what was last said to the person, whether a
+ * measure after the session's start is under way, and whether the last one failed (so it is reported once).
  */
-type State = { enabled: boolean; scope: string; count: number; behind: Mod[]; config: string; cwd: string; said: string; measuring: boolean }
+type State = { enabled: boolean; scope: string; count: number; behind: Mod[]; config: string; cwd: string; said: string; measuring: boolean; failed: boolean }
 
 /** Where the host keeps the record of every installed plugin. */
 function recordPath(config: string): string {
@@ -145,9 +145,25 @@ async function check($: EngineInterface, state: State): Promise<void> {
   else await toPerson($, state)
 }
 
+/** A thrown value's message, for one report line. */
+function messageOf(err: unknown): string {
+  return err instanceof Error ? err.message : String(err)
+}
+
+/**
+ * Reports a failed settings read or measure once, until the next clean one, so a timer that fails every
+ * minute writes one line, not sixty (rule 2, rule 8).
+ */
+function reportFailure($: EngineInterface, state: State, err: unknown): void {
+  if (state.failed) return
+  state.failed = true
+  $.ui.log(`could not measure the installed plugins: ${messageOf(err)}`)
+}
+
 /**
  * The measure of a turn's end and of the timer: the settings read again, then a check while on. One runs
- * at a time, so a timer that fires during a turn end's measure does not stack a second one.
+ * at a time, so a timer that fires during a turn end's measure does not stack a second one. It catches its
+ * own failure, because a store read or a file read on the timer rejects with nobody awaiting it (rule 8).
  */
 async function measureAgain($: EngineInterface, state: State): Promise<void> {
   if (state.measuring || state.config === '') return
@@ -155,6 +171,9 @@ async function measureAgain($: EngineInterface, state: State): Promise<void> {
   try {
     await readSettings($, state)
     if (state.enabled) await check($, state)
+    state.failed = false
+  } catch (err) {
+    reportFailure($, state, err)
   } finally {
     state.measuring = false
   }
@@ -214,23 +233,23 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
 }
 
 export const register: Register = on => {
-  const state: State = { enabled: true, scope: ALL, count: 0, behind: [], config: '', cwd: '', said: '', measuring: false }
+  const state: State = { enabled: true, scope: ALL, count: 0, behind: [], config: '', cwd: '', said: '', measuring: false, failed: false }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
-    await readSettings($, state)
-    // The start directory: a reload after a Bash cd starts the session in the shell's directory.
-    state.cwd = await $.session.root()
-    state.config = configDirOf(await $.env.get('CLAUDE_CONFIG_DIR'), await $.env.get('HOME'))
+    // Register the command before the settings read, so a store read that throws leaves the command in place (rule 8).
     await $.command.register({
       name: 'mod-doctor',
       description: 'Which installed plugins are behind their marketplace clone: status, on, off, marketplace <name | all> (mod-doctor)',
       argumentHint: '[on | off | marketplace <name | all>]',
       immediate: true,
     })
-    // The session's first measure; each turn's end measures again, and an interactive session every 60 s.
-    if (state.enabled && state.config !== '') await check($, state)
+    // The start directory: a reload after a Bash cd starts the session in the shell's directory.
+    state.cwd = await $.session.root()
+    state.config = configDirOf(await $.env.get('CLAUDE_CONFIG_DIR'), await $.env.get('HOME'))
     if (e.isInteractive) $.clock.every(MEASURE_MS, () => void measureAgain($, state))
+    // The session's first measure; it reads the settings, guards an empty config, and catches its own failure.
+    await measureAgain($, state)
     return r
   })
 

@@ -348,4 +348,27 @@ describe('mod-doctor', () => {
     // The late measure belongs to the state it started in; off, it draws nothing (rule 3).
     expect(bar.sections).toHaveLength(1)
   })
+
+  test('a settings read that throws keeps the command and leaks no rejection', async ($, on) => {
+    const logs: string[] = []
+    // The store read throws; on the timer that rejection would otherwise be nobody's to handle.
+    on('store.get', () => { throw new Error('store is gone') })
+    on('store.set', () => ({ value: undefined }))
+    mock.env(on, { HOME: '/Users/u' })
+    const clock = mock.clock(on, { now: Date.parse('2026-09-19T10:00:00Z') })
+    const registered: string[] = []
+    on('session.start', (_, e) => ({ cwd: e.cwd }))
+    on('session.root', () => ({ value: '/work' }))
+    on('command.register', (_, e) => { registered.push(e.name); return { value: { command: e.name } } })
+    on('ui.log', (_, e) => { logs.push(e.text); return { value: undefined } })
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    await started($)
+    // The command is registered even though the first settings read threw.
+    expect(registered).toEqual(['mod-doctor'])
+    // The failure reaches the person once (rule 2).
+    expect(logs).toHaveLength(1)
+    // The 60 s timer fires and the throw is caught again, with no second line and no unhandled rejection (rule 8).
+    await clock.advance(60_000)
+    expect(logs).toHaveLength(1)
+  })
 })
