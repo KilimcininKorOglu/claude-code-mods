@@ -488,13 +488,23 @@ describe('i18n-watch', () => {
     const r = await edit(w, $, 'src/Cart.vue', '', "{{ $t('checkout.fee') }}")
     expect(r.context).toEqual(['i18n-watch: this edit uses translation keys the locale files lack: checkout.fee:1 (missing in tr). Add them to each locale file.'])
     await $.command.run(run('mode deny'))
-    // tr is fully read and genuinely lacks the key, so the gate shuts and names only tr, not en and not every locale.
+    // tr is fully read and genuinely lacks the key (the note above named only tr), so the gate shuts on the file.
     expect((await bash($, 'git commit -m x')).deny).toContain('src/Cart.vue (checkout.fee:1)')
     // The person adds the key to the fully read language. en's skipped file stays unread, so the mod cannot prove
     // every locale has the key: the finding closes as `cleared`, never as a false "every locale now has the keys".
     w.files.set(`${ROOT}/locales/tr/strings.json`, '{"greeting":"Merhaba","checkout":{"fee":"Ucret"}}')
     expect((await bash($, 'git commit -m x')).result).toBe('ok')
     expect(w.logs.at(-1)).toBe('src/Cart.vue keys no longer reported missing, a scan limit left some locales unchecked: checkout.fee')
+  })
+
+  // An excluded language whose only file was skipped is absent from the catalog, so the remaining languages must
+  // read by name, never "every locale": that would claim the unread language lacks the key, which cannot be known.
+  test('a flat excluded language absent from the catalog never lets the note read every locale', async ($, on) => {
+    const w = world(on, { 'locales/en.json': '{}', 'locales/tr.json': '{}', 'locales/de.json': '{}' })
+    w.big = new Set(['en.json'])
+    await started($)
+    const r = await edit(w, $, 'src/Cart.vue', '', "{{ $t('checkout.fee') }}")
+    expect(r.context).toEqual(['i18n-watch: this edit uses translation keys the locale files lack: checkout.fee:1 (missing in de, tr). Add them to each locale file.'])
   })
 
   // The read count bounds reading, not listing: the walk keeps going past 200 files so a language with a file

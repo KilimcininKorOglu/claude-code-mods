@@ -135,12 +135,13 @@ export function addFile(catalog: Catalog, rel: string, text: string): void {
 export function missingKeys(catalog: Catalog, keys: string[], excluded: ReadonlySet<string> = EMPTY_LANGS): Missing[] {
   const langs = [...catalog.keys()].sort()
   // A language with a skipped file might hold the key in the part that was not read, so it cannot be counted
-  // lacking. `all` stays measured against every language, so an excluded one keeps a key from reading "every locale".
+  // lacking. While any language is excluded the key reads by the languages that lack it, never "every locale":
+  // an excluded language may be absent from the catalog (its only file was skipped), so `all` would hide it.
   const checkable = langs.filter(l => !excluded.has(l))
   const out: Missing[] = []
   for (const key of keys) {
     const lacking = checkable.filter(l => catalog.get(l)?.has(key) !== true)
-    if (lacking.length > 0) out.push({ key, langs: lacking.length === langs.length ? 'all' : lacking })
+    if (lacking.length > 0) out.push({ key, langs: excluded.size === 0 && lacking.length === langs.length ? 'all' : lacking })
   }
   return out
 }
