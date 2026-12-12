@@ -110,6 +110,14 @@ describe('classify', () => {
     expect(classify(['pnpm', 'test'])).toMatchObject({ tool: 'pnpm', sub: 'test' })
     expect(classify(['cargo'])).toMatchObject({ tool: 'cargo', sub: '' })
   })
+
+  // RUNNERS is indexed by the command's first word, so a word that names an Object.prototype member
+  // (valueOf, __proto__, hasOwnProperty) must not be read as a runner; it is the tool, never a crash.
+  test('a command whose name is an object-prototype member is that tool, not a runner', () => {
+    expect(classify(['valueOf', 'a'])).toMatchObject({ tool: 'valueOf', sub: '', args: ['a'] })
+    expect(classify(['__proto__', 'x'])).toMatchObject({ tool: '__proto__', sub: '' })
+    expect(classify(['hasOwnProperty'])).toMatchObject({ tool: 'hasOwnProperty', sub: '' })
+  })
 })
 
 describe('filter plumbing', () => {

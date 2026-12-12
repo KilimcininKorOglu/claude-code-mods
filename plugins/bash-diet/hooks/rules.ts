@@ -56,7 +56,8 @@ function optionCount(words: string[], from: number): number {
 function toolIndex(words: string[]): number {
   let at = 0
   for (let guard = 0; guard < 4; guard += 1) {
-    const runner = RUNNERS[baseName(words[at] ?? '')]
+    const name = baseName(words[at] ?? '')
+    const runner = Object.hasOwn(RUNNERS, name) ? RUNNERS[name] : undefined
     const n = runner === undefined ? 0 : runner(words.slice(at))
     if (n === 0 || at + n >= words.length) return at
     at += n
