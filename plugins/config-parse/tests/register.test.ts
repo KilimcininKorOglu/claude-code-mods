@@ -387,6 +387,24 @@ describe('config-parse', () => {
     expect(w.logs.filter(l => l.includes('failed'))).toEqual([])
   })
 
+  // Rule 8: the root lookup only adds to the main work, so a git that cannot run is said once and the mod
+  // falls back to the session's own directory. Rule 1: an off mod says nothing, that line included.
+  test('a git that cannot run at the session start is said once, naming the fallback directory, unless the mod is off', async ($, on) => {
+    const w = world(on)
+    w.gitDown = true
+    // Off from the first start: the root-lookup failure is not written.
+    w.store.set('enabled', false)
+    await started($)
+    expect(w.logs).toEqual([])
+    // On: the failure is said once, naming the directory files are shown against.
+    w.store.set('enabled', true)
+    await started($)
+    expect(w.logs).toEqual([`git did not run, so files are shown against ${ROOT}: no implementation for process.run`])
+    // The same failure again says nothing new.
+    await started($)
+    expect(w.logs).toEqual([`git did not run, so files are shown against ${ROOT}: no implementation for process.run`])
+  })
+
   // AGENTS.md "sidebar": a pane that does not take the line leaves it to the transcript.
   withSidebar('a closed pane leaves the finding to the transcript line', async ($, on) => {
     const w = world(on)
