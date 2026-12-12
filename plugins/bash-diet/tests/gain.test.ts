@@ -1,6 +1,6 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 
-import { dailyText, dayOf, gainFileName, graphText, historyText, recordsOf, staleGainFiles, summaryText, type GainRecord } from '../hooks/gain'
+import { dailyText, dayOf, gainFileName, gainReport, graphText, historyText, recordsOf, staleGainFiles, summaryText, type GainRecord } from '../hooks/gain'
 import { costText, priceOf } from '../hooks/pricing'
 
 tier('user')
@@ -47,6 +47,15 @@ describe('gain records', () => {
 
   test('a history row names the measured characters, never a token count', () => {
     expect(historyText([rec(25, 'gh issue', 5_200, 2_108, 'web')])).toBe('09-25 12:00  gh issue  5.2k → 2.1k chars (−59%)  web')
+  })
+
+  // The view comes from the person's words; one that names an Object.prototype member (constructor,
+  // toString) is unknown like any other, so the report is undefined, never a prototype value.
+  test('a gain view that names a prototype member is unknown, not a prototype value', () => {
+    expect(gainReport('constructor', [], NOW)).toBe(undefined)
+    expect(gainReport('toString', [], NOW)).toBe(undefined)
+    const records = [rec(25, 'x', 800, 200)]
+    expect(gainReport('', records, NOW)).toBe(summaryText(records))
   })
 })
 

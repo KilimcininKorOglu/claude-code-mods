@@ -130,5 +130,5 @@ export function gainReport(view: string, records: GainRecord[], now: number): st
     graph: () => graphText(records, now),
     history: () => historyText(records),
   }
-  return views[view]?.()
+  return Object.hasOwn(views, view) ? views[view]?.() : undefined
 }
