@@ -17,6 +17,9 @@ const MAX_FILES = 200
 /** A bigger locale file is skipped. */
 const MAX_BYTES = 2_000_000
 
+/** Why the walk left locale files unread once it had found MAX_FILES of them. */
+const TOO_MANY = `more than ${MAX_FILES} locale files were found, so the rest were not read`
+
 /**
  * One reported file: where it is on disk, the keys reported of it, and the line each key was called on.
  * The keys are a claim, never an answer: every measure reads the file again and drops the keys it no
@@ -89,13 +92,25 @@ async function goOn<R>($: EngineInterface, state: State, step: string, line: str
   return r
 }
 
-async function walkLocales($: EngineInterface, root: string, dir: string, depth: number, out: Found[]): Promise<void> {
+/**
+ * Finds the locale files under `dir`, reading at most MAX_FILES of them and no deeper than MAX_DEPTH. A file
+ * too big, a directory too deep and the files past the count limit are not silently dropped: each is named in
+ * `unread`, so a key defined only in one is not taken as missing without a caveat, and the finding stays open.
+ */
+async function walkLocales($: EngineInterface, cwd: string, root: string, dir: string, depth: number, out: Found[], unread: Unread[]): Promise<void> {
   for (const entry of await $.fs.list(dir)) {
-    if (out.length >= MAX_FILES) return
+    if (out.length >= MAX_FILES) {
+      if (!unread.some(u => u.why === TOO_MANY)) unread.push({ where: dir.slice(cwd.length + 1), why: TOO_MANY })
+      return
+    }
     const path = `${dir}/${entry.name}`
-    const isLocale = entry.kind === 'file' && LOCALE_EXT.test(entry.name) && entry.size <= MAX_BYTES
-    if (isLocale) out.push({ root, path })
-    else if (entry.kind === 'dir' && depth < MAX_DEPTH && entry.name !== 'node_modules') await walkLocales($, root, path, depth + 1, out)
+    if (entry.kind === 'file' && LOCALE_EXT.test(entry.name)) {
+      if (entry.size <= MAX_BYTES) out.push({ root, path })
+      else unread.push({ where: path.slice(cwd.length + 1), why: `it is larger than ${MAX_BYTES} bytes` })
+    } else if (entry.kind === 'dir' && entry.name !== 'node_modules') {
+      if (depth < MAX_DEPTH) await walkLocales($, cwd, root, path, depth + 1, out, unread)
+      else unread.push({ where: path.slice(cwd.length + 1), why: `it is nested deeper than ${MAX_DEPTH} levels` })
+    }
   }
 }
 
@@ -113,7 +128,7 @@ async function loadCatalog($: EngineInterface, cwd: string): Promise<{ catalog: 
   for (const dir of LOCALE_DIRS) {
     const root = `${cwd}/${dir}`
     try {
-      if (await isDir($, root)) await walkLocales($, root, root, 1, found)
+      if (await isDir($, root)) await walkLocales($, cwd, root, root, 1, found, unread)
     } catch (err) {
       unread.push({ where: dir, why: errorText(err) })
     }

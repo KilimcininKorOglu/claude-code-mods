@@ -63,6 +63,7 @@ type World = {
   registerFails?: true
   startFails?: true
   bashFails?: true
+  big?: Set<string>
 }
 
 function isDirPath(w: World, path: string): boolean {
@@ -104,7 +105,7 @@ function world(on: On, files: Record<string, string>): World {
   on('fs.list', (_, e) => {
     const dir = e.path ?? ROOT
     const names = new Set([...w.files.keys()].filter(f => f.startsWith(`${dir}/`)).map(f => f.slice(dir.length + 1).split('/')[0] ?? ''))
-    return { value: [...names].sort().map(name => ({ name, kind: isDirPath(w, `${dir}/${name}`) ? 'dir' as const : 'file' as const, size: 10, mtimeMs: 1, isLink: false })) }
+    return { value: [...names].sort().map(name => ({ name, kind: isDirPath(w, `${dir}/${name}`) ? 'dir' as const : 'file' as const, size: w.big?.has(name) === true ? 3_000_000 : 10, mtimeMs: 1, isLink: false })) }
   })
   on('fs.read', (_, e) => {
     w.reads++
@@ -221,6 +222,16 @@ describe('i18n-watch', () => {
     w.topFails = true
     await started($)
     expect(w.logs).toEqual([])
+  })
+
+  // A locale file too big to read is not silently dropped; it is named unread, so a key defined only in it is
+  // not taken as missing without the person being told the file could not be read.
+  test('a locale file too big to read is named unread, not silently dropped', async ($, on) => {
+    const w = world(on, { ...LOCALES, 'locales/big.json': '{}' })
+    w.big = new Set(['big.json'])
+    await started($)
+    await edit(w, $, 'src/Cart.vue', '', "{{ $t('checkout.fee') }}")
+    expect(w.logs.some(l => l.includes('locales/big.json') && l.includes('larger than'))).toBe(true)
   })
 
   test('an edit before any session start reads the locales under the directory the session started in', async ($, on) => {
