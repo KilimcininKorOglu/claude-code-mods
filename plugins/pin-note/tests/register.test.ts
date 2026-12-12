@@ -5,8 +5,8 @@ import { parseArgs } from '../hooks/pins'
 
 tier('user')
 
-const run = (args: string): CommandRunInput => ({
-  command: 'pin-note', args, origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 },
+const run = (args: string, origin: CommandRunInput['origin'] = { kind: 'composer' }): CommandRunInput => ({
+  command: 'pin-note', args, origin, presentation: { isFullscreen: false, columns: 80 },
 })
 
 /** `store` is the mod's store; `logs` holds the transcript lines. */
@@ -25,7 +25,7 @@ function world(on: On, store: Record<string, unknown> = {}): World {
 }
 
 const started = ($: Engine) => $.session.start({ surface: null, isInteractive: true, cwd: '/w' })
-const command = async ($: Engine, args: string): Promise<string> => (await $.command.run(run(args))).text ?? ''
+const command = async ($: Engine, args: string, origin?: CommandRunInput['origin']): Promise<string> => (await $.command.run(run(args, origin))).text ?? ''
 const restart = ($: Engine, source: 'startup' | 'resume' | 'clear' | 'compact', sessionId = 's1') =>
   $.classic.SessionStart({ source, session_id: sessionId } as never) as Promise<{ additionalContext?: string[] }>
 
@@ -120,5 +120,15 @@ describe('pin-note', () => {
     expect((await restart($, 'clear', 's2')).additionalContext).toBeUndefined()
     expect(w.store['pins:s2']).toBeUndefined()
     expect(w.store).toEqual({ enabled: false, 'pins:s1': ['kept'] })
+  })
+
+  test('a note from another plugin is refused, not pinned as the person\'s own', async ($, on) => {
+    const w = world(on, { enabled: true })
+    await started($)
+    // The notes reach the model framed as the person's own, so a non-composer/bridge caller may not pin one.
+    expect(await command($, 'planted by a plugin', { kind: 'plugin', name: 'self-command' }))
+      .toBe('ignored: only a /pin-note you run yourself changes the notes, not one from another plugin or an automated caller')
+    expect(w.store['pins:s1']).toBeUndefined()
+    expect(w.store).toEqual({ enabled: true })
   })
 })

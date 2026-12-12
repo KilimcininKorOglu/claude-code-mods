@@ -1,5 +1,5 @@
 import type { EngineInterface, Register } from 'claude-code'
-import { addedText, contextText, droppedText, listText, noSuchText, OFF_TEXT, parseArgs, pinsKey, sentText, type Action } from './pins'
+import { addedText, contextText, droppedText, listText, noSuchText, NOT_YOURS_TEXT, OFF_TEXT, parseArgs, pinsKey, sentText, type Action } from './pins'
 
 const ENABLED_KEY = 'enabled'
 
@@ -37,7 +37,7 @@ async function readSettings($: EngineInterface, state: State): Promise<void> {
   state.enabled = (await $.store.get(ENABLED_KEY)) === true
 }
 
-async function runCommand($: EngineInterface, state: State, action: Action): Promise<string> {
+async function runCommand($: EngineInterface, state: State, action: Action, originKind: string): Promise<string> {
   await readSettings($, state)
   if (action.kind === 'enable') {
     await $.store.set(ENABLED_KEY, action.on)
@@ -46,6 +46,8 @@ async function runCommand($: EngineInterface, state: State, action: Action): Pro
   }
   if (action.kind === 'list') return listText(state.enabled, state.pins)
   if (!state.enabled) return OFF_TEXT
+  // A note reaches the model framed as the person's own, so only the person's own hand pins or drops one.
+  if (originKind !== 'composer' && originKind !== 'bridge') return NOT_YOURS_TEXT
   return action.kind === 'drop' ? dropPin($, state, action.index) : addPin($, state, action.text)
 }
 
@@ -74,7 +76,7 @@ export const register: Register = on => {
   })
 
   // The engine prints the plugin name in front of command text, so the texts do not repeat it.
-  on('command.run', { command: 'pin-note' }, async ($, e) => ({ text: await runCommand($, state, parseArgs(String(e.args ?? ''))) }))
+  on('command.run', { command: 'pin-note' }, async ($, e) => ({ text: await runCommand($, state, parseArgs(String(e.args ?? '')), e.origin.kind) }))
 
   // A compaction or /clear starts the main loop's context again, so the notes go into it word for word.
   on('classic.SessionStart', async ($, e, next) => {
