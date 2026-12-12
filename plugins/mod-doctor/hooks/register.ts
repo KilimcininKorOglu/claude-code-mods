@@ -83,6 +83,8 @@ async function readOffered($: EngineInterface, state: State, mod: Installed, sou
 
 /** Measures every installed plugin against its own clone; answers the ones an update is waiting for. */
 async function measure($: EngineInterface, state: State): Promise<Mod[] | undefined> {
+  // With no config directory the record and the clones have no path; reading one would hit the filesystem root.
+  if (state.config === '') return undefined
   const installed = await readInstalled($, state)
   if (installed === undefined) return undefined
   state.count = installed.length

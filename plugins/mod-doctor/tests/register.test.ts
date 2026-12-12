@@ -275,6 +275,15 @@ describe('mod-doctor', () => {
     expect(w.logs).toHaveLength(1)
   })
 
+  test('with no config directory nothing is read, not even from the filesystem root', async ($, on) => {
+    // Neither CLAUDE_CONFIG_DIR nor HOME is set, so the config directory is unknown.
+    const w = world(on, RECORD, {})
+    await started($)
+    expect(w.reads).toHaveLength(0)
+    expect((await $.command.run(run(''))).text).toContain('no installed plugin')
+    expect(w.reads).toHaveLength(0)
+  })
+
   withSidebar('an open sidebar takes the rows and the transcript stays clean', async ($, on) => {
     const w = world(on, RECORD)
     const bar: Bar = { open: true, sections: [], cleared: 0 }
