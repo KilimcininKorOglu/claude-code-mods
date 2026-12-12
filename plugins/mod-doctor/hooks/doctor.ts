@@ -66,10 +66,16 @@ export function installedOf(text: string, scope: string, cwd: string): Installed
   return out
 }
 
+/** Whether a source is a path inside the clone: relative, with no `..` segment that would escape it. */
+function isSafeSource(source: string): boolean {
+  if (source.startsWith('/')) return false
+  return !source.split('/').includes('..')
+}
+
 /**
  * Where each plugin of one marketplace sits inside its clone, from that marketplace's own manifest. A
- * plugin whose source is not a path in the clone (a git subdirectory of another repository) is left out,
- * because its version is not on disk here.
+ * plugin whose source is not a path in the clone (a git subdirectory of another repository, or one that
+ * escapes the clone with `..` or an absolute path) is left out, because its version is not on disk here.
  */
 export function sourcesOf(text: string): Map<string, string> {
   const read = (JSON.parse(text) as { plugins?: unknown }).plugins
@@ -77,7 +83,7 @@ export function sourcesOf(text: string): Map<string, string> {
   if (!Array.isArray(read)) return out
   for (const one of read) {
     const { name, source } = (one ?? {}) as { name?: unknown; source?: unknown }
-    if (typeof name === 'string' && typeof source === 'string') out.set(name, source)
+    if (typeof name === 'string' && typeof source === 'string' && isSafeSource(source)) out.set(name, source)
   }
   return out
 }

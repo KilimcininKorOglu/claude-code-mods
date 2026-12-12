@@ -106,6 +106,9 @@ describe('mod-doctor', () => {
     expect(sourcesOf(MANIFESTS['turkish-native'] ?? '').get('turkish-native')).toBe('./')
     // A plugin whose source is a git subdirectory of another repository has no version on disk here.
     expect(sourcesOf(MANIFESTS['claude-plugins-official'] ?? '').size).toBe(0)
+    // A source that escapes the clone with `..` is left out, so no plugin.json outside the clone is read.
+    expect(sourcesOf('{"plugins":[{"name":"evil","source":"../../../etc"}]}').size).toBe(0)
+    expect(sourcesOf('{"plugins":[{"name":"evil","source":"/etc/passwd"}]}').size).toBe(0)
     expect(versionOf('{"version":"0.5.0"}')).toBe('0.5.0')
     expect(versionOf('{"name":"x"}')).toBe(undefined)
     expect(isNewer('0.10.0', '0.9.0')).toBe(true)
