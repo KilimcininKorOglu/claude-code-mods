@@ -48,7 +48,7 @@ const SUB = `${DIR}/${SID}/subagents/agent-a1.jsonl`
 type Line = { text: string; kind?: string; parts?: { text: string; kind?: string }[] }
 
 /** The world: what git prints, what the usage says, the files, the store, and what the person saw. */
-type World = { live: number[]; psDown: boolean; stepUsage: TurnUsage | null; git: { exitCode: number; stdout: string; stderr: string; isStdoutTruncated: false; isStderrTruncated: false }; gitRuns: number; percent?: number; usageDown: boolean; settings: Record<string, unknown>; files: Map<string, string>; store: Record<string, unknown>; statuses: (string | undefined)[]; logs: string[]; bar: { open: boolean; lines: Line[][] }; clock: MockClock }
+type World = { sid: string; live: number[]; psDown: boolean; tailFail: string | null; stepUsage: TurnUsage | null; git: { exitCode: number; stdout: string; stderr: string; isStdoutTruncated: false; isStderrTruncated: false }; gitRuns: number; percent?: number; usageDown: boolean; settings: Record<string, unknown>; files: Map<string, string>; store: Record<string, unknown>; statuses: (string | undefined)[]; logs: string[]; bar: { open: boolean; lines: Line[][] }; clock: MockClock }
 
 /** `ps -o pid= -p <pids>`: the pids that still run, or a run that did not finish in time. */
 function psRun(w: World) {
@@ -60,8 +60,34 @@ function psRun(w: World) {
 const response = (id: string | undefined, input: number, output: number, thinking?: number): string =>
   JSON.stringify({ type: 'assistant', message: { ...(id === undefined ? {} : { id }), role: 'assistant', usage: { input_tokens: input, output_tokens: output, cache_read_input_tokens: 100, cache_creation_input_tokens: 10, ...(thinking === undefined ? {} : { output_tokens_details: { thinking_tokens: thinking } }) } } })
 
+/** The path a host read targets: the argv word after `--`, or '' when none is passed, so an old call reads nothing. */
+const argvPath = (argv: readonly string[]): string => (argv[3] === '--' ? argv[4] ?? '' : '')
+
+type SpawnChunk = { stream: 'stdout' | 'stderr'; text: string }
+type SpawnEnd = { value: { code: number; signal: null } }
+
+/** Answers `head -c <n> -- <path>` and `tail -c +<n> -- <path>` on a transcript the world holds; a tail of tailFail fails. */
+async function* spawnReply(w: World, argv: readonly string[]): AsyncGenerator<SpawnChunk, SpawnEnd> {
+  const path = argvPath(argv)
+  const text = w.files.get(path)
+  if (argv[0] === 'tail' && path === w.tailFail) {
+    yield { stream: 'stderr', text: `tail: cannot open '${path}' for reading: Permission denied\n` }
+    return { value: { code: 1, signal: null } }
+  }
+  if (argv[0] === 'tail' && text !== undefined) {
+    yield { stream: 'stdout', text: text.slice(Number(argv[2]?.slice(1)) - 1) }
+    return { value: { code: 0, signal: null } }
+  }
+  if (argv[0] !== 'head' || text === undefined) {
+    yield { stream: 'stderr', text: `head: ${path}: No such file or directory\n` }
+    return { value: { code: 1, signal: null } }
+  }
+  yield { stream: 'stdout', text: text.slice(0, Number(argv[2])) }
+  return { value: { code: 0, signal: null } }
+}
+
 function world(on: On, store: Record<string, unknown> = {}): World {
-  const w: World = { live: [], psDown: false, stepUsage: null, git: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: CLEAN, stderr: '' }, gitRuns: 0, percent: 12, usageDown: false, settings: {}, files: new Map(), store: { ...store }, statuses: [], logs: [], bar: { open: false, lines: [] }, clock: mock.clock(on, { now: T0 }) }
+  const w: World = { sid: SID, live: [], psDown: false, tailFail: null, stepUsage: null, git: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: CLEAN, stderr: '' }, gitRuns: 0, percent: 12, usageDown: false, settings: {}, files: new Map(), store: { ...store }, statuses: [], logs: [], bar: { open: false, lines: [] }, clock: mock.clock(on, { now: T0 }) }
   mock.env(on, { HOME: '/Users/u' })
   on('store.get', (_, e) => ({ value: w.store[e.key] }))
   on('store.set', (_, e) => { w.store[e.key] = e.value; return { value: undefined } })
@@ -69,24 +95,13 @@ function world(on: On, store: Record<string, unknown> = {}): World {
   on('fs.exists', (_, e) => ({ value: w.files.has(e.path) || [...w.files.keys()].some(k => k.startsWith(`${e.path}/`)) }))
   on('fs.list', (_, e) => ({ value: [...w.files.keys()].filter(k => k.startsWith(`${e.path}/`)).map(k => ({ name: k.slice(e.path.length + 1), kind: 'file' as const, size: 0, mtimeMs: 1, isLink: false })) }))
   on('fs.stat', (_, e) => ({ value: { kind: 'file', size: w.files.get(e.path)?.length ?? 0, mtimeMs: 1, isLink: false } }))
-  // `head -c <n> <path>`: the file's first n characters, the transcript as it was when the reading began.
-  on('process.spawn', async function* (_, e) {
-    const text = w.files.get(e.argv[3] ?? '')
-    // `tail -c +<n> <path>`: the file from its n-th character on, what it gained since the last read.
-    if (e.argv[0] === 'tail' && text !== undefined) {
-      yield { stream: 'stdout' as const, text: text.slice(Number(e.argv[2]?.slice(1)) - 1) }
-      return { value: { code: 0, signal: null } }
-    }
-    if (e.argv[0] !== 'head' || text === undefined) {
-      yield { stream: 'stderr' as const, text: `head: ${e.argv[3] ?? ''}: No such file or directory\n` }
-      return { value: { code: 1, signal: null } }
-    }
-    yield { stream: 'stdout' as const, text: text.slice(0, Number(e.argv[2])) }
-    return { value: { code: 0, signal: null } }
-  })
+  // `head -c <n> -- <path>` and `tail -c +<n> -- <path>`: the transcript, with the path read after `--`.
+  on('process.spawn', async function* (_, e) { return yield* spawnReply(w, e.argv) })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.root', () => ({ value: '/work' }))
-  on('session.id', () => ({ value: SID }))
+  on('session.id', () => ({ value: w.sid }))
+  // /clear, resume and fork arrive here; the body passes, the mod's own hook acts.
+  on('classic.SessionStart', () => ({}))
   on('session.version', () => ({ value: { version: '2.1.282', base: '2.1.282' } }))
   on('session.model', () => ({ value: 'claude-opus-5-5' }))
   on('session.usage', () => {
@@ -96,8 +111,8 @@ function world(on: On, store: Record<string, unknown> = {}): World {
   on('fs.read', (_, e) => ({ value: w.files.get(e.path) ?? '' }))
   // `ps -o pid= -p <pids>`: the pids that still run.
   on('process.run', (_, e) => {
-    // `tail -c <n> <path>`: the transcript's last n characters, for the effort its last response recorded.
-    if (e.argv[0] === 'tail') return { value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: (w.files.get(e.argv[3] ?? '') ?? '').slice(-Number(e.argv[2])), stderr: '' } }
+    // `tail -c <n> -- <path>`: the transcript's last n characters, for the effort its last response recorded.
+    if (e.argv[0] === 'tail') return { value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: (w.files.get(argvPath(e.argv)) ?? '').slice(-Number(e.argv[2])), stderr: '' } }
     if (e.argv[0] === 'ps') return psRun(w)
     if (e.argv.join(' ') !== 'git status --porcelain=v2 --branch') throw new Error(`unexpected ${e.argv.join(' ')}`)
     w.gitRuns += 1

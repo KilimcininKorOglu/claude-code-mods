@@ -40,7 +40,7 @@ async function followOne($: EngineInterface, state: State, f: Transcript): Promi
   const cur = state.follow.get(f.path) ?? { offset: 0, scan: usageScannerOf() }
   state.follow.set(f.path, cur)
   if (f.size <= cur.offset) return
-  for await (const chunk of $.process.spawn({ argv: ['tail', '-c', `+${cur.offset + 1}`, f.path] })) {
+  for await (const chunk of $.process.spawn({ argv: ['tail', '-c', `+${cur.offset + 1}`, '--', f.path] })) {
     if (chunk.stream !== 'stdout') throw new Error(`${f.path}: ${chunk.text.trim()}`)
     scanUsage(cur.scan, chunk.text)
     cur.offset += utf8.encode(chunk.text).length
@@ -96,7 +96,7 @@ async function readTotals($: EngineInterface, files: readonly Transcript[]): Pro
   const s = usageScannerOf()
   for (const f of files) {
     let err = ''
-    for await (const chunk of $.process.spawn({ argv: ['head', '-c', String(f.size), f.path] })) {
+    for await (const chunk of $.process.spawn({ argv: ['head', '-c', String(f.size), '--', f.path] })) {
       if (chunk.stream === 'stdout') scanUsage(s, chunk.text)
       else err += chunk.text
     }
@@ -170,7 +170,7 @@ async function tailWithResponse($: EngineInterface, path: string): Promise<strin
   const size = (await $.fs.stat(path)).size
   let tail = ''
   for (const bytes of TAIL_BYTES) {
-    const r = await $.process.run(['tail', '-c', String(bytes), path], { timeoutMs: GIT_MS })
+    const r = await $.process.run(['tail', '-c', String(bytes), '--', path], { timeoutMs: GIT_MS })
     if (r.exitCode !== 0) throw new Error(`${path}: ${r.stderr.trim()}`)
     tail = r.stdout
     if (lastSplitOf(tail) !== undefined || bytes >= size) break
