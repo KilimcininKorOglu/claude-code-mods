@@ -50,7 +50,7 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 `claude plugin validate` ile doğrulandı:
 
     ❯ ./register.tsx hooks: session.start, command.run{command=prompt-deck}, prompt.submit, ui.render{component=AbovePrompt} (default matcher key: plugin)
-    ❯ ./register.tsx calls: $.clock.after (via sendPrompt), $.clock.now (via countUse), $.command.register, $.process.run (via resolveRoot), $.prompt.submit (via sendPrompt), $.session.root (via resolveRoot), $.store.get (via countUse, loadDeck), $.store.set (via saveCounts, savePins, setEnabled), $.ui.invalidate, $.ui.log (via sendPrompt), $.ui.resolve
+    ❯ ./register.tsx calls: $.clock.after (via sendPrompt), $.clock.now (via countUse), $.command.register, $.process.run (via resolveRoot), $.prompt.submit (via sendPrompt), $.session.root (via resolveRoot), $.store.get (via countUse, loadDeck), $.store.set (via saveCounts, savePins, setEnabled), $.ui.invalidate, $.ui.log, $.ui.resolve
 
 Reach L2: mod git çalıştırır ve bir tuşa basıldığında Claude'a prompt gönderir.
 
@@ -58,7 +58,7 @@ Reach L2: mod git çalıştırır ve bir tuşa basıldığında Claude'a prompt 
     2. Çalıştırır:   projenin kökünü bulmak için her session'da bir kez git rev-parse --show-toplevel
     3. Gönderir:     saklanan bir prompt'u sizin mesajınız gibi, kullanıcı turn'ü olarak, sadece siz bastığınızda; makineden dışarı hiçbir şey çıkmaz
     4. Saklar:       $.store içinde, her proje için kullanım sayıları ve son kullanım zamanlarıyla en fazla 200 kısa prompt, en fazla 5 sabitlenmiş prompt; açık/kapalı ayarı
-    5. Düşman girdi: sadece composer'dan ya da Remote Control'den gelen prompt'lar sayılır ve bir prompt'u sadece elle yazılmış bir /prompt-deck add sabitler; bu yüzden bir notification, bir peer ya da bir plugin banda prompt ekleyemez
+    5. Düşman girdi: sadece composer'dan ya da Remote Control'den gelen prompt'lar sayılır ve her /prompt-deck komutu sadece composer'dan ya da Remote Control'den çalışır; bu yüzden bir notification, bir peer, bir schedule ya da başka bir plugin deck'i sabitleyemez, açıp kapatamaz, silemez ya da okuyamaz; bozuk bir deck store'dan boş okunur, komut olarak çalıştırılmaz
 
 ## Sınırlar
 
@@ -66,6 +66,8 @@ Reach L2: mod git çalıştırır ve bir tuşa basıldığında Claude'a prompt 
 - Bant sadece terminalde çizilir, çünkü engine `AbovePrompt` olayını sadece terminalde tetikler.
 - Sadece büyük-küçük harf ya da noktalama farkı olan iki prompt ayrı ayrı sayılır.
 - Açık/kapalı ayarı bütün projeler için ortak tek bir ayardır.
+- Her `/prompt-deck` komutu sadece sizin elinizden (composer ya da Remote Control) çalışır; slash-chain ya da self-command ile gelen bir komut reddedilir.
+- Git hiç çalışmazsa deck session'ın dizini altında anahtarlanır ve mod bunu bir kez söyler; git repository'si olmayan bir dizin ise bir kök bulamaz ve söylenmez.
 
 ## Geliştirme
 

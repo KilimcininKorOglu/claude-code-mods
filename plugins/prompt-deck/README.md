@@ -42,7 +42,7 @@ Function hooks are early access. Claude Code loads them by default, so there is 
 Validated with `claude plugin validate`:
 
     ❯ ./register.tsx hooks: session.start, command.run{command=prompt-deck}, prompt.submit, ui.render{component=AbovePrompt} (default matcher key: plugin)
-    ❯ ./register.tsx calls: $.clock.after (via sendPrompt), $.clock.now (via countUse), $.command.register, $.process.run (via resolveRoot), $.prompt.submit (via sendPrompt), $.session.root (via resolveRoot), $.store.get (via countUse, loadDeck), $.store.set (via saveCounts, savePins, setEnabled), $.ui.invalidate, $.ui.log (via sendPrompt), $.ui.resolve
+    ❯ ./register.tsx calls: $.clock.after (via sendPrompt), $.clock.now (via countUse), $.command.register, $.process.run (via resolveRoot), $.prompt.submit (via sendPrompt), $.session.root (via resolveRoot), $.store.get (via countUse, loadDeck), $.store.set (via saveCounts, savePins, setEnabled), $.ui.invalidate, $.ui.log, $.ui.resolve
 
 Reach L2, runs git and drives Claude: a press submits a prompt.
 
@@ -50,7 +50,7 @@ Reach L2, runs git and drives Claude: a press submits a prompt.
     2. Runs:     git rev-parse --show-toplevel, once per session, to find the project's root
     3. Sends:    a stored prompt as a user turn, as the person's own words, only on the person's press; nothing leaves the machine
     4. Persists: in $.store, per project, up to 200 short prompts with their use counts and last use time, up to 5 pinned prompts, and the on/off setting
-    5. Hostile input: only prompts from the composer or Remote Control are counted, and only a typed /prompt-deck add pins one, so a notification, a peer or a plugin cannot put a prompt on the band
+    5. Hostile input: only prompts from the composer or Remote Control are counted, and every /prompt-deck command runs only from the composer or Remote Control, so a notification, a peer, a schedule or another plugin cannot pin, toggle, clear or read the deck; a malformed stored deck is read as empty, never run as a command
 
 ## Limits
 
@@ -58,6 +58,8 @@ Reach L2, runs git and drives Claude: a press submits a prompt.
 - The band is drawn on the terminal only, because the engine raises `AbovePrompt` there only.
 - Two prompts that differ only in case or punctuation count apart.
 - The on/off setting is one setting for every project.
+- Every `/prompt-deck` command runs only from your own hand (the composer or Remote Control); one reached through slash-chain or self-command is refused.
+- When git cannot run at all, the deck is keyed under the session directory and the mod reports it once; a directory that is simply not a git repository finds no root and is not reported.
 
 ## Development
 
