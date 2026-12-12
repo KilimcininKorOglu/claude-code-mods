@@ -72,7 +72,7 @@ Reach L1: mod dosya okur.
     2. Çalıştırır:   hiçbir şey; update komutu, sizin çalıştırmanız için yazılan bir metindir
     3. Gönderir:     modele ve network'e hiçbir şey; satırlar sadece sizin içindir
     4. Saklar:       açık/kapalı ayarını ve kapsamı $.store içinde
-    5. Düşman girdi: her dosya veri olarak okunur; plugin@marketplace biçiminde iki güvenli ad olmayan bir kurulum kaydı kimliği atlanır (her biri ne . ne .., en çok 64 karakter), sürüm alfabesi dışında bir karakter taşıyan ya da 64 karakteri aşan bir sürüm reddedilir, mutlak olan ya da .. ile klondan çıkan bir marketplace source dışarıda bırakılır ve farklı biçimdeki bir dosya sorun göstermeden atlanır
+    5. Düşman girdi: her dosya veri olarak okunur; plugin@marketplace biçiminde iki güvenli ad olmayan bir kurulum kaydı kimliği atlanır (her biri ne . ne .., en çok 64 karakter), sürüm alfabesi dışında bir karakter taşıyan ya da 64 karakteri aşan bir sürüm reddedilir, mutlak olan ya da .. ile clone'dan çıkan bir marketplace source dışarıda bırakılır ve farklı biçimdeki bir dosya sorun göstermeden atlanır
 
 ## Sınırlar
 
