@@ -83,8 +83,8 @@ const FIELDS: Record<keyof RuleSpec, { ok: (v: unknown) => boolean; expects: str
 /** What is wrong with one rule's fields, or an empty list. */
 function specErrors(spec: Record<string, unknown>): string[] {
   const errors = Object.entries(spec).map(([key, value]) => {
-    const field = FIELDS[key as keyof RuleSpec] as (typeof FIELDS)[keyof RuleSpec] | undefined
-    if (field === undefined) return `unknown field ${key}`
+    if (!Object.hasOwn(FIELDS, key)) return `unknown field ${key}`
+    const field = FIELDS[key as keyof RuleSpec]
     return field.ok(value) ? '' : `${key} expects ${field.expects}`
   })
   if (spec.match_command === undefined) errors.push('match_command is missing')

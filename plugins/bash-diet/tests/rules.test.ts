@@ -94,6 +94,15 @@ describe('rule language', () => {
     expect(rulesOf('[]', 'global').errors).toEqual(['expects { "filters": { "<name>": { ... } } }'])
   })
 
+  // A field name that lands on Object.prototype (constructor, toString, __proto__) is an unknown field like
+  // any other, never a crash, so the file's other rules still compile.
+  test('a field name on the object prototype is an unknown field, and the good rules survive', () => {
+    const text = '{"filters":{"good":{"match_command":"^a"},"proto":{"match_command":"^b","constructor":1,"toString":3,"__proto__":2}}}'
+    const r = rulesOf(text, 'project')
+    expect(r.rules.map(x => x.name)).toEqual(['good'])
+    expect(r.errors).toEqual(['proto: unknown field constructor', 'proto: unknown field toString', 'proto: unknown field __proto__'])
+  })
+
   test('every built-in rule compiles and a command with its own filter never reaches one', () => {
     expect(BUILTIN_RULES.map(r => r.name)).toEqual(Object.keys(BUILTIN_SPECS))
     expect(planFor('cmake --build build')?.family).toBe('builtin rule cmake-build')
