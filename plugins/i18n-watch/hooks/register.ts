@@ -95,21 +95,22 @@ async function goOn<R>($: EngineInterface, state: State, step: string, line: str
 /**
  * Finds the locale files under `dir`, reading at most MAX_FILES of them and no deeper than MAX_DEPTH. A file
  * too big, a directory too deep and the files past the count limit are not silently dropped: each is named in
- * `unread`, so a key defined only in one is not taken as missing without a caveat, and the finding stays open.
+ * `unread` as a `skipped` limit, so the person knows the scan was partial. A limit the person cannot lift does
+ * not hold a finding open, so these do not count against a close.
  */
 async function walkLocales($: EngineInterface, cwd: string, root: string, dir: string, depth: number, out: Found[], unread: Unread[]): Promise<void> {
   for (const entry of await $.fs.list(dir)) {
     if (out.length >= MAX_FILES) {
-      if (!unread.some(u => u.why === TOO_MANY)) unread.push({ where: dir.slice(cwd.length + 1), why: TOO_MANY })
+      if (!unread.some(u => u.why === TOO_MANY)) unread.push({ where: dir.slice(cwd.length + 1), why: TOO_MANY, kind: 'skipped' })
       return
     }
     const path = `${dir}/${entry.name}`
     if (entry.kind === 'file' && LOCALE_EXT.test(entry.name)) {
       if (entry.size <= MAX_BYTES) out.push({ root, path })
-      else unread.push({ where: path.slice(cwd.length + 1), why: `it is larger than ${MAX_BYTES} bytes` })
+      else unread.push({ where: path.slice(cwd.length + 1), why: `it is larger than ${MAX_BYTES} bytes`, kind: 'skipped' })
     } else if (entry.kind === 'dir' && entry.name !== 'node_modules') {
       if (depth < MAX_DEPTH) await walkLocales($, cwd, root, path, depth + 1, out, unread)
-      else unread.push({ where: path.slice(cwd.length + 1), why: `it is nested deeper than ${MAX_DEPTH} levels` })
+      else unread.push({ where: path.slice(cwd.length + 1), why: `it is nested deeper than ${MAX_DEPTH} levels`, kind: 'skipped' })
     }
   }
 }
@@ -118,8 +119,12 @@ async function isDir($: EngineInterface, path: string): Promise<boolean> {
   return (await $.fs.exists(path)) && (await $.fs.stat(path)).kind === 'dir'
 }
 
-/** A locale directory or file the catalog could not read, and why. */
-type Unread = { where: string; why: string }
+/**
+ * A locale directory or file the catalog did not read, and why. `failed` is a read or parse error, which the
+ * person can repair, so it holds findings open; `skipped` is a scan limit (too big, too many, too deep),
+ * which the person cannot lift, so it is only named and does not hold a finding open.
+ */
+type Unread = { where: string; why: string; kind: 'failed' | 'skipped' }
 
 /** Reads every locale file it finds; a directory or file that fails is named in `unread` and skipped. */
 async function loadCatalog($: EngineInterface, cwd: string): Promise<{ catalog: Catalog; unread: Unread[] }> {
@@ -130,7 +135,7 @@ async function loadCatalog($: EngineInterface, cwd: string): Promise<{ catalog: 
     try {
       if (await isDir($, root)) await walkLocales($, cwd, root, root, 1, found, unread)
     } catch (err) {
-      unread.push({ where: dir, why: errorText(err) })
+      unread.push({ where: dir, why: errorText(err), kind: 'failed' })
     }
   }
   const catalog: Catalog = new Map()
@@ -138,7 +143,7 @@ async function loadCatalog($: EngineInterface, cwd: string): Promise<{ catalog: 
     try {
       addFile(catalog, f.path.slice(f.root.length + 1), await $.fs.read(f.path))
     } catch (err) {
-      unread.push({ where: f.path.slice(cwd.length + 1), why: errorText(err) })
+      unread.push({ where: f.path.slice(cwd.length + 1), why: errorText(err), kind: 'failed' })
     }
   }
   return { catalog, unread }
@@ -153,7 +158,8 @@ async function catalogOf($: EngineInterface, state: State): Promise<Catalog> {
   if (state.catalog !== undefined) return state.catalog
   const { catalog, unread } = await loadCatalog($, await rootOf($, state))
   if (unread.length > 0) logOnce($, state, 'locales', `some locale files were not read: ${unread.slice(0, 3).map(u => `${u.where}: ${u.why}`).join(' · ')}`)
-  state.unread = unread.map(u => u.where)
+  // Only a read or parse failure holds findings open; a scan limit is named to the person but closes nothing.
+  state.unread = unread.filter(u => u.kind === 'failed').map(u => u.where)
   state.catalog = catalog
   return catalog
 }

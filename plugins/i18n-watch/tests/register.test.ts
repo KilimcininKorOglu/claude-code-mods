@@ -456,6 +456,23 @@ describe('i18n-watch', () => {
     expect((await $.command.run(run('mode x'))).text).toBe('mode expects note or deny')
   })
 
+  // A limit-skipped locale file (one over the size limit) makes the scan partial but is not a read failure,
+  // so it must not hold a finding open: once the key is in every readable locale the finding closes and the
+  // deny gate opens, even though the big file is still unread.
+  test('a limit-skipped locale file does not hold a finding open or keep the gate shut', async ($, on) => {
+    const w = world(on, { ...LOCALES, 'locales/big.json': '{}' })
+    w.big = new Set(['big.json'])
+    await started($)
+    await edit(w, $, 'src/Cart.vue', '', "{{ $t('checkout.fee') }}")
+    await $.command.run(run('mode deny'))
+    // checkout.fee is genuinely missing from the readable locales, so the gate is shut though a file was skipped.
+    expect((await bash($, 'git commit -m x')).deny).toContain('src/Cart.vue (checkout.fee:1)')
+    // The person adds the key to every readable locale; the skipped big file still cannot be read.
+    for (const lang of ['en', 'tr', 'de']) w.files.set(`${ROOT}/locales/${lang}.json`, '{"checkout":{"fee":"Fee"}}')
+    expect((await bash($, 'git commit -m x')).result).toBe('ok')
+    expect(w.logs.at(-1)).toBe('every locale now has the keys src/Cart.vue lacked: checkout.fee')
+  })
+
   test('a setting another window stored applies here at the next hook that acts on it', async ($, on) => {
     const w = world(on, LOCALES)
     await started($)
