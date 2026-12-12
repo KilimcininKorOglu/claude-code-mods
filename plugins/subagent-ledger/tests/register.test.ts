@@ -349,4 +349,15 @@ describe('subagent-ledger', () => {
     for await (const chunk of $.turn.step({ turnId: 'm', index: 0, model: 'claude-fable-5-1', messageCount: 1 })) void chunk
     expect(bar.sections).toEqual([])
   })
+
+  // AGENTS.md rule 1: a session with no subagent has nothing to show, so on and a limit change draw no section.
+  withSidebar('with no subagent, on and a limit change draw no section', async ($, on) => {
+    world(on)
+    const bar: Bar = { open: true, sections: [], cleared: 0 }
+    seatSidebar(on, bar)
+    await started($)
+    await $.command.run(run('on'))
+    await $.command.run(run('limit 10'))
+    expect(bar.sections).toEqual([])
+  })
 })

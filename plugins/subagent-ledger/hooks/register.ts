@@ -27,6 +27,8 @@ const NEW_CONVERSATION: readonly string[] = ['clear', 'resume', 'fork']
  */
 async function show($: EngineInterface, state: State): Promise<void> {
   const runs = [...state.runs.values()]
+  // A session with no subagent has nothing to show, so draw no empty titled section.
+  if (runs.length === 0) return
   try {
     if (await $.sidebar.set({ ...SECTION, title: 'subagents', lines: sidebarLines(runs, state.limitK), until: 'session', order: 20 })) {
       // A pane closed later gets the state again.
@@ -37,7 +39,7 @@ async function show($: EngineInterface, state: State): Promise<void> {
     // The sidebar mod is not installed.
   }
   const key = stateKey(runs, state.limitK)
-  if (runs.length === 0 || key === state.shown) return
+  if (key === state.shown) return
   state.shown = key
   $.ui.log(loggedTotals(runs, state.limitK, await $.clock.now()))
 }
