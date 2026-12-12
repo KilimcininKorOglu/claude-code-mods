@@ -56,9 +56,10 @@ export function gemCore(text: string): string {
   return text.replace(/\r\n/g, '\n').split(/\n\s*\n/).map(b => b.trim()).filter(b => b !== '' && !GEM_LOCAL.test(b.split('\n')[0] ?? '')).join('\n\n')
 }
 
-/** `bundle lock --print` prints the lockfile the Gemfile asks for; a cut or failed print proves nothing. */
+/** `bundle lock --print` prints the lockfile the Gemfile asks for; a cut or failed print, or a lockfile that
+ * could not be read, proves nothing. */
 function judgeBundle(ran: Ran, lockText: string): Verdict {
-  if (ran.exitCode !== 0 || !ran.stdout.includes('\nDEPENDENCIES\n')) return 'unknown'
+  if (ran.exitCode !== 0 || !ran.stdout.includes('\nDEPENDENCIES\n') || lockText.trim() === '') return 'unknown'
   return gemCore(ran.stdout) === gemCore(lockText) ? 'in-sync' : 'behind'
 }
 

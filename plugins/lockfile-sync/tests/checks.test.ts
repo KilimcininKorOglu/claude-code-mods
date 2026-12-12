@@ -71,6 +71,8 @@ describe('checks', () => {
     // A print that was cut before DEPENDENCIES, or failed, proves nothing.
     expect(judge('Gemfile.lock', ran(0, 'GEM\n  specs:\n'), LOCK)).toBe('unknown')
     expect(judge('Gemfile.lock', ran(1, ''), LOCK)).toBe('unknown')
+    // A lockfile that could not be read is not behind the Gemfile: it proves nothing, even when the print is whole.
+    expect(judge('Gemfile.lock', ran(0, other), '')).toBe('unknown')
   })
 
   test('the argv, the environment and the directory of a check', () => {
