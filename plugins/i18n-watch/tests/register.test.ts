@@ -505,6 +505,14 @@ describe('i18n-watch', () => {
     await started($)
     const r = await edit(w, $, 'src/Cart.vue', '', "{{ $t('checkout.fee') }}")
     expect(r.context).toEqual(['i18n-watch: this edit uses translation keys the locale files lack: checkout.fee:1 (missing in de, tr). Add them to each locale file.'])
+    await $.command.run(run('mode deny'))
+    expect((await bash($, 'git commit -m x')).deny).toContain('src/Cart.vue (checkout.fee:1)')
+    // Both read languages gain the key, but en's only file stays skipped and absent from the catalog, so the close
+    // reads `cleared`, never "every locale now has the keys", which would claim the unread en has it too.
+    w.files.set(`${ROOT}/locales/tr.json`, '{"checkout":{"fee":"Ucret"}}')
+    w.files.set(`${ROOT}/locales/de.json`, '{"checkout":{"fee":"Gebuhr"}}')
+    expect((await bash($, 'git commit -m x')).result).toBe('ok')
+    expect(w.logs.at(-1)).toBe('src/Cart.vue keys no longer reported missing, a scan limit left some locales unchecked: checkout.fee')
   })
 
   // The read count bounds reading, not listing: the walk keeps going past 200 files so a language with a file
