@@ -234,8 +234,13 @@ async function closeTasks($: EngineInterface, state: State, ended: { task: Task;
   if (ended.length === 0) return
   // The engine sends one notification per task, so an ended task leaves the list before any call that can fail.
   for (const { task } of ended) state.tasks.delete(task.id)
-  const now = await $.clock.now()
-  for (const { task, status } of ended) await toFinished($, task, status, now)
+  // Read the setting the close acts on, after the removal so a store that cannot answer still frees the task;
+  // a mod another window turned off writes no finished entry, only the clear its own `off` writes.
+  await readSettings($, state)
+  if (state.enabled) {
+    const now = await $.clock.now()
+    for (const { task, status } of ended) await toFinished($, task, status, now)
+  }
   await changed($, state)
 }
 
@@ -362,7 +367,12 @@ export const register: Register = on => {
   on('tool.call', { tool: 'TaskStop' }, async ($, e, next) => {
     const r = await next(e)
     const id = e.task_id ?? e.shell_id
-    if (r.deny === undefined && r.isError !== true && id !== undefined && state.tasks.delete(id)) await changed($, state)
+    // Remove first, then read the setting, so a mod another window turned off redraws nothing here, and a
+    // store that cannot answer still frees the task.
+    if (r.deny === undefined && r.isError !== true && id !== undefined && state.tasks.delete(id)) {
+      await readSettings($, state)
+      await changed($, state)
+    }
     return r
   }).catch(($, e, next) => goOn($, state, 'task stop', next, () => next(e)))
 

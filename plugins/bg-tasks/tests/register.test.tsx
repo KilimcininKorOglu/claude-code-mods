@@ -667,6 +667,38 @@ describe('bg-tasks', () => {
     expect(bar.clears).toBe(before + 1)
   })
 
+  // A task that ends acts on the setting, so another window's off must silence its finished entry: rule 1
+  // says an off mod writes no stream entry, and rule 6 says a hook that acts reads the setting.
+  withSidebar('a task that ends after another window turned the mod off writes no finished entry', async ($, on) => {
+    const w = world(on)
+    const bar: Bar = { open: true, sections: [], clears: 0 }
+    seatSidebar(on, bar)
+    await started($)
+    await background($, 'sleep 600')
+    expect(bar.sections.at(-1)?.title).toBe('1 running')
+    w.store.set('enabled', false)
+    await $.prompt.submit({ text: notification('b1', 'completed'), origin: { kind: 'task-notification' } } as never)
+    expect(bar.sections.filter(s => s.title.startsWith('task '))).toEqual([])
+    expect((await $.command.run(run('list'))).text).toBe('off\nno background shell task is running')
+  })
+
+  // A stop reached while another window has turned the mod off must leave nothing drawn, not redraw the rest.
+  withSidebar('a stop after another window turned the mod off clears the section, it does not redraw the rest', async ($, on) => {
+    const w = world(on)
+    const bar: Bar = { open: true, sections: [], clears: 0 }
+    seatSidebar(on, bar)
+    await started($)
+    await background($, 'sleep 600')
+    await background($, 'sleep 700')
+    expect(bar.sections.at(-1)?.title).toBe('2 running')
+    w.store.set('enabled', false)
+    await $.tool.call({ tool: 'TaskStop', task_id: 'b1' } as never)
+    // Off clears the section; it does not draw the one remaining task as '1 running'.
+    expect(bar.sections.at(-1)?.title).toBe('2 running')
+    expect(bar.clears).toBe(1)
+    expect((await $.command.run(run('list'))).text).toBe('off\nno background shell task is running')
+  })
+
   test('a new task step that fails after the command hands the result over as it came, with one line until the failure changes', async ($, on) => {
     const w = world(on)
     await started($)
