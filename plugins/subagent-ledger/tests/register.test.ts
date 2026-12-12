@@ -311,12 +311,16 @@ describe('subagent-ledger', () => {
       await $.turn.complete(turn({ agentId: id }))
       expect((await $.command.run(run(''))).text).toBe('on · limit 200k · no subagent ran yet')
     }
-    // Back in the conversation it left first, a subagent from there is counted again.
+    // A fresh subagent of the live conversation is counted; a late turn of any cleared one never is,
+    // because every past conversation's ids stay dropped.
+    await spawn($, 'again', 'z')
+    await $.turn.complete(turn({ agentId: 'a-again' }))
     await $.turn.complete(turn({ agentId: 'a-clear' }))
     expect((await $.command.run(run(''))).text).toContain('on · limit 200k · 1 subagent · 1 turn')
+    // A compaction keeps the conversation and its ledger; a subagent's own session start drops nothing.
     await $.classic.SessionStart({ source: 'compact' } as never)
-    // A subagent's own session start names its agent id; it starts no new conversation.
-    await $.classic.SessionStart({ source: 'clear', agent_id: 'a-clear' } as never)
+    await $.classic.SessionStart({ source: 'clear', agent_id: 'a-again' } as never)
+    await $.turn.complete(turn({ agentId: 'a-clear' }))
     expect((await $.command.run(run(''))).text).toContain('on · limit 200k · 1 subagent · 1 turn')
   })
 
