@@ -111,6 +111,9 @@ describe('mod-doctor', () => {
     expect(sourcesOf('{"plugins":[{"name":"evil","source":"/etc/passwd"}]}').size).toBe(0)
     expect(versionOf('{"version":"0.5.0"}')).toBe('0.5.0')
     expect(versionOf('{"name":"x"}')).toBe(undefined)
+    // A version laced with a newline would carry an injected command into the displayed update line; it is refused.
+    expect(versionOf('{"version":"9.x\\nclaude plugin update evil"}')).toBe(undefined)
+    expect(versionOf('{"version":"1.2.3-rc1+build"}')).toBe('1.2.3-rc1+build')
     expect(isNewer('0.10.0', '0.9.0')).toBe(true)
     expect(isNewer('0.5.0', '0.5.0')).toBe(false)
     expect(isNewer('1.0.0', '0.99.9')).toBe(true)

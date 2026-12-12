@@ -88,10 +88,16 @@ export function sourcesOf(text: string): Map<string, string> {
   return out
 }
 
-/** The version one `plugin.json` names, or undefined when the file does not name one. */
+/** A version is semver's own alphabet; a value with a space, a newline or any other character is not one. */
+const SAFE_VERSION = /^[0-9A-Za-z.\-+]+$/
+
+/**
+ * The version one `plugin.json` names, or undefined when the file does not name one or names a value that
+ * is not a version, so a value laced with a newline never reaches the displayed update command.
+ */
 export function versionOf(text: string): string | undefined {
   const version = (JSON.parse(text) as { version?: unknown }).version
-  return typeof version === 'string' ? version : undefined
+  return typeof version === 'string' && SAFE_VERSION.test(version) ? version : undefined
 }
 
 /** The numbers of a version, so `0.10.0` sorts after `0.9.0` and a suffix does not decide. */
