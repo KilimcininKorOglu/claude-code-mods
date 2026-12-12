@@ -105,7 +105,8 @@ function headOf(text: string, count: number): string {
 
 /** The label of one run: the work it was given, or its agent type when the spawn named none. */
 export function labelOf(run: Run): string {
-  const full = run.description === '' ? run.type : run.description
+  // Collapse control characters so a newline in the spawn description forges no row in the command answer.
+  const full = (run.description === '' ? run.type : run.description).replace(/[\u0000-\u001f\u007f]+/g, ' ')
   return headOf(full, MAX_LABEL) === full ? full : `${headOf(full, MAX_LABEL - 1)}…`
 }
 

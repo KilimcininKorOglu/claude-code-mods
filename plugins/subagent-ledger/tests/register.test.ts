@@ -376,4 +376,15 @@ describe('subagent-ledger', () => {
     await $.turn.complete(turn({ agentId: 'a-Explore' }))
     expect(w.logs.length).toBe(before)
   })
+
+  test('a description with a newline cannot forge a row in the answer', async ($, on) => {
+    world(on)
+    await started($)
+    await spawn($, 'Explore', 'line1\nline2')
+    await $.turn.complete(turn({ agentId: 'a-Explore' }))
+    const text = (await $.command.run(run(''))).text ?? ''
+    // The head line and one row; a newline in the description forges no third line.
+    expect(text.split('\n')).toHaveLength(2)
+    expect(text).toContain('line1 line2 · fable-5-1')
+  })
 })
