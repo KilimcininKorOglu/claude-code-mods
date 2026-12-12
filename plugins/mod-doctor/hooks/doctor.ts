@@ -6,13 +6,19 @@ export const ALL = 'all'
 /** A marketplace name as the install records spell it; anything else is refused. */
 const NAME = /^[A-Za-z0-9._-]+$/
 
-/** A plugin or marketplace name that is safe in a clone path: the name alphabet, and not `.` or `..`. */
+/** The longest a name or version may be; a longer value belongs to a hostile clone and is skipped. */
+const MAX = 64
+
+/** A plugin or marketplace name that is safe in a clone path: the name alphabet, bounded, and not `.` or `..`. */
 function isSafeName(name: string): boolean {
-  return NAME.test(name) && name !== '.' && name !== '..'
+  return NAME.test(name) && name.length <= MAX && name !== '.' && name !== '..'
 }
 
-/** A version is semver's own alphabet; a value with a space, a newline or any other character is not one. */
+/** A version is semver's own alphabet; a value with a space, a newline, any other character, or over the bound is not one. */
 const SAFE_VERSION = /^[0-9A-Za-z.\-+]+$/
+function isSafeVersion(version: string): boolean {
+  return SAFE_VERSION.test(version) && version.length <= MAX
+}
 
 /** The rows the pane draws; the rest are counted. */
 export const ROWS = 8
@@ -52,7 +58,7 @@ function versionIn(records: readonly Entry[], cwd: string): string | undefined {
   let oldest: string | undefined
   for (const entry of records) {
     // A version laced with other characters is skipped, so it reaches neither the displayed line nor the comparison.
-    if (!appliesTo(entry, cwd) || typeof entry.version !== 'string' || !SAFE_VERSION.test(entry.version)) continue
+    if (!appliesTo(entry, cwd) || typeof entry.version !== 'string' || !isSafeVersion(entry.version)) continue
     if (oldest === undefined || isNewer(oldest, entry.version)) oldest = entry.version
   }
   return oldest
@@ -117,7 +123,7 @@ export function sourcesOf(text: string): Map<string, string> {
  */
 export function versionOf(text: string): string | undefined {
   const version = (JSON.parse(text) as { version?: unknown }).version
-  return typeof version === 'string' && SAFE_VERSION.test(version) ? version : undefined
+  return typeof version === 'string' && isSafeVersion(version) ? version : undefined
 }
 
 /** The numbers of a version, so `0.10.0` sorts after `0.9.0` and a suffix does not decide. */
@@ -144,7 +150,7 @@ export function isNewer(offered: string, installed: string): boolean {
 
 /** The scope a `/mod-doctor marketplace <word>` argument names, or undefined when it is not one. */
 export function marketplaceOf(arg: string): string | undefined {
-  return arg.length <= 64 && isSafeName(arg) ? arg : undefined
+  return isSafeName(arg) ? arg : undefined
 }
 
 /** The answer of `/mod-doctor marketplace <name>`, or of an argument it cannot read. */

@@ -108,6 +108,9 @@ describe('mod-doctor', () => {
     // A plugin id must be exactly two safe names; a `..` marketplace would build a clone path outside the host's clones.
     expect(installedOf('{"plugins":{"evil@..":[{"version":"1.0.0"}]}}', 'all', '/work')).toEqual([])
     expect(installedOf('{"plugins":{"a@b@c":[{"version":"1.0.0"}]}}', 'all', '/work')).toEqual([])
+    // An oversized name or version is skipped, so a hostile clone cannot write a giant displayed line.
+    expect(installedOf(`{"plugins":{"${'a'.repeat(65)}@m":[{"version":"1.0.0"}]}}`, 'all', '/work')).toEqual([])
+    expect(installedOf(`{"plugins":{"evil@m":[{"version":"${'9'.repeat(65)}"}]}}`, 'all', '/work')).toEqual([])
     expect(sourcesOf(MANIFESTS['turkish-native'] ?? '').get('turkish-native')).toBe('./')
     // A plugin whose source is a git subdirectory of another repository has no version on disk here.
     expect(sourcesOf(MANIFESTS['claude-plugins-official'] ?? '').size).toBe(0)
