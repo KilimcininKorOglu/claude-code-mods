@@ -169,6 +169,7 @@ function world(on: On, env: Record<string, string> = { HOME: '/Users/u' }): Worl
     w.notes.push([...(e.context ?? [])])
     return w.drop ? { drop: 'held by a hook beneath' } : { text: e.text }
   })
+  on('classic.SessionStart', () => ({}))
   return w
 }
 
@@ -937,4 +938,30 @@ describe('context-restore', () => {
     expect(w.bar.lines).toEqual(['changed on disk, the call got the current text: rules-skill'])
     expect(w.logs).toEqual([])
   })
+
+  // A /clear, a resume and a fork each begin a new conversation in the same process, so the reads of the one
+  // before them no longer sit in the model's context and must not be named.
+  for (const source of ['clear', 'resume', 'fork'] as const) {
+    test(`a ${source} drops the reads of the conversation before it, so a later skill call names none of them`, async ($, on) => {
+      const w = world(on)
+      const ssrf = `${SKILL_DIR}/subcommands/ssrf.md`
+      w.files.set(ssrf, { text: 'Check fetch calls.', mtimeMs: T0 - 5 })
+      await started($)
+      await read($, ssrf)
+      await $.classic.SessionStart({ source } as never)
+      w.files.set(ssrf, { text: 'Check fetch calls and redirects.', mtimeMs: T0 + 10 })
+      expect(await call($, 'rules-skill', SKILL)).toBe(SKILL)
+      expect(w.logs).toEqual([])
+    })
+  }
+
+  test('a new conversation clears the last event, so the status no longer shows one', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.files.set(SKILL_FILE, { text: '---\nname: rules-skill\n---\n\n# Rules\n\nRule two.\n', mtimeMs: T0 + 10 })
+    await call($, 'rules-skill', SKILL)
+    await $.classic.SessionStart({ source: 'clear' } as never)
+    expect((await $.command.run(run(''))).text).toBe('on · every skill and command call is checked against its file, 0 rules file(s) watched')
+  })
+
 })

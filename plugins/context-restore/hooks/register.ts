@@ -412,4 +412,17 @@ export const register: Register = on => {
     await toPerson($, state, changedLog(changes.map(c => c.label)))
     return r
   }).catch(($, e, next) => goOn($, state, 'prompt', next, () => next(e)))
+
+  // A /clear, a resume and a fork each begin a new conversation in the same process, so the reads of the one
+  // before no longer sit in the model's context and its last line belongs to it: both are dropped, whatever
+  // the setting says, so an off-then-on across the boundary cannot bring them back. The rules it watches stay,
+  // because the engine re-attaches the instructions, which re-baselines them. A compaction continues the same
+  // conversation, so it keeps everything. The reset cannot throw, so a failure beneath goes on as it came.
+  on('classic.SessionStart', async ($, e, next) => {
+    if (e.source === 'clear' || e.source === 'resume' || e.source === 'fork') {
+      state.reads.clear()
+      state.last = undefined
+    }
+    return next(e)
+  })
 }
