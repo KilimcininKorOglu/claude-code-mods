@@ -254,4 +254,16 @@ describe('prompt-deck', () => {
     expect(w.entered.at(-1)?.text).toBe('devam et')
     expect(w.logs.some(l => l.includes('not counted'))).toBe(true)
   })
+
+  test('a cross-window off clears the open band at the next read command', async ($, on) => {
+    const w = world(on)
+    await started($)
+    for (let i = 0; i < 3; i++) await $.prompt.submit(typed('devam et'))
+    const ui = await band($)
+    expect(await ui.find({ type: 'Button', key: 'deck:1' })).not.toBe(undefined)
+    // Another window turned the mod off; this window only runs a read command, which counts nothing.
+    w.store.enabled = false
+    await $.command.run(run('list'))
+    expect(await ui.find({ type: 'Button', key: 'deck:1' })).toBe(undefined)
+  })
 })

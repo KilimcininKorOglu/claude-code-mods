@@ -43,7 +43,11 @@ async function resolveRoot($: EngineInterface): Promise<string> {
 async function loadDeck($: EngineInterface, state: State): Promise<void> {
   state.counts = ((await $.store.get(countsKey(state.root))) as Counts | undefined) ?? {}
   state.pins = ((await $.store.get(pinsKey(state.root))) as string[] | undefined) ?? []
-  state.enabled = (await $.store.get(ENABLED_KEY)) !== false
+  const enabled = (await $.store.get(ENABLED_KEY)) !== false
+  const flipped = enabled !== state.enabled
+  state.enabled = enabled
+  // Another window flipped the setting: redraw so the open band appears or goes, even on a read command.
+  if (flipped) $.ui.invalidate('ui.render')
 }
 
 async function saveCounts($: EngineInterface, state: State, counts: Counts): Promise<void> {
