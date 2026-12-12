@@ -103,6 +103,9 @@ function headOf(text: string, count: number): string {
   return text
 }
 
+/** Collapse control characters to a space, so a newline or escape in a label or model forges no line. */
+const clean = (text: string): string => text.replace(/[\u0000-\u001f\u007f]+/g, ' ')
+
 /** The label of one run: the work it was given, or its agent type when the spawn named none. */
 export function labelOf(run: Run): string {
   const full = run.description === '' ? run.type : run.description
@@ -113,8 +116,7 @@ export function labelOf(run: Run): string {
 export function rowText(run: Run): string {
   const model = run.model === '' ? '' : `${shortModel(run.model)} · `
   const stopped = run.status === 'stopped' ? ' · stopped' : ''
-  // Collapse control characters so a newline in the description or model forges no row in the command answer.
-  return `${labelOf(run)} · ${model}${run.turns} turn · ${fmtDuration(run.ms)} · ${splitText(run.tokens, run.split)}${stopped}`.replace(/[\u0000-\u001f\u007f]+/g, ' ')
+  return clean(`${labelOf(run)} · ${model}${run.turns} turn · ${fmtDuration(run.ms)} · ${splitText(run.tokens, run.split)}${stopped}`)
 }
 
 /** The runs the pane draws, the costliest first. */
@@ -128,7 +130,10 @@ export type Part = { text: string; kind?: Kind }
 /** A line; `parts` colour pieces of it, and `text` holds the whole line for a sidebar that draws no parts. */
 export type Line = { text: string; kind?: Kind; parts?: Part[] }
 
-const part = (text: string, kind: Kind | undefined): Part => (kind === undefined ? { text } : { text, kind })
+const part = (text: string, kind: Kind | undefined): Part => {
+  const t = clean(text)
+  return kind === undefined ? { text: t } : { text: t, kind }
+}
 
 /** A line made of parts, its `text` their texts joined. */
 const partsLine = (parts: Part[]): Line => ({ text: parts.map(p => p.text).join(''), parts })
