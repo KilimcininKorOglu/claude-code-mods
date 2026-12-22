@@ -30,7 +30,7 @@ export const BUILTIN_SPECS: Record<string, RuleSpec> = {
   },
   brew: {
     description: 'Homebrew: auto-update notes, new-formula lists, download and progress lines go',
-    match_command: '^brew (install|upgrade|reinstall|update|tap|bundle)( |$)',
+    match_command: '^brew (install|upgrade|reinstall|update|tap)( |$)',
     strip_ansi: true,
     strip_lines_matching: [
       '^==> (Auto-updat|Downloading|Fetching|Pouring|Verifying|New Formulae|New Casks|Outdated Formulae|Outdated Casks|Updated Homebrew)',
@@ -44,9 +44,9 @@ export const BUILTIN_SPECS: Record<string, RuleSpec> = {
     on_empty: 'brew: done',
   },
   rsync: {
-    description: 'rsync: the file list goes, the transfer summary stays',
-    match_command: '^rsync( |$)',
-    strip_lines_matching: ['^sending incremental file list$', '^receiving incremental file list$', '^(?!sent |total size |rsync|.*: |.*error).*[^:]$', '^\\s*$'],
+    description: 'rsync: the file list goes, deleted and skipped files and the transfer summary stay; a dry run or an itemized list is left alone',
+    match_command: '^rsync(?!.* (-[a-zA-Z]*[ni][a-zA-Z]*|--dry-run|--itemize-changes|--list-only)( |$))( |$)',
+    strip_lines_matching: ['^sending incremental file list$', '^receiving incremental file list$', '^(?!sent |total size |rsync|deleting |skipping |cannot |.*: |.*error).*[^:]$', '^\\s*$'],
   },
   df: {
     description: 'df: virtual and system volumes go, column padding shrinks',

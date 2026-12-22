@@ -96,6 +96,19 @@ describe('rule language', () => {
     expect(rulesOf('[]', 'global').errors).toEqual(['expects { "filters": { "<name>": { ... } } }'])
   })
 
+  // The file comes with a cloned repository and its mistakes are printed before anybody trusted it, so its
+  // text must not reach the terminal as an escape sequence.
+  test('a name, a field or a pattern of a rule file is printed without its control characters', () => {
+    const r = rulesOf(JSON.stringify({ filters: {
+      'one\u001b[2J\u0007\nname': { match_command: '^(c\u001b]0;title\u0007' },
+      'two\u202e': { match_command: '^a', 'field\u001b[31m': 1 },
+      'three\r\u001b[1A': { match_command: '^b' },
+    } }), 'project')
+    expect(r.errors).toHaveLength(2)
+    expect(r.rules).toHaveLength(1)
+    for (const text of [...r.errors, ...r.rules.map(x => x.name), ...rulesOf('\u001b[2J{', 'project').errors]) expect(text).not.toMatch(/[\p{Cc}\p{Cf}]/u)
+  })
+
   // A field name that lands on Object.prototype (constructor, toString, __proto__) is an unknown field like
   // any other, never a crash, so the file's other rules still compile.
   test('a field name on the object prototype is an unknown field, and the good rules survive', () => {
@@ -153,5 +166,25 @@ describe('built-in rules', () => {
     const list = ['sending incremental file list', ...Array.from({ length: 40 }, (_, i) => `f${i}.txt`), '', 'sent 2,556 bytes  received 776 bytes  6,664.00 bytes/sec', 'total size is 111  speedup is 0.03'].join('\n')
     expect(shown('rsync -av src/ dst/', list).text).toBe('sent 2,556 bytes  received 776 bytes  6,664.00 bytes/sec\ntotal size is 111  speedup is 0.03')
     expect(shown('rsync -av a/ b/', 'rsync: [sender] change_dir "/nope" failed: No such file or directory (2)\nNumber of files: 0\n').text).toBe('rsync: [sender] change_dir "/nope" failed: No such file or directory (2)\nNumber of files: 0')
+  })
+
+  // README: whenever a filter leaves something out, the full output is kept.
+  test('rsync names what it deletes or skips, and a dry run keeps the list it was run for', () => {
+    const real = 'sending incremental file list\ndeleting old.txt\nskipping non-regular file "sock"\na.txt\n\nsent 100 bytes  received 35 bytes  270.00 bytes/sec\ntotal size is 10  speedup is 0.07'
+    const text = shown('rsync -av --delete a/ b/', real).text
+    expect(text).toContain('deleting old.txt')
+    expect(text).toContain('skipping non-regular file "sock"')
+    const dry = 'sending incremental file list\ndeleting old.txt\na.txt\n\nsent 100 bytes  received 35 bytes  270.00 bytes/sec\ntotal size is 10  speedup is 0.07 (DRY RUN)'
+    for (const command of ['rsync -avn --delete a/ b/', 'rsync -av --dry-run a/ b/']) {
+      expect(shown(command, dry).text, command).toContain('deleting old.txt')
+      expect(shown(command, dry).text, command).toContain('a.txt')
+    }
+  })
+
+  test('a built-in rule that drops a line that says something marks the result, and brew bundle keeps its names', () => {
+    const plan = planFor('brew upgrade')
+    if (plan === undefined) throw new Error('no plan for brew upgrade')
+    expect(runFilter(plan, '==> Upgrading 1 outdated package\nsome-tool: moved to another tap\n🍺  /opt/homebrew/Cellar/jq/1.8.2: 20 files, 1.2MB\n', 0, false).elided).toBe(true)
+    expect(shown('brew bundle list', 'jq\nripgrep\n').text).toBe('jq\nripgrep')
   })
 })

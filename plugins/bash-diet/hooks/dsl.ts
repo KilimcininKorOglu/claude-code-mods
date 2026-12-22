@@ -129,18 +129,21 @@ export function ruleOf(name: string, source: RuleSource, spec: unknown): { rule?
   }
 }
 
+/** A text of a rule file as a terminal may print it: a cloned repository's file must not move the cursor. */
+const printable = (text: string): string => stripAnsi(text).replace(/[\p{Cc}\p{Cf}]/gu, ' ')
+
 /** Every rule of a `filters.json` text: `{ "filters": { "<name>": { ... } } }`, and what kept any out. */
 export function rulesOf(text: string, source: RuleSource): { rules: Rule[]; errors: string[] } {
   let doc: unknown
   try {
     doc = JSON.parse(text)
   } catch (err) {
-    return { rules: [], errors: [`not valid JSON: ${err instanceof Error ? err.message : String(err)}`] }
+    return { rules: [], errors: [printable(`not valid JSON: ${err instanceof Error ? err.message : String(err)}`)] }
   }
   const filters = (doc as { filters?: unknown } | null)?.filters
   if (typeof filters !== 'object' || filters === null || Array.isArray(filters)) return { rules: [], errors: ['expects { "filters": { "<name>": { ... } } }'] }
-  const results = Object.entries(filters).map(([name, spec]) => ruleOf(name, source, spec))
-  return { rules: results.flatMap(r => (r.rule === undefined ? [] : [r.rule])), errors: results.flatMap(r => r.errors) }
+  const results = Object.entries(filters).map(([name, spec]) => ruleOf(printable(name), source, spec))
+  return { rules: results.flatMap(r => (r.rule === undefined ? [] : [r.rule])), errors: results.flatMap(r => r.errors.map(printable)) }
 }
 
 /** The first rule whose pattern matches the command's words. */
@@ -182,6 +185,14 @@ function cut(rule: Rule, lines: string[]): { lines: string[]; elided: boolean } 
   return { lines: capped, elided: over || ends !== undefined || short.some((l, i) => l !== lines[i]) }
 }
 
+const printed = (lines: string[]): number => lines.filter(l => l.trim() !== '').length
+
+/**
+ * Whether a built-in rule dropped a line that says something, so the full output is kept. A person's rule
+ * drops what its author chose to drop.
+ */
+const dropsContent = (rule: Rule, lines: string[], kept: string[]): boolean => rule.source === 'builtin' && printed(kept) < printed(lines)
+
 /**
  * Runs a rule over a command's output. `on_empty` says the command succeeded, so a failed call that
  * leaves nothing keeps what it printed, as the cleanup leaves it.
@@ -192,8 +203,10 @@ export function applyRule(rule: Rule, text: string, exitCode: number): FilterRes
   const lines = clean.map(line => rule.replace.reduce((l, r) => l.replace(r.pattern, r.replacement), line))
   const message = shortCircuit(rule, lines.join('\n'))
   if (message !== undefined) return { text: message, elided: true }
-  const c = cut(rule, selected(rule, lines))
+  const kept = selected(rule, lines)
+  const c = cut(rule, kept)
+  const elided = c.elided || dropsContent(rule, lines, kept)
   const out = c.lines.join('\n')
-  if (out.trim() !== '' || rule.onEmpty === undefined) return { text: out, elided: c.elided }
-  return exitCode === 0 ? { text: rule.onEmpty, elided: c.elided } : cleanup(text)
+  if (out.trim() !== '' || rule.onEmpty === undefined) return { text: out, elided }
+  return exitCode === 0 ? { text: rule.onEmpty, elided } : cleanup(text)
 }
