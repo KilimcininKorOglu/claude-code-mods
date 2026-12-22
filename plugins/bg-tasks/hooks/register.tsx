@@ -127,22 +127,17 @@ async function toSidebar($: EngineInterface, tasks: Task[], now: number): Promis
 }
 
 /**
- * A task that ended by itself, as an entry in the sidebar's stream named and coloured by its status.
- * The engine's own task notification already tells the person, so a closed sidebar gets no second
- * line here.
+ * A task that ended by itself, as an entry in the sidebar's stream named and coloured by its status, or as
+ * a transcript line while the sidebar does not take it.
  */
 async function toFinished($: EngineInterface, task: Task, status: string, now: number): Promise<void> {
+  const line = doneLine(task, status, now)
   try {
-    await $.sidebar.set({
-      consumer: 'bg-tasks',
-      key: sectionKey(task.id),
-      title: doneTitle(status),
-      lines: [doneLine(task, status, now)],
-      until: 'stream',
-    })
+    if (await $.sidebar.set({ consumer: 'bg-tasks', key: sectionKey(task.id), title: doneTitle(status), lines: [line], until: 'stream' })) return
   } catch {
-    // The sidebar mod is not installed.
+    // The sidebar mod is not installed; the transcript takes the line.
   }
+  $.ui.log(line.text)
 }
 
 async function offSidebar($: EngineInterface): Promise<void> {

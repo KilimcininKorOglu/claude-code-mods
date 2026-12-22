@@ -284,7 +284,8 @@ describe('bg-tasks', () => {
     expect(w.lines.at(-1)).toBe(EMPTY)
     await w.clock.advance(30 * MINUTE)
     expect(w.lines).toHaveLength(5)
-    expect(w.logs).toEqual([])
+    // The task that ended by itself says how it ended; the one the model stopped does not.
+    expect(w.logs).toEqual(['npm run dev · finished after 1h 2m'])
   })
 
   // The background shells outlive a clear, so the new transcript must read the list again; a compaction keeps
@@ -571,6 +572,9 @@ describe('bg-tasks', () => {
     expect(bar.sections).toEqual([])
     expect(w.lines).toHaveLength(1)
     expect(w.lines[0]).toMatch(listed(1, 'npm run dev'))
+    // Rule 2: a line the closed pane does not take goes to the transcript, so a failure is not lost.
+    await $.prompt.submit({ text: notification('b1', 'failed'), origin: { kind: 'task-notification' } } as never)
+    expect(w.logs).toEqual(['npm run dev · failed after <1m'])
   })
 
   test('stop <id> stops the task a sidebar button names', async ($, on) => {
