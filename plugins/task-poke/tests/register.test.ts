@@ -36,7 +36,7 @@ const turn = (over: TurnOver = {}): TurnCompleteInput => ({
 })
 const typed = (): PromptSubmitInput => ({ text: 'go on', wait: false, origin: { kind: 'composer' } })
 /** The classic SessionStart input for a source the engine names: the main loop's, or a subagent's with its id. */
-const sessionSwitch = (source: 'clear' | 'resume' | 'compact', agentId?: string) =>
+const sessionSwitch = (source: 'startup' | 'clear' | 'resume' | 'fork' | 'compact', agentId?: string) =>
   ({ session_id: 'S2', transcript_path: '/t', cwd: '/work', hook_event_name: 'SessionStart', source, agent_id: agentId }) as never
 const run = (args: string): CommandRunInput => ({
   command: 'task-poke',
@@ -78,17 +78,17 @@ type World = {
   logs: string[]
   envSets: string[]
   listCalls: number
-  /** The engine's own task list, which the mod reads with $.tool.call at the session's start. */
-  taskRows: Row[]
-  /** When set, that call fails instead of answering. */
-  listError?: Error
+  /** The engine's own task list, which the mod reads with $.tool.call; none in a session that uses TodoWrite. */
+  taskRows?: Row[]
+  /** What the engine refuses that call with, when it has no list to answer. */
+  listDeny: string
   setMessages: (m: SessionMessage[]) => void
   /** The store every window shares, which a test writes as another window. */
   store: Map<string, unknown>
 }
 
 function world(on: On, env: Record<string, string> = {}, store: Record<string, unknown> = {}): World {
-  const w: World = { submitted: [], asUser: 0, clock: mock.clock(on), logs: [], envSets: [], listCalls: 0, taskRows: [], setMessages: () => undefined, store: new Map(Object.entries(store)) }
+  const w: World = { submitted: [], asUser: 0, clock: mock.clock(on), logs: [], envSets: [], listCalls: 0, listDeny: 'no tool named "TaskList" in this session', setMessages: () => undefined, store: new Map(Object.entries(store)) }
   let messages: SessionMessage[] = []
   w.setMessages = m => {
     messages = m
@@ -109,7 +109,7 @@ function world(on: On, env: Record<string, string> = {}, store: Record<string, u
   on('tool.call', (_, e) => {
     if (e.tool !== 'TaskList') throw new Error(`the world answers TaskList only, not ${e.tool}`)
     w.listCalls += 1
-    if (w.listError) throw w.listError
+    if (w.taskRows === undefined) return { deny: w.listDeny }
     return { result: { tasks: w.taskRows.map(r => ({ ...r, subject: r.id, blockedBy: [] })) }, text: '' }
   })
   on('ui.log', (_, e) => {
@@ -177,14 +177,13 @@ describe('task-poke', () => {
     await $.turn.complete(turn())
     await w.clock.settle()
     expect(w.submitted).toHaveLength(0)
-    // Turned on again there with a limit of 1: the task list is read again as on reads it, one poke goes
-    // out, and the next turn stops at the limit.
-    const lists = w.listCalls
+    // Off measures nothing, the engine's list included.
+    expect(w.listCalls).toBe(0)
+    // Turned on again there with a limit of 1: one poke goes out, and the next turn stops at the limit.
     w.store.set('enabled', true)
     w.store.set('limit', 1)
     await $.turn.complete(turn())
     await w.clock.settle()
-    expect(w.listCalls).toBe(lists + 1)
     expect(w.logs.at(-1)).toContain('1 unfinished task, poke 1/1')
     w.setMessages(working(todoWrite('pending')))
     await $.turn.complete(turn())
@@ -253,7 +252,19 @@ describe('task-poke', () => {
     expect(w.submitted).toHaveLength(2)
   })
 
-  test("the session's start takes the engine's own list, which the transcript no longer holds", async ($, on) => {
+  // Measured: a subagent's TaskUpdate stands in the engine's list and in no row of the main transcript.
+  test("a task a subagent finished counts as done, as the engine's list says", async ($, on) => {
+    const w = world(on)
+    w.taskRows = [{ id: '1', status: 'completed' }]
+    w.setMessages(working(assistant(created('1'))))
+    await $.session.start(session)
+    await $.turn.complete(turn())
+    await w.clock.settle()
+    expect(w.submitted).toEqual([])
+    expect(w.logs).toEqual([])
+  })
+
+  test("the engine's own list counts a task the transcript no longer holds", async ($, on) => {
     const w = world(on)
     // A resumed session: the engine still knows the tasks, and the transcript window reaches none of them.
     w.taskRows = [{ id: '1', status: 'in_progress' }, { id: '2', status: 'pending' }, { id: '3', status: 'completed' }]
@@ -266,15 +277,29 @@ describe('task-poke', () => {
     expect(w.submitted).toHaveLength(1)
   })
 
-  test('a failed reading of the engine list says so and leaves the transcript to answer', async ($, on) => {
+  test('a failed reading of the engine list says so once and leaves the transcript to answer', async ($, on) => {
     const w = world(on)
-    w.listError = new Error('the task tools are off')
-    w.setMessages([assistant(created('1'))])
+    w.listDeny = 'a permission rule refuses TaskList'
+    w.setMessages(working(assistant(created('1'))))
     await $.session.start(session)
-    expect(w.logs[0]).toContain("cannot read the engine's task list")
+    for (let i = 0; i < 2; i += 1) {
+      await $.turn.complete(turn())
+      await w.clock.settle()
+    }
+    const said = w.logs.filter(l => l.includes("cannot read the engine's task list"))
+    expect(said).toHaveLength(1)
+    expect(said[0]).toContain('a permission rule refuses TaskList')
+    expect(w.submitted).toHaveLength(2)
+  })
+
+  test('a session that uses TodoWrite has no TaskList, which is no finding', async ($, on) => {
+    const w = world(on)
+    w.setMessages([todoWrite('pending')])
+    await $.session.start(session)
     await $.turn.complete(turn())
     await w.clock.settle()
-    expect(w.logs.at(-1)).toContain('1 unfinished task, poke 1/99')
+    expect(w.logs.filter(l => l.includes('cannot read'))).toEqual([])
+    expect(w.submitted).toHaveLength(1)
   })
 
   test('a TaskList result replaces the list the replay built', async ($, on) => {
@@ -575,9 +600,29 @@ describe('task-poke', () => {
     w.taskRows = []
     w.setMessages([prompted('merhaba')])
     await $.classic.SessionStart(sessionSwitch('clear'))
+    await $.prompt.submit(typed())
+    await $.turn.complete(turn())
+    await w.clock.settle()
+    expect(w.submitted.filter(t => t !== 'go on')).toHaveLength(1)
+  })
+
+  // Measured: a branch's transcript holds the TaskCreate rows of the conversation it left, and its own list is empty.
+  test('a /branch counts the list of the branch, not the tasks its transcript brings along', async ($, on) => {
+    const w = world(on)
+    on('classic.SessionStart', () => ({}))
+    w.taskRows = [{ id: '1', status: 'pending' }]
+    w.setMessages(working(assistant(created('1'))))
+    await $.session.start(session)
     await $.turn.complete(turn())
     await w.clock.settle()
     expect(w.submitted).toHaveLength(1)
+    await $.classic.SessionStart(sessionSwitch('fork'))
+    w.taskRows = []
+    await $.prompt.submit(typed())
+    await $.turn.complete(turn())
+    await w.clock.settle()
+    expect(w.submitted.filter(t => t !== 'go on')).toHaveLength(1)
+    expect((await $.command.run(run(''))).text).toBe('on · 0/99 pokes since your last prompt')
   })
 
   test('a /clear drops the old list also when the engine list of the new conversation cannot be read', async ($, on) => {
@@ -588,12 +633,12 @@ describe('task-poke', () => {
     await $.turn.complete(turn())
     await w.clock.settle()
     expect(w.submitted).toHaveLength(1)
-    w.listError = new Error('the task tools are off')
     w.setMessages([prompted('merhaba')])
     await $.classic.SessionStart(sessionSwitch('clear'))
+    await $.prompt.submit(typed())
     await $.turn.complete(turn())
     await w.clock.settle()
-    expect(w.submitted).toHaveLength(1)
+    expect(w.submitted.filter(t => t !== 'go on')).toHaveLength(1)
   })
 
   test('a resume reads the resumed conversation from the engine, and its count starts again', async ($, on) => {
@@ -607,13 +652,16 @@ describe('task-poke', () => {
     await $.turn.complete(turn())
     await w.clock.settle()
     expect(w.logs.filter(l => l.includes('stopped after 1 pokes'))).toHaveLength(1)
+    // Measured: while the resume starts, the engine still answers the list of the conversation left behind.
+    w.taskRows = [{ id: '1', status: 'pending' }]
+    await $.classic.SessionStart(sessionSwitch('resume'))
     // The resumed conversation: two open tasks the engine knows, none of them in the window.
     w.taskRows = [{ id: '1', status: 'pending' }, { id: '2', status: 'in_progress' }]
     w.setMessages([])
-    await $.classic.SessionStart(sessionSwitch('resume'))
+    await $.prompt.submit(typed())
     await $.turn.complete(turn())
     await w.clock.settle()
-    expect(w.submitted).toHaveLength(2)
+    expect(w.submitted.filter(t => t !== 'go on')).toHaveLength(2)
     expect(w.logs.at(-1)).toContain('2 unfinished tasks, poke 1/1')
   })
 
@@ -624,14 +672,12 @@ describe('task-poke', () => {
     await $.session.start(session)
     await $.turn.complete(turn())
     await w.clock.settle()
-    const lists = w.listCalls
     // A compaction leaves a window that no longer holds the TaskCreate; the list of the last reading does.
     w.setMessages(working())
     await $.classic.SessionStart(sessionSwitch('compact'))
     await $.classic.SessionStart(sessionSwitch('clear', 'a1'))
     await $.turn.complete(turn())
     await w.clock.settle()
-    expect(w.listCalls).toBe(lists)
     expect(w.logs.at(-1)).toContain('1 unfinished task, poke 2/99')
   })
 

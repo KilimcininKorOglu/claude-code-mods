@@ -1,6 +1,6 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register } from 'claude-code'
-import { countLine, countText, isPersonOrigin, readTurn, signatureOf, streamLine, tasksOfList, workedThisTurn, type Tasks } from './tasks'
+import { countLine, countText, isPersonOrigin, namesList, readTurn, signatureOf, streamLine, workedThisTurn, type Tasks } from './tasks'
 
 /** Pokes sent for one stretch of unfinished tasks, until the person sets another limit. */
 export const DEFAULT_MAX_POKES = 99
@@ -26,13 +26,19 @@ const POKE_TEXT =
 /** The section this mod owns in the shared sidebar: the count of the running stretch. */
 const SECTION = { consumer: 'task-poke', key: 'pokes' }
 
+/** What the engine says of a tool the session does not offer: with TodoWrite in use there is no TaskList. */
+const NO_TOOL = /\bno tool named\b/
+
+/** The session starts that begin a new conversation; a compaction keeps the one it compacts. */
+const NEW_CONVERSATION: readonly string[] = ['clear', 'resume', 'fork']
+
 type Decision = { kind: 'idle' } | { kind: 'poke'; open: number } | { kind: 'limit' }
 
 /**
  * The on/off setting, the limit, the pokes sent since the last user prompt, the last error logged,
- * and the task list the last reading built. The list is kept because `$.session.messages()` answers
- * the newest messages of a long transcript alone: a task created before that window and never
- * updated inside it is in no later reading of the transcript.
+ * and the task list of the last reading. The list is kept for a turn the engine's list cannot be read
+ * after, because `$.session.messages()` answers the newest messages of a long transcript alone: a task
+ * created before that window and never updated inside it is in no later replay of the transcript.
  */
 type State = {
   enabled: boolean
@@ -40,6 +46,8 @@ type State = {
   pokes: number
   limitLogged: boolean
   lastError?: string
+  /** Why the engine's list could not be read last time, so the same failure is said once. */
+  listError?: string
   tasks: Tasks | null
   /** Pokes in a row that moved nothing, and the list as it stood at the last reading. */
   stalls: number
@@ -169,11 +177,10 @@ function resetCount(state: State): void {
   state.stallLogged = false
 }
 
-/** What turning the mod on or off does: the count starts again, on reads the task list, off takes the count down. */
+/** What turning the mod on or off does: the count starts again, and off takes it down. */
 async function followSwitch($: EngineInterface, state: State): Promise<void> {
   resetCount(state)
-  if (state.enabled) await seedTasks($, state)
-  else await clearCount($)
+  if (!state.enabled) await clearCount($)
 }
 
 /**
@@ -189,34 +196,44 @@ async function readSettings($: EngineInterface, state: State): Promise<void> {
 }
 
 /**
- * Reads the engine's own task list once, at the session's start, and keeps it as the list every later
- * turn is replayed over. A resumed session brings back tasks the transcript window no longer reaches,
- * and without this reading the mod would count only what that window still holds. The call carries no
- * message into the conversation: it leaves no tool row and the model never sees it (measured).
+ * The engine's own answer to TaskList, or undefined when it gives no list and the transcript has to
+ * answer. The call carries no message into the conversation: it leaves no tool row and the model never
+ * sees it (measured). A session that uses TodoWrite has no TaskList, so that failure is no finding; any
+ * other is said once.
  */
-async function seedTasks($: EngineInterface, state: State): Promise<void> {
+async function engineList($: EngineInterface, state: State): Promise<unknown> {
+  let error: string
   try {
     const answer = await $.tool.call({ tool: 'TaskList' })
-    state.tasks = tasksOfList(answer.result) ?? state.tasks
+    if (namesList(answer.result)) {
+      state.listError = undefined
+      return answer.result
+    }
+    error = answer.deny ?? 'the answer holds no list'
   } catch (err) {
-    // The task tools are off, or the engine refused the call. The transcript replay still answers.
-    await toStream($, 'unseeded', 'task list', `cannot read the engine's task list, the count is what the transcript holds: ${err instanceof Error ? err.message : String(err)}`)
+    error = err instanceof Error ? err.message : String(err)
   }
+  if (error !== state.listError && !NO_TOOL.test(error)) {
+    await toStream($, 'unseeded', 'task list', `cannot read the engine's task list, the count is what the transcript holds: ${error}`)
+  }
+  state.listError = error
+  return undefined
 }
 
 /**
- * A /clear or a resume puts another conversation under the running process, and only classic.SessionStart
- * names it. The list and the count of the old conversation no longer apply (measured: after a /clear the
- * old list kept poking an empty session), so both start again from the engine's list of the new one.
+ * A /clear, a resume or a branch puts another conversation under the running process, and only
+ * classic.SessionStart names it. The list and the count of the old conversation no longer apply. The new
+ * list is read at the first turn's end, never here: during the start of a resume or a branch the engine
+ * still answers the list of the conversation left behind (measured).
  */
 async function followNewConversation($: EngineInterface, state: State): Promise<void> {
   state.tasks = null
   state.signature = ''
   state.lastError = undefined
+  state.listError = undefined
   state.background = 0
   resetCount(state)
   await clearCount($)
-  if (state.enabled) await seedTasks($, state)
 }
 
 /** Whether the main loop stopped with background work in flight; each stop's count is read once. */
@@ -227,14 +244,14 @@ function waitsInBackground(state: State): boolean {
 }
 
 /**
- * Reads the task list after a main-loop turn and acts on it. The transcript window the engine answers
- * is replayed over the list of the last reading, so a task older than the window still counts. The
- * parser reads that window on every turn, so a bad record fails every later turn too: each distinct
- * error is reported once, and no poke is sent while the list is unreadable.
+ * Reads the task list after a main-loop turn and acts on it. The engine's list is asked at every turn's
+ * end, because a subagent can finish a task the main loop's transcript says nothing of (measured). A bad
+ * record in it, or in the transcript window, fails every later turn too: each distinct error is reported
+ * once, and no poke is sent while the list is unreadable.
  */
 async function afterTurn($: EngineInterface, state: State): Promise<void> {
   const messages = await $.session.messages()
-  const reading = readTurn(messages, state.tasks)
+  const reading = readTurn(messages, state.tasks, await engineList($, state))
   if (!reading.ok) {
     if (reading.error !== state.lastError) await toStream($, 'unreadable', 'task list', `cannot read the task list, no poke is sent: ${reading.error}`)
     state.lastError = reading.error
@@ -271,7 +288,6 @@ export const register: Register = on => {
     const r = await next(e)
     // A reload runs this hook again over the same conversation, so the count stands: only the person, the
     // switch and a new conversation start it again. A first start begins at zero anyway.
-    if (state.enabled) await seedTasks($, state)
     await $.command.register({
       name: 'task-poke',
       description: 'Continue automatically while the task list has unfinished tasks: status, on, off, limit (task-poke)',
@@ -306,7 +322,7 @@ export const register: Register = on => {
   // A compaction keeps the conversation and its tasks, and a subagent's start belongs to its own run.
   on('classic.SessionStart', async ($, e, next) => {
     const r = await next(e)
-    if (e.agent_id !== undefined || (e.source !== 'clear' && e.source !== 'resume')) return r
+    if (e.agent_id !== undefined || !NEW_CONVERSATION.includes(e.source)) return r
     await readSettings($, state)
     await followNewConversation($, state)
     return r

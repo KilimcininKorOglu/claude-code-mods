@@ -39,14 +39,15 @@ export type Reading =
   | { ok: false; error: string }
 
 /**
- * Reads the unfinished task count and the AskUserQuestion state from the transcript.
- * A transcript the parser cannot read returns the parser's error instead of a count,
- * so the caller can report it rather than guess a count. The list it built comes back
- * with it, to seed the next reading.
+ * Reads the unfinished task count and the AskUserQuestion state after a turn. `engine` is what the
+ * engine's own TaskList answered, and it wins: the transcript of the main loop holds no task a subagent
+ * finished, and that of a branch holds tasks the branch's list does not. Without that answer the
+ * transcript is replayed over `seed`. A list the parser cannot read returns the parser's error instead of
+ * a count, so the caller can report it rather than guess one.
  */
-export function readTurn(messages: readonly SessionMessage[], seed: Tasks | null = null): Reading {
+export function readTurn(messages: readonly SessionMessage[], seed: Tasks | null, engine: unknown): Reading {
   try {
-    const tasks = taskState(messages, seed)
+    const tasks = tasksOfList(engine) ?? taskState(messages, seed)
     return { ok: true, open: unfinishedCount(tasks), askedUser: asksUser(messages), tasks }
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) }
@@ -154,19 +155,23 @@ function fromTaskList(tasks: Tasks | null, use: ToolUseSummary): Tasks | null {
 }
 
 /**
+ * Whether a TaskList result names a list. The engine can answer an empty one with the text
+ * `No tasks found` and no tasks array. That is a list, not its absence: keeping the old one would keep a
+ * task the engine deleted.
+ */
+export function namesList(result: unknown): boolean {
+  return Array.isArray(field(result, 'tasks')) || (typeof result === 'string' ? result : field(result, 'text')) === 'No tasks found'
+}
+
+/**
  * The list a TaskList result names, or null when it names none. The same shape comes from the
- * transcript and from the mod's own `$.tool.call({ tool: 'TaskList' })`, which reads the engine's
- * list itself: the only source that holds a task older than the transcript window.
+ * transcript and from the mod's own `$.tool.call({ tool: 'TaskList' })`.
  */
 export function tasksOfList(result: unknown): Tasks | null {
+  if (!namesList(result)) return null
   const rows = field(result, 'tasks')
-  if (!Array.isArray(rows)) {
-    // The engine answers an empty list with the text `No tasks found`, with no tasks array. That is
-    // a list, not its absence: keeping the old one here would keep a task the engine deleted.
-    const text = typeof result === 'string' ? result : field(result, 'text')
-    return text === 'No tasks found' ? new Map() : null
-  }
   const next: Tasks = new Map()
+  if (!Array.isArray(rows)) return next
   for (const row of rows) {
     const id = field(row, 'id')
     if (typeof id !== 'string' && typeof id !== 'number') throw new Error('task-poke: a TaskList row has no id')
