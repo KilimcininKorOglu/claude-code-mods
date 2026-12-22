@@ -489,7 +489,7 @@ export function seedFromResume(s: State, e: ResumeFields, now: number): string |
   return `the cache expired while the session was closed. The first message will re-write ${fmtCount(s.ctx)} tokens, about ${fmtUsd(usd)}.`
 }
 
-/** /clear starts a new conversation in the same process; nothing measured before it still applies. */
+/** /clear, /resume and /branch open another conversation in the same process; nothing measured before still applies. */
 export function resetForClear(s: State): void {
   s.pending?.cancel()
   s.pending = null

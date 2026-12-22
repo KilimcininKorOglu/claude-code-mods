@@ -1735,10 +1735,10 @@ describe('store per session', () => {
 })
 
 /** The fields Claude Code computes for a resume, `seconds` after the last reply. */
-const resumed = (seconds: number, tokens = 300_000) =>
-  ({ session_id: 'S1', transcript_path: '/t', cwd: '/work', hook_event_name: 'SessionStart', source: 'resume', context_tokens: tokens, seconds_since_last_response: seconds, prompt_cache_likely_expired: seconds >= 3600 }) as never
-const forked = (seconds: number, tokens = 300_000) =>
-  ({ session_id: 'F', transcript_path: '/t', cwd: '/work', hook_event_name: 'SessionStart', source: 'fork', context_tokens: tokens, seconds_since_last_response: seconds, prompt_cache_likely_expired: seconds >= 3600 }) as never
+const resumed = (seconds: number, tokens = 300_000, sid = 'S1') =>
+  ({ session_id: sid, transcript_path: '/t', cwd: '/work', hook_event_name: 'SessionStart', source: 'resume', context_tokens: tokens, seconds_since_last_response: seconds, prompt_cache_likely_expired: seconds >= 3600 }) as never
+const forked = (seconds: number, tokens = 300_000, sid = 'F') =>
+  ({ session_id: sid, transcript_path: '/t', cwd: '/work', hook_event_name: 'SessionStart', source: 'fork', context_tokens: tokens, seconds_since_last_response: seconds, prompt_cache_likely_expired: seconds >= 3600 }) as never
 
 /** A world for a resumed session with a context worth keeping. */
 function resumeWorld(on: On, store: [string, unknown][]): World {
@@ -1781,6 +1781,97 @@ describe('clear', () => {
     await $.turn.complete(turn())
     await w.clock.advance(50 * MIN)
     expect(w.forks).toBe(1)
+  })
+})
+
+// Measured live: while the SessionStart of an in-process /resume or /branch runs, $.session.id() still answers
+// the conversation left behind, so each test leaves `w.sid` on that one until the start has settled.
+describe('a conversation change inside the running session', () => {
+  test('/resume leaves the window stored, runs the other conversation\'s own, and a return runs on with the first', async ($, on) => {
+    const w = world(on, [warm], { sid: 'A', store: [['deadline:B', START + 5 * HOUR], ['window:B', 6 * HOUR]] })
+    on('classic.SessionStart', () => ({}))
+    w.live.tokens = 300_000
+    await $.session.start(session)
+    await $.command.run(run('cache-warm', '2h'))
+    await $.turn.complete(turn())
+    await w.clock.advance(10 * MIN)
+    await $.classic.SessionStart(resumed(20 * 60, 300_000, 'B'))
+    expect(w.statuses.at(-1)).toMatch(/^4h 50m left · no ping before the next reply/)
+    expect(w.store.get('deadline:A')).toBe(START + 2 * HOUR)
+    w.sid = 'B'
+    await $.turn.complete(turn())
+    expect([w.store.get('request:A'), w.store.get('request:B')]).toEqual([START, START + 10 * MIN])
+    await w.clock.advance(50 * MIN)
+    expect(w.forks).toBe(1)
+    await $.classic.SessionStart(resumed(3600, 300_000, 'A'))
+    expect(w.statuses.at(-1)).toMatch(/^1h left/)
+    expect(w.store.get('deadline:B')).toBe(START + 5 * HOUR)
+  })
+
+  test('/resume into a conversation with no window sends no ping and no keep-warm message there', async ($, on) => {
+    const w = world(on, [warm], { sid: 'A' })
+    on('classic.SessionStart', () => ({}))
+    w.live.tokens = 300_000
+    await $.session.start(session)
+    await $.command.run(run('cache-warm', '2h'))
+    await $.turn.complete(turn())
+    await $.classic.SessionStart(resumed(10 * 60, 300_000, 'B'))
+    expect(w.statuses.at(-1)).toMatch(/^no window/)
+    w.sid = 'B'
+    await $.turn.complete(turn())
+    await w.clock.advance(HOUR)
+    expect([w.forks, w.sent, w.store.has('deadline:B')]).toEqual([0, [], false])
+  })
+
+  test('/branch takes the running window along with its end and period, and the conversation it left keeps its own', async ($, on) => {
+    const w = world(on, [warm], { sid: 'A' })
+    on('classic.SessionStart', () => ({}))
+    w.live.tokens = 300_000
+    await $.session.start(session)
+    await $.command.run(run('cache-warm', '2h every 20m'))
+    await $.turn.complete(turn())
+    await w.clock.advance(10 * MIN)
+    await $.classic.SessionStart(forked(10 * 60, 300_000, 'B'))
+    const stored = (sid: string) => ['deadline:', 'window:', 'every:'].map(k => w.store.get(k + sid))
+    expect(stored('B')).toEqual([START + 2 * HOUR, 2 * HOUR, 20 * MIN])
+    expect(stored('A')).toEqual([START + 2 * HOUR, 2 * HOUR, 20 * MIN])
+    expect(w.statuses.at(-1)).toMatch(/^1h 50m left/)
+    w.sid = 'B'
+    await $.turn.complete(turn())
+    await w.clock.advance(20 * MIN)
+    expect(w.forks).toBe(1)
+  })
+
+  // README, `/cache-warm stop` under always: it holds until /clear, and a branch is no /clear.
+  test('a stop of the always loop holds in a /branch, and is stored under its id', async ($, on) => {
+    const w = world(on, [warm], { sid: 'A', store: [['always', true]] })
+    on('classic.SessionStart', () => ({}))
+    w.live.tokens = 300_000
+    await $.session.start(session)
+    await $.command.run(run('cache-warm', 'stop'))
+    await $.classic.SessionStart(forked(10 * 60, 300_000, 'B'))
+    w.sid = 'B'
+    await $.turn.complete(turn())
+    await w.clock.advance(HOUR)
+    expect([w.forks, w.sent, w.store.has('halted:B')]).toEqual([0, [], true])
+    expect(w.statuses.at(-1)).toMatch(/^no window/)
+  })
+
+  test('a --fork-session process takes no window of the session it came from', async ($, on) => {
+    const w = world(on, [], { sid: 'F', store: [['deadline:A', START + 5 * HOUR], ['window:A', 6 * HOUR]] })
+    on('classic.SessionStart', () => ({}))
+    w.live.tokens = 300_000
+    await $.session.start(session)
+    await $.classic.SessionStart(forked(10 * 60))
+    expect([w.store.has('deadline:F'), w.store.get('deadline:A')]).toEqual([false, START + 5 * HOUR])
+  })
+
+  test('while off, /resume writes nothing and ends the window stored there, so turning on brings none back', async ($, on) => {
+    const w = world(on, [], { sid: 'A', store: [['enabled', false], ['deadline:B', START + 5 * HOUR], ['window:B', 6 * HOUR]] })
+    on('classic.SessionStart', () => ({}))
+    await $.session.start(session)
+    await $.classic.SessionStart(resumed(2 * 3600, 300_000, 'B'))
+    expect([w.bar.sections, w.logs, [...w.store.keys()]]).toEqual([[], [], ['enabled']])
   })
 })
 

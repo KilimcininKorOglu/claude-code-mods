@@ -41,6 +41,7 @@ import {
   type Line,
   type PingOutcome,
   type PingRecord,
+  type ResumeFields,
   type State,
   type WarmCommand,
 } from './warm'
@@ -551,15 +552,20 @@ async function runPing($: EngineInterface, s: State): Promise<void> {
 }
 
 /**
- * Writes a window to the store and answers its end, which goes last: a new window the store refuses part
- * way has no end, so no reload reads it as a window, and this session opens nothing.
+ * Writes a window to the store, its end last: a new window the store refuses part way has no end, so no
+ * reload reads it as a window, and this session opens nothing.
  */
-async function storeWindow($: EngineInterface, s: State, windowMs: number, every: number): Promise<number> {
-  const deadline = await $.clock.now() + windowMs
+async function writeWindow($: EngineInterface, s: State, windowMs: number, every: number, deadline: number): Promise<void> {
   if (every === PING_AFTER_MS) await $.store.delete(everyKey(s))
   else await $.store.set(everyKey(s), every)
   await $.store.set(windowKey(s), windowMs)
   await $.store.set(deadlineKey(s), deadline)
+}
+
+/** Stores a window that begins now and answers its end. */
+async function storeWindow($: EngineInterface, s: State, windowMs: number, every: number): Promise<number> {
+  const deadline = await $.clock.now() + windowMs
+  await writeWindow($, s, windowMs, every, deadline)
   return deadline
 }
 
@@ -681,11 +687,11 @@ async function warmCommand($: EngineInterface, s: State, args: string): Promise<
 }
 
 /**
- * Starts the conversation /clear opens. The old window is ended in any case, also when its keys cannot be
- * deleted, so nothing of the old session's id or window carries into the new one; the new session has
- * nothing stored yet, so it is read as soon as its id is.
+ * Starts the conversation /clear opens under `sid`. The old window is ended in any case, also when its keys
+ * cannot be deleted, so nothing of the old session's id or window carries into the new one, which has nothing
+ * stored to read.
  */
-async function clearSession($: EngineInterface, s: State): Promise<void> {
+async function clearSession($: EngineInterface, s: State, sid: string): Promise<void> {
   // An off mod ended the old window when it fell silent, and reads the new conversation once it is on again.
   let on = false
   try {
@@ -697,15 +703,63 @@ async function clearSession($: EngineInterface, s: State): Promise<void> {
     if (on && s.halted) await $.store.delete(haltedKey(s))
   } finally {
     resetForClear(s)
-    s.sid = ''
+    s.sid = sid
     s.loaded = false
   }
   if (!on) return
-  s.sid = await $.session.id()
   s.loaded = true
   // stop drew the state before the reset; the pane shows the cleared one either way.
   if (await readAlways($, s)) await startEndless($, s)
   else await showStatus($, s)
+}
+
+/** What a resume or a fork says about the conversation it opens. */
+type SessionEntry = ResumeFields & { session_id: string }
+
+/**
+ * Leaves the conversation this module held for the one an in-process /resume or /branch opens. The one left
+ * keeps its stored window, so a return within it reads it again, and gets no ping from here on. A branch
+ * holds the same context and so the same cache, which is why the running window goes on in it with the time
+ * it has left, and a stop of the always loop holds there too.
+ */
+async function moveSession($: EngineInterface, s: State, e: SessionEntry): Promise<void> {
+  // A read of the left conversation still under way would otherwise land in the new one.
+  await isLoaded($, s)
+  const { deadline, window, every, halted } = s
+  endWindow(s, null)
+  resetForClear(s)
+  s.sid = e.session_id
+  s.loaded = false
+  // Off ends every window, so one stored for this conversation must not come back when the mod is on again.
+  if (!s.enabled) return forgetQuietly($, s)
+  // The event dates the last request, so the read that follows never asks the transcript for it: the engine
+  // can still name the left conversation's file here, as it does its id.
+  const now = await $.clock.now()
+  seedFromResume(s, e, now)
+  if (e.source !== 'fork') return
+  if (deadline > 0) await writeWindow($, s, window, every, deadline)
+  if (halted) await $.store.set(haltedKey(s), now)
+}
+
+/**
+ * Takes in the conversation a session start names. The id is the event's: $.session.id() still answers the
+ * conversation left behind while the start of an in-process resume or fork runs.
+ */
+async function enterSession($: EngineInterface, s: State, e: SessionEntry): Promise<void> {
+  const moved = s.sid !== '' && s.sid !== e.session_id
+  if (moved) await moveSession($, s, e)
+  s.sid = e.session_id
+  // The conditions are read when the timer fires, which scheduleKeepWarm starts after session.start too.
+  // A fork has no reply of its own to fork either, so it waits like a resume.
+  if (e.source === 'resume' || e.source === 'fork') s.keepWarmDue = true
+  // The last ping this session kept, also when this seam runs before session.start read it.
+  const ready = await isLoaded($, s)
+  // An off mod measures nothing, the resumed cache included.
+  const line = s.enabled ? seedFromResume(s, e, await $.clock.now()) : null
+  if (line && ready) await logEvent($, s, line, eventShort(line))
+  // No session.start follows a move, so the pane is drawn here.
+  if (moved) await showStatus($, s)
+  scheduleKeepWarm($, s)
 }
 
 /** The origins of a message the person sent themselves, which is what arms a window again. */
@@ -847,7 +901,7 @@ async function loadStored($: EngineInterface, s: State): Promise<void> {
 }
 
 async function readStored($: EngineInterface, s: State): Promise<void> {
-  s.sid = await $.session.id()
+  s.sid ||= await $.session.id()
   // An off mod prunes, seeds and arms nothing; it only deletes the window this session kept, and stays
   // unread, so the first hook after it is on again reads everything.
   if (!(await isOn($, s))) return forgetQuietly($, s)
@@ -969,19 +1023,8 @@ export const register: Register = on => {
   on('classic.SessionStart', async ($, e, next) => {
     const r = await next(e)
     if (e.agent_id !== undefined) return r
-    if (e.source === 'clear') {
-      await clearSession($, s)
-      return r
-    }
-    // The conditions are read when the timer fires, which scheduleKeepWarm starts after session.start too.
-    // A forked session (--fork-session) has no reply of its own to fork either, so it waits like a resume.
-    if (e.source === 'resume' || e.source === 'fork') s.keepWarmDue = true
-    // The last ping this session kept, also when this seam runs before session.start read it.
-    const ready = await isLoaded($, s)
-    // An off mod measures nothing, the resumed cache included.
-    const line = s.enabled ? seedFromResume(s, e, await $.clock.now()) : null
-    if (line && ready) await logEvent($, s, line, eventShort(line))
-    scheduleKeepWarm($, s)
+    if (e.source === 'clear') await clearSession($, s, e.session_id)
+    else await enterSession($, s, e)
     return r
   }).catch(($, e, next) => reportHookFailure($, s, 'session start', next.error, () => next(e)))
 
