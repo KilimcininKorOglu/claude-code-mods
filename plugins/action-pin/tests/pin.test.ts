@@ -47,6 +47,10 @@ describe('pin', () => {
     // A step in YAML flow style is a step too, and its closing brace or comma is no part of the ref.
     expect(unpinnedUse('  - {uses: actions/cache@v4}')).toEqual({ action: 'actions/cache', ref: 'v4' })
     expect(unpinnedUse('  - { uses: actions/cache@v4, with: {path: x} }')).toEqual({ action: 'actions/cache', ref: 'v4' })
+    // YAML 1.2: a key may be quoted, and blanks may stand before its colon; each of these is the key `uses`.
+    for (const line of ['  - "uses": actions/cache@v4', "    'uses': actions/cache@v4", '  - uses : actions/cache@v4', '  - {"uses": actions/cache@v4}']) {
+      expect(unpinnedUse(line), line).toEqual({ action: 'actions/cache', ref: 'v4' })
+    }
     for (const line of [`  - uses: actions/checkout@${SHA}`, '  - uses: ./.github/actions/setup', '  - uses: docker://alpine:3.20', '  - run: npm test', '  - uses: actions/checkout']) {
       expect(unpinnedUse(line), line).toBe(undefined)
     }
