@@ -87,8 +87,9 @@ type World = {
   /** What the engine refuses that call with, when it has no list to answer. */
   listDeny: string
   setMessages: (m: SessionMessage[]) => void
-  /** The store every window shares, which a test writes as another window. */
+  /** The store every window shares, which a test writes as another window; `setFails` makes it refuse a write. */
   store: Map<string, unknown>
+  setFails?: true
 }
 
 function world(on: On, env: Record<string, string> = {}, store: Record<string, unknown> = {}): World {
@@ -99,6 +100,7 @@ function world(on: On, env: Record<string, string> = {}, store: Record<string, u
   }
   on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
   on('store.set', (_, e) => {
+    if (w.setFails === true) throw new Error('the store is not writable')
     w.store.set(e.key, e.value)
     return { value: undefined }
   })
@@ -200,6 +202,18 @@ describe('task-poke', () => {
     // Off there again: the count starts again here, as off starts it.
     w.store.set('enabled', false)
     expect((await $.command.run(run(''))).text).toBe('off · 0/1 pokes since your last prompt')
+  })
+
+  test('an off the store refuses fails, and leaves the mod on with its count', async ($, on) => {
+    const w = world(on)
+    w.setMessages([todoWrite('pending')])
+    await $.session.start(session)
+    await $.turn.complete(turn())
+    await w.clock.settle()
+    w.setFails = true
+    await expect($.command.run(run('off'))).rejects.toThrow(/no implementation for command\.run/)
+    expect(w.store.has('enabled')).toBe(false)
+    expect((await $.command.run(run(''))).text).toBe('on · 1/99 pokes since your last prompt')
   })
 
   test('a poke the engine drops or refuses is reported, and nothing is sent again', async ($, on) => {

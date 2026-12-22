@@ -189,8 +189,8 @@ function trackStall(state: State, signature: string, work: Work): void {
 async function setLimit($: EngineInterface, state: State, arg: string): Promise<string> {
   const limit = limitOf(arg)
   if (limit === undefined) return limitText(undefined)
-  state.max = limit
   await $.store.set(LIMIT_KEY, limit)
+  state.max = limit
   return limitText(limit)
 }
 
@@ -359,8 +359,9 @@ export const register: Register = on => {
     const arg = String(e.args ?? '').trim()
     await readSettings($, state)
     if (arg === 'on' || arg === 'off') {
+      // The store first: a write it refuses must leave this window on the setting the store holds.
+      await $.store.set(ENABLED_KEY, arg === 'on')
       state.enabled = arg === 'on'
-      await $.store.set(ENABLED_KEY, state.enabled)
       await followSwitch($, state)
     } else if (arg.startsWith('limit')) {
       return { text: await setLimit($, state, arg.slice(5).trim()) }
