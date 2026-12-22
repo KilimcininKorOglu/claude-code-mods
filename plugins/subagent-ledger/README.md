@@ -64,7 +64,7 @@ Reach L0, draws and remembers.
 - A subagent whose spawn this mod did not see (one started before it loaded) is counted under the label `agent`, because only the spawn names the type. Its model is empty until one of its turns names one, and a row without a model draws without that field.
 - The tokens are the engine's own per-turn counts. A turn that got no response carries none and adds zero.
 - Tokens are not dollars. What a cache read costs against a subscription's limits is not documented.
-- The ledger is per conversation. A restart, `/clear`, a resume and a fork start it empty; a compaction keeps it. A late turn of a subagent from a conversation you left is not counted. After a resume back into that conversation, its own subagents are counted again, from zero and under the label `agent`. The counts are not written to disk.
+- The ledger is per conversation. A restart, `/clear`, a resume and a fork start it empty; a compaction keeps it. A late turn of a subagent from a conversation you left is not counted. After a resume back into that conversation, its own subagents are counted again, from zero; one that was still running then has the label `agent`. A finished subagent you continue with a message is counted in the conversation that continues it, also in a fork. The counts are not written to disk.
 
 ## Development
 

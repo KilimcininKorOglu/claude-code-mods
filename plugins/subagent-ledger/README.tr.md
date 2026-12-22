@@ -73,7 +73,7 @@ Reach L0: mod sadece ekrana çizer ve bellekte tutar.
 - Bu modun spawn'ını görmediği bir subagent (mod yüklenmeden önce başlamış bir subagent) `agent` etiketiyle sayılır, çünkü agent type'ını sadece spawn verir. Turn'lerinden biri bir model verene kadar modeli boştur. Modeli olmayan bir satır bu alan olmadan çizilir.
 - Token'lar engine'in turn başına kendi sayımlarıdır. Cevap almamış bir turn token taşımaz ve toplama sıfır ekler.
 - Token dolar değildir. Bir cache okumasının bir aboneliğin limitlerinden ne kadar düştüğü belgelenmemiştir.
-- Defter her konuşma için ayrıdır. Yeniden başlatma, `/clear`, resume ve fork defteri boş başlatır. Compact ise defteri korur. Ayrıldığınız bir konuşmadaki subagent'ın geç gelen turn'ü sayılmaz. O konuşmaya resume ile dönerseniz, o konuşmanın kendi subagent'ları sıfırdan ve `agent` etiketiyle yeniden sayılır. Sayımlar diske yazılmaz.
+- Defter her konuşma için ayrıdır. Yeniden başlatma, `/clear`, resume ve fork defteri boş başlatır. Compact ise defteri korur. Ayrıldığınız bir konuşmadaki subagent'ın geç gelen turn'ü sayılmaz. O konuşmaya resume ile dönerseniz, o konuşmanın kendi subagent'ları sıfırdan yeniden sayılır. O sırada hâlâ çalışan bir subagent `agent` etiketiyle görünür. Bitmiş bir subagent'ı mesajla devam ettirirseniz, onu devam ettiren konuşmada sayılır. Bu, fork için de geçerlidir. Sayımlar diske yazılmaz.
 
 ## Geliştirme
 
