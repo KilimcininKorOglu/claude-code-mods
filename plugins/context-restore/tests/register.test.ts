@@ -736,6 +736,43 @@ describe('context-restore', () => {
     expect(w.notes[0]?.[0]?.endsWith('\n\nUse parameters, always.')).toBe(true)
   })
 
+  // Measured: with the first prompt after each of these the engine itself sends every rules file that changed before it.
+  for (const source of ['resume', 'fork', 'compact'] as const) {
+    test(`a rules file that changed before a ${source} is not sent again, and one that changes after it is`, async ($, on) => {
+      const w = world(on)
+      await started($)
+      await attach($, RULES_ATTACHMENT)
+      w.files.set(RULES_FILE, { text: 'Use parameters, always.', mtimeMs: T0 + 10 })
+      await $.classic.SessionStart({ source } as never)
+      await prompt($)
+      await attach($, `Contents of ${RULES_FILE} (user's private global instructions for all projects):\n\nUse parameters, always.`)
+      w.files.set(RULES_FILE, { text: 'Use parameters, everywhere.', mtimeMs: T0 + 20 })
+      await prompt($)
+      expect(w.notes.map(n => n.map(t => t.split('\n\n').at(-1)))).toEqual([[], ['Use parameters, everywhere.']])
+    })
+  }
+
+  test('a change made after the engine sent the instructions of a compaction still reaches the model', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await attach($, RULES_ATTACHMENT)
+    await $.classic.SessionStart({ source: 'compact' } as never)
+    await attach($, RULES_ATTACHMENT)
+    w.files.set(RULES_FILE, { text: 'Use parameters, always.', mtimeMs: T0 + 10 })
+    await prompt($)
+    expect(w.notes[0]).toHaveLength(1)
+  })
+
+  test('a /clear drops the rules files of the conversation before it', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await attach($, RULES_ATTACHMENT)
+    await $.classic.SessionStart({ source: 'clear' } as never)
+    w.files.set(RULES_FILE, { text: 'Use parameters, always.', mtimeMs: T0 + 10 })
+    await prompt($)
+    expect(w.notes).toEqual([[]])
+  })
+
   test('a call whose setting cannot be read keeps the engine\'s text, says so once, and gets the current text once it reads', async ($, on) => {
     const w = world(on)
     await started($)

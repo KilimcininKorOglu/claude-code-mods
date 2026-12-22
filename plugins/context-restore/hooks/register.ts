@@ -9,10 +9,11 @@ const USAGE = 'expects nothing (the status), on or off'
 /**
  * The host's config directory (undefined until a hook could read it), every rules file the session read with
  * the time it was last written and its text, the rules files that could not be read then, the attachments
- * read before the config directory was known, every file the main loop's Read tool read with the time it was
- * last written then, the last thing the mod did, and the last failure line of each step.
+ * read before the config directory was known, whether the records wait to be read anew (`renewRules`), every
+ * file the main loop's Read tool read with the time it was last written then, the last thing the mod did,
+ * and the last failure line of each step.
  */
-type State = { config?: string; rules: Map<string, { at: number; text: string }>; pending: Set<string>; stashed: string[]; reads: Map<string, number>; last?: string; lastErrors: Map<string, string> }
+type State = { config?: string; rules: Map<string, { at: number; text: string }>; pending: Set<string>; stashed: string[]; renew: boolean; reads: Map<string, number>; last?: string; lastErrors: Map<string, string> }
 
 const UNSEEN = 'the global rules are not checked'
 
@@ -207,6 +208,16 @@ async function recordPending($: EngineInterface, state: State): Promise<void> {
   for (const path of [...state.pending]) await recordRule($, state, path)
 }
 
+/**
+ * Takes the files as they are now as what the model has, at the first prompt after a resume, a fork or a
+ * compaction, because the engine itself sends each rules file that changed until then with that prompt.
+ */
+async function renewRules($: EngineInterface, state: State): Promise<void> {
+  if (!state.renew) return
+  state.renew = false
+  for (const path of [...state.rules.keys()]) await recordRule($, state, path)
+}
+
 /** One rules file that changed on disk: its label, its path, the time it was last written and its new text. */
 type Change = { label: string; path: string; at: number; text: string }
 
@@ -250,13 +261,20 @@ function recordChanges(state: State, changes: readonly Change[]): void {
 }
 
 /**
- * The reads and the last line belong to the conversation before, so a `/clear`, a resume and a fork drop
- * them. The rules stay, and so does everything at a compaction, which goes on with the same conversation.
+ * What a new conversation in the same process keeps. The reads and the last line belong to the one before,
+ * so a `/clear`, a resume and a fork drop them; a compaction goes on with the same conversation. A `/clear`
+ * drops the rules too, because the engine sends every one again; a resume, a fork and a compaction read
+ * them anew at the next prompt (`renewRules`).
  */
 function newConversation(state: State, source: string): void {
+  state.renew = source !== 'clear'
   if (source === 'compact') return
   state.reads.clear()
   state.last = undefined
+  if (source !== 'clear') return
+  state.rules.clear()
+  state.pending.clear()
+  state.stashed = []
 }
 
 async function setEnabled($: EngineInterface, on: boolean): Promise<string> {
@@ -272,7 +290,7 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
 }
 
 export const register: Register = on => {
-  const state: State = { rules: new Map(), pending: new Set(), stashed: [], reads: new Map(), lastErrors: new Map() }
+  const state: State = { rules: new Map(), pending: new Set(), stashed: [], renew: false, reads: new Map(), lastErrors: new Map() }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
@@ -318,6 +336,8 @@ export const register: Register = on => {
   // says nothing of what the main loop has, so it leaves the records alone.
   on('prompt.attachment', { type: /^(?:instructions|nested_memory)$/ }, async ($, e, next) => {
     if (e.agentId === undefined && (await settingOf($, state)) !== false) {
+      // What the engine sent just now is what the model has, so a change after it counts again.
+      if (e.type === 'instructions') state.renew = false
       await recordRules($, state, e.text)
     }
     return next(e)
@@ -329,6 +349,7 @@ export const register: Register = on => {
     const setting = await settingOf($, state)
     // No rules file was recorded or waits to be, so there is nothing to compare.
     if (setting === false || (state.rules.size === 0 && state.pending.size === 0 && state.stashed.length === 0)) return next(e)
+    await renewRules($, state)
     await recordPending($, state)
     await recordStashed($, state)
     if (setting !== true) return next(e)
