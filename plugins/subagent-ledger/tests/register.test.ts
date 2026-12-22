@@ -77,6 +77,7 @@ function world(on: On): World {
     return { value: undefined }
   })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.id', () => ({ value: 'first' }))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('ui.status', (_, e) => { w.statuses.push(e.text); return { value: undefined } })
   on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
@@ -306,22 +307,40 @@ describe('subagent-ledger', () => {
       await spawn($, source, 'x')
       await $.turn.complete(turn({ agentId: id }))
       expect((await $.command.run(run(''))).text).toContain('on · limit 200k · 1 subagent · 1 turn')
-      await $.classic.SessionStart({ source } as never)
+      await $.classic.SessionStart({ source, session_id: `after-${source}` } as never)
       await step($, id)
       await $.turn.complete(turn({ agentId: id }))
       expect((await $.command.run(run(''))).text).toBe('on · limit 200k · no subagent ran yet')
     }
-    // A fresh subagent of the live conversation is counted; a late turn of any cleared one never is,
-    // because every past conversation's ids stay dropped.
+    // Two conversations later, a late turn of the first one's subagent is still not counted.
     await spawn($, 'again', 'z')
     await $.turn.complete(turn({ agentId: 'a-again' }))
     await $.turn.complete(turn({ agentId: 'a-clear' }))
     expect((await $.command.run(run(''))).text).toContain('on · limit 200k · 1 subagent · 1 turn')
     // A compaction keeps the conversation and its ledger; a subagent's own session start drops nothing.
-    await $.classic.SessionStart({ source: 'compact' } as never)
-    await $.classic.SessionStart({ source: 'clear', agent_id: 'a-again' } as never)
+    await $.classic.SessionStart({ source: 'compact', session_id: 'after-fork' } as never)
+    await $.classic.SessionStart({ source: 'clear', session_id: 'after-fork', agent_id: 'a-again' } as never)
     await $.turn.complete(turn({ agentId: 'a-clear' }))
     expect((await $.command.run(run(''))).text).toContain('on · limit 200k · 1 subagent · 1 turn')
+  })
+
+  // The person's decision: a resume back into a conversation counts its own subagents again, and no other's.
+  test('a resume back into a conversation counts the subagents of that one alone', async ($, on) => {
+    world(on)
+    await started($)
+    await spawn($, 'first', 'x')
+    await $.classic.SessionStart({ source: 'clear', session_id: 'second' } as never)
+    await spawn($, 'second', 'y')
+    await $.classic.SessionStart({ source: 'resume', session_id: 'first' } as never)
+    await $.turn.complete(turn({ agentId: 'a-second' }))
+    expect((await $.command.run(run(''))).text).toBe('on · limit 200k · no subagent ran yet')
+    await step($, 'a-first')
+    await $.turn.complete(turn({ agentId: 'a-first' }))
+    expect((await $.command.run(run(''))).text).toContain('on · limit 200k · 1 subagent · 1 turn')
+    // Left again, it is not counted again.
+    await $.classic.SessionStart({ source: 'resume', session_id: 'second' } as never)
+    await $.turn.complete(turn({ agentId: 'a-first' }))
+    expect((await $.command.run(run(''))).text).toBe('on · limit 200k · no subagent ran yet')
   })
 
   withSidebar('a clear takes the pane section down while on, and drops the counts without a word while off', async ($, on) => {

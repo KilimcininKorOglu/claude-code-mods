@@ -11,11 +11,11 @@ const USAGE = 'expects nothing (the status), on, off or limit <k>'
 const SECTION = { consumer: 'subagent-ledger', key: 'subagents' }
 
 /**
- * The on/off setting, the limit in thousands of tokens, one run per subagent of this conversation, the
- * subagents of earlier conversations, and the state (`stateKey`) of the last line written to the
- * transcript while the sidebar did not take the ledger.
+ * The on/off setting, the limit in thousands of tokens, the session id of this conversation, one run per
+ * subagent of it, the subagents of the conversations left behind with the session id each belongs to, and
+ * the state (`stateKey`) of the last line written to the transcript while the sidebar did not take the ledger.
  */
-type State = { enabled: boolean; limitK: number; runs: Map<string, Run>; dropped: Set<string>; shown?: string }
+type State = { enabled: boolean; limitK: number; sid: string; runs: Map<string, Run>; dropped: Map<string, string>; shown?: string }
 
 /** The session starts that begin a new conversation; a compaction keeps the one it compacts. */
 const NEW_CONVERSATION: readonly string[] = ['clear', 'resume', 'fork']
@@ -60,13 +60,15 @@ function runOf(state: State, agentId: string): Run {
 }
 
 /**
- * Starts the ledger of a new conversation. A subagent of any conversation left behind can still finish a
- * turn, so every past conversation's ids are kept and their late turns are never counted. While off, the
- * counts go without a word (rule 1).
+ * Starts the ledger of the conversation `sid`. A subagent of a conversation left behind can still finish a
+ * turn, so its id is kept with that conversation's and its late turns are not counted. A resume back into
+ * a conversation counts the subagents of that one again. While off, the counts go without a word (rule 1).
  */
-async function newConversation($: EngineInterface, state: State): Promise<void> {
-  for (const id of state.runs.keys()) state.dropped.add(id)
+async function newConversation($: EngineInterface, state: State, sid: string): Promise<void> {
+  for (const id of state.runs.keys()) state.dropped.set(id, state.sid)
   state.runs.clear()
+  state.sid = sid
+  for (const [id, owner] of state.dropped) if (owner === sid) state.dropped.delete(id)
   if (state.enabled) await clearShown($, state)
 }
 
@@ -145,10 +147,12 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
 }
 
 export const register: Register = on => {
-  const state: State = { enabled: true, limitK: DEFAULT_LIMIT_K, runs: new Map(), dropped: new Set() }
+  const state: State = { enabled: true, limitK: DEFAULT_LIMIT_K, sid: '', runs: new Map(), dropped: new Map() }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
+    // A hooks reload gets no classic.SessionStart, so the id is asked for here when none named it yet.
+    state.sid ||= await $.session.id()
     await readSettings($, state)
     await $.command.register({
       name: 'subagent-ledger',
@@ -159,12 +163,13 @@ export const register: Register = on => {
     return r
   })
 
-  // /clear, a resume and a fork arrive only here; a subagent's own session start names its agent id.
+  // /clear, a resume and a fork arrive only here; a subagent's own session start names its agent id. The new
+  // conversation's id is the event's: $.session.id() still answers the one left behind on a resume and a fork.
   on('classic.SessionStart', async ($, e, next) => {
     const r = await next(e)
     if (e.agent_id !== undefined || !NEW_CONVERSATION.includes(e.source)) return r
     await readSettings($, state)
-    await newConversation($, state)
+    await newConversation($, state, e.session_id)
     return r
   })
 
