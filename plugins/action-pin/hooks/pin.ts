@@ -23,8 +23,9 @@ export function isWorkflow(path: string): boolean {
 }
 
 // A step in YAML flow style (`- {uses: a/b@v1}`) opens with a brace, and its value ends at a comma or a brace.
-// YAML also takes the key in quotes and blanks before its colon.
-const USES = /^\s*(?:-\s*)?(?:\{\s*)?["']?uses["']?\s*:\s*["']?([^"'\s#,}]+)["']?/
+// YAML also takes the key in quotes and blanks before its colon. The value goes into notes and onto the screen,
+// so it ends at a control character, which git takes in no ref, and at a length no action name reaches.
+const USES = /^\s*(?:-\s*)?(?:\{\s*)?["']?uses["']?\s*:\s*["']?([^"'\s#,}\u0000-\u001f\u007f-\u009f]{1,500})/
 const SHA = /^[0-9a-f]{40}$|^[0-9a-f]{64}$/
 
 /** A local action of the same repository, or a container image: neither has a commit to pin. */

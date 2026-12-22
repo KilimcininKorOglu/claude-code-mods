@@ -56,6 +56,17 @@ describe('pin', () => {
     }
   })
 
+  test('a ref with control characters or of thousands of characters reaches no text as written, and is still reported', () => {
+    // git-check-ref-format(1): a ref holds no control character, and one written raw would drive the terminal.
+    const uses = unpinnedUses('', `  - uses: actions/checkout@v4\u001b[2J\u001b]0;x\u0007\n  - uses: a/b@${'x'.repeat(5000)}\n`)
+    expect(uses.map(u => u.action)).toEqual(['actions/checkout', 'a/b'])
+    for (const text of [noteText(uses), logText('ci.yml', uses), denyText(uses.map(refOf))]) {
+      expect(text).toContain('actions/checkout@v4')
+      expect(text).not.toMatch(/[\u0000-\u001f\u007f-\u009f]/)
+      expect(text.length).toBeLessThan(1500)
+    }
+  })
+
   test('takes only the added lines, each action once', async () => {
     const before = '  - uses: actions/checkout@v4\n'
     const after = '  - uses: actions/checkout@v4\n  - uses: actions/setup-node@v4\n  - uses: actions/setup-node@v4\n  - uses: actions/cache@main\n'
