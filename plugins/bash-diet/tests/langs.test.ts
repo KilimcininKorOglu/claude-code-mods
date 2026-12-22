@@ -109,6 +109,60 @@ const PYTEST_DEFAULT = '============================= test session starts ======
 
 const PYTEST_Q = '.FF                                                                      [100%]\n=================================== FAILURES ===================================\n___________________________________ test_bad ___________________________________\ntest_x.py:6: in test_bad\n    assert x["a"] == 2\nE   assert 1 == 2\n___________________________________ test_err ___________________________________\ntest_x.py:9: in test_err\n    raise ValueError("boom")\nE   ValueError: boom\n=========================== short test summary info ============================\nFAILED test_x.py::test_bad - assert 1 == 2\nFAILED test_x.py::test_err - ValueError: boom\n2 failed, 1 passed in 0.01s\n'
 
+/** What the mod shows for a whole command, as the pipeline runs it. */
+function shown(command: string, text: string, exitCode = 0): FilterResult {
+  const plan = planFor(command)
+  if (plan === undefined) throw new Error(`no plan for ${command}`)
+  return runFilter(plan, text, exitCode, false)
+}
+
+// README item 3: a filter keeps what you would read the output for, and the full output is kept whenever it
+// leaves something out.
+describe('a line a run was made for is shown or marked as left out', () => {
+  test('pytest keeps the coverage and duration reports, and marks the warnings and what a test printed', () => {
+    const head = '============================= test session starts ==============================\nplatform darwin -- Python 3.14.7, pytest-9.0.2, pluggy-1.6.0\nrootdir: /p\ncollected 1 item\n\ntest_x.py .                                                              [100%]\n\n'
+    const tail = '============================== 1 passed in 0.02s ===============================\n'
+    expect(shown('pytest --tb=short', head + tail)).toEqual({ text: 'pytest: 1 passed in 0.02s', elided: false })
+    const coverage = '================================ tests coverage ================================\n_______________ coverage: platform darwin, python 3.14.7-final-0 _______________\n\nName    Stmts   Miss  Cover\n---------------------------\napp.py     10      4    60%\n'
+    const slowest = '============================= slowest 5 durations ==============================\n2.01s call     test_x.py::test_slow\n'
+    const reports = shown('pytest --cov --durations=5', head + coverage + slowest + tail).text
+    expect(reports).toContain('app.py     10      4    60%')
+    expect(reports).toContain('2.01s call     test_x.py::test_slow')
+    const warnings = '=============================== warnings summary ===============================\ntest_x.py::test_a\n  /p/test_x.py:3: DeprecationWarning: use new_api()\n'
+    expect(shown('pytest', head + warnings + tail).elided).toBe(true)
+    expect(shown('pytest -s', `${head.replace('test_x.py .', 'test_x.py connected to the wrong server\n.')}${tail}`).elided).toBe(true)
+  })
+
+  test('ruff says there are no issues only after its own clean line', () => {
+    for (const [command, text] of [['ruff rule F401', '# unused-import (F401)\n\nChecks for unused imports.'], ['ruff --version', 'ruff 0.14.0'], ['ruff config', 'lint\nformat']] as const) {
+      expect(shown(command, text).text, command).toBe(text)
+    }
+  })
+
+  test('pip\'s notice of a new release is no package, and a warning beside the list stays', () => {
+    const list = 'Package Version\n------- -------\nrich    15.0.0\n'
+    expect(shown('pip list', `${list}\n[notice] A new release of pip is available: 25.0 -> 26.0\n[notice] To update, run: pip install --upgrade pip\n`).text).toBe('1 package:\nrich 15.0.0')
+    expect(shown('pip list', `WARNING: Ignoring invalid distribution ~ich\n${list}`).text).toBe('WARNING: Ignoring invalid distribution ~ich\n1 package:\nrich 15.0.0')
+  })
+
+  test('go test keeps a coverage figure, a skipped test and a package no test ran in', () => {
+    expect(shown('go test -cover ./...', 'ok  \texample.com/a\t0.2s\tcoverage: 71.4% of statements\n').text).toContain('coverage: 71.4% of statements')
+    expect(shown('go test -run Nope ./...', 'ok  \texample.com/a\t0.2s [no tests to run]\n').text).toContain('[no tests to run]')
+    expect(shown('go test -v ./...', '=== RUN   TestNet\n    net_test.go:5: no network\n--- SKIP: TestNet (0.00s)\nPASS\nok  \texample.com/a\t0.2s\n').text).toContain('--- SKIP: TestNet')
+  })
+
+  test('cargo run keeps an indented line of the program, and golangci-lint marks what it left out', () => {
+    expect(shown('cargo run', '   Compiling app v0.1.0\n     Running `target/debug/app`\nsteps:\n  Running step 1\n  Finished step 1\n').text).toBe('steps:\n  Running step 1\n  Finished step 1')
+    expect(shown('golangci-lint run', 'level=warning msg="linter skipped"\na.go:3:2: unchecked (errcheck)\n').elided).toBe(true)
+  })
+
+  // A blank result says the command printed nothing.
+  test('a run whose every line is a tool\'s own step reads as those steps, never as nothing', () => {
+    const steps = 'Resolved 5 packages in 1ms\nAudited 5 packages in 0.10ms'
+    expect(shown('uv sync', steps).text).toBe(steps)
+  })
+})
+
 describe('python', () => {
   test('pytest keeps failures and the summary, drops the header and progress, in both formats', () => {
     const d = run('pytest', PYTEST_DEFAULT, [], 1)

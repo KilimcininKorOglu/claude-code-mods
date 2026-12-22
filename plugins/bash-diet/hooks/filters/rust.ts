@@ -8,6 +8,9 @@ import { cleanup } from './generic'
  */
 const PROGRESS = /^\s+(Compiling|Checking|Downloading|Downloaded|Updating|Locking|Adding|Blocking|Fresh|Documenting|Packaging|Verifying|Archiving|Unpacking|Installing|Replacing|Scraping|Building|Running|Doc-tests)\b/
 
+/** A verb that ends exactly at cargo's 12th column, so an indented line of the program `cargo run` starts stays. */
+const CARGO_FIELD = /^ .{10}\S /
+
 /** The closing lines rustc and cargo add after the diagnostics; the summary replaces them. */
 const TRAILER = /^(warning: .* generated \d+ warnings?|error: could not compile|error: aborting due to|warning: build failed|error: test failed, to rerun)/
 
@@ -16,7 +19,7 @@ const startOf = (line: string): 'error' | 'warning' | undefined =>
 
 /** `Finished `dev` profile [...] target(s) in 3.21s` as `3.21s`. */
 const elapsedOf = (lines: string[]): string | undefined =>
-  lines.map(l => /Finished .* in ([\d.]+m?s)/.exec(l)?.[1]).find(t => t !== undefined)
+  lines.map(l => /^\s+Finished .* in ([\d.]+m?s)/.exec(l)?.[1]).find(t => t !== undefined)
 
 /** A build, check or clippy run: the diagnostics capped, then one line that counts them. */
 export function build(verb: string) {
@@ -91,7 +94,7 @@ export const RUST: FilterTable = {
   'cargo check': { run: build('check') },
   'cargo clippy': { run: build('clippy') },
   'cargo doc': { run: build('doc') },
-  'cargo run': { run: ({ text }) => whole(linesOf(text).filter(l => !PROGRESS.test(l) && !/^\s+Finished /.test(l))) },
+  'cargo run': { run: ({ text }) => whole(linesOf(text).filter(l => !CARGO_FIELD.test(l) || !(PROGRESS.test(l) || /^\s+Finished /.test(l)))) },
   'cargo test': { run: input => (hasArg(input.args, '--format', '-Z') ? cleanup(input.text) : test(input)) },
   'cargo nextest': { run: nextest },
   'cargo install': { run: install },

@@ -7,7 +7,7 @@ import { JVM } from '../hooks/filters/jvm'
 import { PHP } from '../hooks/filters/php'
 import { RUBY } from '../hooks/filters/ruby'
 import { read, withFlags } from '../hooks/command'
-import { planFor } from '../hooks/pipeline'
+import { planFor, runFilter } from '../hooks/pipeline'
 import { classify } from '../hooks/rules'
 
 tier('user')
@@ -19,6 +19,43 @@ function run(key: string, text: string, args: string[] = [], exitCode = 0): Filt
   if (filter === undefined) throw new Error(`no filter ${key}`)
   return filter.run({ args, text, exitCode })
 }
+
+/** What the mod shows for a whole command, as the pipeline runs it. */
+function shown(command: string, text: string, exitCode = 0): FilterResult {
+  const plan = planFor(command)
+  if (plan === undefined) throw new Error(`no plan for ${command}`)
+  return runFilter(plan, text, exitCode, false)
+}
+
+// README: whenever a filter leaves something out, the full output is kept.
+describe('a task that prints a report', () => {
+  test('a Maven plugin goal and an sbt query keep the lines they were run for', () => {
+    const tree = '[INFO] Scanning for projects...\n[INFO] --- dependency:3.6.0:tree (default-cli) @ app ---\n[INFO] com.example:app:jar:1.0\n[INFO] +- org.slf4j:slf4j-api:jar:2.0.9:compile\n[INFO] BUILD SUCCESS'
+    expect(shown('mvn dependency:tree', tree).text).toBe(tree)
+    expect(shown('mvn -q compile exec:java', 'hello from main\n[INFO] BUILD SUCCESS').text).toBe('hello from main\n[INFO] BUILD SUCCESS')
+    expect(shown('sbt "show version"', '[info] welcome to sbt 1.9.7\n[info] 1.4.2').text).toBe('[info] welcome to sbt 1.9.7\n[info] 1.4.2')
+    expect(shown('sbt dependencyTree', '[info] app:app_3:1.0\n[info]   +-org.slf4j:slf4j-api:2.0.9').text).toBe('[info] app:app_3:1.0\n[info]   +-org.slf4j:slf4j-api:2.0.9')
+  })
+
+  test('a PHP failure keeps the rows its diff removes, and php -l and phpstan claim no clean run they did not see', () => {
+    const failure = "There was 1 failure:\n\n1) CartTest::testItems\nFailed asserting that two arrays are equal.\n--- Expected\n+++ Actual\n@@ @@\n Array (\n-    0 => 1\n+    0 => 2\n )\n\n/p/tests/CartTest.php:9\n\nFAILURES!\nTests: 1, Assertions: 1, Failures: 1.\n"
+    expect(shown('vendor/bin/phpunit', failure, 1).text).toContain('-    0 => 1\n+    0 => 2')
+    expect(shown('php -l missing.php', 'Could not open input file: missing.php\n', 1).text).toBe('Could not open input file: missing.php')
+    const broken = shown('vendor/bin/phpstan analyse', ' [ERROR] Found 1 error\n', 1).text
+    expect(broken).toContain('[ERROR] Found 1 error')
+    expect(broken).not.toContain('no errors')
+  })
+
+  test('a line an example printed above rspec\'s JSON report is marked as left out', () => {
+    const report = '{"version":"3.13.0","examples":[],"summary_line":"0 examples, 0 failures"}'
+    expect(shown('rspec --format json', report).elided).toBe(false)
+    expect(shown('rspec --format json', `connected to the wrong server\n${report}`).elided).toBe(true)
+  })
+
+  test('a line a test printed in a Maven build is marked as left out', () => {
+    expect(shown('mvn test', '[INFO] Running AppTest\nconnected to the wrong server\n[INFO] BUILD SUCCESS').elided).toBe(true)
+  })
+})
 
 /** The command as the mod runs it, with the flags its filter asks for. */
 function flagged(cmd: string): string {

@@ -35,7 +35,12 @@ type MvnState = {
   /** Whether the current failing class is past the cap, so its lines go. */
   skip: boolean
   classes: number
+  /** Whether a line Maven did not write itself went, such as what a test or a plugin printed. */
+  lost: boolean
 }
+
+/** A plugin goal run by name (`dependency:tree`, `exec:java`): its own lines are what the caller asked for. */
+const PLUGIN_GOAL = /^\w[\w.-]*:[\w.:-]+$/
 
 function mvnError(s: MvnState, body: string, line: string): void {
   s.trail = body !== '' && !MVN_HELP.test(body)
@@ -53,13 +58,16 @@ function mvnInfo(s: MvnState, body: string): void {
   if (INFO_KEPT.test(body)) s.out.push(body)
 }
 
+/** A line without a level: part of the trace or note above it, or something Maven did not write. */
+function mvnPlain(s: MvnState, line: string): void {
+  if (line.trim() === '') s.trail = false
+  else if (!s.trail) s.lost = true
+  else if (!s.skip && !FRAMEWORK_FRAME.test(line)) s.out.push(line)
+}
+
 function mvnLine(s: MvnState, line: string): void {
   const m = LEVEL.exec(line)
-  if (m === null) {
-    if (line.trim() === '') s.trail = false
-    else if (s.trail && !s.skip && !FRAMEWORK_FRAME.test(line)) s.out.push(line)
-    return
-  }
+  if (m === null) return mvnPlain(s, line)
   const body = m[2] ?? ''
   if (m[1] === 'ERROR') return mvnError(s, body, line)
   if (m[1] === 'INFO' || PASSING_CLASS.test(body)) return mvnInfo(s, body)
@@ -69,17 +77,18 @@ function mvnLine(s: MvnState, line: string): void {
 
 /**
  * A Maven build: errors with their traces, warnings, the failing test classes and the verdict; the phase
- * headers, downloads and passing classes go. Output with no English verdict line is left to the cleanup,
- * because the patterns read English.
+ * headers, downloads and passing classes go. A plugin goal's report, and output with no English verdict
+ * line, are left to the cleanup, because the patterns read English lines of the build itself.
  */
-function mvn(input: { args: string[]; text: string }): FilterResult {
+function mvn(input: { args: string[]; sub?: string; text: string }): FilterResult {
   const lines = linesOf(input.text)
-  if (hasArg(input.args, ...MVN_VERBOSE) || !lines.some(l => /BUILD (SUCCESS|FAILURE)$/.test(l))) return cleanup(input.text)
-  const s: MvnState = { out: [], trail: false, skip: false, classes: 0 }
+  const readable = lines.some(l => /BUILD (SUCCESS|FAILURE)$/.test(l)) && ![input.sub ?? '', ...input.args].some(a => PLUGIN_GOAL.test(a))
+  if (hasArg(input.args, ...MVN_VERBOSE) || !readable) return cleanup(input.text)
+  const s: MvnState = { out: [], trail: false, skip: false, classes: 0, lost: false }
   for (const line of lines) mvnLine(s, line)
   const over = s.classes - CAP_WARNINGS
   const tail = over > 0 ? [`… +${over} more failing test classes`] : []
-  return { text: [...collapseRepeats(s.out), ...tail].join('\n'), elided: over > 0 || hasFrameworkFrame(lines) }
+  return { text: [...collapseRepeats(s.out), ...tail].join('\n'), elided: over > 0 || s.lost || hasFrameworkFrame(lines) }
 }
 
 // ---------------------------------------------------------------------------------------------- gradle
@@ -122,8 +131,16 @@ function sbtInfo(s: SbtState, body: string, line: string): void {
   }
 }
 
-/** sbt: every error and warning, the failed tests under their suite with their message, and the counts. */
-function sbt(input: { text: string }): FilterResult {
+/** An sbt task whose `[info]` lines are build progress and test results, also of one project (`core/test`). */
+const SBT_BUILD_TASK = /(^|[/:])(clean|reload|update|compile|package|test|testOnly|testQuick)$/
+
+/**
+ * sbt: every error and warning, the failed tests under their suite with their message, and the counts. Any
+ * other task (`show version`, `dependencyTree`) answers in `[info]` lines, so its output gets the cleanup.
+ */
+function sbt(input: { args: string[]; sub?: string; text: string }): FilterResult {
+  const tasks = [input.sub ?? '', ...input.args].filter(a => a !== '' && !a.startsWith('-')).map(a => a.split(' ')[0] ?? '')
+  if (!tasks.every(t => SBT_BUILD_TASK.test(t))) return cleanup(input.text)
   const s: SbtState = { out: [], suiteShown: false, detail: -1 }
   for (const line of linesOf(input.text)) {
     const m = /^\[(info|warn|error|success)\] ?(.*)$/.exec(line)

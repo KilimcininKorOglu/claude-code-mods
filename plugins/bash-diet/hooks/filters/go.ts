@@ -84,11 +84,14 @@ function testJson(input: { text: string }): FilterResult {
   return { text: [...r.plain, ...c.lines, summaryOf(r)].join('\n'), elided: c.elided }
 }
 
-/** The text format: progress and passing lines go, `ok` packages become a count. */
+/** A passing package that says no more than its time; `[no tests to run]` or a coverage after it is news. */
+const PLAIN_OK = /^ok\s+\S+\s+(\(cached\)|[\d.]+s)$/
+
+/** The text format: progress and passing lines go, `ok` packages become a count; a skipped test stays. */
 function testText(input: { text: string }): FilterResult {
   const lines = linesOf(input.text)
   const ok = lines.filter(l => /^ok\s/.test(l))
-  const kept = lines.filter(l => !NOISE.test(l) && !/^ok\s/.test(l) && l !== 'PASS' && !/^\?\s+\S+\s+\[no test files\]/.test(l))
+  const kept = lines.filter(l => (!NOISE.test(l) || /^\s*--- SKIP:/.test(l)) && !PLAIN_OK.test(l) && l !== 'PASS' && !/^\?\s+\S+\s+\[no test files\]/.test(l))
   return whole([...kept, `${plural(ok.length, 'package')} ok`])
 }
 
@@ -105,7 +108,8 @@ function lint(input: { text: string }): FilterResult {
   for (const i of issues) { const linter = /\((\S+)\)$/.exec(i)?.[1] ?? '?'; counts.set(linter, (counts.get(linter) ?? 0) + 1) }
   const c = capped(issues, CAP_ERRORS * 2, 'issues')
   const byLinter = [...counts].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(', ')
-  return { text: [...c.lines, `${plural(issues.length, 'issue')}: ${byLinter}`].join('\n'), elided: c.elided }
+  // A line that is no issue is a source frame, or what golangci-lint says of its own run.
+  return { text: [...c.lines, `${plural(issues.length, 'issue')}: ${byLinter}`].join('\n'), elided: c.elided || lines.length > issues.length }
 }
 
 /** `go: downloading x v1.2.3` lines go; what was added, upgraded or failed stays. */

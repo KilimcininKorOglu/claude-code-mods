@@ -21,12 +21,25 @@ const GO_EVENT = /^=== (RUN|PAUSE|CONT|NAME)\s/
  * (`path::name PASSED`) and vitest's verbose reporter (`✓ file > name`). bun test and jest write no line
  * for a passing test into a pipe, and a bare `✓` is also vite's build progress, so neither is here.
  */
-const PASSING = [/^\(pass\) /, /^\s*--- PASS: /, /^test \S+ \.\.\. ok$/, /^\S+::\S+ PASSED\b/, /^\s*✓ \S.* > /]
+const PASSING = [/^\(pass\) /, /^\s*--- PASS: /, /^test \S+ \.\.\. ok$/, /^[^\s:]+::\S+ PASSED\b/, /^\s*✓ \S.* > /]
 
 /** The header the plugin test runner writes above each test file's lines: `tests/core.test.ts:`. */
 const TEST_FILE = /^\S+\.(test|spec)\.[cm]?[jt]sx?:$/
 
-const isNoise = (line: string): boolean => MAKE_NOISE.test(line) || EXCERPT.test(line) || GO_EVENT.test(line)
+/** A compiler's line about a place in a file, which an excerpt may follow: `bad.c:1:25: error: ...`. */
+const DIAGNOSTIC = /^\S.*?:\d+(:\d+)?: /
+
+/** The lines without the excerpts under a diagnostic; a line of that shape anywhere else is a tool's own table. */
+function withoutExcerpts(lines: string[]): string[] {
+  let under = false
+  return lines.filter(l => {
+    if (under && EXCERPT.test(l)) return false
+    under = DIAGNOSTIC.test(l)
+    return true
+  })
+}
+
+const isNoise = (line: string): boolean => MAKE_NOISE.test(line) || GO_EVENT.test(line)
 const isPassing = (line: string): boolean => PASSING.some(p => p.test(line))
 
 /** A kept line, or undefined where a passing test was left out. */
@@ -40,7 +53,7 @@ function onlyPassing(rows: Row[], from: number): boolean {
 
 /** The output with the noise gone, a test file header over passing tests alone gone, and the passing tests counted where the first of them stood. */
 export function makeOutput(text: string): FilterResult {
-  const read: Row[] = linesOf(text).filter(l => !isNoise(l)).map(l => (isPassing(l) ? undefined : l))
+  const read: Row[] = withoutExcerpts(linesOf(text)).filter(l => !isNoise(l)).map(l => (isPassing(l) ? undefined : l))
   const rows = read.filter((r, i) => r === undefined || !TEST_FILE.test(r) || !onlyPassing(read, i + 1))
   const passing = rows.filter(r => r === undefined).length
   const first = rows.indexOf(undefined)

@@ -4,11 +4,13 @@ import { cleanup } from './generic'
 
 // ----------------------------------------------------------------------------------------------- php -l
 
-/** `php -l`: the syntax errors once each, and a count of the files that passed. */
+/** `php -l`: the syntax errors once each, and a count of the files that passed. A line it does not know leaves all as printed. */
 function lint(input: { text: string }): FilterResult {
   const lines = linesOf(input.text)
   const passed = lines.filter(l => l.startsWith('No syntax errors detected in ')).length
-  const errors = [...new Set(lines.filter(l => /(Parse|Fatal) error:/.test(l)).map(l => l.replace(/^PHP /, '').replace(/\s+/g, ' ').trim()))]
+  const found = lines.filter(l => /(Parse|Fatal) error:/.test(l))
+  if (lines.some(l => l.trim() !== '' && !/^(No syntax errors detected in |Errors parsing )/.test(l) && !found.includes(l))) return cleanup(input.text)
+  const errors = [...new Set(found.map(l => l.replace(/^PHP /, '').replace(/\s+/g, ' ').trim()))]
   return whole([...errors, `php -l: ${plural(passed, 'file')} without syntax errors${errors.length > 0 ? `, ${plural(errors.length, 'error')}` : ''}`])
 }
 
@@ -20,7 +22,10 @@ const php = (input: { args: string[]; text: string }): FilterResult => (hasArg(i
  * PHPUnit, Pest, ParaTest and `artisan test` lines that report nothing: the header, the runtime, the
  * progress rows, passing tests and the timing.
  */
-const RUNNER_NOISE = /^(PHPUnit \d|ParaTest v?\d|Runtime:|Configuration:|Random Seed:|Processes:|Time: [\d:.]+, Memory:|Duration:|[.FEWRSIND]+\s+\d+ \/ \d+ \(\s*\d+%\)$|PASS\s|✓|✔|- )/
+const RUNNER_NOISE = /^(PHPUnit \d|ParaTest v?\d|Runtime:|Configuration:|Random Seed:|Processes:|Time: [\d:.]+, Memory:|Duration:|[.FEWRSIND]+\s+\d+ \/ \d+ \(\s*\d+%\)$|PASS\s|✓|✔)/
+
+/** A skipped test in Pest's list, `  - it waits`; a removed row of a failure's diff has no indent or more spaces after its dash. */
+const SKIPPED = /^\s+- \S/
 
 /** A numbered failure (`1) App\UserTest::testEmail`) or a Pest failure heading. */
 const FAILURE_HEAD = /^(\d+\) \S+|FAILED\s|⨯|✗|×)/
@@ -41,7 +46,7 @@ function failuresOf(lines: string[]): { lines: string[]; over: number } {
 function phpTests(input: { text: string }): FilterResult {
   const lines = linesOf(input.text)
   if (!lines.some(l => /^\s*(OK \(|OK, but|FAILURES!|ERRORS!|Tests:\s)/.test(l))) return cleanup(input.text)
-  const kept = collapseBlanks(lines.filter(l => !RUNNER_NOISE.test(l.trim()) && !isVendorFrame(l))).filter((l, i) => i > 0 || l.trim() !== '')
+  const kept = collapseBlanks(lines.filter(l => !RUNNER_NOISE.test(l.trim()) && !SKIPPED.test(l) && !isVendorFrame(l))).filter((l, i) => i > 0 || l.trim() !== '')
   const c = failuresOf(kept)
   return { text: [...c.lines, ...(c.over > 0 ? [`… +${c.over} more failures`] : [])].join('\n'), elided: c.over > 0 || lines.some(isVendorFrame) }
 }
@@ -148,13 +153,14 @@ function tableLine(t: Table, line: string): void {
 function phpstanTable(text: string): FilterResult {
   const t: Table = { files: new Map(), file: '', tip: false, other: [] }
   for (const line of linesOf(text)) tableLine(t, line)
-  if (t.verdict === undefined) return cleanup(text)
+  // A verdict of `[ERROR]` with no row this reads is no clean run, so it stays as phpstan wrote it.
+  if (t.verdict === undefined || (t.verdict.startsWith('[ERROR]') && t.files.size === 0)) return cleanup(text)
   const rows = [...t.files].flatMap(([file, errors]) => fileErrors(file, errors.map(e => ({ line: Number(e.line), message: e.message.join(' '), identifier: e.identifier }))))
   const c = capped(rows, CAP_INVENTORY, 'lines')
   const total = [...t.files.values()].reduce((n, e) => n + e.length, 0)
   const head = total === 0 ? 'phpstan: no errors' : `phpstan: ${plural(total, 'error')} in ${plural(t.files.size, 'file')}`
   const cut = [...t.files.values()].some(e => e.length > CAP_WARNINGS)
-  return { text: [...t.other, ...c.lines, head].join('\n'), elided: c.elided || cut }
+  return { text: [...t.other, ...c.lines, head].join('\n'), elided: c.elided || cut || text.includes('💡') }
 }
 
 /** A phpstan run: its JSON report when the arguments asked for one, else its table report. */

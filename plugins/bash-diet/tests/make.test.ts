@@ -50,4 +50,10 @@ describe('make', () => {
     expect(planned('make build', vite, 0)).toEqual({ text: vite.trimEnd(), elided: false })
     expect(planFor('make check')?.family).toBe('make')
   })
+
+  // README, the make row: the compiler source excerpts go, and every other line stays.
+  test('the rows of a table a target prints are no source excerpt', () => {
+    const rows = ' id | name\n----+------\n  1 | ada\n  2 | bob\n(2 rows)'
+    expect(planned('make users', rows, 0).text).toBe(rows)
+  })
 })

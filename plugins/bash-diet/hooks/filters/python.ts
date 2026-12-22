@@ -13,10 +13,18 @@ const MAX_FAILURES = 10
  */
 const RULE = /^(=+|_+) (.*?) (?:=+|_+)$/
 
-type Report = { sections: Map<string, string[]>; current?: string; summary: string[] }
+/** A run as read so far; `lost` is whether a line outside every section was more than pytest's header and progress. */
+type Report = { sections: Map<string, string[]>; current?: string; summary: string[]; lost: boolean }
+
+/** The section that opens a run, and the one that repeats each warning; only the full output keeps the second. */
+const SESSION = 'test session starts'
+const WARNINGS = 'warnings summary'
+
+/** pytest's session header and its progress: the rows of dots, or a test with its verdict under `-v`. */
+const SESSION_LINE = /^(platform |cachedir: |rootdir: |configfile: |testpaths: |plugins: |asyncio: |collecting |collected \d|bringing up nodes|created: \d|\d+ workers? \[|[^\s:]+::.* (PASSED|FAILED|ERROR)\b|(\S+ )?[.FEsxXpP]+\s*(\[\s*\d+%\])?$)/
 
 /** The result line: `2 failed, 1 passed in 0.01s`, inside a rule by default and bare under `-q`. */
-const RESULT = /\d+ (passed|failed|errors?|skipped|deselected|xfailed|xpassed|warnings?)\b.* in [\d.]+s|no tests ran/
+const RESULT = /^(\d+ (passed|failed|errors?|skipped|deselected|xfailed|xpassed|warnings?)\b.* in [\d.]+s|no tests ran)/
 
 /** A `=== name ===` rule: the result line, or the start of a section. */
 function sectionRule(r: Report, name: string): void {
@@ -29,11 +37,18 @@ function sectionRule(r: Report, name: string): void {
   r.sections.set(name, [])
 }
 
-function reportLine(r: Report, line: string): void {
+/** The title of a `===` rule, or a bare result line; undefined for every other line. */
+function titleOf(line: string): string | undefined {
   const rule = RULE.exec(line)
-  if (rule?.[1]?.startsWith('=')) return sectionRule(r, rule[2] ?? '')
-  if (rule === null && RESULT.test(line) && !line.startsWith(' ')) return sectionRule(r, line.trim())
-  if (r.current !== undefined) r.sections.get(r.current)?.push(line)
+  if (rule === null) return RESULT.test(line) && !line.startsWith(' ') ? line.trim() : undefined
+  return line.startsWith('=') ? rule[2] : undefined
+}
+
+function reportLine(r: Report, line: string): void {
+  const title = titleOf(line)
+  if (title !== undefined) return sectionRule(r, title)
+  if (r.current !== undefined && r.current !== SESSION) r.sections.get(r.current)?.push(line)
+  else if (line.trim() !== '' && !SESSION_LINE.test(line)) r.lost = true
 }
 
 /** The failure sections cut to `MAX_FAILURES` tests. */
@@ -44,16 +59,19 @@ function failures(lines: string[]): { lines: string[]; elided: boolean } {
   return { lines: [...lines.slice(0, end), `… +${starts.length - MAX_FAILURES} more failures`], elided: true }
 }
 
-/** A pytest run: the failure and error sections, the short summary, and the result line; progress dots go. */
+/**
+ * A pytest run: every section but the header and the warnings, so the failures, the short summary and a
+ * report the arguments asked for (coverage, durations), then the result line; progress dots go.
+ */
 function pytest(input: { text: string }): FilterResult {
-  const r: Report = { sections: new Map(), summary: [] }
+  const r: Report = { sections: new Map(), summary: [], lost: false }
   for (const line of linesOf(input.text)) reportLine(r, line)
   if (r.summary.length === 0) return cleanup(input.text)
-  const kept = ['ERRORS', 'FAILURES', 'short test summary info'].filter(k => r.sections.has(k))
-  let elided = false
+  let elided = r.lost || r.sections.has(WARNINGS)
   const out: string[] = []
-  for (const name of kept) {
-    const body = name === 'FAILURES' ? failures(r.sections.get(name) ?? []) : { lines: r.sections.get(name) ?? [], elided: false }
+  for (const [name, lines] of r.sections) {
+    if (name === SESSION || name === WARNINGS) continue
+    const body = name === 'FAILURES' ? failures(lines) : { lines, elided: false }
     out.push(`== ${name} ==`, ...body.lines)
     elided ||= body.elided
   }
@@ -93,13 +111,18 @@ function ruffFull(lines: string[]): Issue[] {
 const ruffConcise = (lines: string[]): Issue[] =>
   lines.map(l => RUFF_LINE.exec(l)).filter(m => m !== null).map(m => ({ file: m[1] ?? '', code: m[2] ?? '', text: m[3] ?? '' }))
 
+/**
+ * A ruff run grouped by rule. Only ruff's own clean line or an empty JSON report says there are no issues:
+ * `ruff rule`, `ruff config` and `--version` also end with 0 and hold no row this reads.
+ */
 function ruff(input: { args: string[]; text: string; exitCode: number }): FilterResult {
   if (input.args[0] === 'format' || hasArg(input.args, '--statistics', '--show-fixes')) return cleanup(input.text)
   const fromJson = input.text.trimStart().startsWith('[') ? ruffJson(input.text) : undefined
   const lines = linesOf(input.text)
   const issues = fromJson ?? [...ruffConcise(lines), ...ruffFull(lines)]
-  if (issues.length === 0) return input.exitCode === 0 ? whole(['ruff: no issues']) : cleanup(input.text)
-  return byRule(issues, 'ruff')
+  if (issues.length > 0) return byRule(issues, 'ruff')
+  const clean = input.exitCode === 0 && (fromJson !== undefined || input.text.trim() === 'All checks passed!')
+  return clean ? whole(['ruff: no issues']) : cleanup(input.text)
 }
 
 /** `path:12: error: Message  [code]` */
@@ -148,18 +171,27 @@ function pylint(input: { text: string }): FilterResult {
 
 // ------------------------------------------------------------------------------------------ packages
 
-/** `pip list`: `Package Version` rows as one `name version` list. */
+/** A pip table's rows as cells, and the warnings printed around it; pip's notice of a new release goes. */
+function pipTable(text: string): { rows: string[][]; said: string[] } {
+  const lines = linesOf(text).filter(l => !/^(Package\s+Version|-{3,}|\[notice\])/.test(l) && l.trim() !== '')
+  const isSaid = (l: string): boolean => /^(WARNING|DEPRECATION|ERROR): /.test(l)
+  return { rows: lines.filter(l => !isSaid(l)).map(l => l.trim().split(/\s+/)), said: lines.filter(isSaid) }
+}
+
+/** `pip list`: `Package Version` rows as one `name version` list; the full output keeps any other column. */
 function pipList(input: { text: string }): FilterResult {
-  const rows = linesOf(input.text).filter(l => !/^(Package|-{3,})/.test(l) && l.trim() !== '')
-  const c = capped(rows.map(r => r.trim().split(/\s+/).slice(0, 2).join(' ')), CAP_INVENTORY, 'packages')
-  return { text: [`${plural(rows.length, 'package')}:`, ...c.lines].join('\n'), elided: c.elided }
+  const { rows, said } = pipTable(input.text)
+  if (rows.length === 0) return cleanup(input.text)
+  const c = capped(rows.map(r => r.slice(0, 2).join(' ')), CAP_INVENTORY, 'packages')
+  return { text: [...said, `${plural(rows.length, 'package')}:`, ...c.lines].join('\n'), elided: c.elided || rows.some(r => r.length > 2) }
 }
 
 /** `pip list --outdated`: `name current → latest`. */
 function pipOutdated(input: { text: string }): FilterResult {
-  const rows = linesOf(input.text).filter(l => !/^(Package|-{3,})/.test(l) && l.trim() !== '')
-  const c = capped(rows.map(r => { const [n, cur, latest] = r.trim().split(/\s+/); return `${n} ${cur} → ${latest}` }), CAP_LIST, 'packages')
-  return { text: [`${plural(rows.length, 'outdated package')}:`, ...c.lines].join('\n'), elided: c.elided }
+  const { rows, said } = pipTable(input.text)
+  if (rows.length === 0) return cleanup(input.text)
+  const c = capped(rows.map(([name, current, latest]) => `${name} ${current} → ${latest}`), CAP_LIST, 'packages')
+  return { text: [...said, `${plural(rows.length, 'outdated package')}:`, ...c.lines].join('\n'), elided: c.elided }
 }
 
 /** An install: resolving, downloading and already-satisfied lines go; what changed and every error stay. */

@@ -100,7 +100,11 @@ function rspecText(lines: string[]): FilterResult {
 /** An rspec run: its JSON report when the arguments asked for one, else its text report. */
 function rspec(input: { text: string }): FilterResult {
   const report = jsonAfter<RspecReport>(input.text, '{"version"')
-  if (report !== undefined) return rspecJson(report)
+  if (report !== undefined) {
+    const r = rspecJson(report)
+    // Lines the examples printed above the report stay in the full output only.
+    return { ...r, elided: r.elided || !input.text.trimStart().startsWith('{"version"') }
+  }
   const lines = linesOf(input.text)
   return lines.some(l => RSPEC_SUMMARY.test(l)) ? rspecText(lines) : cleanup(input.text)
 }
