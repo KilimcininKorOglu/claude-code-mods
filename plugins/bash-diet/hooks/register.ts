@@ -196,15 +196,13 @@ async function applyEnabled($: EngineInterface, state: State, enabled: boolean):
 const NEW_CONVERSATION: readonly string[] = ['clear', 'resume', 'fork']
 
 /**
- * Begins the counts again for the conversation the engine names now: the saving records are kept per session
- * id, and a count carried over would mix two conversations. A compaction keeps the id and its counts. No
- * record is written until the new id is read, since it would go into the old conversation's file.
+ * Begins the counts again for the conversation `sessionId`: the saving records are kept per session id, and a
+ * count carried over would mix two conversations. A compaction keeps the id and its counts. The id is the
+ * event's, because $.session.id() still answers the conversation left behind on a resume and a fork.
  */
-async function followSession($: EngineInterface, state: State): Promise<void> {
+async function followSession($: EngineInterface, state: State, sessionId: string): Promise<void> {
   Object.assign(state, { calls: 0, rawChars: 0, shownChars: 0, records: [], seeded: false, logged: undefined })
-  const g = state.gain
-  state.gain = undefined
-  if (g !== undefined) state.gain = { ...g, sessionId: await $.session.id() }
+  if (state.gain !== undefined) state.gain = { ...state.gain, sessionId }
   if (!state.enabled) return
   await seedGain($, state)
   await showGain($, state)
@@ -941,7 +939,7 @@ export const register: Register = on => {
     const r = await next(e)
     await readSettings($, state)
     if (e.agent_id === undefined) {
-      if (NEW_CONVERSATION.includes(e.source)) await followSession($, state)
+      if (NEW_CONVERSATION.includes(e.source)) await followSession($, state, e.session_id)
       state.noteOwed = !state.enabled
     }
     return state.enabled ? { ...r, additionalContext: [...(r.additionalContext ?? []), AWARENESS] } : r

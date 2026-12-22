@@ -1463,13 +1463,32 @@ describe('bash-diet', () => {
     await $.classic.SessionStart({ source: 'compact' } as never)
     expect((await $.command.run(run(''))).text).toMatch(/^on · 1 result\(s\) shrunk/)
     w.sid = 's2'
-    await $.classic.SessionStart({ source: 'clear' } as never)
+    await $.classic.SessionStart({ source: 'clear', session_id: 's2' } as never)
     expect((await $.command.run(run(''))).text).toBe('on · no Bash result shrunk yet')
     await bash($, './build.sh')
     expect((await $.command.run(run(''))).text).toMatch(/^on · 1 result\(s\) shrunk/)
     const lines = (name: string) => (w.files.get(`${GAIN_DIR}/${name}`) ?? '').split('\n').filter(l => l !== '')
     expect(lines('2026-09-25-s1.jsonl')).toHaveLength(1)
     expect(lines('2026-09-25-s2.jsonl')).toHaveLength(1)
+  })
+
+  // README point 12: each session's records go into its own file. Measured live: $.session.id() still answers
+  // the conversation left behind while the resume's or the fork's SessionStart runs.
+  test('a resume and a fork record into the file of the conversation they open', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.stdout = NOISY
+    await bash($, './build.sh')
+    w.sid = 's2'
+    await $.classic.SessionStart({ source: 'clear', session_id: 's2' } as never)
+    await $.classic.SessionStart({ source: 'resume', session_id: 's1' } as never)
+    await bash($, './build.sh')
+    expect((await $.command.run(run(''))).text).toMatch(/^on · 2 result\(s\) shrunk/)
+    w.sid = 's1'
+    await $.classic.SessionStart({ source: 'fork', session_id: 's3' } as never)
+    await bash($, './build.sh')
+    const lines = (sid: string) => (w.files.get(`${GAIN_DIR}/2026-09-25-${sid}.jsonl`) ?? '').split('\n').filter(l => l !== '')
+    expect([lines('s1').length, lines('s2').length, lines('s3').length]).toEqual([2, 0, 1])
   })
 
   // AGENTS.md rule 3: a report started while on and turned off before it ends writes nothing.
