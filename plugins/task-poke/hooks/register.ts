@@ -1,6 +1,6 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register, Timer } from 'claude-code'
-import { countLine, countText, isPersonOrigin, namesList, readTurn, signatureOf, streamLine, workedThisTurn, type Tasks } from './tasks'
+import { counted, countLine, isPersonOrigin, namesList, readTurn, signatureOf, streamLine, workedThisTurn, type Count, type Tasks } from './tasks'
 
 /** Pokes sent for one stretch of unfinished tasks, until the person sets another limit. */
 export const DEFAULT_MAX_POKES = 99
@@ -32,38 +32,25 @@ const NO_TOOL = /\bno tool named\b/
 /** The session starts that begin a new conversation; a compaction keeps the one it compacts. */
 const NEW_CONVERSATION: readonly string[] = ['clear', 'resume', 'fork']
 
-type Decision = { kind: 'idle' } | { kind: 'poke' } | { kind: 'limit' }
-
 /**
- * The on/off setting, the limit, the pokes sent since the last user prompt, the last error logged,
- * and the task list of the last reading. The list is kept for a turn the engine's list cannot be read
- * after, because `$.session.messages()` answers the newest messages of a long transcript alone: a task
- * created before that window and never updated inside it is in no later replay of the transcript.
+ * The on/off setting, the count of the running stretch, the last error logged, and the task list of the
+ * last reading. The list is kept for a turn the engine's list cannot be read after, because
+ * `$.session.messages()` answers the newest messages of a long transcript alone: a task created before that
+ * window and never updated inside it is in no later replay of the transcript.
  */
-type State = {
+type State = Count & {
   enabled: boolean
-  max: number
-  pokes: number
-  limitLogged: boolean
   lastError?: string
   /** Why the engine's list could not be read last time, so the same failure is said once. */
   listError?: string
   tasks: Tasks | null
   /** Pokes in a row that moved nothing, and the list as it stood at the last reading. */
   stalls: number
-  stallLogged: boolean
   signature: string
   /** Background tasks in flight when the main loop last stopped, from `classic.Stop` just before `turn.complete`. */
   background: number
   /** The work a turn's end left on a timer. */
   pending?: Timer
-}
-
-/** Decides what to do after a main-loop turn. `pokes` counts the pokes sent since the last user prompt. */
-export function decide(open: number, askedUser: boolean, pokes: number, max: number): Decision {
-  if (open === 0 || askedUser) return { kind: 'idle' }
-  if (pokes >= max) return { kind: 'limit' }
-  return { kind: 'poke' }
 }
 
 /** The limit a `/task-poke limit <word>` argument names, or undefined when it is not one. */
@@ -76,7 +63,7 @@ export function limitOf(arg: string): number | undefined {
 /** The answer of `/task-poke limit <n>`, or of an argument it cannot read. */
 function limitText(limit: number | undefined): string {
   if (limit === undefined) return `limit expects a whole number from ${MIN_LIMIT} to ${MAX_LIMIT}`
-  return `limit ${limit}: at most ${limit} poke(s) go out for one stretch of unfinished tasks`
+  return `limit ${limit}: at most ${counted(limit, 'poke')} for one stretch of unfinished tasks`
 }
 
 /**
@@ -84,13 +71,14 @@ function limitText(limit: number | undefined): string {
  * sidebar closed, and without that mod installed, only a turn that sent a poke writes the line, as
  * before, because a line per turn would fill the transcript.
  */
-async function toCount($: EngineInterface, open: number, pokes: number, max: number, log: boolean): Promise<void> {
+async function toCount($: EngineInterface, state: State, open: number, log: boolean): Promise<void> {
+  const line = countLine(open, state)
   try {
-    if (await $.sidebar.set({ ...SECTION, title: 'task list', lines: [countLine(open, pokes, max)], until: 'session', order: 20 })) return
+    if (await $.sidebar.set({ ...SECTION, title: 'task list', lines: [line], until: 'session', order: 20 })) return
   } catch {
     // The sidebar mod is not installed.
   }
-  if (log) $.ui.log(countText(open, pokes, max))
+  if (log) $.ui.log(line.text)
 }
 
 /** Takes the count down, because a finished list has nothing to show. */
@@ -139,17 +127,30 @@ function later($: EngineInterface, state: State, ms: number, run: () => Promise<
  */
 async function sendPoke($: EngineInterface, state: State, open: number): Promise<void> {
   state.pokes += 1
-  await toCount($, open, state.pokes, state.max, true)
+  state.stopped = false
+  await toCount($, state, open, true)
   const sent = await $.prompt.submit({ text: POKE_TEXT, asUser: true })
   if (sent.drop !== undefined && state.enabled) await toStream($, 'dropped', 'poke dropped', `the poke was dropped: ${sent.drop}`)
 }
 
-/** The limit: the count turns red, and one entry says the pokes stopped. */
-async function atLimit($: EngineInterface, state: State, open: number): Promise<void> {
-  await toCount($, open, state.pokes, state.max, false)
-  if (state.limitLogged) return
-  state.limitLogged = true
-  await toStream($, 'limit', 'pokes stopped', `stopped after ${state.max} pokes with unfinished tasks. Send a prompt to reset the count.`)
+/**
+ * Why no poke goes out for this list, as the key and the text of the entry that says so, or undefined
+ * while one may.
+ */
+function stopReason(state: State): [key: string, text: string] | undefined {
+  if (state.stalls >= MAX_STALLS) {
+    return ['stall', 'stopped after a poke that moved nothing: no task changed status and no tool ran. Send a prompt to start again.']
+  }
+  if (state.pokes < state.max) return undefined
+  return ['limit', `stopped after ${counted(state.pokes, 'poke')} with unfinished tasks. Send a prompt to reset the count.`]
+}
+
+/** The pokes stop here: the count turns red, and one entry says why. The next poke that goes out ends the stop. */
+async function stop($: EngineInterface, state: State, open: number, [key, text]: [string, string]): Promise<void> {
+  const isNew = !state.stopped
+  state.stopped = true
+  await toCount($, state, open, false)
+  if (isNew) await toStream($, key, 'pokes stopped', text)
 }
 
 /**
@@ -160,14 +161,6 @@ async function atLimit($: EngineInterface, state: State, open: number): Promise<
 function trackStall(state: State, signature: string, worked: boolean): void {
   if (state.pokes > 0) state.stalls = signature !== state.signature || worked ? 0 : state.stalls + 1
   state.signature = signature
-}
-
-/** No progress: the pokes stop here, and one entry says why. The limit is not reached. */
-async function atStall($: EngineInterface, state: State, open: number): Promise<void> {
-  await toCount($, open, state.pokes, state.max, false)
-  if (state.stallLogged) return
-  state.stallLogged = true
-  await toStream($, 'stall', 'pokes stopped', 'stopped after a poke that moved nothing: no task changed status and no tool ran. Send a prompt to start again.')
 }
 
 /** Writes the limit the person set; it holds across sessions, because it lives in $.store. */
@@ -189,9 +182,8 @@ async function readLimit($: EngineInterface): Promise<number> {
 function resetCount(state: State): void {
   cancelPending(state)
   state.pokes = 0
-  state.limitLogged = false
+  state.stopped = false
   state.stalls = 0
-  state.stallLogged = false
 }
 
 /** What turning the mod on or off does: the count starts again, and off takes it down. */
@@ -260,37 +252,39 @@ function waitsInBackground(state: State): boolean {
   return waits
 }
 
+/** A list the parser cannot read: each distinct error is reported once. */
+async function unreadable($: EngineInterface, state: State, error: string): Promise<void> {
+  if (error !== state.lastError) await toStream($, 'unreadable', 'task list', `cannot read the task list, no poke is sent: ${error}`)
+  state.lastError = error
+}
+
 /**
  * Reads the task list after a main-loop turn and acts on it. The engine's list is asked at every turn's
  * end, because a subagent can finish a task the main loop's transcript says nothing of (measured). A bad
- * record in it, or in the transcript window, fails every later turn too: each distinct error is reported
- * once, and no poke is sent while the list is unreadable.
+ * record in it, or in the transcript window, fails every later turn too, and no poke is sent while the
+ * list is unreadable.
  */
 async function afterTurn($: EngineInterface, state: State): Promise<void> {
   const messages = await $.session.messages()
   const reading = readTurn(messages, state.tasks, await engineList($, state))
-  if (!reading.ok) {
-    if (reading.error !== state.lastError) await toStream($, 'unreadable', 'task list', `cannot read the task list, no poke is sent: ${reading.error}`)
-    state.lastError = reading.error
-    return
-  }
+  if (!reading.ok) return unreadable($, state, reading.error)
   state.lastError = undefined
   state.tasks = reading.tasks
   // While background work runs, its notification wakes the session; a poke would only buy a "waiting"
   // reply (measured: three in a row while two agents ran), so none is sent and none counts as a stall.
-  if (waitsInBackground(state) && reading.open > 0) return toCount($, reading.open, state.pokes, state.max, false)
+  if (waitsInBackground(state) && reading.open > 0) return toCount($, state, reading.open, false)
   trackStall(state, signatureOf(reading.tasks), workedThisTurn(messages))
-  if (state.stalls >= MAX_STALLS && reading.open > 0) return atStall($, state, reading.open)
-  const decision = decide(reading.open, reading.askedUser, state.pokes, state.max)
-  if (decision.kind === 'limit') return atLimit($, state, reading.open)
-  if (decision.kind === 'idle') return reading.open === 0 ? clearCount($) : toCount($, reading.open, state.pokes, state.max, false)
+  if (reading.open === 0) return clearCount($)
+  if (reading.askedUser) return toCount($, state, reading.open, false)
+  const reason = stopReason(state)
+  if (reason !== undefined) return stop($, state, reading.open, reason)
   later($, state, 0, () => sendPoke($, state, reading.open))
 }
 
 export const register: Register = on => {
   const state: State = {
-    enabled: true, max: DEFAULT_MAX_POKES, pokes: 0, limitLogged: false, tasks: null,
-    stalls: 0, stallLogged: false, signature: '', background: 0,
+    enabled: true, max: DEFAULT_MAX_POKES, pokes: 0, stopped: false, tasks: null,
+    stalls: 0, signature: '', background: 0,
   }
 
   on('session.start', async ($, e, next) => {

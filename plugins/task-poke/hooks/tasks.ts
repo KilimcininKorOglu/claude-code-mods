@@ -191,20 +191,25 @@ const part = (text: string, kind: Tone | undefined): Part => (kind === undefined
 /** A line made of parts, its `text` their texts joined. */
 const partsLine = (parts: Part[]): Line => ({ text: parts.map(p => p.text).join(''), parts })
 
+/** How far the pokes of one stretch are: those sent, the limit, and whether they stopped. */
+export type Count = { pokes: number; max: number; stopped: boolean }
+
 /** The poke count's colour: red once the pokes stopped, yellow at the last one, green below. */
-export function countTone(pokes: number, max: number): 'ok' | 'warn' | 'error' {
-  if (pokes >= max) return 'error'
-  return pokes >= max - 1 ? 'warn' : 'ok'
+export function countTone({ pokes, max, stopped }: Count): 'ok' | 'warn' | 'error' {
+  if (stopped) return 'error'
+  return pokes >= max ? 'warn' : 'ok'
 }
 
-/** The count as the transcript reads it: `2 unfinished tasks, poke 1/99`. */
-export function countText(open: number, pokes: number, max: number): string {
-  return countLine(open, pokes, max).text
-}
+/** A number with its noun: `1 poke`, `2 pokes`. */
+export const counted = (n: number, noun: string): string => `${n} ${noun}${n === 1 ? '' : 's'}`
 
-/** The count as the sidebar draws it: only `poke N/M` coloured, the unfinished tasks in the default colour. */
-export function countLine(open: number, pokes: number, max: number): Line {
-  return partsLine([part(`${open} unfinished task${open === 1 ? '' : 's'}, `, undefined), part(`poke ${pokes}/${max}`, countTone(pokes, max))])
+/**
+ * The count: `2 unfinished tasks, poke 1/99`, and `, stopped` once no more go out, because the transcript
+ * shows no colour. The sidebar colours the poke part alone.
+ */
+export function countLine(open: number, count: Count): Line {
+  const poke = `poke ${count.pokes}/${count.max}${count.stopped ? ', stopped' : ''}`
+  return partsLine([part(`${counted(open, 'unfinished task')}, `, undefined), part(poke, countTone(count))])
 }
 
 /**

@@ -11,7 +11,7 @@ import type {
 } from 'claude-code'
 
 import { DEFAULT_MAX_POKES, MAX_STALLS, limitOf } from '../hooks/register'
-import { countLine, countText, isPersonOrigin, streamLine, tasksOfList } from '../hooks/tasks'
+import { countLine, isPersonOrigin, streamLine, tasksOfList } from '../hooks/tasks'
 
 test('an empty TaskList answer is the empty list, so a task the engine deleted leaves the count', () => {
   expect(tasksOfList('No tasks found')).toEqual(new Map())
@@ -445,7 +445,7 @@ describe('task-poke', () => {
     for (const bad of ['0', '1000', 'many', '']) expect(limitOf(bad), bad).toBe(undefined)
     expect(limitOf('2')).toBe(2)
     expect((await $.command.run(run('limit x'))).text).toBe('limit expects a whole number from 1 to 999')
-    expect((await $.command.run(run('limit 2'))).text).toBe('limit 2: at most 2 poke(s) go out for one stretch of unfinished tasks')
+    expect((await $.command.run(run('limit 2'))).text).toBe('limit 2: at most 2 pokes for one stretch of unfinished tasks')
     for (let i = 0; i < 4; i += 1) {
       await $.turn.complete(turn())
       await w.clock.settle()
@@ -523,10 +523,10 @@ describe('task-poke', () => {
       await $.turn.complete(turn())
       await w.clock.settle()
     }
-    // One entry per turn, plus the limit entry: green up to the last poke, then yellow, then red.
+    // One line per turn, plus the limit entry: green below the last poke, yellow at it, red once the pokes stopped.
     const kinds = bar.sections.map(s => s.lines[0]?.parts?.at(-1)?.kind ?? s.lines[0]?.kind)
-    expect(kinds.slice(0, DEFAULT_MAX_POKES - 2)).toEqual(Array.from({ length: DEFAULT_MAX_POKES - 2 }, () => 'ok'))
-    expect(kinds.slice(DEFAULT_MAX_POKES - 2)).toEqual(['warn', 'error', 'error', 'error', 'error'])
+    expect(kinds.slice(0, DEFAULT_MAX_POKES - 1)).toEqual(Array.from({ length: DEFAULT_MAX_POKES - 1 }, () => 'ok'))
+    expect(kinds.slice(DEFAULT_MAX_POKES - 1)).toEqual(['warn', 'error', 'error', 'error'])
     const stopped = bar.sections.filter(s => s.key === 'limit')
     expect(stopped).toHaveLength(1)
     expect(stopped[0]?.until).toBe('stream')
@@ -540,8 +540,35 @@ describe('task-poke', () => {
       parts: [{ text: 'cannot read the task list, no poke is sent:', kind: 'error' }, { text: ' bad record' }],
     })
     expect(streamLine('stopped after 99 pokes with unfinished tasks.')).toEqual({ text: 'stopped after 99 pokes with unfinished tasks.', kind: 'error' })
-    expect(countText(1, 99, 99)).toBe('1 unfinished task, poke 99/99')
-    expect(countLine(1, 99, 99).parts?.at(-1)).toEqual({ text: 'poke 99/99', kind: 'error' })
+    expect(countLine(1, { pokes: 99, max: 99, stopped: false }).text).toBe('1 unfinished task, poke 99/99')
+  })
+
+  withSidebar('a stop before the limit is red too, and every stop gets its own entry', async ($, on) => {
+    const w = world(on, {}, { limit: 1 })
+    const bar: Bar = { open: true, sections: [], cleared: [] }
+    seatSidebar(on, bar)
+    const turns = async (n: number): Promise<void> => {
+      for (let i = 0; i < n; i += 1) {
+        await $.turn.complete(turn())
+        await w.clock.settle()
+      }
+    }
+    w.setMessages(working(todoWrite('pending')))
+    await $.session.start(session)
+    await turns(3)
+    // A higher limit lets one more poke out, and the second stop is said as the first one was.
+    await $.command.run(run('limit 2'))
+    await turns(3)
+    expect(bar.sections.filter(s => s.key === 'limit').map(s => s.lines[0]?.text)).toEqual([
+      'stopped after 1 poke with unfinished tasks. Send a prompt to reset the count.',
+      'stopped after 2 pokes with unfinished tasks. Send a prompt to reset the count.',
+    ])
+    await $.command.run(run('limit 99'))
+    await $.prompt.submit(typed())
+    w.setMessages([todoWrite('pending'), prompted()])
+    await turns(2)
+    expect(bar.sections.filter(s => s.key === 'stall')).toHaveLength(1)
+    expect(bar.sections.filter(s => s.key === 'pokes').at(-1)?.lines[0]?.parts?.at(-1)).toEqual({ text: 'poke 1/99, stopped', kind: 'error' })
   })
 
   withSidebar('a finished list takes the count down', async ($, on) => {
@@ -705,7 +732,7 @@ describe('task-poke', () => {
     await w.clock.settle()
     await $.turn.complete(turn())
     await w.clock.settle()
-    expect(w.logs.filter(l => l.includes('stopped after 1 pokes'))).toHaveLength(1)
+    expect(w.logs.filter(l => l.includes('stopped after 1 poke '))).toHaveLength(1)
     // Measured: while the resume starts, the engine still answers the list of the conversation left behind.
     w.taskRows = [{ id: '1', status: 'pending' }]
     await $.classic.SessionStart(sessionSwitch('resume'))
