@@ -6,6 +6,8 @@
 /** The output a filter reads: stdout and stderr as the model would have read them, and the exit code. */
 export type FilterInput = {
   args: string[]
+  /** The subcommand, which `args` does not hold: a filter keyed by its tool alone reads it here. */
+  sub?: string
   /** stdout, then stderr after a newline when there is any: the text the model would have read. */
   text: string
   exitCode: number
@@ -42,7 +44,18 @@ export const CAP_WARNINGS = 10
 const ESC = String.fromCharCode(27)
 const BEL = String.fromCharCode(7)
 
-/** The index after an escape sequence that starts at `at`: CSI (`ESC [ ... final`), OSC (`ESC ] ... BEL`), or two bytes. */
+/**
+ * The index after an OSC sequence (`ESC ] ... BEL`, or `ESC \` at its end). One that was cut short ends at
+ * its line or at the next escape, so the text after it stays.
+ */
+function oscEnd(text: string, at: number): number {
+  let i = at + 2
+  while (i < text.length && text[i] !== BEL && text[i] !== ESC && text[i] !== '\n') i += 1
+  if (text[i] === BEL) return i + 1
+  return text[i] === ESC && text[i + 1] === '\\' ? i + 2 : i
+}
+
+/** The index after an escape sequence that starts at `at`: CSI (`ESC [ ... final`), OSC, or two bytes. */
 function sequenceEnd(text: string, at: number): number {
   const kind = text[at + 1]
   if (kind === '[') {
@@ -50,12 +63,7 @@ function sequenceEnd(text: string, at: number): number {
     while (i < text.length && !/[@-~]/.test(text[i] ?? '')) i += 1
     return i + 1
   }
-  if (kind === ']') {
-    const bel = text.indexOf(BEL, at)
-    const st = text.indexOf(`${ESC}\\`, at + 2)
-    const ends = [bel < 0 ? Infinity : bel + 1, st < 0 ? Infinity : st + 2]
-    return Math.min(text.length, ...ends)
-  }
+  if (kind === ']') return oscEnd(text, at)
   return at + (kind === '(' || kind === ')' ? 3 : 2)
 }
 
@@ -136,9 +144,12 @@ export function collapseBlanks(lines: string[]): string[] {
   return lines.filter((l, i) => l.trim() !== '' || (i > 0 && (lines[i - 1] ?? '').trim() !== ''))
 }
 
-/** Whether any argument is one of `names` or starts with one of them followed by `=`. */
+/**
+ * Whether any argument is one of `names`, starts with one of them followed by `=`, or is a one-letter name
+ * with more letters or its value attached (`-vv`, `-n5`, `-Sfoo`).
+ */
 export function hasArg(args: string[], ...names: string[]): boolean {
-  return args.some(a => names.some(n => a === n || a.startsWith(`${n}=`)))
+  return args.some(a => names.some(n => a === n || a.startsWith(`${n}=`) || (/^-[a-zA-Z]$/.test(n) && a.startsWith(n))))
 }
 
 /** Whether the arguments hold `--verbose`, `-v`, or a short-option bundle with `v` in it (`-rv`, `-sfv`). */

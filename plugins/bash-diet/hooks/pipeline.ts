@@ -2,7 +2,7 @@ import { BUILTIN_RULES } from './builtin-rules'
 import { read, type Target } from './command'
 import { applyRule, ruleFor, type Rule } from './dsl'
 import type { Filter, FilterResult } from './filters/common'
-import { GENERIC } from './filters/generic'
+import { cleanup, GENERIC } from './filters/generic'
 import { filterFor } from './filters/index'
 import { baseName, classify, type Classified } from './rules'
 
@@ -43,6 +43,16 @@ export function planFor(command: string, rules: readonly Rule[] = []): Plan | un
   return targetPlan(reading.target, rules)
 }
 
+/**
+ * A filter of the mod's own whose empty text stands only for an empty output: where it left nothing, the
+ * model reads the cleaned output instead, because a blank result says the command printed nothing. A rule
+ * of the person's may leave nothing on purpose.
+ */
+const neverBlank = (run: Filter['run']): Filter['run'] => input => {
+  const r = run(input)
+  return r.text.trim() === '' ? cleanup(input.text) : r
+}
+
 /** A plan that runs a data rule; a rule asks for no flags and no variables. */
 function rulePlan(rule: Rule, target: Target): Plan {
   return { family: `${rule.source} rule ${rule.name}`, filter: { run: input => applyRule(rule, input.text, input.exitCode) }, args: target.words.slice(1), flags: [], env: [], target, nameEnd: -1 }
@@ -60,7 +70,9 @@ function targetPlan(target: Target, rules: readonly Rule[]): Plan | undefined {
   const filter = c === undefined ? undefined : filterFor(c)
   if (c !== undefined && filter !== undefined) return tablePlan(c, filter, target)
   const builtin = ruleFor(BUILTIN_RULES, target.words)
-  return builtin === undefined ? { ...OTHER(target.words.slice(1)), target } : rulePlan(builtin, target)
+  if (builtin === undefined) return { ...OTHER(target.words.slice(1)), target }
+  const plan = rulePlan(builtin, target)
+  return { ...plan, filter: { run: neverBlank(plan.filter.run) } }
 }
 
 /** A plan that runs a table's filter, with the flags and variables it asks for when the command may take them. */
@@ -68,7 +80,7 @@ function tablePlan(c: Classified, filter: Filter, target: Target): Plan {
   const flags = target.canAddFlags ? (filter.flags?.(c.args) ?? []) : []
   const env = target.canAddEnv ? (filter.env?.(c.args) ?? []) : []
   const family = c.sub === '' ? c.tool : `${c.tool} ${c.sub}`
-  return { family, filter, args: c.args, flags, env, target, nameEnd: c.nameEnd }
+  return { family, filter: { ...filter, run: neverBlank(input => filter.run({ ...input, sub: c.sub })) }, args: c.args, flags, env, target, nameEnd: c.nameEnd }
 }
 
 /**
