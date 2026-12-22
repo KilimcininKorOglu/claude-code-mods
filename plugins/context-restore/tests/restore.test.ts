@@ -1,6 +1,6 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 
-import { appendedNote, bareError, bodyOfFile, changedLog, currentLog, fitsArguments, isStale, rereadLog, rulePathsOf, skillFileOf, withCurrent } from '../hooks/restore'
+import { appendedNote, argumentNames, bareError, bodyOfFile, changedLog, currentLog, isStale, rereadLog, rulePathsOf, skillDirOf, withCurrent } from '../hooks/restore'
 
 tier('user')
 
@@ -9,55 +9,78 @@ const COMMAND = 'PROBE-COMMAND-BODY: reply with the single word: commanded.\n'
 const PATH = '/tmp/ctxprobe/skills/probe-skill/SKILL.md'
 
 describe('restore', () => {
-  test('a skill names its file in its first line, a command names none', () => {
-    expect(skillFileOf(SKILL)).toBe(PATH)
-    expect(skillFileOf(COMMAND)).toBe(undefined)
+  test('a skill names its directory in its first line, a command names none', () => {
+    expect(skillDirOf(SKILL)).toBe('/tmp/ctxprobe/skills/probe-skill')
+    expect(skillDirOf(COMMAND)).toBe(undefined)
   })
 
   test('a file reads as the engine hands it: no frontmatter, a skill with its directory first', () => {
     const file = '---\nname: probe-skill\ndescription: x\n---\n\nPROBE-SKILL-BODY-START\nReply with the single word: skilled.\nPROBE-SKILL-BODY-END\n'
-    expect(bodyOfFile(file, '/tmp/ctxprobe/skills/probe-skill')).toBe(SKILL)
-    expect(bodyOfFile('---\ndescription: x\n---\n\n' + COMMAND)).toBe(COMMAND)
+    expect(bodyOfFile(file, SKILL)).toBe(SKILL)
+    expect(bodyOfFile('---\ndescription: x\n---\n\n' + COMMAND, COMMAND)).toBe(COMMAND)
   })
 
-  test('a file with no placeholder that reads as the engine\'s text is current, whatever its time', () => {
-    expect(isStale(SKILL, SKILL, true)).toBe(false)
-  })
-
-  test('a file with no placeholder that differs from the engine\'s text is newer, whatever its time', () => {
-    expect(isStale(SKILL, SKILL.replace('skilled', 'CHANGED'), false)).toBe(true)
-  })
+  // Each pair is a file and the text the engine handed out for it, recorded from a live session.
+  const recorded: [string, string, string][] = [
+    ['CRLF line ends', '---\r\ndescription: probe\r\n---\r\n\r\nCRLF line one\r\nline two\r\nReply ok.\n', 'CRLF line one\r\nline two\r\nReply ok.\n'],
+    ['a byte order mark', '\uFEFF---\ndescription: probe\n---\n\nBOM Reply ok.\n', 'BOM Reply ok.\n'],
+    ['a byte order mark and no frontmatter', '\uFEFFBOMNOFM reply ok.\n', '\uFEFFBOMNOFM reply ok.\n'],
+    ['an empty frontmatter', '---\n---\nEMPTYFM Reply ok.\n', 'EMPTYFM Reply ok.\n'],
+    ['no frontmatter', '\n\nNOFM Reply ok.\n', '\n\nNOFM Reply ok.\n'],
+    ['blanks after the dashes and before the text', '--- \ndescription: probe\n--- \n\n  indented SPACEFM Reply ok.\n', 'indented SPACEFM Reply ok.\n'],
+    ['three dashes inside the frontmatter', '---\ndescription: a --- b\n---\n\nDASH reply ok.\n', 'b\n---\n\nDASH reply ok.\n'],
+    ['a frontmatter that is never closed', '---\nname: only open\n\nNOCLOSE reply ok.\n', '---\nname: only open\n\nNOCLOSE reply ok.\n'],
+  ]
+  for (const [what, file, engine] of recorded) {
+    test(`an unchanged file with ${what} is current`, () => {
+      expect(isStale(engine, bodyOfFile(file, engine))).toBe(false)
+      expect(isStale(engine, bodyOfFile(file.replace(/(ok)\.\n$/, 'no.\n'), engine))).toBe(true)
+    })
+  }
 
   test('the arguments of a call of a file with no placeholder are left out of the comparison', () => {
-    // The engine adds the arguments after the file's text (measured on 2.1.280 with the no-ai skill).
+    // The engine adds the arguments after the file's text (measured with the no-ai skill).
     const called = `${SKILL}\n\nARGUMENTS: the README`
-    expect(isStale(called, SKILL, true)).toBe(false)
-    expect(isStale(called, SKILL.replace('skilled', 'CHANGED'), false)).toBe(true)
+    expect(isStale(called, SKILL)).toBe(false)
+    expect(isStale(called, SKILL.replace('skilled', 'CHANGED'))).toBe(true)
   })
 
   test('a file with no placeholder whose own text holds an ARGUMENTS line is current when called without arguments', () => {
     const file = `${SKILL}\n\nARGUMENTS: none here, this line belongs to the file\n`
-    expect(isStale(file, file, true)).toBe(false)
-    expect(isStale(`${file}\n\nARGUMENTS: the README`, file, true)).toBe(false)
-    expect(isStale(file, file.replace('belongs', 'CHANGED'), false)).toBe(true)
+    expect(isStale(file, file)).toBe(false)
+    expect(isStale(`${file}\n\nARGUMENTS: the README`, file)).toBe(false)
+    expect(isStale(file, file.replace('belongs', 'CHANGED'))).toBe(true)
   })
 
-  test('a file with a positional or variable placeholder is newer once written since the start', () => {
-    const file = 'Review $1 in ${CLAUDE_PLUGIN_ROOT} and report.\n'
-    expect(isStale('Review src/a.ts in /p and report.\n', file, false)).toBe(false)
-    expect(isStale('Review src/a.ts in /p and report.\n', file, true)).toBe(true)
+  // The placeholders the engine fills in, as Claude Code documents them; each text is what the engine made of the file.
+  const filled: [string, string, string, unknown][] = [
+    ['$ARGUMENTS', 'Review $ARGUMENTS and report.\n', 'Review src/a.ts and report.\n', undefined],
+    ['$ARGUMENTS with no argument given', 'Topic: $ARGUMENTS\nReport.\n', 'Topic: \nReport.\n', undefined],
+    ['an indexed argument', 'First $ARGUMENTS[0] then $ARGUMENTS[1].\n', 'First a then b.\n', undefined],
+    ['a positional argument', 'Fix $0 in $1 now.\n', 'Fix a in b now.\n', undefined],
+    ['named arguments', 'Fix $issue on $branch, not $other.\n', 'Fix 42 on main, not $other.\n', 'issue branch'],
+    ['named arguments given as a list', 'Fix $issue of $issues.\n', 'Fix 42 of 43.\n', ['issue', 'issues']],
+    ['an escaped argument', 'Keep \\$1 and \\$ARGUMENTS.\n', 'Keep $1 and $ARGUMENTS.\n', undefined],
+    ['a variable', 'Read ${CLAUDE_SKILL_DIR}/a.md and ${UNKNOWN_VAR} now.\n', 'Read /s/a.md and ${UNKNOWN_VAR} now.\n', undefined],
+    ['a command in line', 'On !`git branch` and x!`echo glued` end.\n', 'On main and x!`echo glued` end.\n', undefined],
+    ['a command block', 'State:\n```!\ngit status\ngit log\n```\nReport.\n', 'State:\nclean\nabc fix\nReport.\n', undefined],
+  ]
+  for (const [what, file, engine, declared] of filled) {
+    test(`a file with ${what} is current while its own words are the engine's, and changed once one differs`, () => {
+      const names = argumentNames(declared)
+      expect(isStale(engine, file, names)).toBe(false)
+      expect(isStale(engine, file.replace(/\w(\W*)$/, 'X$1'), names)).toBe(true)
+      expect(isStale(engine, `New rule. ${file}`, names)).toBe(true)
+    })
+  }
+
+  test('a call whose arguments no placeholder took is current with the arguments after it', () => {
+    expect(isStale('Read /s/a.md.\n\n\nARGUMENTS: x', 'Read ${CLAUDE_SKILL_DIR}/a.md.\n')).toBe(false)
   })
 
-  test('a file whose only placeholder is $ARGUMENTS is read as a template, whatever its time', () => {
-    const file = 'Review $ARGUMENTS and report.\n'
-    // The engine loaded this very file after the session started (a plugin update, then a reload).
-    expect(isStale('Review src/a.ts and report.\n', file, true)).toBe(false)
-    expect(isStale('Review  and report.', file, true)).toBe(false)
-    expect(isStale('Şimdi bana yeni fikirler üret.\n', '$ARGUMENTS\n', true)).toBe(false)
-    // The file changed after the engine loaded it: newer, also with no write since the start.
-    expect(isStale('Check src/a.ts and report.\n', file, false)).toBe(true)
-    expect(fitsArguments('a (b) c*', 'a (b) $ARGUMENTS')).toBe(true)
-    expect(fitsArguments('a b c', 'a (b) $ARGUMENTS')).toBe(false)
+  test('the parts of a file must come in their order, and the last one must not be read from the first', () => {
+    expect(isStale('a then b', 'b $1 a')).toBe(true)
+    expect(isStale('aba', 'ab$1ba')).toBe(true)
   })
 
   test('a changed file\'s text follows the call\'s text, which stays whole', () => {
@@ -67,6 +90,7 @@ describe('restore', () => {
     expect(appendedNote(PATH, changed)).toBe(`context-restore: ${PATH} changed on disk after this session loaded it. Its current text follows. It replaces the instructions of this skill or command above; the arguments and anything else added above still apply.\n\n${changed}`)
     // Only a file with placeholders says they are not filled in.
     expect(appendedNote(PATH, 'Review $ARGUMENTS.\n').includes('Its current text follows, with its placeholders not filled in.')).toBe(true)
+    expect(appendedNote(PATH, 'Fix $issue.\n', ['issue']).includes('Its current text follows, with its placeholders not filled in.')).toBe(true)
   })
 
   test('the rules files and the global CLAUDE.md of an instructions attachment are read from their Contents lines', () => {

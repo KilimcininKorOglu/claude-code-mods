@@ -8,75 +8,88 @@ export function bareError(message: string): string {
   return message.replace(/^HooksError: /, '').replace(/^context-restore: /, '')
 }
 
-const BASE_DIR = /^Base directory for this skill: ([^\n]+)/
+/** The line the engine puts in front of a skill's text, which its file does not hold. */
+const BASE_DIR = /^Base directory for this skill: ([^\n]+)\n+/
 
 /** The directory a skill's text names in its first line, or undefined for a text that names none. */
 export function skillDirOf(text: string): string | undefined {
   return BASE_DIR.exec(text)?.[1]
 }
-const FRONTMATTER = /^---\n[\s\S]*?\n---\n+/
+
+/**
+ * The frontmatter as the engine takes it off (measured): a byte order mark in front and CRLF line ends are
+ * fine, an empty block counts, the first `---` after the opening one ends it, and the blanks after it go too.
+ */
+const FRONTMATTER = /^\uFEFF?---\s*\n[\s\S]*?---\s*/
 const RULE_HEADER = /^Contents of (.+?) \(/gm
-/** What the engine fills in when it expands a file: its arguments, a `${...}` variable, or a shell command's output. */
-const PLACEHOLDER = /\$ARGUMENTS|\$\d|\$\{|!`/
-/** The placeholders a file cannot be read back from: a positional argument, a variable, a shell command's output. */
-const OPAQUE_PLACEHOLDER = /\$\d|\$\{|!`/
-const ARGUMENTS = '$ARGUMENTS'
-/** What the engine adds after a file with no placeholder when the call carries arguments (measured on 2.1.280). */
+/** What the engine adds after a file none of whose placeholders took an argument when the call carries some. */
 const ARGUMENTS_TAIL = '\n\nARGUMENTS: '
 
-/** The SKILL.md a skill's text names in its first line, or undefined for a text that names none. */
-export function skillFileOf(text: string): string | undefined {
-  const dir = skillDirOf(text)
-  return dir === undefined ? undefined : `${dir}/SKILL.md`
+/** A skill or command file as the engine hands it to the model: no frontmatter, a skill's directory line first. */
+export function bodyOfFile(fileText: string, engineText: string): string {
+  return `${BASE_DIR.exec(engineText)?.[0] ?? ''}${fileText.replace(FRONTMATTER, '')}`
 }
 
-/** A skill or command file as the engine hands it to the model: no frontmatter, a skill with its directory first. */
-export function bodyOfFile(fileText: string, dir?: string): string {
-  const body = fileText.replace(FRONTMATTER, '')
-  return dir === undefined ? body : `Base directory for this skill: ${dir}\n\n${body}`
+/**
+ * The argument names a file's frontmatter declares: a list, or one text of names with blanks between them.
+ * A longer name comes first, so `$issue` does not take the front of `$issues`.
+ */
+export function argumentNames(declared: unknown): string[] {
+  const names = typeof declared === 'string' ? declared.split(/[\s,]+/) : Array.isArray(declared) ? declared.map(String) : []
+  return names.filter(n => n !== '').sort((a, b) => b.length - a.length)
+}
+
+/**
+ * What the engine fills in when it expands a file: a shell command's output (a block or in line), a `${...}`
+ * variable, and an argument, all of them (`$ARGUMENTS`), by its place or by its name. A backslash in front
+ * keeps an argument as text and goes away itself. A placeholder the engine left as it is fits as well.
+ */
+function placeholders(names: readonly string[]): RegExp {
+  const named = names.map(n => `|${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`).join('')
+  return new RegExp(`\`\`\`![\\s\\S]*?\\n\`\`\`|!\`[^\`\\n]*\`|\\\\?\\$(?:\\{[^}\\n]*\\}|ARGUMENTS(?:\\[\\d+\\])?|\\d+${named})`, 'g')
 }
 
 /**
  * The note that follows the call's text when the file changed. The call's text stays, because the arguments
  * and what other plugins added to it (git-commit's repository state, slash-chain's note) are not in the file.
  */
-export function appendedNote(path: string, body: string): string {
-  const unfilled = PLACEHOLDER.test(body) ? ', with its placeholders not filled in' : ''
+export function appendedNote(path: string, body: string, names: readonly string[] = []): string {
+  const unfilled = placeholders(names).test(body) ? ', with its placeholders not filled in' : ''
   return `context-restore: ${path} changed on disk after this session loaded it. Its current text follows${unfilled}. It replaces the instructions of this skill or command above; the arguments and anything else added above still apply.\n\n${body}`
 }
 
-/** The engine's text of a file with no placeholder, before the `ARGUMENTS:` part it adds for a call with arguments. */
-function withoutArguments(engineText: string): string {
-  const at = engineText.lastIndexOf(ARGUMENTS_TAIL)
-  return at < 0 ? engineText : engineText.slice(0, at)
-}
-
 /**
- * Whether the engine's text is the file with each `$ARGUMENTS` filled in: every other part word for word,
- * each `$ARGUMENTS` any text.
+ * Whether the text holds the parts in their order, the first at its start and the last at its end, with any
+ * text between two of them. Each middle part is taken where it first comes, so the look stays linear.
  */
-export function fitsArguments(engineText: string, fileBody: string): boolean {
-  const parts = fileBody.trimEnd().split(ARGUMENTS).map(p => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-  return new RegExp(`^${parts.join('[\\s\\S]*')}$`).test(engineText.trimEnd())
+function fits(text: string, parts: readonly string[]): boolean {
+  const first = parts[0] ?? ''
+  const last = parts.at(-1) ?? ''
+  if (parts.length === 1) return text === first
+  if (!text.startsWith(first) || !text.endsWith(last)) return false
+  let at = first.length
+  for (const part of parts.slice(1, -1)) {
+    const found = text.indexOf(part, at)
+    if (found < 0) return false
+    at = found + part.length
+  }
+  return at <= text.length - last.length
 }
 
 /**
  * Whether the engine's own text of a call (the hook's input, before any plugin beneath added to it) is older
- * than the file. A file with no placeholder is compared as it is, the call's arguments left out. A file whose
- * only placeholder is `$ARGUMENTS` is compared as a template. Any other placeholder cannot be read back, so
- * the file counts as newer once it was written after the session started.
+ * than the file. The file is read as a template: every part word for word, each placeholder any text, and
+ * after it the call's arguments when no placeholder took one. The file's times say nothing here, because the
+ * engine loads a changed file again by itself, a few seconds after the write.
  */
-export function isStale(engineText: string, fileBody: string, writtenSinceStart: boolean): boolean {
-  if (OPAQUE_PLACEHOLDER.test(fileBody)) return writtenSinceStart
-  if (PLACEHOLDER.test(fileBody)) return !fitsArguments(engineText, fileBody)
-  // A file whose own text holds an `ARGUMENTS:` line, called without arguments, is the whole engine text.
-  const file = fileBody.trimEnd()
-  return file !== engineText.trimEnd() && file !== withoutArguments(engineText).trimEnd()
+export function isStale(engineText: string, fileBody: string, names: readonly string[] = []): boolean {
+  const parts = fileBody.split(placeholders(names))
+  return !fits(engineText, parts) && !fits(engineText, [...parts.slice(0, -1), `${parts.at(-1) ?? ''}${ARGUMENTS_TAIL}`, ''])
 }
 
 /** The text the model reads for a call whose file changed: the call's text as it came, the file's current text after it. */
-export function withCurrent(callText: string, fileBody: string, path: string): string {
-  return `${callText.trimEnd()}\n\n${appendedNote(path, fileBody)}`
+export function withCurrent(callText: string, fileBody: string, path: string, names: readonly string[] = []): string {
+  return `${callText.trimEnd()}\n\n${appendedNote(path, fileBody, names)}`
 }
 
 /**

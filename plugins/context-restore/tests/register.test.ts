@@ -25,14 +25,8 @@ const SKILL = `Base directory for this skill: ${SKILL_DIR}\n\n# Rules\n\nRule on
 const UPDATED = `${SKILL.trimEnd()}\n\n${appendedNote(SKILL_FILE, `Base directory for this skill: ${SKILL_DIR}\n\n# Rules\n\nRule two.\n`)}`
 const COMMAND_FILE = '/Users/u/.claude/commands/review.md'
 const RULES_FILE = '/Users/u/.claude/rules/db.md'
-const PROJECT_COMMAND = '/work/.claude/commands/deploy.md'
-const ROOT_LINE = 'the directory the session started in was not read, so a project or personal command is not checked: no implementation for session.root'
-const FIX_FILE = '/Users/u/.claude/commands/fix.md'
-const PLUGIN_RECORD = '/Users/u/.claude/plugins/installed_plugins.json'
-const LINT_FILE = '/Users/u/.claude/plugins/cache/tool/commands/lint.md'
-const CONFIG_LINE = 'the config directory was not read, so a personal or plugin command and the global rules are not checked: no implementation for env.get'
-const UNSET_LINE = 'neither CLAUDE_CONFIG_DIR nor HOME is set, so a personal or plugin command and the global rules are not checked'
-const CLOCK_LINE = 'the session start time was not read, so the session counts as started when it first reads: no implementation for clock.now'
+const CONFIG_LINE = 'the config directory was not read, so the global rules are not checked: no implementation for env.get'
+const UNSET_LINE = 'neither CLAUDE_CONFIG_DIR nor HOME is set, so the global rules are not checked'
 const SETTING_LINE = 'the on/off setting was not read, so a read or a rules file is still recorded, and a call or a prompt changes nothing until it reads: no implementation for store.get'
 const RULES_ATTACHMENT = `Contents of ${RULES_FILE} (user's private global instructions for all projects):\n\nUse parameters.`
 
@@ -54,8 +48,6 @@ type World = {
   /** Environment variables the engine reads as unset. */
   unset: Set<string>
   registered: string[]
-  /** The order the start's command and directory were asked for. */
-  order: string[]
   /** Every path the mod asked whether it exists. */
   probed: string[]
   /** A prompt beneath the mod answers with a drop while set: it does not enter. */
@@ -66,7 +58,6 @@ type World = {
   failPaths: Set<string>
   /** What a plugin beneath the mod adds after a skill's text, as git-commit adds the repository state. */
   block?: string
-  clock: ReturnType<typeof mock.clock>
 }
 
 /** Throws for an engine call the test made fail; the kit hands the mod `no implementation for <event>`. */
@@ -75,13 +66,13 @@ function failIf(fail: Set<string>, event: string): void {
 }
 
 /**
- * `on` with the answers of `clock.now` and `env.get` guarded, because `mock.clock` and `mock.env` own those
- * events: a test can make either fail, or leave an environment variable unset.
+ * `on` with the answer of `env.get` guarded, because `mock.env` owns that event: a test can make it fail, or
+ * leave an environment variable unset.
  */
 function guarded(on: On, fail: Set<string>, unset: Set<string>): On {
   const register = on as unknown as (...args: unknown[]) => unknown
   return ((event: string, ...rest: unknown[]) => {
-    if (event !== 'clock.now' && event !== 'env.get') return register(event, ...rest)
+    if (event !== 'env.get') return register(event, ...rest)
     const answer = rest.at(-1) as (...args: unknown[]) => unknown
     return register(event, ...rest.slice(0, -1), (...args: unknown[]) => {
       failIf(fail, event)
@@ -108,12 +99,10 @@ function world(on: On, env: Record<string, string> = { HOME: '/Users/u' }): Worl
     fail,
     unset,
     registered: [],
-    order: [],
     probed: [],
     drop: false,
     read: [],
     failPaths: new Set(),
-    clock: mock.clock(guarded(on, fail, unset), { now: T0 }),
   }
   on('store.get', (_, e) => {
     failIf(fail, 'store.get')
@@ -128,20 +117,14 @@ function world(on: On, env: Record<string, string> = { HOME: '/Users/u' }): Worl
     failIf(fail, 'session.start')
     return { cwd: e.cwd }
   })
-  // The directory the session started in, which a Bash cd does not move.
-  on('session.root', () => {
-    w.order.push('session.root')
-    failIf(fail, 'session.root')
-    return { value: '/work' }
-  })
   on('command.register', (_, e) => {
-    w.order.push('command.register')
     failIf(fail, 'command.register')
     w.registered.push(e.name)
     return { value: { command: e.name } }
   })
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('fs.exists', (_, e) => {
+    failIf(fail, 'fs.exists')
     w.probed.push(e.path)
     return { value: w.files.has(e.path) }
   })
@@ -159,9 +142,12 @@ function world(on: On, env: Record<string, string> = { HOME: '/Users/u' }): Worl
     return { value: f.text }
   })
   on('skill.prompt', (_, e) => ({ text: w.block === undefined ? e.text : `${e.text}\n\n${w.block}` }))
-  on('tool.call', { tool: 'Read' }, (_, e) => {
+  // An Edit and a Write put their new text on disk; a Read needs the file there.
+  on('tool.call', (_, e) => {
     failIf(fail, 'tool.call')
-    return (w.files.has(e.file_path) ? { result: 'text' } : { result: 'no file', isError: true }) as never
+    const { file_path: path, new_string: text } = e as unknown as { file_path: string; new_string?: string }
+    if (text !== undefined) w.files.set(path, { text, mtimeMs: (w.files.get(path)?.mtimeMs ?? T0) + 1 })
+    return (w.files.has(path) ? { result: 'text' } : { result: 'no file', isError: true }) as never
   })
   on('prompt.attachment', (_, e) => ({ text: e.text }))
   on('prompt.submit', (_, e) => {
@@ -183,8 +169,12 @@ function seatSidebar(on: On, w: World): void {
 }
 
 const started = ($: Engine) => $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
-const call = async ($: Engine, skill: string, text: string) => (await $.skill.prompt({ skill, text })).text
+/** The file the engine names for each skill or command a test calls; a built-in one has none. */
+const PATHS: Record<string, string> = { 'rules-skill': SKILL_FILE, review: COMMAND_FILE }
+const call = async ($: Engine, skill: string, text: string, path = PATHS[skill], frontmatter: Record<string, string> = {}) =>
+  (await $.skill.prompt({ skill, text, frontmatter, ...(path === undefined ? {} : { path }) })).text
 const read = ($: Engine, path: string, agentId?: string) => $.tool.call({ tool: 'Read', file_path: path, ...(agentId === undefined ? {} : { agentId }) } as never)
+const attach = ($: Engine, text: string, more: Record<string, unknown> = {}) => $.prompt.attachment({ type: 'instructions', text, origin: { kind: 'engine' }, ...more } as never)
 const prompt = ($: Engine, text = 'go') => $.prompt.submit({ text, origin: { kind: 'composer' }, wait: false })
 
 describe('context-restore', () => {
@@ -236,14 +226,25 @@ describe('context-restore', () => {
     expect(text.endsWith('Review $ARGUMENTS and list every risk.\n')).toBe(true)
   })
 
-  test('a reload after a cd still finds the project command of the directory the session started in', async ($, on) => {
+  test('the file the engine names is the one read, also for a command in a subdirectory and one of a plugin no record lists', async ($, on) => {
     const w = world(on)
-    // A Bash cd moved the shell, then the module loaded again: the engine starts the session in the shell's directory.
-    await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work/sub' })
-    w.files.set('/work/.claude/commands/deploy.md', { text: 'Deploy $ARGUMENTS and list every risk.\n', mtimeMs: T0 + 10 })
-    const text = await call($, 'deploy', 'Deploy web and report.\n')
-    expect(text.startsWith('Deploy web and report.\n\ncontext-restore: /work/.claude/commands/deploy.md changed on disk after this session loaded it.')).toBe(true)
-    expect(text.endsWith('Deploy $ARGUMENTS and list every risk.\n')).toBe(true)
+    await started($)
+    const places: [string, string][] = [['db:migrate', '/work/.claude/commands/db/migrate.md'], ['probe:lint', '/work/probe/commands/lint.md']]
+    for (const [name, path] of places) {
+      w.files.set(path, { text: 'Run $ARGUMENTS and list every risk.\n', mtimeMs: T0 + 10 })
+      const text = await call($, name, 'Run a and report.\n', path)
+      expect(text.startsWith(`Run a and report.\n\ncontext-restore: ${path} changed on disk after this session loaded it.`)).toBe(true)
+      expect(text.endsWith('Run $ARGUMENTS and list every risk.\n')).toBe(true)
+    }
+  })
+
+  test('a file the engine loaded again after a change made in the session is current, whatever placeholders it holds', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.files.set(COMMAND_FILE, { text: '---\narguments: branch\n---\n\nFix $1 on $branch in ${CLAUDE_SESSION_ID}, first $ARGUMENTS[0].\n```!\ngit status\n```\n', mtimeMs: T0 + 10 })
+    const text = 'Fix b on main in s-1, first a.\nclean\n'
+    expect(await call($, 'review', text, COMMAND_FILE, { arguments: 'branch' })).toBe(text)
+    expect(w.logs).toEqual([])
   })
 
   test('a skill call names the files of its directory the model read and that changed since, until they are read again', async ($, on) => {
@@ -292,22 +293,18 @@ describe('context-restore', () => {
   test('a call whose file cannot be read says so once, a new failure at once, and each skill on its own line', async ($, on) => {
     const w = world(on)
     await started($)
-    w.fail.add('fs.stat')
+    w.fail.add('fs.exists')
     expect(await call($, 'review', 'Review a and report.\n')).toBe('Review a and report.\n')
     expect(await call($, 'review', 'Review a and report.\n')).toBe('Review a and report.\n')
-    w.fail.delete('fs.stat')
+    w.fail.delete('fs.exists')
     w.fail.add('fs.read')
     expect(await call($, 'review', 'Review a and report.\n')).toBe('Review a and report.\n')
-    w.fail.delete('fs.read')
-    w.fail.add('fs.stat')
     expect(await call($, 'rules-skill', SKILL)).toBe(SKILL)
-    w.fail.delete('fs.stat')
-    w.fail.add('fs.read')
     expect(await call($, 'review', 'Review a and report.\n')).toBe('Review a and report.\n')
     expect(w.logs).toEqual([
-      'the file of review was not read, so the call keeps the engine\'s text: no implementation for fs.stat',
+      'the file of review was not read, so the call keeps the engine\'s text: no implementation for fs.exists',
       'the file of review was not read, so the call keeps the engine\'s text: no implementation for fs.read',
-      'the file of rules-skill was not read, so the call keeps the engine\'s text: no implementation for fs.stat',
+      'the file of rules-skill was not read, so the call keeps the engine\'s text: no implementation for fs.read',
     ])
   })
 
@@ -652,14 +649,13 @@ describe('context-restore', () => {
     expect(w.logs).toEqual([])
   })
 
-  test('a session start whose command cannot be registered goes on with one line, and a call reads the places it skipped', async ($, on) => {
+  test('a session start whose command cannot be registered goes on with one line, and a call is still checked', async ($, on) => {
     const w = world(on)
     w.fail.add('command.register')
     await started($)
     expect(w.logs).toEqual(['the session start step failed, no implementation for command.register'])
-    w.files.set(PROJECT_COMMAND, { text: 'Deploy $ARGUMENTS and list every risk.\n', mtimeMs: T0 + 10 })
-    const text = await call($, 'deploy', 'Deploy web and report.\n')
-    expect(text.startsWith(`Deploy web and report.\n\ncontext-restore: ${PROJECT_COMMAND} changed on disk after this session loaded it.`)).toBe(true)
+    w.files.set(SKILL_FILE, { text: '---\nname: rules-skill\n---\n\n# Rules\n\nRule two.\n', mtimeMs: T0 + 10 })
+    expect(await call($, 'rules-skill', SKILL)).toBe(UPDATED)
   })
 
   test('a session start whose store cannot be read registers the command, and a call reads the store itself', async ($, on) => {
@@ -673,139 +669,31 @@ describe('context-restore', () => {
     expect(await call($, 'rules-skill', SKILL)).toBe(UPDATED)
   })
 
-  test('a start directory that cannot be read is said once, a skill still gets its current text, and a command call reads it again', async ($, on) => {
-    const w = world(on)
-    w.fail.add('session.root')
-    await started($)
-    expect(w.registered).toEqual(['context-restore'])
-    w.files.set(PROJECT_COMMAND, { text: 'Deploy $ARGUMENTS and list every risk.\n', mtimeMs: T0 + 10 })
-    expect(await call($, 'deploy', 'Deploy web and report.\n')).toBe('Deploy web and report.\n')
-    w.files.set(SKILL_FILE, { text: '---\nname: rules-skill\n---\n\n# Rules\n\nRule two.\n', mtimeMs: T0 + 10 })
-    expect(await call($, 'rules-skill', SKILL)).toBe(UPDATED)
-    w.fail.delete('session.root')
-    const text = await call($, 'deploy', 'Deploy web and report.\n')
-    expect(text.startsWith(`Deploy web and report.\n\ncontext-restore: ${PROJECT_COMMAND} changed on disk after this session loaded it.`)).toBe(true)
-    expect(w.logs).toEqual([ROOT_LINE, 'changed on disk, the call got the current text: rules-skill', 'changed on disk, the call got the current text: deploy'])
-  })
-
-  test('a config directory that cannot be read is said once, and a personal command call reads it again', async ($, on) => {
-    const w = world(on)
-    w.fail.add('env.get')
-    await started($)
-    expect(w.registered).toEqual(['context-restore'])
-    w.files.set(COMMAND_FILE, { text: '---\ndescription: x\n---\n\nReview $ARGUMENTS and list every risk.\n', mtimeMs: T0 + 10 })
-    expect(await call($, 'review', 'Review a and report.\n')).toBe('Review a and report.\n')
-    w.fail.delete('env.get')
-    const text = await call($, 'review', 'Review a and report.\n')
-    expect(text.startsWith(`Review a and report.\n\ncontext-restore: ${COMMAND_FILE} changed on disk after this session loaded it.`)).toBe(true)
-    expect(w.logs).toEqual([CONFIG_LINE, 'changed on disk, the call got the current text: review'])
-  })
-
-  test('with neither CLAUDE_CONFIG_DIR nor HOME set no config directory is guessed, and a project command is still checked', async ($, on) => {
-    const w = world(on)
-    w.unset.add('HOME')
-    await started($)
-    w.files.set('/.claude/commands/review.md', { text: 'Review $ARGUMENTS and list every risk.\n', mtimeMs: T0 + 10 })
-    expect(await call($, 'review', 'Review a and report.\n')).toBe('Review a and report.\n')
-    w.files.set(PROJECT_COMMAND, { text: 'Deploy $ARGUMENTS and list every risk.\n', mtimeMs: T0 + 10 })
-    const text = await call($, 'deploy', 'Deploy web and report.\n')
-    expect(text.startsWith(`Deploy web and report.\n\ncontext-restore: ${PROJECT_COMMAND} changed on disk after this session loaded it.`)).toBe(true)
-    expect(w.logs).toEqual([UNSET_LINE, 'changed on disk, the call got the current text: deploy'])
-  })
-
-  test('an empty HOME and an empty CLAUDE_CONFIG_DIR count as unset', async ($, on) => {
-    const w = world(on, { HOME: '', CLAUDE_CONFIG_DIR: '' })
-    await started($)
-    w.files.set('/.claude/commands/review.md', { text: 'Review $ARGUMENTS and list every risk.\n', mtimeMs: T0 + 10 })
-    expect(await call($, 'review', 'Review a and report.\n')).toBe('Review a and report.\n')
-    expect(w.logs).toEqual([UNSET_LINE])
-  })
-
-  test('a start time that cannot be read is said once, and the session counts as started when the clock first reads', async ($, on) => {
-    const w = world(on)
-    w.files.set(FIX_FILE, { text: 'Fix $1 now.\n', mtimeMs: T0 - 5 })
-    w.fail.add('clock.now')
-    await started($)
-    expect(w.registered).toEqual(['context-restore'])
-    w.files.set(FIX_FILE, { text: 'Fix $1 now, and test it.\n', mtimeMs: T0 + 10 })
-    expect(await call($, 'fix', 'Fix a now.\n')).toBe('Fix a now.\n')
-    w.fail.delete('clock.now')
-    await w.clock.advance(20)
-    // The clock first reads at T0 + 20, so the write at T0 + 10 came before the session counts as started.
-    expect(await call($, 'fix', 'Fix a now.\n')).toBe('Fix a now.\n')
-    w.files.set(FIX_FILE, { text: 'Fix $1 now, test it and lint it.\n', mtimeMs: T0 + 30 })
-    const text = await call($, 'fix', 'Fix a now.\n')
-    expect(text.startsWith(`Fix a now.\n\ncontext-restore: ${FIX_FILE} changed on disk after this session loaded it.`)).toBe(true)
-    expect(w.logs).toEqual([CLOCK_LINE, 'changed on disk, the call got the current text: fix'])
-  })
-
-  // Each hook the clock can first read in, other than a call: the start it sets decides whether a later write counts.
-  const firstReads: [string, ($: Engine) => Promise<unknown>][] = [
-    ['a read', $ => read($, SKILL_FILE)],
-    ['a rules attachment', $ => $.prompt.attachment({ type: 'instructions', text: `Contents of ${RULES_FILE} (user's private global instructions for all projects):\n\nUse parameters.`, origin: { kind: 'engine' } })],
-    ['a prompt', $ => prompt($)],
-  ]
-  for (const [hook, step] of firstReads) {
-    test(`a start time first read at ${hook} counts the session as started there`, async ($, on) => {
-      const w = world(on)
-      w.files.set(FIX_FILE, { text: 'Fix $1 now.\n', mtimeMs: T0 - 5 })
-      w.fail.add('clock.now')
+  for (const [what, env] of [['unset', { HOME: '/unset' }], ['empty', { HOME: '', CLAUDE_CONFIG_DIR: '' }]] as const) {
+    test(`with CLAUDE_CONFIG_DIR and HOME ${what} no config directory is guessed, and a rules file is still watched`, async ($, on) => {
+      const w = world(on, env)
+      if (what === 'unset') w.unset.add('HOME')
+      const guessed = '/.claude/CLAUDE.md'
+      w.files.set(guessed, { text: 'Be brief.', mtimeMs: T0 - 5 })
       await started($)
-      w.fail.delete('clock.now')
-      await w.clock.advance(20)
-      await step($)
-      await w.clock.advance(20)
-      // Written after the start at T0 + 20, and before the call at T0 + 40 that would read the clock otherwise.
-      w.files.set(FIX_FILE, { text: 'Fix $1 now, and test it.\n', mtimeMs: T0 + 30 })
-      const text = await call($, 'fix', 'Fix a now.\n')
-      expect(text.startsWith(`Fix a now.\n\ncontext-restore: ${FIX_FILE} changed on disk after this session loaded it.`)).toBe(true)
+      await attach($, `Contents of ${guessed} (user's private global instructions for all projects):\n\nBe brief.\n\n${RULES_ATTACHMENT}`)
+      w.files.set(guessed, { text: 'Be brief, always.', mtimeMs: T0 + 10 })
+      w.files.set(RULES_FILE, { text: 'Use parameters, always.', mtimeMs: T0 + 10 })
+      await prompt($)
+      expect(w.notes[0]).toHaveLength(1)
+      expect(w.notes[0]?.[0]).toContain(`(${RULES_FILE})`)
+      expect(w.logs).toEqual([UNSET_LINE, 'changed on disk, the new text went to the model: db.md'])
     })
   }
 
-  test('a session start registers the command before it asks for any place', async ($, on) => {
-    const w = world(on)
-    await started($)
-    expect(w.order).toEqual(['command.register', 'session.root'])
-  })
-
-  test('a personal command is not checked while the start directory is unknown, because a project command of its name comes first', async ($, on) => {
-    const w = world(on)
-    w.fail.add('session.root')
-    await started($)
-    w.files.set(COMMAND_FILE, { text: '---\ndescription: x\n---\n\nReview $ARGUMENTS and list every risk.\n', mtimeMs: T0 + 10 })
-    expect(await call($, 'review', 'Review a and report.\n')).toBe('Review a and report.\n')
-    expect(w.logs).toEqual([ROOT_LINE])
-  })
-
-  test('a plugin command is checked while the start directory is unknown, because it needs the config directory alone', async ($, on) => {
-    const w = world(on)
-    w.fail.add('session.root')
-    w.files.set(PLUGIN_RECORD, { text: JSON.stringify({ plugins: { 'tool@market': [{ installPath: '/Users/u/.claude/plugins/cache/tool' }] } }), mtimeMs: T0 - 5 })
-    await started($)
-    w.files.set(LINT_FILE, { text: 'Lint $ARGUMENTS and fix it.\n', mtimeMs: T0 + 10 })
-    const text = await call($, 'tool:lint', 'Lint a.\n')
-    expect(text.startsWith(`Lint a.\n\ncontext-restore: ${LINT_FILE} changed on disk after this session loaded it.`)).toBe(true)
-    expect(w.logs).toEqual([ROOT_LINE, 'changed on disk, the call got the current text: tool:lint'])
-  })
-
-  test('no path is built from a config directory that was not read', async ($, on) => {
+  test('on, off and the status answer, and a session start reads no place', async ($, on) => {
     const w = world(on)
     w.fail.add('env.get')
-    await started($)
-    await call($, 'deploy', 'Deploy web and report.\n')
-    await call($, 'tool:lint', 'Lint a.\n')
-    await call($, 'review', 'Review a and report.\n')
-    expect(w.probed).toEqual([PROJECT_COMMAND, '/work/.claude/commands/review.md'])
-  })
-
-  test('on, off and the status answer while no place is known', async ($, on) => {
-    const w = world(on)
-    for (const event of ['session.root', 'env.get', 'clock.now']) w.fail.add(event)
     await started($)
     expect((await $.command.run(run('off'))).text).toBe('off: the engine\'s text stays as it is')
     expect((await $.command.run(run('on'))).text).toBe('on: a call of a changed skill or command gets its current text, and a changed rules file reaches the model')
     expect((await $.command.run(run(''))).text).toBe('on · every skill and command call is checked against its file, 0 rules file(s) watched')
-    expect(w.logs).toEqual([CLOCK_LINE, ROOT_LINE, CONFIG_LINE])
+    expect(w.logs).toEqual([])
   })
 
   test('a call whose setting cannot be read keeps the engine\'s text, says so once, and gets the current text once it reads', async ($, on) => {
@@ -962,14 +850,5 @@ describe('context-restore', () => {
     await call($, 'rules-skill', SKILL)
     await $.classic.SessionStart({ source: 'clear' } as never)
     expect((await $.command.run(run(''))).text).toBe('on · every skill and command call is checked against its file, 0 rules file(s) watched')
-  })
-
-  test('an off mod writes nothing at the session start, even when every place it reads fails', async ($, on) => {
-    const w = world(on)
-    for (const event of ['session.root', 'env.get', 'clock.now']) w.fail.add(event)
-    w.store.set('enabled', false)
-    await started($)
-    expect(w.registered).toEqual(['context-restore'])
-    expect(w.logs).toEqual([])
   })
 })
