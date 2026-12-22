@@ -13,8 +13,9 @@ export type Unpinned = {
 /** At most this many actions are named in one note, and resolved over the network. */
 export const MAX_NAMED = 10
 
-const WORKFLOW = /\.github\/workflows\/[^/]+\.ya?ml$/
-const ACTION_FILE = /\.github\/actions\/.+\/action\.ya?ml$/
+// `.github` is a whole path segment: GitHub reads nothing under a directory such as `me.github`.
+const WORKFLOW = /(?:^|\/)\.github\/workflows\/[^/]+\.ya?ml$/
+const ACTION_FILE = /(?:^|\/)\.github\/actions\/.+\/action\.ya?ml$/
 
 /** Whether the path is a workflow or a composite action of this repository. */
 export function isWorkflow(path: string): boolean {

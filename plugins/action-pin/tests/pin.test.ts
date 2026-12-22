@@ -34,7 +34,8 @@ describe('pin', () => {
     expect(isWorkflow('/r/.github/workflows/ci.yml')).toBe(true)
     expect(isWorkflow('.github/workflows/release.yaml')).toBe(true)
     expect(isWorkflow('/r/.github/actions/setup/action.yml')).toBe(true)
-    for (const p of ['docker-compose.yml', '/r/.github/dependabot.yml', '/r/src/workflows/ci.yml', '/r/.github/workflows/sub/ci.yml']) {
+    // GitHub reads the directory `.github` alone, so a directory whose name only ends that way holds no workflow.
+    for (const p of ['docker-compose.yml', '/r/.github/dependabot.yml', '/r/src/workflows/ci.yml', '/r/.github/workflows/sub/ci.yml', '/r/me.github/workflows/ci.yml', 'me.github/actions/setup/action.yml']) {
       expect(isWorkflow(p), p).toBe(false)
     }
   })
