@@ -12,7 +12,7 @@ import { fmtTokens } from './text'
 export type Price = { read: number; write: number; long?: { read: number; write: number } }
 
 /**
- * Model pricing from platform.claude.com/docs/en/about-claude/pricing, read in November 2026. A model
+ * Model pricing from platform.claude.com/docs/en/about-claude/pricing, read in December 2026. A model
  * id takes the first row whose family it contains, so the specific families come before the general ones.
  */
 const PRICES: ReadonlyArray<readonly [family: string, price: Price]> = [
@@ -22,6 +22,7 @@ const PRICES: ReadonlyArray<readonly [family: string, price: Price]> = [
   ['mythos-5-1', { read: 0.25, write: 20 }],
   ['fable-5', { read: 1, write: 20 }],
   ['mythos-5', { read: 1, write: 20 }],
+  ['opus-5-6', { read: 0.2, write: 8 }],
   ['opus-5-5', { read: 0.2, write: 8 }],
   ['opus-5', { read: 0.5, write: 10 }],
   ['opus-4-5', { read: 0.5, write: 10 }],
@@ -29,6 +30,7 @@ const PRICES: ReadonlyArray<readonly [family: string, price: Price]> = [
   ['opus-4-7', { read: 0.5, write: 10 }],
   ['opus-4-8', { read: 0.5, write: 10 }],
   ['opus-4', { read: 1.5, write: 30 }],
+  ['sonnet-5-6', { read: 0.1, write: 4 }],
   ['sonnet-5-5', { read: 0.1, write: 4 }],
   ['sonnet-5', { read: 0.2, write: 4 }],
   ['sonnet', { read: 0.3, write: 6 }],
