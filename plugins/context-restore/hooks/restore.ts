@@ -21,7 +21,7 @@ export function skillDirOf(text: string): string | undefined {
  * fine, an empty block counts, the first `---` after the opening one ends it, and the blanks after it go too.
  */
 const FRONTMATTER = /^\uFEFF?---\s*\n[\s\S]*?---\s*/
-const RULE_HEADER = /^Contents of (.+?) \(/gm
+const RULE_HEADER = /^Contents of (.+?)(?: \(|:$)/gm
 /** What the engine adds after a file none of whose placeholders took an argument when the call carries some. */
 const ARGUMENTS_TAIL = '\n\nARGUMENTS: '
 
@@ -93,10 +93,10 @@ export function withCurrent(callText: string, fileBody: string, path: string, na
 }
 
 /**
- * The watched files an `instructions` attachment carries, by the `Contents of <path> (` line each starts
- * with: every rules file, and every file under the host's config directory, which holds the user's global
- * CLAUDE.md and the files it links with `@`. A project's CLAUDE.md is not watched. No config directory
- * yet (`''`) adds nothing, because every path starts with `/`.
+ * The watched files an attachment of instructions carries, by the line each starts with, `Contents of <path> (`
+ * or, for one loaded on demand, `Contents of <path>:`: every rules file, and every file under the host's
+ * config directory, which holds the user's global CLAUDE.md and the files it links with `@`. A project's
+ * CLAUDE.md is not watched. No config directory yet (`''`) adds nothing, because every path starts with `/`.
  */
 export function rulePathsOf(text: string, config: string): string[] {
   const inConfig = (p: string) => config !== '' && p.startsWith(`${config}/`)

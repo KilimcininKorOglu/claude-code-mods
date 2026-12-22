@@ -314,7 +314,8 @@ export const register: Register = on => {
     return r
   }).catch(($, e, next) => goOn($, state, 'write', next, () => next(e)))
 
-  on('prompt.attachment', { type: 'instructions' }, async ($, e, next) => {
+  // `nested_memory` is a rules file with `paths:`, loaded once a file it names is read.
+  on('prompt.attachment', { type: /^(?:instructions|nested_memory)$/ }, async ($, e, next) => {
     if ((await settingOf($, state)) !== false) await recordRules($, state, e.text)
     return next(e)
   })

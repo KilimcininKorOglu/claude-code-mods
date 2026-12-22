@@ -715,6 +715,17 @@ describe('context-restore', () => {
     expect(w.logs).toEqual([])
   })
 
+  test('a rules file loaded on demand, once the model read a file it is for, is watched too', async ($, on) => {
+    const w = world(on)
+    const scoped = '/work/.claude/rules/scoped.md'
+    w.files.set(scoped, { text: '---\npaths: src/**\n---\n\nScoped one.', mtimeMs: T0 - 5 })
+    await started($)
+    await attach($, `Contents of ${scoped}:\n\nScoped one.`, { type: 'nested_memory' })
+    w.files.set(scoped, { text: '---\npaths: src/**\n---\n\nScoped two.', mtimeMs: T0 + 10 })
+    await prompt($)
+    expect(w.notes[0]?.[0]?.endsWith('Scoped two.')).toBe(true)
+  })
+
   test('a call whose setting cannot be read keeps the engine\'s text, says so once, and gets the current text once it reads', async ($, on) => {
     const w = world(on)
     await started($)
