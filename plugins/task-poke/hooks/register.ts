@@ -29,9 +29,6 @@ const SECTION = { consumer: 'task-poke', key: 'pokes' }
 /** What the engine says of a tool the session does not offer: with TodoWrite in use there is no TaskList. */
 const NO_TOOL = /\bno tool named\b/
 
-/** The session starts that begin a new conversation; a compaction keeps the one it compacts. */
-const NEW_CONVERSATION: readonly string[] = ['clear', 'resume', 'fork']
-
 /**
  * The on/off setting, the count of the running stretch, the last error logged, and the task list of the
  * last reading. The list is kept for a turn the engine's list cannot be read after, because
@@ -40,6 +37,8 @@ const NEW_CONVERSATION: readonly string[] = ['clear', 'resume', 'fork']
  */
 type State = Count & {
   enabled: boolean
+  /** Whether the person sent a prompt into this conversation; no poke goes out before one. */
+  armed: boolean
   /** The tone of the last count line the transcript got, while the sidebar did not take it. */
   logged?: ReturnType<typeof countTone>
   lastError?: string
@@ -281,15 +280,17 @@ async function afterTurn($: EngineInterface, state: State): Promise<void> {
   if (waitsInBackground(state) && reading.open > 0) return toCount($, state, reading.open)
   trackStall(state, signatureOf(reading.tasks), workedThisTurn(messages))
   if (reading.open === 0) return clearCount($, state)
-  if (reading.askedUser) return toCount($, state, reading.open)
+  // A turn the person did not start, such as cache-warm's after a resume, must not set the tasks going.
+  if (!state.armed || reading.askedUser) return toCount($, state, reading.open)
   const reason = stopReason(state)
   if (reason !== undefined) return stop($, state, reading.open, reason)
   later($, state, 0, () => sendPoke($, state, reading.open))
 }
 
 export const register: Register = on => {
+  // Armed from the start, because a hooks reload in the middle of a conversation gets no SessionStart.
   const state: State = {
-    enabled: true, max: DEFAULT_MAX_POKES, pokes: 0, stopped: false, tasks: null,
+    enabled: true, armed: true, max: DEFAULT_MAX_POKES, pokes: 0, stopped: false, tasks: null,
     stalls: 0, signature: '', background: 0,
   }
 
@@ -330,7 +331,10 @@ export const register: Register = on => {
   // Only the origin is read. The prompt text passes through untouched. This hook never sees its own pokes.
   // The count starts again before the prompt goes on, so a poke that waits on the timer cannot overtake it.
   on('prompt.submit', async (_, e, next) => {
-    if (isPersonOrigin(e.origin)) resetCount(state)
+    if (isPersonOrigin(e.origin)) {
+      state.armed = true
+      resetCount(state)
+    }
     return next(e)
   })
 
@@ -342,8 +346,12 @@ export const register: Register = on => {
 
   // A compaction keeps the conversation and its tasks, and a subagent's start belongs to its own run.
   on('classic.SessionStart', async ($, e, next) => {
+    if (e.agent_id !== undefined || e.source === 'compact') return next(e)
+    // Before next(e), so a prompt the person sends while the start still runs arms it again.
+    state.armed = false
     const r = await next(e)
-    if (e.agent_id !== undefined || !NEW_CONVERSATION.includes(e.source)) return r
+    // A new process holds no list and no count yet, and another window's count is not its own to take down.
+    if (e.source === 'startup') return r
     await readSettings($, state)
     await followNewConversation($, state)
     return r

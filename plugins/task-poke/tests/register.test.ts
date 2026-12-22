@@ -766,6 +766,28 @@ describe('task-poke', () => {
     expect(w.logs.at(-1)).toContain('2 unfinished tasks, poke 1/1')
   })
 
+  // The person's choice: open tasks of a conversation wait for the first prompt the person sends into it.
+  test('no poke goes out before the first prompt of the person, whatever started the turn', async ($, on) => {
+    const w = world(on)
+    on('classic.SessionStart', () => ({}))
+    w.setMessages(working(todoWrite('pending')))
+    await $.session.start(session)
+    const warm: PromptSubmitInput = { text: 'warm', wait: false, origin: { kind: 'plugin', name: 'cache-warm', asUser: true } }
+    const pokes = (): number => w.submitted.filter(t => t !== 'warm' && t !== 'go on').length
+    for (const source of ['startup', 'clear', 'resume', 'fork'] as const) {
+      const before = pokes()
+      await $.classic.SessionStart(sessionSwitch(source))
+      await $.prompt.submit(warm)
+      await $.turn.complete(turn())
+      await w.clock.settle()
+      expect(pokes() - before, `${source}, before the prompt`).toBe(0)
+      await $.prompt.submit(typed())
+      await $.turn.complete(turn())
+      await w.clock.settle()
+      expect(pokes() - before, `${source}, after the prompt`).toBe(1)
+    }
+  })
+
   test('a compaction and a subagent start keep the conversation and its list', async ($, on) => {
     const w = world(on)
     on('classic.SessionStart', () => ({}))
