@@ -135,11 +135,11 @@ function world(on: On): World {
     w.store.set(e.key, e.value)
     return { value: undefined }
   })
+  on('state.get', () => ({ value: { value: w.kept, version: 1 } }) as never)
+  on('state.set', (_, e) => { w.kept = (e as { value: unknown }).value; return { value: { isSet: true, version: 1 } } as never })
   on('session.start', (_, e) => {
     if (w.failsBeneath === true) throw new Error('the session failed to start beneath')
     return { cwd: e.cwd }
-  on('state.get', () => ({ value: { value: w.kept, version: 1 } }) as never)
-  on('state.set', (_, e) => { w.kept = (e as { value: unknown }).value; return { value: { isSet: true, version: 1 } } as never })
   })
   on('command.register', (_, e) => {
     if (w.registerFails === true) throw new Error('the command is refused')
@@ -333,36 +333,6 @@ describe('bg-tasks', () => {
     await w.clock.settle()
     expect((await $.command.run(run('list'))).text).toBe('on\nb1     <1m  model  sleep 600')
     expect((await ui.find({ type: 'Button', key: 'stop:b1' }))?.props.label).toContain('sleep 600')
-  })
-
-  test('off lists nothing and writes no line', async ($, on) => {
-    const w = world(on)
-    await started($)
-    await background($, 'sleep 600')
-    expect((await $.command.run(run('off'))).text).toBe('off: background tasks are not listed')
-    await background($, 'sleep 700')
-    await w.clock.advance(61 * MINUTE)
-    expect(w.lines).toHaveLength(1)
-    expect((await $.command.run(run('list'))).text).toBe('off\nno background shell task is running')
-    expect((await $.command.run(run('x'))).text).toBe('expects nothing (the pane), list, stop <id>, on or off')
-  })
-
-  test('a setting another window stored applies here at the next hook that acts on it', async ($, on) => {
-    const w = world(on)
-    await started($)
-    await background($, 'sleep 600')
-    // Every window shares the store: another one turned the mod off, and this one never ran the command.
-    w.store.set('enabled', false)
-    expect((await $.command.run(run('stop b1'))).text).toBe('no running task with id b1')
-    expect(w.stopped).toEqual([])
-    await w.clock.advance(30_000)
-    await background($, 'sleep 700')
-    expect((await $.command.run(run('list'))).text).toBe('off\nno background shell task is running')
-    expect(w.lines).toHaveLength(1)
-    w.store.set('enabled', true)
-    await background($, 'npm run dev')
-    expect(w.lines.at(-1)).toMatch(listed(1, 'npm run dev'))
-    expect((await $.command.run(run('list'))).text).toBe('on\nb3     <1m  model  npm run dev')
     // The tag around a tool's error is for the model, not for the person.
     expect((await $.command.run(run('stop b1'))).text).toBe('not stopped: sleep 600: the shell does not answer')
   })
@@ -407,6 +377,36 @@ describe('bg-tasks', () => {
     w.store.set('enabled', true)
     expect((await $.command.run(run('list'))).text).toBe('on\nno background shell task is running')
     expect([w.kept, w.lines]).toEqual([[], []])
+  })
+
+  test('off lists nothing and writes no line', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await background($, 'sleep 600')
+    expect((await $.command.run(run('off'))).text).toBe('off: background tasks are not listed')
+    await background($, 'sleep 700')
+    await w.clock.advance(61 * MINUTE)
+    expect(w.lines).toHaveLength(1)
+    expect((await $.command.run(run('list'))).text).toBe('off\nno background shell task is running')
+    expect((await $.command.run(run('x'))).text).toBe('expects nothing (the pane), list, stop <id>, on or off')
+  })
+
+  test('a setting another window stored applies here at the next hook that acts on it', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await background($, 'sleep 600')
+    // Every window shares the store: another one turned the mod off, and this one never ran the command.
+    w.store.set('enabled', false)
+    expect((await $.command.run(run('stop b1'))).text).toBe('no running task with id b1')
+    expect(w.stopped).toEqual([])
+    await w.clock.advance(30_000)
+    await background($, 'sleep 700')
+    expect((await $.command.run(run('list'))).text).toBe('off\nno background shell task is running')
+    expect(w.lines).toHaveLength(1)
+    w.store.set('enabled', true)
+    await background($, 'npm run dev')
+    expect(w.lines.at(-1)).toMatch(listed(1, 'npm run dev'))
+    expect((await $.command.run(run('list'))).text).toBe('on\nb3     <1m  model  npm run dev')
   })
 
   // Every command reads the setting first, so a store that cannot answer must leave the person a failure

@@ -74,10 +74,19 @@ export function namesItsCall(task: Task, ended: Ended): boolean {
 
 /**
  * An engine failure's text without the error class and the mod's name the engine puts in front of it,
- * which the engine already prints in front of every line the mod logs.
+ * which the engine already prints in front of every line the mod logs, and without the tag a tool's
+ * error carries for the model.
  */
 export function bareError(message: string): string {
-  return message.replace(/^HooksError: /, '').replace(/^bg-tasks: /, '')
+  return message.replace(/^HooksError: /, '').replace(/^bg-tasks: /, '').replace(/<\/?tool_use_error>/g, '')
+}
+
+/**
+ * Whether TaskStop refused because the task runs no longer: `Task b1 is not running (status: killed)`, or
+ * `No task found with ID: b1` once the engine dropped it.
+ */
+export function isGone(reason: string): boolean {
+  return /\bis not running \(status: |^No task found\b/.test(reason)
 }
 
 /** Tasks from the oldest to the newest. */

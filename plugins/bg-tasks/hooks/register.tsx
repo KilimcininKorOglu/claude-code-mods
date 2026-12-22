@@ -1,7 +1,7 @@
 import type {} from '../types/sidebar'
 import type { Task, Who } from '../types/index.d'
 import type { BuiltinToolResults, EngineInterface, Register, ToolCallResult } from 'claude-code'
-import { bareError, byAge, doneLine, doneTitle, endedTasks, endingWith, hasAgentTask, labelOf, listText, logKey, logLine, namesItsCall, paneRowText, sectionKey, sidebarLines } from './tasks'
+import { bareError, byAge, doneLine, doneTitle, endedTasks, endingWith, hasAgentTask, isGone, labelOf, listText, logKey, logLine, namesItsCall, paneRowText, sectionKey, sidebarLines } from './tasks'
 
 type Elements = ReturnType<EngineInterface['ui']['resolve']>
 
@@ -208,7 +208,11 @@ async function tick($: EngineInterface, state: State): Promise<void> {
   }
 }
 
-/** Stops one task through the engine's TaskStop tool, on the person's press. */
+/**
+ * Stops one task through the engine's TaskStop tool, on the person's press. A task the engine says runs no
+ * longer (stopped in the engine's own task view, whose notification waits for the next turn) leaves the
+ * list too.
+ */
 async function stopTask($: EngineInterface, state: State, task: Task): Promise<void> {
   try {
     const r = await $.tool.call({ tool: 'TaskStop', task_id: task.id, consent: `The user pressed "stop" for "${task.label}"` })
@@ -216,7 +220,9 @@ async function stopTask($: EngineInterface, state: State, task: Task): Promise<v
     state.tasks.delete(task.id)
     state.message = `stopped: ${task.label}`
   } catch (err) {
-    state.message = `not stopped: ${task.label}: ${errorText(err)}`
+    const reason = errorText(err)
+    if (isGone(reason)) state.tasks.delete(task.id)
+    state.message = isGone(reason) ? `already ended: ${task.label}` : `not stopped: ${task.label}: ${reason}`
   }
   await changed($, state)
 }
@@ -356,6 +362,7 @@ export const register: Register = on => {
     // hour. A -p run draws none of them, so only an interactive session ticks.
     if (e.isInteractive) $.clock.every(TICK_MS, () => void tick($, state))
     await $.command.register({ name: 'bg-tasks', description: 'Background shell tasks: the pane with stop buttons, list, stop <id>, on, off (bg-tasks)', argumentHint: '[list | stop <id> | on | off]' })
+    await restore($, state)
     return r
   }).catch(($, e, next) => goOn($, state, 'session start', next, () => next(e)))
 
@@ -363,7 +370,6 @@ export const register: Register = on => {
   on('command.run', { command: 'bg-tasks' }, async ($, e) => ({ text: await runCommand($, state, String(e.args ?? '')) }))
 
   // A clear, a resume and a fork begin a new transcript, which gets the list of the tasks still listed again.
-    await restore($, state)
   on('classic.SessionStart', async ($, e, next) => {
     const r = await next(e)
     if (e.agent_id !== undefined || !NEW_CONVERSATION.includes(e.source)) return r
