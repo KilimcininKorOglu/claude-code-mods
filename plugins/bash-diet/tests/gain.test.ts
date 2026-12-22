@@ -39,6 +39,11 @@ describe('gain records', () => {
     expect(summaryText([])).toBe('no Bash result shrunk in the last 90 days')
   })
 
+  // The store keeps 90 days, so its size is the person's use, never a bound the report may break on.
+  test('the summary counts every record of a very full store', () => {
+    expect(summaryText(Array.from({ length: 700_000 }, () => rec(20, 'git status', 800, 200)))).toMatch(/^since 2026-09-20: 700000 results /)
+  })
+
   test('daily rows and graph bars cover the last days, a quiet day included', () => {
     const records = [rec(23, 'x', 4_000, 0), rec(25, 'x', 2_000, 0)]
     expect(dailyText(records, NOW, 3)).toBe('2026-09-23  1 result · 4.0k → 0 chars (−100%) · ~1.0k tokens estimated\n2026-09-24  -\n2026-09-25  1 result · 2.0k → 0 chars (−100%) · ~500 tokens estimated')
@@ -67,7 +72,9 @@ describe('cost', () => {
     expect(priceOf('gpt-9')).toBe(undefined)
   })
 
-  test('each model id the transcripts of November 2026 carry takes its own row, never a general one', () => {
+  test('each model id the transcripts of December 2026 carry takes its own row, never a general one', () => {
+    expect(priceOf('claude-opus-5-6')).toEqual({ read: 0.2, write: 8 })
+    expect(priceOf('claude-sonnet-5-6')).toEqual({ read: 0.1, write: 4 })
     // claude-fable-5-2 once fell to the fable-5 row (read 1, five times its price) and claude-haiku-5-5 to the Haiku 3.5 row.
     expect(priceOf('claude-fable-5-2[1m]')).toEqual({ read: 0.2, write: 16 })
     expect(priceOf('claude-haiku-5-5')).toEqual({ read: 0.01, write: 0.2, long: { read: 0.05, write: 1 } })

@@ -60,18 +60,20 @@ export const linesOfRecords = (records: GainRecord[]): string => records.map(r =
 
 type Total = { calls: number; raw: number; shown: number }
 
-function totalOf(records: GainRecord[]): Total {
-  return records.reduce((t, r) => ({ calls: t.calls + 1, raw: t.raw + r.raw, shown: t.shown + r.shown }), { calls: 0, raw: 0, shown: 0 })
-}
+const NOTHING: Total = { calls: 0, raw: 0, shown: 0 }
+
+const plus = (t: Total, r: GainRecord): Total => ({ calls: t.calls + 1, raw: t.raw + r.raw, shown: t.shown + r.shown })
+
+const totalOf = (records: GainRecord[]): Total => records.reduce(plus, NOTHING)
 
 /** `42 results · 164k → 71k chars (−57%) · ~23k tokens estimated` */
 const totalText = (t: Total): string => `${t.calls} result${t.calls === 1 ? '' : 's'} · ${savingText(t.raw, t.shown)}`
 
 /** Records grouped by a key, the largest saving first. */
 function grouped(records: GainRecord[], key: (r: GainRecord) => string): [string, Total][] {
-  const groups = new Map<string, GainRecord[]>()
-  for (const r of records) groups.set(key(r), [...(groups.get(key(r)) ?? []), r])
-  return [...groups].map(([k, rs]): [string, Total] => [k, totalOf(rs)]).sort((a, b) => (b[1].raw - b[1].shown) - (a[1].raw - a[1].shown))
+  const groups = new Map<string, Total>()
+  for (const r of records) groups.set(key(r), plus(groups.get(key(r)) ?? NOTHING, r))
+  return [...groups].sort((a, b) => (b[1].raw - b[1].shown) - (a[1].raw - a[1].shown))
 }
 
 const NONE = 'no Bash result shrunk in the last 90 days'
@@ -79,7 +81,8 @@ const NONE = 'no Bash result shrunk in the last 90 days'
 /** `/bash-diet gain`: the total, then the command families that saved most. */
 export function summaryText(records: GainRecord[]): string {
   if (records.length === 0) return NONE
-  const first = dayOf(Math.min(...records.map(r => r.at)))
+  // A reduce, because a spread of 90 days of records can pass the engine's argument limit.
+  const first = dayOf(records.reduce((min, r) => Math.min(min, r.at), Infinity))
   const top = grouped(records, r => r.family).slice(0, 10)
   const width = Math.max(...top.map(([k]) => k.length))
   return [`since ${first}: ${totalText(totalOf(records))}`, 'top commands:', ...top.map(([k, t]) => `  ${k.padEnd(width)}  ${totalText(t)}`)].join('\n')
@@ -96,7 +99,7 @@ export function projectText(records: GainRecord[]): string {
 /** The last `days` days, oldest first, each with its total. */
 function lastDays(records: GainRecord[], now: number, days: number): [string, Total][] {
   const byDay = new Map(grouped(records, r => dayOf(r.at)))
-  return Array.from({ length: days }, (_, i) => dayOf(now - (days - 1 - i) * DAY_MS)).map(d => [d, byDay.get(d) ?? { calls: 0, raw: 0, shown: 0 }])
+  return Array.from({ length: days }, (_, i) => dayOf(now - (days - 1 - i) * DAY_MS)).map(d => [d, byDay.get(d) ?? NOTHING])
 }
 
 /** `/bash-diet gain daily`: one row per day of the last two weeks. */
