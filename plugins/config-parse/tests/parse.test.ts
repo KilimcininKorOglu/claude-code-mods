@@ -20,6 +20,16 @@ describe('parse', () => {
     expect(jsonError('')).not.toBe(undefined)
   })
 
+  // RFC 8259 section 8.1: a parser may ignore a byte order mark instead of treating it as an error.
+  test('reads past a byte order mark in front of a file, and no further', () => {
+    expect(jsonError('\uFEFF{"a": 1}')).toBe(undefined)
+    expect(jsonError(jsoncText('\uFEFF{"a": 1, // b\n}'))).toBe(undefined)
+    expect(jsonError('\uFEFF{"a": 1,}')).not.toBe(undefined)
+    expect(jsonError('{"a": \uFEFF1}')).not.toBe(undefined)
+    expect(envError('\uFEFFA=1\n')).toBe(undefined)
+    expect(pythonCode('toml')).toContain('.decode("utf-8-sig")')
+  })
+
   test('reads a JSON-with-comments file as its tool does, and keeps a strict one strict', async () => {
     // The names VS Code's own extensions map to `jsonc`.
     for (const path of [

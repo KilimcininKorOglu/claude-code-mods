@@ -20,10 +20,13 @@ export function chartFiles(path: string): string[] {
   return [...path.matchAll(/\/templates(?=\/)/g)].map(m => `${path.slice(0, m.index)}/Chart.yaml`)
 }
 
-/** The parse error of a JSON text, or undefined when it parses. */
+/**
+ * The parse error of a JSON text, or undefined when it parses. A byte order mark in front is dropped, as
+ * RFC 8259 lets a parser do: Windows tools write one, and npm, TypeScript and .NET read past it.
+ */
 export function jsonError(text: string): string | undefined {
   try {
-    JSON.parse(text)
+    JSON.parse(text.replace(/^\uFEFF/, ''))
     return undefined
   } catch (err) {
     return err instanceof Error ? err.message : String(err)
@@ -135,7 +138,8 @@ const YAML_CODE = [
   'for _ in yaml.load_all(open(sys.argv[1],"rb"),L):pass',
 ].join('\n')
 
-const TOML_CODE = [...SAFE_PATH, 'import tomllib', 'tomllib.load(open(sys.argv[1],"rb"))'].join('\n')
+/** The TOML program: `utf-8-sig` drops a byte order mark, which Cargo reads past and `tomllib` refuses. */
+const TOML_CODE = [...SAFE_PATH, 'import tomllib', 'tomllib.loads(open(sys.argv[1],"rb").read().decode("utf-8-sig"))'].join('\n')
 
 /** The python program that parses one file of this kind; it prints nothing and fails on a bad file. */
 export function pythonCode(kind: 'yaml' | 'toml'): string {
