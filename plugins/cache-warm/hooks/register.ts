@@ -21,6 +21,7 @@ import {
   isDroppedRecord,
   isOver,
   isPingPeriod,
+  isShortLived,
   isWarmPing,
   keepWarmLine,
   noReplyText,
@@ -466,7 +467,7 @@ async function arm($: EngineInterface, s: State): Promise<void> {
     s.renew = again
     return showStatusAt($, s, now)
   }
-  if (hasWindow(s) && s.lastRequestAt && !s.compacted) {
+  if (hasWindow(s) && s.lastRequestAt && !s.compacted && !isShortLived(s)) {
     const delay = Math.max(1000, s.lastRequestAt + s.every - now)
     s.pending = $.clock.after(delay, () => { void guarded($, s, 'the ping step failed', () => runPing($, s)) })
   }
@@ -811,8 +812,9 @@ async function scoreColdWrites($: EngineInterface, s: State, writes: readonly nu
   for (const tokens of writes) s.coldWrites.push({ tokens, usd: writeUsd(tokens, priceNow(s), s.ctx) })
   const write = writes.reduce((sum, tokens) => sum + tokens, 0)
   const usd = writeUsd(write, priceNow(s), s.ctx)
-  // The endless loop already keeps this cache; a window with an end would only shorten it.
-  if (s.endless || s.deadline >= now + AUTO_WARM_MS) return
+  // The endless loop already keeps this cache; a window with an end would only shorten it. A cache that
+  // lives no longer than the ping period is one no window keeps.
+  if (s.endless || isShortLived(s) || s.deadline >= now + AUTO_WARM_MS) return
   const deadline = await storeWindow($, s, AUTO_WARM_MS, s.every)
   // The line is written once the store holds the window and before it opens, so the sidebar's redraw
   // already carries it, and a window the store refused promises nothing.

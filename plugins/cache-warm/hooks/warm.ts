@@ -5,6 +5,8 @@ const HOUR = 60 * MIN
 
 /** The 1-hour cache tier the main conversation uses. */
 export const TTL_MS = HOUR
+/** The tier the main conversation falls to while Claude Code asks for no hour. */
+const SHORT_TTL_MS = 5 * MIN
 /** How long another session's stop of the always loop is kept: a conversation idle this long is taken as gone. */
 export const HALT_KEEP_MS = 7 * 24 * HOUR
 /** The ping lands this long after the last request, well inside the hour. */
@@ -68,6 +70,9 @@ export function isDroppedRecord(at: number | undefined, now: number, own: boolea
   return at === undefined || now - at >= keep
 }
 
+/** How much of a request's cache write lives five minutes and how much an hour; absent where the API names neither. */
+export type Lifetimes = { ephemeral_5m_input_tokens?: number; ephemeral_1h_input_tokens?: number }
+
 export interface ColdWrite {
   tokens: number
   usd: number | null
@@ -92,6 +97,8 @@ export interface State {
   every: number
   always: boolean
   lastRequestAt: number
+  /** How long the cache holds after a request: what the API gave the main loop's last write. */
+  ttl: number
   model: string | null
   /** The `fastMode` setting is on and not reset per session, so a model with fast rates bills them. */
   fast: boolean
@@ -145,7 +152,7 @@ export function priceNow(s: State): Price | null {
 
 export function freshState(): State {
   return {
-    sid: '', deadline: 0, endless: false, enabled: true, halted: false, shown: NO_WINDOW, window: 0, renew: null, every: PING_AFTER_MS, always: false, lastRequestAt: 0, model: null, fast: false, ctx: 0,
+    sid: '', deadline: 0, endless: false, enabled: true, halted: false, shown: NO_WINDOW, window: 0, renew: null, every: PING_AFTER_MS, always: false, lastRequestAt: 0, ttl: TTL_MS, model: null, fast: false, ctx: 0,
     compacted: false, coldWrites: [], turnCold: [], epoch: 0, pending: null, lastRead: null, stopped: null, pinging: false, waitingReply: false, interactive: false, resumedAt: 0,
     started: false, keepWarmDue: false, lastErrors: new Map(), loaded: false, moving: false,
   }
@@ -228,8 +235,13 @@ export function isOver(s: State, now: number): boolean {
 }
 
 export function isCold(s: State, now: number): boolean {
-  return s.lastRequestAt > 0 && !s.compacted && now - s.lastRequestAt >= TTL_MS
+  return s.lastRequestAt > 0 && !s.compacted && now - s.lastRequestAt >= s.ttl
 }
+
+/** Whether the cache lives no longer than the ping period, so every ping would come after its end. */
+export const isShortLived = (s: State): boolean => s.every >= s.ttl
+
+const shortText = (s: State): string => `no ping, the cache lives only ${fmtDuration(s.ttl)} and the ping period is ${fmtDuration(s.every)}`
 
 export function isWarmPing(u: Usage): boolean {
   return u.cache_read_input_tokens > 0 && u.cache_creation_input_tokens < WARM_WRITE_RATIO * u.cache_read_input_tokens
@@ -284,10 +296,10 @@ const joined = (parts: Part[]): string => parts.map(p => p.text).join('')
 /** A line made of parts, its `text` their texts joined. */
 export const partsLine = (parts: Part[]): Line => ({ text: joined(parts), parts })
 
-/** When the cache lapses: an hour after the last request that read it. */
-function cacheEnd(s: State, now: number): string {
-  const end = s.lastRequestAt + TTL_MS
-  return end > now ? `cache holds until ${clockText(end, now)}` : `cache ended at ${clockText(end, now)}`
+/** When the cache lapses, one lifetime after the last request that read it, with the clock time as `clock` writes it. */
+function cacheEnd(s: State, now: number, clock: (at: number) => string = at => clockText(at, now)): string {
+  const end = s.lastRequestAt + s.ttl
+  return `cache ${end > now ? 'holds until' : 'ended at'} ${clock(end)}`
 }
 
 /**
@@ -297,6 +309,7 @@ function cacheEnd(s: State, now: number): string {
 function nextText(s: State, now: number): string {
   if (s.pinging) return ' · pinging…'
   if (!s.lastRequestAt || s.compacted) return ' · waiting for the first turn'
+  if (isShortLived(s)) return ` · ${shortText(s)}`
   if (s.waitingReply) return ` · no ping before the next reply · ${cacheEnd(s, now)}`
   const left = s.lastRequestAt + s.every - now
   return left < MIN ? ' · ping now' : ` · ping in ${fmtDuration(left)}`
@@ -366,9 +379,11 @@ function datedClock(at: number): string {
 
 /** What the window waits for, in the transcript's words; empty while it waits for nothing but its ping. */
 function waitText(s: State, now: number): string {
-  if (!s.lastRequestAt || s.compacted || !s.waitingReply) return ''
-  const end = s.lastRequestAt + TTL_MS
-  return `; no ping before the next reply, ${end > now ? 'cache holds until' : 'cache ended at'} ${datedClock(end)}`
+  if (!s.lastRequestAt || s.compacted) return ''
+  // No clock time here: every turn moves it, and a line per turn is no change of state.
+  if (isShortLived(s)) return `; ${shortText(s)}`
+  if (!s.waitingReply) return ''
+  return `; no ping before the next reply, ${cacheEnd(s, now, datedClock)}`
 }
 
 /**
@@ -417,7 +432,7 @@ export function statusTone(s: State, now: number): 'ok' | 'warn' | 'error' | 'di
   if (s.stopped) return 'error'
   if (!s.lastRequestAt || s.compacted) return 'dim'
   // No ping can keep the cache before the next reply.
-  if (s.waitingReply) return 'warn'
+  if (s.waitingReply || isShortLived(s)) return 'warn'
   if (s.endless) return 'ok'
   return s.deadline - now <= s.every ? 'warn' : 'ok'
 }
@@ -513,18 +528,21 @@ export function resetForClear(s: State): void {
 /**
  * Scores one main-loop request against the prompt before it, and keeps its prompt as the one the next
  * request is scored against. A compaction or a /clear sets the context to 0, so the first request after
- * either writes a new context without counting as a re-write.
+ * either writes a new context without counting as a re-write. The lifetime the API gave its write is how long
+ * the cache holds now, the shorter one when it names both; a request that only read leaves it as it was.
  */
-export function scoreRequest(s: State, u: Usage): void {
+export function scoreRequest(s: State, u: Usage & Lifetimes): void {
   if (isColdWrite(s.ctx, u)) s.turnCold.push(u.cache_creation_input_tokens)
   s.ctx = promptOf(u)
+  if (u.ephemeral_5m_input_tokens) s.ttl = SHORT_TTL_MS
+  else if (u.ephemeral_1h_input_tokens) s.ttl = TTL_MS
 }
 
 function stateLine(s: State, now: number): string {
   if (s.compacted) return 'reset by compaction, waiting for the first turn'
   if (!s.lastRequestAt) return 'no request yet this session'
   if (isCold(s, now)) return `COLD, last request ${fmtDuration(now - s.lastRequestAt)} ago`
-  return `warm, ${fmtDuration(s.lastRequestAt + TTL_MS - now)} left`
+  return `warm, ${fmtDuration(s.lastRequestAt + s.ttl - now)} left`
 }
 
 function warmLine(s: State, now: number): string {

@@ -1092,6 +1092,25 @@ describe('always', () => {
     expect(status.text).toMatch(/session     1 cold write paid, \$4\.00/)
   })
 
+  // The API names the lifetime of each cache write; Claude Code asks for five minutes in place of an hour at times.
+  test('while the cache lives five minutes no ping is paid and no window armed, and a one-hour write brings the ping back', async ($, on) => {
+    const w = world(on, [warm], { store: [['always', true]] })
+    await $.session.start(session)
+    await talk($, w, usage({ ephemeral_5m_input_tokens: 500, ephemeral_1h_input_tokens: 0 }))
+    await w.clock.advance(3 * HOUR)
+    expect(w.forks).toBe(0)
+    expect(w.statuses.at(-1)).toMatch(/^always · no ping, the cache lives only 5m and the ping period is 50m · last turn read/)
+    await $.command.run(run('cache-warm', 'off'))
+    await $.command.run(run('cache-warm', '1m'))
+    await $.command.run(run('cache-warm', 'stop'))
+    await talk($, w, { ...coldUsage(), ephemeral_5m_input_tokens: 200_502, ephemeral_1h_input_tokens: 0 })
+    expect(w.store.has('deadline:S1')).toBe(false)
+    await $.command.run(run('cache-warm', 'always'))
+    await talk($, w, usage({ ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 500 }))
+    await w.clock.advance(50 * MIN)
+    expect(w.forks).toBe(1)
+  })
+
   test('a ping that failed stops the loop for that turn alone; the next turn starts it again', async ($, on) => {
     const w = world(on, [{ isAnswered: false, reason: 'api-error', status: 529, error: 'overloaded', usage: NO_USAGE }, warm], { store: [['always', true]] })
     await $.session.start(session)
