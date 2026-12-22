@@ -43,6 +43,8 @@ type World = {
   gone?: true
   unreadable?: true
   python: { exitCode: number; stderr: string }
+  /** What happens while python runs, before it answers. */
+  duringPython?: () => Promise<unknown>
   pythonDown?: true
   gitDown?: true
   existsFails?: true
@@ -82,8 +84,9 @@ function gitAnswer(w: World, cwd: string) {
 }
 
 /** What python answers: a run cut at its limit, or the exit; the directory it ran in is kept. */
-function pythonAnswer(w: World, cwd: string | undefined) {
+async function pythonAnswer(w: World, cwd: string | undefined) {
   w.pythonCwd.push(cwd)
+  await w.duringPython?.()
   if (w.pythonDown === true) throw new Error('python3 did not finish in time')
   return { value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: w.python.exitCode, stdout: '', stderr: w.python.stderr } }
 }
@@ -403,6 +406,47 @@ describe('config-parse', () => {
     // The same failure again says nothing new.
     await started($)
     expect(w.logs).toEqual([`git did not run, so files are shown against ${ROOT}: no implementation for process.run`])
+  })
+
+  // Rule 1: a mod that is off writes no line, a failure of its own steps included.
+  test('an off mod writes no failure line at the session start, an edit or a turn end', async ($, on) => {
+    const w = world(on)
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    await started($)
+    await $.command.run(run('off'))
+    w.registerFails = true
+    w.rootFails = true
+    await started($)
+    w.storeFails = true
+    await edit($, 'package.json')
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+    expect(w.logs).toEqual([])
+    // On again, the same failure is said.
+    w.storeFails = undefined
+    await $.command.run(run('on'))
+    w.storeFails = true
+    await edit($, 'package.json')
+    expect(w.logs).toEqual(['the edit was not checked: no implementation for store.get'])
+  })
+
+  // Rule 3: a check that ends after the mod was turned off writes nothing and opens, closes or stops nothing.
+  test('a mod turned off while python runs says nothing about what python found, and its gate opens', async ($, on) => {
+    const w = world(on)
+    await started($)
+    const off = async () => { await $.command.run(run('off')) }
+    w.python = { exitCode: 1, stderr: 'yaml.scanner.ScannerError: mapping values are not allowed here' }
+    w.duringPython = off
+    expect((await edit($, 'late.yml')).context).toBe(undefined)
+    expect(w.logs).toEqual([])
+    expect((await $.command.run(run(''))).text).toBe('off · mode note · no file is open')
+    w.duringPython = undefined
+    await $.command.run(run('on'))
+    await $.command.run(run('mode deny'))
+    await edit($, 'ci.yml')
+    const said = w.logs.length
+    w.duringPython = off
+    expect((await bash($, 'git commit -m wip')).result).toBe('ran')
+    expect(w.logs).toHaveLength(said)
   })
 
   // AGENTS.md "sidebar": a pane that does not take the line leaves it to the transcript.

@@ -21,9 +21,10 @@ type State = { enabled: boolean; mode: Mode; open: Map<string, { path: string; k
 /**
  * Writes a failure line only when it differs from the last one of the same step, so a failure that repeats
  * at every edit and every turn's end is said once, and a new one is said at once. Each file is its own
- * step, so one file's failure never hides another's.
+ * step, so one file's failure never hides another's. A mod that is off, as the last read left it, writes none.
  */
 function logOnce($: EngineInterface, state: State, step: string, text: string): void {
+  if (!state.enabled) return
   if (text !== state.lastErrors.get(step)) $.ui.log(text)
   state.lastErrors.set(step, text)
 }
@@ -171,31 +172,39 @@ async function afterEdit($: EngineInterface, state: State, given: string, r: Too
   const path = await landedPath($, given)
   const shown = shownPath(path, state.root ?? (await $.session.root()))
   const error = await checkFile($, state, kind, path)
-  if (error === UNREAD) return r
+  // A mod turned off while python ran writes nothing about what it found.
+  const note = state.enabled ? await recordCheck($, state, { path, kind, shown }, error) : undefined
+  return note === undefined ? r : { ...r, context: [...(r.context ?? []), note] }
+}
+
+/** Opens or closes the finding of the file an edit touched, by what its check said; the note for the model, when one opened. */
+async function recordCheck($: EngineInterface, state: State, file: { path: string; kind: Kind; shown: string }, error: string | undefined): Promise<string | undefined> {
+  const { path, kind, shown } = file
+  if (error === UNREAD) return undefined
   if (error === undefined) {
     if (state.open.has(shown)) await closeOne($, state, kind, shown)
-    return r
+    return undefined
   }
   state.open.set(shown, { path, kind })
   // The note goes to the model, the line to the person: neither reads the other's channel.
   await toPerson($, shown, 'config does not parse', sidebarLines(shown, error), logText(kind, shown, error))
-  return { ...r, context: [...(r.context ?? []), noteText(kind, shown, error)] }
+  return noteText(kind, shown, error)
 }
 
 /**
  * Parses every open file again and closes the ones an edit fixed or a delete removed, so the gate never
- * holds a stale finding. A file that is there and cannot be read keeps its finding.
+ * holds a stale finding. A file that is there and cannot be read keeps its finding. A mod turned off while a
+ * file is parsed stops there and closes nothing.
  */
 async function recheckOpen($: EngineInterface, state: State): Promise<void> {
   for (const [shown, { path, kind }] of [...state.open]) {
-    if (await isGone($, path)) {
-      await closeOne($, state, kind, shown, true)
-      continue
-    }
-    const error = await checkFile($, state, kind, path)
-    if (error === undefined) await closeOne($, state, kind, shown)
+    const gone = await isGone($, path)
+    const closes = gone || (await checkFile($, state, kind, path)) === undefined
+    if (!state.enabled) return
+    if (closes) await closeOne($, state, kind, shown, gone)
   }
 }
+
 /**
  * Measures the open files at a turn's end and owes the model a note for what is left. A store that cannot be
  * read leaves the files unmeasured, yet they stay open, so their note is still owed. A turn that ends while
@@ -230,7 +239,7 @@ async function startSteps($: EngineInterface, state: State): Promise<void> {
   ])
   // A git that did not run is said once on its own line after the settings were read, so a mod that is off
   // says nothing (rule 1).
-  if (state.enabled && gitFailed !== undefined) logOnce($, state, 'repository root', gitFailed)
+  if (gitFailed !== undefined) logOnce($, state, 'repository root', gitFailed)
   const failed = settled.filter((s): s is PromiseRejectedResult => s.status === 'rejected')
   if (failed.length > 0) throw new Error(failed.map(f => failureText(f.reason as { message?: string })).join('; '))
 }
@@ -335,7 +344,7 @@ export const register: Register = on => {
     await readSettings($, state)
     if (!state.enabled || state.mode !== 'deny') return next(e)
     await recheckOpen($, state)
-    if (state.open.size === 0) return next(e)
+    if (!state.enabled || state.open.size === 0) return next(e)
     return { deny: denyText([...state.open.keys()]) }
   }).catch((_, e, next) => {
     // A guarded command fails the gate before `next`; one it does not guard goes on at once.
