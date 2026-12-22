@@ -73,6 +73,8 @@ type World = {
   /** `drop` makes the engine drop a submitted prompt with that reason; `submitFails` makes it throw. */
   drop?: string
   submitFails?: true
+  /** When set, the engine answers a submitted prompt only once this settles. */
+  held?: Promise<void>
   /** The mod sends its poke from a timer, so a test settles this clock before it reads what was sent. */
   clock: MockClock
   logs: string[]
@@ -116,10 +118,12 @@ function world(on: On, env: Record<string, string> = {}, store: Record<string, u
     w.logs.push(e.text)
     return { value: undefined }
   })
-  on('prompt.submit', (_, e) => {
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  on('prompt.submit', async (_, e) => {
     if (w.submitFails === true) throw new Error('the engine refused the prompt')
     w.submitted.push(e.text)
     if (e.origin.kind === 'plugin' && e.origin.name === 'task-poke' && e.origin.asUser === true) w.asUser += 1
+    await w.held
     return w.drop === undefined ? { text: e.text } : { drop: w.drop }
   })
   on('turn.complete', (_, e) => ({ text: e.answer }))
@@ -210,6 +214,45 @@ describe('task-poke', () => {
     await w.clock.settle()
     expect(w.submitted).toHaveLength(1)
     expect(w.logs.at(-1)).toMatch(/^the poke was not submitted: /)
+  })
+
+  test('a poke that still waits is not sent once the mod is off, the person spoke, another turn runs or the conversation changed', async ($, on) => {
+    const w = world(on)
+    on('classic.SessionStart', () => ({}))
+    w.setMessages([todoWrite('pending')])
+    await $.session.start(session)
+    const meanwhile: [string, () => Promise<unknown>][] = [
+      ['off', () => $.command.run(run('off'))],
+      ['a prompt', () => $.prompt.submit(typed())],
+      ['a turn', () => $.turn.start({ text: '', turnId: 't2' })],
+      ['a /clear', () => $.classic.SessionStart(sessionSwitch('clear'))],
+    ]
+    for (const [name, happens] of meanwhile) {
+      await $.command.run(run('on'))
+      await $.turn.complete(turn())
+      await happens()
+      await w.clock.settle()
+      expect(w.submitted.filter(t => t !== 'go on'), name).toEqual([])
+      expect((await $.command.run(run(''))).text, name).toContain('0/99 pokes')
+    }
+  })
+
+  test('a poke dropped after the mod was turned off leaves no line', async ($, on) => {
+    const w = world(on)
+    let release = (): void => undefined
+    w.held = new Promise<void>(resolve => {
+      release = resolve
+    })
+    w.drop = 'a turn is running'
+    w.setMessages([todoWrite('pending')])
+    await $.session.start(session)
+    await $.turn.complete(turn())
+    await w.clock.settle()
+    expect(w.submitted).toHaveLength(1)
+    await $.command.run(run('off'))
+    release()
+    await w.clock.settle()
+    expect(w.logs.filter(l => l.includes('dropped'))).toEqual([])
   })
 
   test('stays idle when every TodoWrite task is completed', async ($, on) => {

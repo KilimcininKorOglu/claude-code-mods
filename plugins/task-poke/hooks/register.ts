@@ -1,5 +1,5 @@
 import type {} from '../types/sidebar'
-import type { EngineInterface, Register } from 'claude-code'
+import type { EngineInterface, Register, Timer } from 'claude-code'
 import { countLine, countText, isPersonOrigin, namesList, readTurn, signatureOf, streamLine, workedThisTurn, type Tasks } from './tasks'
 
 /** Pokes sent for one stretch of unfinished tasks, until the person sets another limit. */
@@ -32,7 +32,7 @@ const NO_TOOL = /\bno tool named\b/
 /** The session starts that begin a new conversation; a compaction keeps the one it compacts. */
 const NEW_CONVERSATION: readonly string[] = ['clear', 'resume', 'fork']
 
-type Decision = { kind: 'idle' } | { kind: 'poke'; open: number } | { kind: 'limit' }
+type Decision = { kind: 'idle' } | { kind: 'poke' } | { kind: 'limit' }
 
 /**
  * The on/off setting, the limit, the pokes sent since the last user prompt, the last error logged,
@@ -55,13 +55,15 @@ type State = {
   signature: string
   /** Background tasks in flight when the main loop last stopped, from `classic.Stop` just before `turn.complete`. */
   background: number
+  /** The work a turn's end left on a timer. */
+  pending?: Timer
 }
 
 /** Decides what to do after a main-loop turn. `pokes` counts the pokes sent since the last user prompt. */
 export function decide(open: number, askedUser: boolean, pokes: number, max: number): Decision {
   if (open === 0 || askedUser) return { kind: 'idle' }
   if (pokes >= max) return { kind: 'limit' }
-  return { kind: 'poke', open }
+  return { kind: 'poke' }
 }
 
 /** The limit a `/task-poke limit <word>` argument names, or undefined when it is not one. */
@@ -110,22 +112,36 @@ async function toStream($: EngineInterface, key: string, title: string, text: st
   $.ui.log(text)
 }
 
+/** Takes back the work that waits on the timer, because what it was decided on no longer holds. */
+function cancelPending(state: State): void {
+  state.pending?.cancel()
+  state.pending = undefined
+}
+
+/**
+ * Runs the work a turn's end decided on from a timer, once the `turn.complete` hook the turn waits on has
+ * returned. One piece waits at a time. Its failure is reported here, never retried.
+ */
+function later($: EngineInterface, state: State, ms: number, run: () => Promise<void>): void {
+  cancelPending(state)
+  state.pending = $.clock.after(ms, () => {
+    state.pending = undefined
+    void run().catch(async (err: unknown) => {
+      if (state.enabled) await toStream($, 'failed', 'poke not sent', `the poke was not submitted: ${String(err)}`)
+    })
+  })
+}
+
 /**
  * Sends the poke as the person's own words (`asUser`), so the model reads the text alone, without the
- * `The task-poke plugin sent a message:` frame. It goes out from a timer, once the `turn.complete` hook
- * the turn waits on has returned. A dropped or failed submit is reported, never retried.
+ * `The task-poke plugin sent a message:` frame. A dropped one is reported, never retried; a mod turned off
+ * since then says nothing.
  */
-function sendPoke($: EngineInterface): void {
-  $.clock.after(0, () => {
-    void $.prompt.submit({ text: POKE_TEXT, asUser: true }).then(
-      res => {
-        if (res.drop !== undefined) void toStream($, 'dropped', 'poke dropped', `the poke was dropped: ${res.drop}`)
-      },
-      (err: unknown) => {
-        void toStream($, 'failed', 'poke not sent', `the poke was not submitted: ${String(err)}`)
-      },
-    )
-  })
+async function sendPoke($: EngineInterface, state: State, open: number): Promise<void> {
+  state.pokes += 1
+  await toCount($, open, state.pokes, state.max, true)
+  const sent = await $.prompt.submit({ text: POKE_TEXT, asUser: true })
+  if (sent.drop !== undefined && state.enabled) await toStream($, 'dropped', 'poke dropped', `the poke was dropped: ${sent.drop}`)
 }
 
 /** The limit: the count turns red, and one entry says the pokes stopped. */
@@ -169,8 +185,9 @@ async function readLimit($: EngineInterface): Promise<number> {
   return typeof stored === 'number' && limitOf(String(stored)) !== undefined ? stored : DEFAULT_MAX_POKES
 }
 
-/** Starts the count of a new stretch: the person spoke, or the mod was turned on or off. */
+/** Starts the count of a new stretch: the person spoke, the conversation changed, or the mod was turned on or off. */
 function resetCount(state: State): void {
+  cancelPending(state)
   state.pokes = 0
   state.limitLogged = false
   state.stalls = 0
@@ -267,9 +284,7 @@ async function afterTurn($: EngineInterface, state: State): Promise<void> {
   const decision = decide(reading.open, reading.askedUser, state.pokes, state.max)
   if (decision.kind === 'limit') return atLimit($, state, reading.open)
   if (decision.kind === 'idle') return reading.open === 0 ? clearCount($) : toCount($, reading.open, state.pokes, state.max, false)
-  state.pokes += 1
-  await toCount($, decision.open, state.pokes, state.max, true)
-  sendPoke($)
+  later($, state, 0, () => sendPoke($, state, reading.open))
 }
 
 export const register: Register = on => {
@@ -313,10 +328,16 @@ export const register: Register = on => {
   })
 
   // Only the origin is read. The prompt text passes through untouched. This hook never sees its own pokes.
+  // The count starts again before the prompt goes on, so a poke that waits on the timer cannot overtake it.
   on('prompt.submit', async (_, e, next) => {
-    const r = await next(e)
     if (isPersonOrigin(e.origin)) resetCount(state)
-    return r
+    return next(e)
+  })
+
+  // The session is already at work: what the last turn's end decided is decided again at this turn's end.
+  on('turn.start', async (_, e, next) => {
+    if (e.agentId === undefined) cancelPending(state)
+    return next(e)
   })
 
   // A compaction keeps the conversation and its tasks, and a subagent's start belongs to its own run.
