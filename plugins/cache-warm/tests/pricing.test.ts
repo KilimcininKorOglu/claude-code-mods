@@ -46,6 +46,13 @@ describe('priceOf', () => {
     expect(breakEvenPings(priceOf('claude-opus-5-5'))).toBe(40)
   })
 
+  // Rates from the Anthropic pricing page: Opus 5.6 $4 input, $8 1-hour write, $0.20 read, $20 output; Sonnet 5.6 $2, $4, $0.10, $10.
+  test('prices Opus 5.6 and Sonnet 5.6 at their own rates, not at the Opus 5 and Sonnet 5 rows their ids also contain', async () => {
+    expect(priceOf('claude-opus-5-6[1m]')).toEqual({ read: 0.2, write: 8, output: 20 })
+    expect(priceOf('claude-opus-5-6', true)).toEqual({ read: 0.4, write: 16, output: 40 })
+    expect(priceOf('claude-sonnet-5-6')).toEqual({ read: 0.1, write: 4, output: 10 })
+  })
+
   test('fast mode bills Opus 5.5, Opus 5 and Opus 4.8 at the fast base rates with the cache multipliers on top', async () => {
     expect(priceOf('claude-opus-5-5[1m]', true)).toEqual({ read: 0.4, write: 16, output: 40 })
     expect(priceOf('claude-opus-5', true)).toEqual({ read: 1, write: 20, output: 50 })

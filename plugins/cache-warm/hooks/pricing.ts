@@ -22,7 +22,7 @@ export interface Usage {
 
 /**
  * Model pricing from platform.claude.com/docs/en/about-claude/pricing, read in
- * November 2026. A model id takes the first row whose family it contains, so
+ * December 2026. A model id takes the first row whose family it contains, so
  * the specific families come before the general ones.
  */
 const PRICES: ReadonlyArray<readonly [family: string, price: Price]> = [
@@ -32,6 +32,7 @@ const PRICES: ReadonlyArray<readonly [family: string, price: Price]> = [
   ['mythos-5-1', { read: 0.25, write: 20, output: 50 }],
   ['fable-5', { read: 1, write: 20, output: 50 }],
   ['mythos-5', { read: 1, write: 20, output: 50 }],
+  ['opus-5-6', { read: 0.2, write: 8, output: 20 }],
   ['opus-5-5', { read: 0.2, write: 8, output: 20 }],
   ['opus-5', { read: 0.5, write: 10, output: 25 }],
   ['opus-4-5', { read: 0.5, write: 10, output: 25 }],
@@ -39,6 +40,7 @@ const PRICES: ReadonlyArray<readonly [family: string, price: Price]> = [
   ['opus-4-7', { read: 0.5, write: 10, output: 25 }],
   ['opus-4-8', { read: 0.5, write: 10, output: 25 }],
   ['opus-4', { read: 1.5, write: 30, output: 75 }],
+  ['sonnet-5-6', { read: 0.1, write: 4, output: 10 }],
   ['sonnet-5-5', { read: 0.1, write: 4, output: 10 }],
   ['sonnet-5', { read: 0.2, write: 4, output: 10 }],
   ['sonnet', { read: 0.3, write: 6, output: 15 }],
@@ -50,12 +52,13 @@ const PRICES: ReadonlyArray<readonly [family: string, price: Price]> = [
 /**
  * Fast mode rates, from the same page: the fast base input and output, with the cache multipliers
  * applied on top of the fast base input (2x for the 1-hour write; read 0.025x on Fable and Mythos
- * 5.2, 0.05x on Opus 5.5, 0.1x on the others). Only these models take fast mode; any other model
+ * 5.2, 0.05x on Opus 5.6 and 5.5, 0.1x on the others). Only these models take fast mode; any other model
  * bills its standard rates.
  */
 const FAST_PRICES: ReadonlyArray<readonly [family: string, price: Price]> = [
   ['fable-5-2', { read: 0.4, write: 32, output: 80 }],
   ['mythos-5-2', { read: 0.4, write: 32, output: 80 }],
+  ['opus-5-6', { read: 0.4, write: 16, output: 40 }],
   ['opus-5-5', { read: 0.4, write: 16, output: 40 }],
   ['opus-5', { read: 1, write: 20, output: 50 }],
   ['opus-4-8', { read: 1, write: 20, output: 50 }],
