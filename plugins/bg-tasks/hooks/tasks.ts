@@ -44,10 +44,17 @@ export type Ended = { id: string; status: string; toolUseId?: string }
 /**
  * The tasks a notification reports as ended. The engine sends
  * `<task-notification><task-id>ID</task-id><tool-use-id>CALL</tool-use-id>…<status>completed</status>…`.
+ * The text is split at the closing tags, because a pattern that looks for each opening's end reads a text
+ * full of unclosed openings once per opening.
  */
 export function endedTasks(text: string): Ended[] {
-  return [...text.matchAll(/<task-notification>([\s\S]*?)<\/task-notification>/g)].flatMap(block => endedOf(block[1] ?? ''))
+  return text.split('</task-notification>').slice(0, -1).flatMap(part => {
+    const at = part.indexOf(OPENING)
+    return at === -1 ? [] : endedOf(part.slice(at + OPENING.length))
+  })
 }
+
+const OPENING = '<task-notification>'
 
 /** One notification block's task, when it reports one that ended. */
 function endedOf(body: string): Ended[] {
