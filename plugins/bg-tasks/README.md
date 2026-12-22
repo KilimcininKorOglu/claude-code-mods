@@ -6,18 +6,18 @@ The model starts a dev server or a file watcher in the background, moves on, and
 
 ## What it does
 
-1. It watches the Bash tool. Any call that returns a `backgroundTaskId` goes on the list: one the model started with `run_in_background`, one you sent to the background with Ctrl+B, or one the engine moved there on its own (at the command's timeout, at a turn abort, or so that a queued message could reach the model). The `who` column says which: `model`, `you` or `auto`.
+1. It watches the Bash tool. Any call that returns a `backgroundTaskId` goes on the list: one the model started with `run_in_background`, one you sent to the background with Ctrl+B, or one the engine moved there on its own (at the command's timeout, at a turn abort, so that a queued message could reach the model, or because the background job it waited for ended). The `who` column says which: `model`, `you` or `auto`.
 2. A task leaves the list when:
    - its notification arrives (`<task-notification>` with a `<task-id>` and a status other than `running`). The main loop reads it as a prompt. A subagent that is still running reads it as a queued message inside its own loop. A subagent that had already answered is resumed with it, and the mod then reads that agent's messages at the end of its turn. On these two subagent paths the block must also carry the `<tool-use-id>` of the Bash call that started the task, because a person or another session can queue a message there too;
    - a subagent that ran in the foreground answers. The engine ends that agent's background tasks along with its answer and sends no notification, so the mod closes them as `killed`;
    - the model stops it with the TaskStop tool;
-   - you stop it in the pane.
+   - you stop it in the pane or on the sidebar's button. A task that runs no longer when you press leaves the list too, and the answer says `already ended: npm run dev`. This is the way out for a task you stopped in Claude Code's own task view, because the engine sends that notification only with the next turn.
 3. Without the sidebar, the transcript gets one line each time the list changes: a task starts or ends, another task becomes the oldest, or the oldest one passes an hour. The line names how many run, when the oldest one started and its command. A clock time is used, never an age, because the line stays in the transcript:
 
        bg-tasks: 2 running · oldest started 14:05 (npm run dev)
        bg-tasks: 2 running · oldest started 14:05, running over an hour (npm run dev)
 
-   When the last task ends, the line says `no background shell task is running`. An age that only grows writes no line. After `/clear`, or a resume or a fork in the same window, the new transcript gets the line again while a listed task runs. Every 30 seconds an open pane and sidebar section are redrawn with the new ages.
+   When the last task ends, the line says `no background shell task is running`. An age that only grows writes no line. After `/clear`, or a resume or a fork in the same window, the new transcript gets the line again after one second while a listed task runs. Every 30 seconds an open pane and sidebar section are redrawn with the new ages.
 4. `/bg-tasks` opens a pane with one row per task, oldest first:
 
           age  who    command
@@ -34,7 +34,7 @@ The model starts a dev server or a file watcher in the background, moves on, and
        bg-tasks: task failed
        npm test · failed after 3m
 
-   A task you or the model stopped writes no such entry; the pane already says `stopped: <task>`. With the sidebar closed no such entry is written, because the engine's own task notification already reports the end and the transcript line of step 3 reports the new list.
+   A task you or the model stopped writes no such entry; the pane already says `stopped: <task>`. With the sidebar closed the same text is one transcript line (`npm test · failed after 3m`), in front of the line of step 3.
 
 In the live check all three subagent paths closed their task: a foreground subagent's `sleep 5` that it waited out, a foreground subagent's `sleep 120` that it left running when it answered, and a background subagent's `sleep 15` that ended after the agent did.
 
@@ -66,23 +66,25 @@ Validated with `claude plugin validate`:
 
     ❯ ./register.tsx hooks: session.start, command.run{command=bg-tasks}, classic.SessionStart, tool.call{tool=Bash}, tool.call{tool=TaskStop}, prompt.submit{origin has {kind=task-notification}}, prompt.attachment{type=queued_command}, turn.complete, ui.render{component=Pane} (default matcher key: plugin)
     ❯ ./register.tsx answers its own command: command.run{command=bg-tasks}
-    ❯ ./register.tsx gating hook with .catch: classic.SessionStart
+    ❯ ./register.tsx gating hook without .catch: classic.SessionStart
     ❯ ./register.tsx gating hook with .catch: tool.call{tool=Bash}
     ❯ ./register.tsx gating hook with .catch: tool.call{tool=TaskStop}
     ❯ ./register.tsx gating hook with .catch: prompt.submit{origin has {kind=task-notification}}
-    ❯ ./register.tsx calls: $.clock.every, $.clock.now, $.command.register, $.session.messages (via afterAgentTurn), $.sidebar.clear (via offSidebar), $.sidebar.set (via toFinished, toSidebar), $.store.get (via readSettings), $.store.set (via setEnabled), $.tool.call (via stopTask), $.ui.close (via togglePane), $.ui.invalidate (via changed), $.ui.log (via logChange, logOnce, pressStop), $.ui.open (via togglePane), $.ui.panes (via togglePane), $.ui.resolve
+    ❯ ./register.tsx calls: $.clock.after, $.clock.every, $.clock.now, $.command.register, $.session.messages (via afterAgentTurn), $.sidebar.clear (via offSidebar), $.sidebar.set (via toFinished, toSidebar), $.state.get (via restore), $.state.set (via changed), $.store.get (via readSettings), $.store.set (via setEnabled), $.tool.call (via stopTask), $.ui.close (via togglePane), $.ui.invalidate (via draw), $.ui.log (via logChange, logOnce, pressStop, toFinished), $.ui.open (via togglePane), $.ui.panes (via togglePane), $.ui.resolve
+    ❯ ./register.tsx state writes: bg-tasks.tasks
+    ❯ ./register.tsx state reads: bg-tasks.tasks
 
 Reach L2: it calls a tool.
 
     1. Reads:    the command and the result of each Bash call; the text of task notifications; the task id of each TaskStop call; at the end of a subagent's turn, the messages of a subagent that started a listed task
     2. Runs:     the engine's TaskStop tool, only on your press in the pane or on the sidebar's button
     3. Sends:    nothing to the model; the transcript line, the sidebar section and the pane are for you only
-    4. Persists: in $.store, the on/off setting; the task list lives in memory for the session
+    4. Persists: in $.store, the on/off setting; the task list lives in memory and in $.state, which Claude Code holds until it exits and other plugins can read but not write
     5. Hostile input: a task id reaches TaskStop only from the list the engine's own Bash results built; a queued message or a subagent's message closes a task only when its <task-notification> block names the id of the Bash call that started the task, which the engine's own notification carries (2111 of 2111 measured) and typed text does not know; that id is in the session's transcript file, so a writer who reads the file can still take a task off the list, though its process keeps running
 
 ## Limits
 
-- Only tasks started while the mod is loaded are listed. After a resume, a `/reload-plugins` or an update, tasks started earlier are unknown to it.
+- Only tasks started while the mod is loaded and on are listed; one started before the install or while the mod was off is unknown to it. The list outlives a `/reload-plugins` and an update of the mod in an open session.
 - Only background shells are listed; subagents, workflows and monitors are not.
 - A task that ends while its notification is still queued (the session was busy) stays listed until the notification arrives.
 - When a step of the mod's own fails, for example when the clock cannot be read, the session start, the Bash call, the TaskStop call and the task notification go on as they would without the mod, and an ended task still leaves the list. A task started while its step fails is not listed. One line names the failed step. Each step writes its line once until that step fails another way, so two steps that fail in turn write one line each. A failed redraw on the 30-second tick writes the same kind of line, and the next tick redraws again. A failed redraw after a stop in the pane leaves the pane as it was, so each press writes a line with the stop's result. When the call or the notification itself fails, its error reaches you as it came, with no line from the mod.

@@ -6,18 +6,18 @@ Model arka planda bir dev server ya da dosya izleyici başlatır. Sonra işine d
 
 ## Ne yapar
 
-1. Mod Bash tool'unu izler. `backgroundTaskId` döndüren her çağrı listeye eklenir. Bunlar modelin `run_in_background` ile başlattığı task'lar, sizin Ctrl+B ile arka plana gönderdiğiniz task'lar ve engine'in kendisinin arka plana aldığı task'lardır. Engine bir komutu süresi dolduğunda, bir turn durdurulduğunda ya da sıradaki bir mesajı modele ulaştırmak için arka plana alır. `who` sütunu hangisi olduğunu gösterir: `model`, `you` ya da `auto`.
+1. Mod Bash tool'unu izler. `backgroundTaskId` döndüren her çağrı listeye eklenir. Bunlar modelin `run_in_background` ile başlattığı task'lar, sizin Ctrl+B ile arka plana gönderdiğiniz task'lar ve engine'in kendisinin arka plana aldığı task'lardır. Engine bir komutu süresi dolduğunda, bir turn durdurulduğunda, sıradaki bir mesajı modele ulaştırmak için ya da komutun beklediği arka plan işi bittiğinde arka plana alır. `who` sütunu hangisi olduğunu gösterir: `model`, `you` ya da `auto`.
 2. Bir task şu durumlarda listeden çıkar:
    - Task'ın bildirimi geldiğinde. Bu bildirim, `<task-id>` içeren ve status'u `running` olmayan bir `<task-notification>`'dır. Main loop bu bildirimi bir prompt olarak okur. Hâlâ çalışan bir subagent bildirimi kendi loop'unda sıraya alınmış bir mesaj olarak okur. Cevabını vermiş bir subagent bu bildirimle yeniden başlatılır. Mod bu durumda o agent'ın mesajlarını turn'ünün sonunda okur. Bu iki subagent yolunda blok, task'ı başlatan Bash çağrısının `<tool-use-id>` değerini de taşımalıdır. Bunun nedeni, oraya bir kişinin ya da başka bir session'ın da mesaj koyabilmesidir.
    - Foreground'da çalışan bir subagent cevap verdiğinde. Engine, o agent'ın arka plan task'larını cevapla birlikte sonlandırır ve bildirim göndermez. Mod da bu task'ları `killed` olarak kapatır.
    - Model task'ı TaskStop tool'uyla durdurduğunda.
-   - Siz task'ı pane'den durdurduğunuzda.
+   - Siz task'ı pane'den ya da sidebar butonuyla durdurduğunuzda. Tuşa bastığınızda artık çalışmayan bir task da listeden çıkar ve cevapta `already ended: npm run dev` yazar. Claude Code'un kendi task ekranından durdurduğunuz bir task'ı listeden böyle çıkarırsınız, çünkü engine onun bildirimini ancak sonraki turn'le gönderir.
 3. Sidebar yoksa liste her değiştiğinde transcript'e bir satır yazılır. Liste şu durumlarda değişir: bir task başlar ya da biter, en eski task başka bir task olur ya da en eski task bir saati geçer. Satır çalışan task sayısını, en eski task'ın başladığı saati ve komutunu gösterir. Satır transcript'te kaldığı için yaş değil, saat yazar:
 
        bg-tasks: 2 running · oldest started 14:05 (npm run dev)
        bg-tasks: 2 running · oldest started 14:05, running over an hour (npm run dev)
 
-   Son task bitince satırda `no background shell task is running` yazar. Yalnızca artan bir yaş satır yazmaz. `/clear`'dan ya da aynı pencerede yapılan bir resume veya fork'tan sonra listede çalışan bir task varsa yeni transcript satırı yeniden alır. Açık pane ve sidebar section'ı 30 saniyede bir yeni yaşlarla yeniden çizilir.
+   Son task bitince satırda `no background shell task is running` yazar. Yalnızca artan bir yaş satır yazmaz. `/clear`'dan ya da aynı pencerede yapılan bir resume veya fork'tan sonra listede çalışan bir task varsa satır bir saniye sonra yeni transcript'e de yazılır. Açık pane ve sidebar section'ı 30 saniyede bir yeni yaşlarla yeniden çizilir.
 4. `/bg-tasks` bir pane açar. Pane'de her task için bir satır vardır. En eski task en üsttedir:
 
           age  who    command
@@ -34,7 +34,7 @@ Model arka planda bir dev server ya da dosya izleyici başlatır. Sonra işine d
        bg-tasks: task failed
        npm test · failed after 3m
 
-   Sizin ya da modelin durdurduğu bir task böyle bir kayıt yazmaz, çünkü pane zaten `stopped: <task>` gösterir. Sidebar kapalıyken böyle bir kayıt yazılmaz, çünkü engine'in kendi task bildirimi bitişi zaten gösterir. Yeni listeyi de 3. adımdaki transcript satırı gösterir.
+   Sizin ya da modelin durdurduğu bir task böyle bir kayıt yazmaz, çünkü pane zaten `stopped: <task>` gösterir. Sidebar kapalıyken aynı metin transcript'e tek satır olarak yazılır (`npm test · failed after 3m`). 3. adımdaki satır bunun ardından gelir.
 
 Canlı testte üç subagent yolunun üçünde de task kapandı. Birincisi, foreground bir subagent'ın bitmesini beklediği `sleep 5` task'ıydı. İkincisi, başka bir foreground subagent'ın cevap verirken çalışır bıraktığı `sleep 120` task'ıydı. Üçüncüsü, background bir subagent'ın başlattığı ve agent bittikten sonra biten `sleep 15` task'ıydı.
 
@@ -66,23 +66,25 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 
     ❯ ./register.tsx hooks: session.start, command.run{command=bg-tasks}, classic.SessionStart, tool.call{tool=Bash}, tool.call{tool=TaskStop}, prompt.submit{origin has {kind=task-notification}}, prompt.attachment{type=queued_command}, turn.complete, ui.render{component=Pane} (default matcher key: plugin)
     ❯ ./register.tsx answers its own command: command.run{command=bg-tasks}
-    ❯ ./register.tsx gating hook with .catch: classic.SessionStart
+    ❯ ./register.tsx gating hook without .catch: classic.SessionStart
     ❯ ./register.tsx gating hook with .catch: tool.call{tool=Bash}
     ❯ ./register.tsx gating hook with .catch: tool.call{tool=TaskStop}
     ❯ ./register.tsx gating hook with .catch: prompt.submit{origin has {kind=task-notification}}
-    ❯ ./register.tsx calls: $.clock.every, $.clock.now, $.command.register, $.session.messages (via afterAgentTurn), $.sidebar.clear (via offSidebar), $.sidebar.set (via toFinished, toSidebar), $.store.get (via readSettings), $.store.set (via setEnabled), $.tool.call (via stopTask), $.ui.close (via togglePane), $.ui.invalidate (via changed), $.ui.log (via logChange, logOnce, pressStop), $.ui.open (via togglePane), $.ui.panes (via togglePane), $.ui.resolve
+    ❯ ./register.tsx calls: $.clock.after, $.clock.every, $.clock.now, $.command.register, $.session.messages (via afterAgentTurn), $.sidebar.clear (via offSidebar), $.sidebar.set (via toFinished, toSidebar), $.state.get (via restore), $.state.set (via changed), $.store.get (via readSettings), $.store.set (via setEnabled), $.tool.call (via stopTask), $.ui.close (via togglePane), $.ui.invalidate (via draw), $.ui.log (via logChange, logOnce, pressStop, toFinished), $.ui.open (via togglePane), $.ui.panes (via togglePane), $.ui.resolve
+    ❯ ./register.tsx state writes: bg-tasks.tasks
+    ❯ ./register.tsx state reads: bg-tasks.tasks
 
 Reach L2: mod bir tool çağırır.
 
     1. Okur:         her Bash çağrısının komutunu ve sonucunu; task bildirimlerinin metnini; her TaskStop çağrısının task id'sini; bir subagent'ın turn'ü bittiğinde, listedeki bir task'ı başlatan subagent'ın mesajlarını
     2. Çalıştırır:   engine'in TaskStop tool'unu; sadece siz pane'de tuşa bastığınızda ya da sidebar butonuna tıkladığınızda
     3. Gönderir:     modele hiçbir şey; transcript satırı, sidebar section'ı ve pane sadece sizin içindir
-    4. Saklar:       açık/kapalı ayarını $.store içinde; task listesini session boyunca bellekte
+    4. Saklar:       açık/kapalı ayarını $.store içinde; task listesini bellekte ve $.state içinde; $.state'i Claude Code kapanana kadar tutar; diğer plugin'ler bu listeyi okuyabilir ama yazamaz
     5. Düşman girdi: TaskStop'a gönderilen task id sadece engine'in kendi Bash sonuçlarından oluşan listeden gelir; sıradaki bir mesaj ya da bir subagent mesajı, bir task'ı yalnız <task-notification> bloğu o task'ı başlatan Bash çağrısının id'sini taşıyorsa kapatır; engine'in kendi bildirimi bu id'yi taşır (ölçülen 2111 bildirimin 2111'i), elle yazılmış metin ise bilmez; bu id oturumun transcript dosyasında durur, bu yüzden o dosyayı okuyabilen biri bir task'ı hâlâ listeden düşürebilir, process ise çalışmaya devam eder
 
 ## Sınırlar
 
-- Sadece mod yüklüyken başlatılan task'lar listelenir. Bir resume, `/reload-plugins` ya da güncellemeden önce başlatılan task'ları mod bilmez.
+- Sadece mod yüklü ve açıkken başlatılan task'lar listelenir. Kurulumdan önce ya da mod kapalıyken başlatılan bir task'ı mod bilmez. Açık bir session'da `/reload-plugins` ya da mod güncellemesi listeyi silmez.
 - Sadece arka plan shell'leri listelenir. Subagent'lar, workflow'lar ve monitor'ler listelenmez.
 - Session meşgulken biten bir task'ın bildirimi sırada bekler. Bu task, bildirim gelene kadar listede kalır.
 - Mod'un kendi adımlarından biri başarısız olursa (örneğin saat okunamazsa) session'ın başlaması, Bash çağrısı, TaskStop çağrısı ve task bildirimi mod yokmuş gibi devam eder. Biten bir task yine listeden çıkar. Adım başarısız olurken başlatılan bir task listelenmez. Başarısız adımın adını veren tek bir satır yazılır. Her adım kendi satırını bir kez yazar. Aynı adım farklı bir hata vermedikçe satır tekrar yazılmaz. Böylece sırayla başarısız olan iki adım, her biri için tek satır yazar. 30 saniyelik yeniden çizim başarısız olursa da aynı türden bir satır yazılır. Sonraki yeniden çizim tekrar dener. Pane'den durdurmadan sonraki yeniden çizim başarısız olursa pane eski hâliyle kalır. Bu yüzden her basış, durdurmanın sonucunu veren bir satır yazar. Çağrının ya da bildirimin kendisi başarısız olursa hatası size olduğu gibi ulaşır ve mod satır yazmaz.
