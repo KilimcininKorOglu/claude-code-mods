@@ -67,6 +67,15 @@ describe('pin', () => {
     }
   })
 
+  test('a path of any length hides no moving ref, and a commit behind one is still a pin', () => {
+    // The gate must stop every moving ref, so no length may make a step unreadable.
+    const long = `o/r/${'p'.repeat(5000)}`
+    const uses = unpinnedUses('', `  - uses: ${long}@v1\n`)
+    expect(uses.map(u => u.ref)).toEqual(['v1'])
+    expect(noteText(uses).length).toBeLessThan(1500)
+    expect(unpinnedUses('', `  - uses: ${long}@${'a'.repeat(40)}\n`)).toEqual([])
+  })
+
   test('takes only the added lines, each action once', async () => {
     const before = '  - uses: actions/checkout@v4\n'
     const after = '  - uses: actions/checkout@v4\n  - uses: actions/setup-node@v4\n  - uses: actions/setup-node@v4\n  - uses: actions/cache@main\n'

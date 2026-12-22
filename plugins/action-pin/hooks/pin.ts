@@ -24,8 +24,12 @@ export function isWorkflow(path: string): boolean {
 
 // A step in YAML flow style (`- {uses: a/b@v1}`) opens with a brace, and its value ends at a comma or a brace.
 // YAML also takes the key in quotes and blanks before its colon. The value goes into notes and onto the screen,
-// so it ends at a control character, which git takes in no ref, and at a length no action name reaches.
-const USES = /^\s*(?:-\s*)?(?:\{\s*)?["']?uses["']?\s*:\s*["']?([^"'\s#,}\u0000-\u001f\u007f-\u009f]{1,500})/
+// so it ends at a control character, which git takes in no ref.
+const USES = /^\s*(?:-\s*)?(?:\{\s*)?["']?uses["']?\s*:\s*["']?([^"'\s#,}\u0000-\u001f\u007f-\u009f]+)/
+
+/** An action or a ref is named by at most this many characters; longer than any GitHub takes. */
+const MAX_PART = 255
+const capped = (text: string): string => (text.length > MAX_PART ? `${text.slice(0, MAX_PART)}…` : text)
 const SHA = /^[0-9a-f]{40}$|^[0-9a-f]{64}$/
 
 /** A local action of the same repository, or a container image: neither has a commit to pin. */
@@ -40,7 +44,8 @@ export function unpinnedUse(line: string): Unpinned | undefined {
   const cut = value.lastIndexOf('@')
   if (cut <= 0) return undefined
   const ref = value.slice(cut + 1)
-  return SHA.test(ref) ? undefined : { action: value.slice(0, cut), ref }
+  // The whole value decides; only what is named is cut, so a long path hides no moving ref.
+  return SHA.test(ref) ? undefined : { action: capped(value.slice(0, cut)), ref: capped(ref) }
 }
 
 /**

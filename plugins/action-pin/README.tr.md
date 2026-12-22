@@ -69,7 +69,7 @@ Reach L3: network'e erişir.
     2. Çalıştırır:   session başında bir kez git rev-parse --show-toplevel (workflow'ları repository köküne göre göstermek için)
     3. Gönderir:     herkese açık action adını ve ref'ini (örneğin actions/checkout ve v4) api.github.com'a; her düzenleme için en fazla 10 tane, her biri session başına bir kez; token, repository içeriği ya da dosya path'i göndermez
     4. Saklar:       açık/kapalı ayarını ve modu $.store içinde; çözülen SHA'lar session boyunca bellekte kalır
-    5. Düşman girdi: owner veya repository adı GitHub'ın ad kurallarına uymayan (`a/..`, `a/b?x`) ya da ref'i boş, `.` veya `..` olan bir action hiç gönderilmez; `uses:` değeri ilk kontrol karakterinde ve 500 karakterde kesilir, bu yüzden ikisi de terminale ya da nota ulaşmaz; cevap sadece 40 hex karakterden oluşuyorsa kullanılır ve sadece notun içine yazılır; mod hiçbir dosyayı düzenlemez
+    5. Düşman girdi: owner veya repository adı GitHub'ın ad kurallarına uymayan (`a/..`, `a/b?x`) ya da ref'i boş, `.` veya `..` olan bir action hiç gönderilmez; `uses:` değeri ilk kontrol karakterinde biter, 255 karakterden uzun bir action ya da ref ilk 255 karakteriyle yazılır; cevap sadece 40 hex karakterden oluşuyorsa kullanılır ve sadece notun içine yazılır; mod hiçbir dosyayı düzenlemez
 
 ## Sınırlar
 
