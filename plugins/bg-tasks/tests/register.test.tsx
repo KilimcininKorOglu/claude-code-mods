@@ -289,21 +289,30 @@ describe('bg-tasks', () => {
   })
 
   // The background shells outlive a clear, so the new transcript must read the list again; a compaction keeps
-  // the transcript, and a subagent's start opens none.
+  // the transcript, and a subagent's start opens none. A resume and a fork in the same window put the new
+  // transcript on the screen after the start hooks and drop what was written before it, so the line waits.
   test('a clear, a resume and a fork write the list into the new transcript, a compaction and a subagent do not', async ($, on) => {
     const w = world(on)
     await started($)
     await $.classic.SessionStart({ source: 'clear' } as never)
+    await w.clock.advance(1000)
     expect(w.lines).toEqual([])
     await background($, 'npm run dev')
-    for (const source of ['clear', 'resume', 'fork']) await $.classic.SessionStart({ source } as never)
-    expect(w.lines).toHaveLength(4)
+    for (const [i, source] of ['clear', 'resume', 'fork'].entries()) {
+      await $.classic.SessionStart({ source } as never)
+      await w.clock.advance(50)
+      expect(w.lines).toHaveLength(i + 1)
+      await w.clock.advance(950)
+      expect(w.lines).toHaveLength(i + 2)
+    }
     expect(w.lines.every(l => listed(1, 'npm run dev').test(l))).toBe(true)
     await $.classic.SessionStart({ source: 'compact' } as never)
     await $.classic.SessionStart({ source: 'clear', agent_id: 'a1' } as never)
+    await w.clock.advance(1000)
     expect(w.lines).toHaveLength(4)
     await $.command.run(run('off'))
     await $.classic.SessionStart({ source: 'clear' } as never)
+    await w.clock.advance(1000)
     expect(w.lines).toHaveLength(4)
   })
 

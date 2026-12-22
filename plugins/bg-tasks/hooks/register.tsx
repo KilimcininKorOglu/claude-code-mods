@@ -17,6 +17,12 @@ const USAGE = 'expects nothing (the pane), list, stop <id>, on or off'
 /** How often the ages are redrawn. */
 const TICK_MS = 30_000
 
+/**
+ * How long after a new conversation's start its transcript gets the list. A resume and a fork in the same
+ * window put the new transcript on the screen after the start hooks, and drop a line written before that.
+ */
+const NEW_TRANSCRIPT_MS = 1000
+
 /** The classic SessionStart sources that begin a new conversation in the same window. */
 const NEW_CONVERSATION: readonly string[] = ['clear', 'resume', 'fork']
 
@@ -366,13 +372,14 @@ export const register: Register = on => {
 
   // A clear, a resume and a fork begin a new transcript, which gets the list of the tasks still listed again.
   on('classic.SessionStart', async ($, e, next) => {
-    const r = await next(e)
-    if (e.agent_id !== undefined || !NEW_CONVERSATION.includes(e.source)) return r
-    state.logged = NONE_LOGGED
-    await readSettings($, state)
-    await changed($, state)
-    return r
-  }).catch(($, e, next) => goOn($, state, 'new conversation', next, () => next(e)))
+    if (e.agent_id === undefined && NEW_CONVERSATION.includes(e.source)) {
+      $.clock.after(NEW_TRANSCRIPT_MS, () => {
+        state.logged = NONE_LOGGED
+        void tick($, state)
+      })
+    }
+    return next(e)
+  })
 
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     const r = await next(e)
