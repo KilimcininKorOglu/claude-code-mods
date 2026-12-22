@@ -37,24 +37,24 @@ Bir Bash komutunun çıktısının büyük kısmı model için gereksizdir: prog
 
 Modun kendi filtresinin olduğu bütün komutlar aşağıdadır. `*` ile işaretli bir komut, 4. maddedeki flag'i alır.
 
-| Aile | Komutlar |
-|---|---|
-| git | `git status`, `git diff`, `git show`, `git log`\*, `git push`, `git fetch`, `git pull`, `git commit`, `git branch`, `git stash`, `git checkout`, `git switch`, `git restore`, `git add`, `git worktree`, `git tag` (bir liste her uçtan on tag'i ve toplam sayıyı tutar), `git remote -v`; `yadm status`, `yadm diff`, `yadm log`\* |
-| GitHub, GitLab | `gh pr`, `gh issue`, `gh run`, `gh release`; `glab mr`, `glab issue` |
-| Rust | `cargo build`, `cargo check`, `cargo clippy`, `cargo doc`, `cargo run`, `cargo test`, `cargo nextest`, `cargo install`; `cargo fmt` ve `rustfmt` (bir kontrol, her dosyayı ekleyeceği ve sileceği satırlarla gösterir) |
-| Go | `go test`, `go build`, `go vet`, `go get`, `go mod`, `go install`; `golangci-lint`, `golangci-lint run`; `gofmt -l` ve `-d`, `go fmt` |
-| Python | `pytest`\*; `ruff`, `ruff check`, `ruff format`; `mypy`; `flake8` ve `pylint` (kurala göre gruplanır); `black`; `pip` ve `pip3`: `list`, `install`, `uninstall`, `sync`, `download` ve diğer bütün subcommand'lar; `uv pip`, `uv sync`, `uv add`, `uv lock`; `poetry install`, `poetry add`, `poetry update` |
-| JavaScript | `npm install`, `npm i`, `npm ci`, `npm ls`, `npm list`, `npm outdated`, `npm test`, `npm run`, `npm run-script`, `npm exec` ve diğer bütün `npm` subcommand'ları; `pnpm install`, `pnpm i`, `pnpm add`, `pnpm remove`, `pnpm rm`, `pnpm update`, `pnpm up`, `pnpm list`, `pnpm ls`, `pnpm outdated`, `pnpm why` ve diğer bütün `pnpm` subcommand'ları; `yarn install`, `yarn add`; `bun install`, `bun add`, `bun remove`, `bun test`; `deno test`, `deno lint`, `deno check`; `jest`, `vitest`, `mocha`, `cypress run`, `playwright`, `tsc`, `eslint`, `prettier`, `next build`, `prisma`; `webpack`, `webpack-cli`, `vite`, `rollup`, `esbuild` (üretilen dosyalar, sayıları ve en büyük üçü olarak) |
-| JVM | `mvn`, `mvnd`, `gradle`, `gradlew`, `sbt` |
-| Ruby | `rake test`, `rails test`, `ruby` (bir minitest dosyası), `rspec`, `rubocop`, `bundle install`, `bundle update` |
-| PHP | `php -l`, `phpunit`, `pest`, `paratest`, `artisan test`, `phpstan analyse`, `phpstan analyze` |
-| .NET | `dotnet build`, `dotnet test`, `dotnet format`, `dotnet publish`, `dotnet pack`, `dotnet restore` |
-| Apple | `swift build`, `swift test`, `xcodebuild` |
-| Dosyalar ve sistem | `ls` ve her dizin için bir satır olarak `ls -R`; `-v` ile `cp`, `mv`, `rm`, `ln` (her hata, ilk beş path ve toplam sayı), `gcp`, `gmv`, `grm`, `gln` adlarıyla da; `find`, `grep`, `egrep`, `rg`, `ast-grep`, `tree`, `env` ve `printenv` (credential değerleri maskelenir), `ps` |
-| Container'lar | `docker ps`, `docker images`, `docker image ls`, `docker logs`, `docker build`, `docker pull`, `docker inspect`, `docker compose` (`ps`, `logs` ve diğerleri); `kubectl get`, `kubectl logs`, `kubectl describe`; `oc get`, `oc logs`; `helm list` |
-| Cloud ve network | `aws` (`aws s3 ls` sınırlı bir liste olarak, geri kalanı JSON olarak), `gcloud`; `terraform plan`, `terraform apply`, `tofu plan`, `tofu apply`; `pulumi`; `curl`, `wget` |
-| make | `make`, `gmake`: make'in dizin satırları ve derleyicinin kaynak kod alıntıları kaldırılır; her runner'ın başarılı bir test için yazdığı satır (`go test -v`, `cargo test`, `pytest -v`, `vitest --reporter=verbose`, `claude plugin test`) tek bir sayı olarak okunur; her hata, özet ve diğer satırlar korunur |
-| Yerleşik kurallar | `gcc`, `g++`, `cc`, `c++`, `clang`, `clang++` (`gcc-14` gibi bir sürüm ekiyle de); `cmake`, `cmake --build`; `brew install`, `upgrade`, `reinstall`, `update`, `tap`, `bundle`; `rsync`; `df`; `du`; `ping`, `ping6`; `shellcheck` |
+| Aile               | Komutlar                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+|--------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| git                | `git status`, `git diff`, `git show`, `git log`\*, `git push`, `git fetch`, `git pull`, `git commit`, `git branch`, `git stash`, `git checkout`, `git switch`, `git restore`, `git add`, `git worktree`, `git tag` (bir liste her uçtan on tag'i ve toplam sayıyı tutar), `git remote -v`; `yadm status`, `yadm diff`, `yadm log`\*                                                                                                                                                                                                                                                                                                                                                                    |
+| GitHub, GitLab     | `gh pr`, `gh issue`, `gh run`, `gh release`; `glab mr`, `glab issue`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| Rust               | `cargo build`, `cargo check`, `cargo clippy`, `cargo doc`, `cargo run`, `cargo test`, `cargo nextest`, `cargo install`; `cargo fmt` ve `rustfmt` (bir kontrol, her dosyayı ekleyeceği ve sileceği satırlarla gösterir)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| Go                 | `go test`, `go build`, `go vet`, `go get`, `go mod`, `go install`; `golangci-lint`, `golangci-lint run`; `gofmt -l` ve `-d`, `go fmt`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| Python             | `pytest`\*; `ruff`, `ruff check`, `ruff format`; `mypy`; `flake8` ve `pylint` (kurala göre gruplanır); `black`; `pip` ve `pip3`: `list`, `install`, `uninstall`, `sync`, `download` ve diğer bütün subcommand'lar; `uv pip`, `uv sync`, `uv add`, `uv lock`; `poetry install`, `poetry add`, `poetry update`                                                                                                                                                                                                                                                                                                                                                                                           |
+| JavaScript         | `npm install`, `npm i`, `npm ci`, `npm ls`, `npm list`, `npm outdated`, `npm test`, `npm run`, `npm run-script`, `npm exec` ve diğer bütün `npm` subcommand'ları; `pnpm install`, `pnpm i`, `pnpm add`, `pnpm remove`, `pnpm rm`, `pnpm update`, `pnpm up`, `pnpm list`, `pnpm ls`, `pnpm outdated`, `pnpm why` ve diğer bütün `pnpm` subcommand'ları; `yarn install`, `yarn add`; `bun install`, `bun add`, `bun remove`, `bun test`; `deno test`, `deno lint`, `deno check`; `jest`, `vitest`, `mocha`, `cypress run`, `playwright`, `tsc`, `eslint`, `prettier`, `next build`, `prisma`; `webpack`, `webpack-cli`, `vite`, `rollup`, `esbuild` (üretilen dosyalar, sayıları ve en büyük üçü olarak) |
+| JVM                | `mvn`, `mvnd`, `gradle`, `gradlew`, `sbt`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| Ruby               | `rake test`, `rails test`, `ruby` (bir minitest dosyası), `rspec`, `rubocop`, `bundle install`, `bundle update`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| PHP                | `php -l`, `phpunit`, `pest`, `paratest`, `artisan test`, `phpstan analyse`, `phpstan analyze`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| .NET               | `dotnet build`, `dotnet test`, `dotnet format`, `dotnet publish`, `dotnet pack`, `dotnet restore`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| Apple              | `swift build`, `swift test`, `xcodebuild`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| Dosyalar ve sistem | `ls` ve her dizin için bir satır olarak `ls -R`; `-v` ile `cp`, `mv`, `rm`, `ln` (her hata, ilk beş path ve toplam sayı), `gcp`, `gmv`, `grm`, `gln` adlarıyla da; `find`, `grep`, `egrep`, `rg`, `ast-grep`, `tree`, `env` ve `printenv` (credential değerleri maskelenir), `ps`                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| Container'lar      | `docker ps`, `docker images`, `docker image ls`, `docker logs`, `docker build`, `docker pull`, `docker inspect`, `docker compose` (`ps`, `logs` ve diğerleri); `kubectl get`, `kubectl logs`, `kubectl describe`; `oc get`, `oc logs`; `helm list`                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| Cloud ve network   | `aws` (`aws s3 ls` sınırlı bir liste olarak, geri kalanı JSON olarak), `gcloud`; `terraform plan`, `terraform apply`, `tofu plan`, `tofu apply`; `pulumi`; `curl`, `wget`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| make               | `make`, `gmake`: make'in dizin satırları ve derleyicinin kaynak kod alıntıları kaldırılır; her runner'ın başarılı bir test için yazdığı satır (`go test -v`, `cargo test`, `pytest -v`, `vitest --reporter=verbose`, `claude plugin test`) tek bir sayı olarak okunur; her hata, özet ve diğer satırlar korunur                                                                                                                                                                                                                                                                                                                                                                                        |
+| Yerleşik kurallar  | `gcc`, `g++`, `cc`, `c++`, `clang`, `clang++` (`gcc-14` gibi bir sürüm ekiyle de); `cmake`, `cmake --build`; `brew install`, `upgrade`, `reinstall`, `update`, `tap`, `bundle`; `rsync`; `df`; `du`; `ping`, `ping6`; `shellcheck`                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 
 - Bir runner ile başlatılan bir komut, başlattığı komut olarak sayılır: `npx`, `bunx`, `pnpx`, `pnpm exec` ve `dlx`, `npm exec` ve `x`, `uv run`, `poetry run`, `pipenv run`, `bundle exec`, `python -m`, `python3 -m`, `php artisan`. Tam bir path (`/usr/bin/git`) temel adıyla, `git -C <dizin>` ise `git` olarak sayılır.
 - Diğer bütün komutlar genel temizlikten geçer: renk kodları, carriage return ile yeniden çizilen satırlar ve tekrarlanan satırlar kaldırılır.
@@ -64,56 +64,56 @@ Modun kendi filtresinin olduğu bütün komutlar aşağıdadır. `*` ile işaret
 
 Claude Opus ile ölçüldü. Örnek repository Go, Rust, Node, Python, Gradle, .NET, Swift, Ruby, PHP ve C projeleri içerir. Her projede bir başarısız test ya da build hatası vardır. Headless bir session aynı 35 komutu sırayla çalıştırdı: git, build'ler, testler, linter'lar, paket listeleri, dosya listeleme ve aramalar, `docker ps` ve `images`, `env`, `ps`, `df`, `du`. Session üç kez modla, üç kez modsuz çalıştırıldı. Değerler üç çalıştırmanın medyanıdır.
 
-| | Mod olmadan | Mod ile | Kazanç |
-|---|---|---|---|
-| 35 Bash sonucunun karakter sayısı | 79.555 | 33.366 | %58 |
-| 35 sonucun context'e eklediği token | 38.277 | 20.653 | %46 |
-| Session sonunda context | 107.946 | 90.557 | %16 |
-| Bütün isteklerin input token'ı | 2.856.172 | 2.512.370 | %12 |
-| Session maliyeti | $1,00 | $0,78 | %21 |
+|                                     | Mod olmadan | Mod ile   | Kazanç |
+|-------------------------------------|-------------|-----------|--------|
+| 35 Bash sonucunun karakter sayısı   | 79.555      | 33.366    | %58    |
+| 35 sonucun context'e eklediği token | 38.277      | 20.653    | %46    |
+| Session sonunda context             | 107.946     | 90.557    | %16    |
+| Bütün isteklerin input token'ı      | 2.856.172   | 2.512.370 | %12    |
+| Session maliyeti                    | $1,00       | $0,78     | %21    |
 
 - Bir sonucun token sayısı, komutu çalıştıran istekten bir sonraki isteğe kadar context'in ne kadar büyüdüğüdür. Bu sayıdan o isteğin kendi output token'ları çıkarılır. Bu sayı, çağrının kendisi için yaklaşık 100 token içerir ve hiçbir filtre bunu kısaltamaz.
 - Session'ın kendi prompt'u, tool'ları ve talimatları iki çalıştırmada da aynıdır. Bu yüzden bütün session üzerindeki kazanç, sonuçlardaki kazançtan daha küçüktür.
 
 35 sonucun context token'ları, aileye göre. Her değer, o ailenin komut medyanlarının toplamıdır.
 
-| Aile | Çalıştırılan komutlar | Mod olmadan | Mod ile | Kazanç |
-|---|---|---|---|---|
-| git | `git status`, `git diff`, `git log`, `git branch -a`, `git show --stat` | 1.598 | 890 | %44 |
-| Go | `go build`, `go vet`, `go test` | 308 | 226 | %27 |
-| Rust | `cargo build`, `cargo clippy`, `cargo test` | 1.682 | 923 | %45 |
-| Node | `npm install`, `npx tsc`, `npx vitest run`, `npm ls` | 1.191 | 1.012 | %15 |
-| Python | `pytest`, `python3 -m pip list` | 1.635 | 1.287 | %21 |
-| Gradle | `gradle build`, `gradle test` | 757 | 540 | %29 |
-| .NET | `dotnet build`, `dotnet test` | 1.221 | 697 | %43 |
-| Swift | `swift build`, `swift test` | 1.443 | 915 | %37 |
-| Ruby | `rake test` | 1.092 | 206 | %81 |
-| PHP | `php -l` | 112 | 103 | %8 |
-| C | `make` | 281 | 273 | %3 |
-| Dosyalar | `ls -la`, `find -name`, `grep -rn` | 6.974 | 2.384 | %66 |
-| Container'lar | `docker ps -a`, `docker images` | 10.423 | 2.270 | %78 |
-| Sistem | `env`, `ps aux`, `df -h`, `du -sh` | 9.560 | 8.927 | %7 |
-| Toplam | 35 komut | 38.277 | 20.653 | %46 |
+| Aile          | Çalıştırılan komutlar                                                   | Mod olmadan | Mod ile | Kazanç |
+|---------------|-------------------------------------------------------------------------|-------------|---------|--------|
+| git           | `git status`, `git diff`, `git log`, `git branch -a`, `git show --stat` | 1.598       | 890     | %44    |
+| Go            | `go build`, `go vet`, `go test`                                         | 308         | 226     | %27    |
+| Rust          | `cargo build`, `cargo clippy`, `cargo test`                             | 1.682       | 923     | %45    |
+| Node          | `npm install`, `npx tsc`, `npx vitest run`, `npm ls`                    | 1.191       | 1.012   | %15    |
+| Python        | `pytest`, `python3 -m pip list`                                         | 1.635       | 1.287   | %21    |
+| Gradle        | `gradle build`, `gradle test`                                           | 757         | 540     | %29    |
+| .NET          | `dotnet build`, `dotnet test`                                           | 1.221       | 697     | %43    |
+| Swift         | `swift build`, `swift test`                                             | 1.443       | 915     | %37    |
+| Ruby          | `rake test`                                                             | 1.092       | 206     | %81    |
+| PHP           | `php -l`                                                                | 112         | 103     | %8     |
+| C             | `make`                                                                  | 281         | 273     | %3     |
+| Dosyalar      | `ls -la`, `find -name`, `grep -rn`                                      | 6.974       | 2.384   | %66    |
+| Container'lar | `docker ps -a`, `docker images`                                         | 10.423      | 2.270   | %78    |
+| Sistem        | `env`, `ps aux`, `df -h`, `du -sh`                                      | 9.560       | 8.927   | %7     |
+| Toplam        | 35 komut                                                                | 38.277      | 20.653  | %46    |
 
 - En küçük kazançlar `env` (filtre sadece credential değerlerini maskeler), `php -l`, `make` ve `go vet` komutlarındadır: bu komutların çıktısı zaten birkaç satırdır ve sayılarının büyük kısmı çağrının kendi 100 token'ıdır.
 
 Bu session'dan sonra eklenen filtreler, bir test projesinde her biri tek bir çalıştırmayla, sonucun karakter sayısı olarak ölçüldü:
 
-| Komut | Mod olmadan | Mod ile | Kazanç |
-|---|---|---|---|
-| `flake8` | 2.091 | 775 | %63 |
-| `pylint` | 2.898 | 1.049 | %64 |
-| `gofmt -d` | 328 | 56 | %83 |
-| `black --check --diff` | 1.104 | 286 | %74 |
-| `webpack` | 779 | 117 | %85 |
-| `vite build` (bir parse hatası) | 1.562 | 291 | %81 |
-| `esbuild` (bir parse hatası) | 1.044 | 109 | %90 |
-| `rollup` (bir parse hatası) | 1.554 | 178 | %89 |
-| `mocha` | 897 | 455 | %49 |
-| `cypress run` | 5.517 | 327 | %94 |
-| Bu modun `make check` komutu (lint, typecheck, validate, 129 test) | 15.131 | 1.684 | %89 |
-| `go test -v` çalıştıran `make test` | 563 | 307 | %45 |
-| `pytest -v` çalıştıran `make test` | 1.382 | 928 | %33 |
+| Komut                                                              | Mod olmadan | Mod ile | Kazanç |
+|--------------------------------------------------------------------|-------------|---------|--------|
+| `flake8`                                                           | 2.091       | 775     | %63    |
+| `pylint`                                                           | 2.898       | 1.049   | %64    |
+| `gofmt -d`                                                         | 328         | 56      | %83    |
+| `black --check --diff`                                             | 1.104       | 286     | %74    |
+| `webpack`                                                          | 779         | 117     | %85    |
+| `vite build` (bir parse hatası)                                    | 1.562       | 291     | %81    |
+| `esbuild` (bir parse hatası)                                       | 1.044       | 109     | %90    |
+| `rollup` (bir parse hatası)                                        | 1.554       | 178     | %89    |
+| `mocha`                                                            | 897         | 455     | %49    |
+| `cypress run`                                                      | 5.517       | 327     | %94    |
+| Bu modun `make check` komutu (lint, typecheck, validate, 129 test) | 15.131      | 1.684   | %89    |
+| `go test -v` çalıştıran `make test`                                | 563         | 307     | %45    |
+| `pytest -v` çalıştıran `make test`                                 | 1.382       | 928     | %33    |
 
 ## Kendi kurallarınız
 
@@ -193,7 +193,7 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
     ❯ ./register.ts gating hook with .catch: prompt.submit
     ❯ ./register.ts gating hook with .catch: tool.call{tool=Bash}
     ❯ ./register.ts gating hook with .catch: tool.call{tool=?}
-    ❯ ./register.ts calls: $.clock.after (via discoverAll), $.clock.now (via gainCommand, pruneGain, pruneRecall, recordGain, transcriptsOf), $.command.register, $.env.get (via locate, recallDir), $.fs.exists (via filesIn, keepFull, pruneRecall, refreshFile, removeAll, transcriptDirs), $.fs.list (via filesIn, pruneRecall, transcriptDirs, transcriptsOf), $.fs.read (via gainCommand, readOwnGain, refreshFile, wholeText), $.fs.remove (via removeAll), $.fs.rename (via writeWhole), $.fs.stat (via refreshFile), $.fs.write (via writeWhole), $.process.run (via topLevelOf), $.process.spawn (via transcriptCalls), $.session.id (via followSession, readPlaces), $.session.model (via costCommand), $.session.root (via locate)
+    ❯ ./register.ts calls: $.clock.after (via discoverAll), $.clock.now (via gainCommand, pruneGain, pruneRecall, recordGain, transcriptsOf), $.command.register, $.env.get (via locate, recallDir), $.fs.exists (via filesIn, keepFull, pruneRecall, refreshFile, removeAll, transcriptDirs), $.fs.list (via filesIn, pruneRecall, transcriptDirs, transcriptsOf), $.fs.read (via gainCommand, readOwnGain, refreshFile, wholeText), $.fs.remove (via removeAll), $.fs.rename (via writeWhole), $.fs.stat (via refreshFile), $.fs.write (via writeWhole), $.process.run (via topLevelOf), $.process.spawn (via transcriptCalls), $.session.id (via readPlaces), $.session.model (via costCommand), $.session.root (via locate)
     ❯ ./register.ts calls: $.session.usage (via costCommand), $.sidebar.clear (via hideGain), $.sidebar.set (via showGain), $.store.get (via discoverAll, readSettings), $.store.set (via setEnabled, setExcludes, setTrusted), $.tool.check (via withPlanFlags), $.ui.log (via activeRules, discoverAll, logOnce, refreshFile, showGain)
 
 Reach L2: dosya yazar ve process çalıştırır.

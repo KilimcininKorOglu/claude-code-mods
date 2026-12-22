@@ -37,24 +37,24 @@ Most of what a Bash command prints is noise to the model: progress bars, a hundr
 
 These are all the commands the mod has a filter of its own for. A command marked `*` gets the flag of item 4.
 
-| Family | Commands |
-|---|---|
-| git | `git status`, `git diff`, `git show`, `git log`\*, `git push`, `git fetch`, `git pull`, `git commit`, `git branch`, `git stash`, `git checkout`, `git switch`, `git restore`, `git add`, `git worktree`, `git tag` (a list keeps ten tags at each end and the count), `git remote -v`; `yadm status`, `yadm diff`, `yadm log`\* |
-| GitHub, GitLab | `gh pr`, `gh issue`, `gh run`, `gh release`; `glab mr`, `glab issue` |
-| Rust | `cargo build`, `cargo check`, `cargo clippy`, `cargo doc`, `cargo run`, `cargo test`, `cargo nextest`, `cargo install`; `cargo fmt` and `rustfmt` (a check reads as each file with the lines it would add and remove) |
-| Go | `go test`, `go build`, `go vet`, `go get`, `go mod`, `go install`; `golangci-lint`, `golangci-lint run`; `gofmt -l` and `-d`, `go fmt` |
-| Python | `pytest`\*; `ruff`, `ruff check`, `ruff format`; `mypy`; `flake8` and `pylint` (grouped by rule); `black`; `pip` and `pip3`: `list`, `install`, `uninstall`, `sync`, `download` and every other subcommand; `uv pip`, `uv sync`, `uv add`, `uv lock`; `poetry install`, `poetry add`, `poetry update` |
-| JavaScript | `npm install`, `npm i`, `npm ci`, `npm ls`, `npm list`, `npm outdated`, `npm test`, `npm run`, `npm run-script`, `npm exec` and every other `npm` subcommand; `pnpm install`, `pnpm i`, `pnpm add`, `pnpm remove`, `pnpm rm`, `pnpm update`, `pnpm up`, `pnpm list`, `pnpm ls`, `pnpm outdated`, `pnpm why` and every other `pnpm` subcommand; `yarn install`, `yarn add`; `bun install`, `bun add`, `bun remove`, `bun test`; `deno test`, `deno lint`, `deno check`; `jest`, `vitest`, `mocha`, `cypress run`, `playwright`, `tsc`, `eslint`, `prettier`, `next build`, `prisma`; `webpack`, `webpack-cli`, `vite`, `rollup`, `esbuild` (the emitted files as their count and the largest three) |
-| JVM | `mvn`, `mvnd`, `gradle`, `gradlew`, `sbt` |
-| Ruby | `rake test`, `rails test`, `ruby` (a minitest file), `rspec`, `rubocop`, `bundle install`, `bundle update` |
-| PHP | `php -l`, `phpunit`, `pest`, `paratest`, `artisan test`, `phpstan analyse`, `phpstan analyze` |
-| .NET | `dotnet build`, `dotnet test`, `dotnet format`, `dotnet publish`, `dotnet pack`, `dotnet restore` |
-| Apple | `swift build`, `swift test`, `xcodebuild` |
-| Files and system | `ls`, and `ls -R` as one line per directory; `cp`, `mv`, `rm`, `ln` with `-v` (every error, the first five paths and the count), also as `gcp`, `gmv`, `grm`, `gln`; `find`, `grep`, `egrep`, `rg`, `ast-grep`, `tree`, `env` and `printenv` (credential values masked), `ps` |
-| Containers | `docker ps`, `docker images`, `docker image ls`, `docker logs`, `docker build`, `docker pull`, `docker inspect`, `docker compose` (`ps`, `logs` and the rest); `kubectl get`, `kubectl logs`, `kubectl describe`; `oc get`, `oc logs`; `helm list` |
-| Clouds and network | `aws` (`aws s3 ls` as a capped list, the rest as JSON), `gcloud`; `terraform plan`, `terraform apply`, `tofu plan`, `tofu apply`; `pulumi`; `curl`, `wget` |
-| make | `make`, `gmake`: make's directory lines and the compiler source excerpts go, and the line each runner writes for a passing test (`go test -v`, `cargo test`, `pytest -v`, `vitest --reporter=verbose`, `claude plugin test`) reads as one count; every failure, summary and other line stays |
-| Built-in rules | `gcc`, `g++`, `cc`, `c++`, `clang`, `clang++` (also with a version suffix such as `gcc-14`); `cmake`, `cmake --build`; `brew install`, `upgrade`, `reinstall`, `update`, `tap`, `bundle`; `rsync`; `df`; `du`; `ping`, `ping6`; `shellcheck` |
+| Family             | Commands                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+|--------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| git                | `git status`, `git diff`, `git show`, `git log`\*, `git push`, `git fetch`, `git pull`, `git commit`, `git branch`, `git stash`, `git checkout`, `git switch`, `git restore`, `git add`, `git worktree`, `git tag` (a list keeps ten tags at each end and the count), `git remote -v`; `yadm status`, `yadm diff`, `yadm log`\*                                                                                                                                                                                                                                                                                                                                                                    |
+| GitHub, GitLab     | `gh pr`, `gh issue`, `gh run`, `gh release`; `glab mr`, `glab issue`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| Rust               | `cargo build`, `cargo check`, `cargo clippy`, `cargo doc`, `cargo run`, `cargo test`, `cargo nextest`, `cargo install`; `cargo fmt` and `rustfmt` (a check reads as each file with the lines it would add and remove)                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| Go                 | `go test`, `go build`, `go vet`, `go get`, `go mod`, `go install`; `golangci-lint`, `golangci-lint run`; `gofmt -l` and `-d`, `go fmt`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| Python             | `pytest`\*; `ruff`, `ruff check`, `ruff format`; `mypy`; `flake8` and `pylint` (grouped by rule); `black`; `pip` and `pip3`: `list`, `install`, `uninstall`, `sync`, `download` and every other subcommand; `uv pip`, `uv sync`, `uv add`, `uv lock`; `poetry install`, `poetry add`, `poetry update`                                                                                                                                                                                                                                                                                                                                                                                              |
+| JavaScript         | `npm install`, `npm i`, `npm ci`, `npm ls`, `npm list`, `npm outdated`, `npm test`, `npm run`, `npm run-script`, `npm exec` and every other `npm` subcommand; `pnpm install`, `pnpm i`, `pnpm add`, `pnpm remove`, `pnpm rm`, `pnpm update`, `pnpm up`, `pnpm list`, `pnpm ls`, `pnpm outdated`, `pnpm why` and every other `pnpm` subcommand; `yarn install`, `yarn add`; `bun install`, `bun add`, `bun remove`, `bun test`; `deno test`, `deno lint`, `deno check`; `jest`, `vitest`, `mocha`, `cypress run`, `playwright`, `tsc`, `eslint`, `prettier`, `next build`, `prisma`; `webpack`, `webpack-cli`, `vite`, `rollup`, `esbuild` (the emitted files as their count and the largest three) |
+| JVM                | `mvn`, `mvnd`, `gradle`, `gradlew`, `sbt`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| Ruby               | `rake test`, `rails test`, `ruby` (a minitest file), `rspec`, `rubocop`, `bundle install`, `bundle update`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| PHP                | `php -l`, `phpunit`, `pest`, `paratest`, `artisan test`, `phpstan analyse`, `phpstan analyze`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| .NET               | `dotnet build`, `dotnet test`, `dotnet format`, `dotnet publish`, `dotnet pack`, `dotnet restore`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| Apple              | `swift build`, `swift test`, `xcodebuild`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| Files and system   | `ls`, and `ls -R` as one line per directory; `cp`, `mv`, `rm`, `ln` with `-v` (every error, the first five paths and the count), also as `gcp`, `gmv`, `grm`, `gln`; `find`, `grep`, `egrep`, `rg`, `ast-grep`, `tree`, `env` and `printenv` (credential values masked), `ps`                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| Containers         | `docker ps`, `docker images`, `docker image ls`, `docker logs`, `docker build`, `docker pull`, `docker inspect`, `docker compose` (`ps`, `logs` and the rest); `kubectl get`, `kubectl logs`, `kubectl describe`; `oc get`, `oc logs`; `helm list`                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| Clouds and network | `aws` (`aws s3 ls` as a capped list, the rest as JSON), `gcloud`; `terraform plan`, `terraform apply`, `tofu plan`, `tofu apply`; `pulumi`; `curl`, `wget`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| make               | `make`, `gmake`: make's directory lines and the compiler source excerpts go, and the line each runner writes for a passing test (`go test -v`, `cargo test`, `pytest -v`, `vitest --reporter=verbose`, `claude plugin test`) reads as one count; every failure, summary and other line stays                                                                                                                                                                                                                                                                                                                                                                                                       |
+| Built-in rules     | `gcc`, `g++`, `cc`, `c++`, `clang`, `clang++` (also with a version suffix such as `gcc-14`); `cmake`, `cmake --build`; `brew install`, `upgrade`, `reinstall`, `update`, `tap`, `bundle`; `rsync`; `df`; `du`; `ping`, `ping6`; `shellcheck`                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 
 - A command started through a runner counts as the command it starts: `npx`, `bunx`, `pnpx`, `pnpm exec` and `dlx`, `npm exec` and `x`, `uv run`, `poetry run`, `pipenv run`, `bundle exec`, `python -m`, `python3 -m`, `php artisan`. An absolute path (`/usr/bin/git`) counts as its base name, and `git -C <dir>` as `git`.
 - Every other command gets the generic cleanup: colour codes, carriage-return redraws and repeated lines go.
@@ -64,56 +64,56 @@ These are all the commands the mod has a filter of its own for. A command marked
 
 Measured with Claude Opus. The sample repository holds Go, Rust, Node, Python, Gradle, .NET, Swift, Ruby, PHP and C projects, each with one failing test or build error. A headless session ran the same 35 commands in order: git, builds, tests, linters, package lists, file listings and searches, `docker ps` and `images`, `env`, `ps`, `df`, `du`. It ran three times with the mod and three times without it, and the figures are the medians of the three runs.
 
-| | Without the mod | With the mod | Saving |
-|---|---|---|---|
-| Characters of the 35 Bash results | 79,555 | 33,366 | 58% |
-| Context tokens the 35 results added | 38,277 | 20,653 | 46% |
-| Context at the session's end | 107,946 | 90,557 | 16% |
-| Input tokens over all requests | 2,856,172 | 2,512,370 | 12% |
-| Session cost | $1.00 | $0.78 | 21% |
+|                                     | Without the mod | With the mod | Saving |
+|-------------------------------------|-----------------|--------------|--------|
+| Characters of the 35 Bash results   | 79,555          | 33,366       | 58%    |
+| Context tokens the 35 results added | 38,277          | 20,653       | 46%    |
+| Context at the session's end        | 107,946         | 90,557       | 16%    |
+| Input tokens over all requests      | 2,856,172       | 2,512,370    | 12%    |
+| Session cost                        | $1.00           | $0.78        | 21%    |
 
 - A result's tokens are how much the context grew from the request that ran the command to the next one, minus that request's output tokens. That count includes about 100 tokens for the call itself, which no filter can shrink.
 - The session's own prompt, tools and instructions are the same in both runs, so the saving over the whole session is smaller than the saving on the results.
 
 The context tokens of the 35 results, by family. Each figure is the sum of the family's per-command medians.
 
-| Family | Commands run | Without the mod | With the mod | Saving |
-|---|---|---|---|---|
-| git | `git status`, `git diff`, `git log`, `git branch -a`, `git show --stat` | 1,598 | 890 | 44% |
-| Go | `go build`, `go vet`, `go test` | 308 | 226 | 27% |
-| Rust | `cargo build`, `cargo clippy`, `cargo test` | 1,682 | 923 | 45% |
-| Node | `npm install`, `npx tsc`, `npx vitest run`, `npm ls` | 1,191 | 1,012 | 15% |
-| Python | `pytest`, `python3 -m pip list` | 1,635 | 1,287 | 21% |
-| Gradle | `gradle build`, `gradle test` | 757 | 540 | 29% |
-| .NET | `dotnet build`, `dotnet test` | 1,221 | 697 | 43% |
-| Swift | `swift build`, `swift test` | 1,443 | 915 | 37% |
-| Ruby | `rake test` | 1,092 | 206 | 81% |
-| PHP | `php -l` | 112 | 103 | 8% |
-| C | `make` | 281 | 273 | 3% |
-| Files | `ls -la`, `find -name`, `grep -rn` | 6,974 | 2,384 | 66% |
-| Containers | `docker ps -a`, `docker images` | 10,423 | 2,270 | 78% |
-| System | `env`, `ps aux`, `df -h`, `du -sh` | 9,560 | 8,927 | 7% |
-| Total | 35 commands | 38,277 | 20,653 | 46% |
+| Family     | Commands run                                                            | Without the mod | With the mod | Saving |
+|------------|-------------------------------------------------------------------------|-----------------|--------------|--------|
+| git        | `git status`, `git diff`, `git log`, `git branch -a`, `git show --stat` | 1,598           | 890          | 44%    |
+| Go         | `go build`, `go vet`, `go test`                                         | 308             | 226          | 27%    |
+| Rust       | `cargo build`, `cargo clippy`, `cargo test`                             | 1,682           | 923          | 45%    |
+| Node       | `npm install`, `npx tsc`, `npx vitest run`, `npm ls`                    | 1,191           | 1,012        | 15%    |
+| Python     | `pytest`, `python3 -m pip list`                                         | 1,635           | 1,287        | 21%    |
+| Gradle     | `gradle build`, `gradle test`                                           | 757             | 540          | 29%    |
+| .NET       | `dotnet build`, `dotnet test`                                           | 1,221           | 697          | 43%    |
+| Swift      | `swift build`, `swift test`                                             | 1,443           | 915          | 37%    |
+| Ruby       | `rake test`                                                             | 1,092           | 206          | 81%    |
+| PHP        | `php -l`                                                                | 112             | 103          | 8%     |
+| C          | `make`                                                                  | 281             | 273          | 3%     |
+| Files      | `ls -la`, `find -name`, `grep -rn`                                      | 6,974           | 2,384        | 66%    |
+| Containers | `docker ps -a`, `docker images`                                         | 10,423          | 2,270        | 78%    |
+| System     | `env`, `ps aux`, `df -h`, `du -sh`                                      | 9,560           | 8,927        | 7%     |
+| Total      | 35 commands                                                             | 38,277          | 20,653       | 46%    |
 
 - The smallest savings are on `env` (the filter only masks credential values), `php -l`, `make` and `go vet`: their output is already a few lines, and most of their count is the call's own 100 tokens.
 
 The filters added after that session were measured with one run each in a scratch project, in characters of the result:
 
-| Command | Without the mod | With the mod | Saving |
-|---|---|---|---|
-| `flake8` | 2,091 | 775 | 63% |
-| `pylint` | 2,898 | 1,049 | 64% |
-| `gofmt -d` | 328 | 56 | 83% |
-| `black --check --diff` | 1,104 | 286 | 74% |
-| `webpack` | 779 | 117 | 85% |
-| `vite build` (a parse error) | 1,562 | 291 | 81% |
-| `esbuild` (a parse error) | 1,044 | 109 | 90% |
-| `rollup` (a parse error) | 1,554 | 178 | 89% |
-| `mocha` | 897 | 455 | 49% |
-| `cypress run` | 5,517 | 327 | 94% |
-| `make check` of this mod (lint, typecheck, validate, 129 tests) | 15,131 | 1,684 | 89% |
-| `make test` running `go test -v` | 563 | 307 | 45% |
-| `make test` running `pytest -v` | 1,382 | 928 | 33% |
+| Command                                                         | Without the mod | With the mod | Saving |
+|-----------------------------------------------------------------|-----------------|--------------|--------|
+| `flake8`                                                        | 2,091           | 775          | 63%    |
+| `pylint`                                                        | 2,898           | 1,049        | 64%    |
+| `gofmt -d`                                                      | 328             | 56           | 83%    |
+| `black --check --diff`                                          | 1,104           | 286          | 74%    |
+| `webpack`                                                       | 779             | 117          | 85%    |
+| `vite build` (a parse error)                                    | 1,562           | 291          | 81%    |
+| `esbuild` (a parse error)                                       | 1,044           | 109          | 90%    |
+| `rollup` (a parse error)                                        | 1,554           | 178          | 89%    |
+| `mocha`                                                         | 897             | 455          | 49%    |
+| `cypress run`                                                   | 5,517           | 327          | 94%    |
+| `make check` of this mod (lint, typecheck, validate, 129 tests) | 15,131          | 1,684        | 89%    |
+| `make test` running `go test -v`                                | 563             | 307          | 45%    |
+| `make test` running `pytest -v`                                 | 1,382           | 928          | 33%    |
 
 ## Your own rules
 
@@ -193,7 +193,7 @@ Validated with `claude plugin validate`:
     ❯ ./register.ts gating hook with .catch: prompt.submit
     ❯ ./register.ts gating hook with .catch: tool.call{tool=Bash}
     ❯ ./register.ts gating hook with .catch: tool.call{tool=?}
-    ❯ ./register.ts calls: $.clock.after (via discoverAll), $.clock.now (via gainCommand, pruneGain, pruneRecall, recordGain, transcriptsOf), $.command.register, $.env.get (via locate, recallDir), $.fs.exists (via filesIn, keepFull, pruneRecall, refreshFile, removeAll, transcriptDirs), $.fs.list (via filesIn, pruneRecall, transcriptDirs, transcriptsOf), $.fs.read (via gainCommand, readOwnGain, refreshFile, wholeText), $.fs.remove (via removeAll), $.fs.rename (via writeWhole), $.fs.stat (via refreshFile), $.fs.write (via writeWhole), $.process.run (via topLevelOf), $.process.spawn (via transcriptCalls), $.session.id (via followSession, readPlaces), $.session.model (via costCommand), $.session.root (via locate)
+    ❯ ./register.ts calls: $.clock.after (via discoverAll), $.clock.now (via gainCommand, pruneGain, pruneRecall, recordGain, transcriptsOf), $.command.register, $.env.get (via locate, recallDir), $.fs.exists (via filesIn, keepFull, pruneRecall, refreshFile, removeAll, transcriptDirs), $.fs.list (via filesIn, pruneRecall, transcriptDirs, transcriptsOf), $.fs.read (via gainCommand, readOwnGain, refreshFile, wholeText), $.fs.remove (via removeAll), $.fs.rename (via writeWhole), $.fs.stat (via refreshFile), $.fs.write (via writeWhole), $.process.run (via topLevelOf), $.process.spawn (via transcriptCalls), $.session.id (via readPlaces), $.session.model (via costCommand), $.session.root (via locate)
     ❯ ./register.ts calls: $.session.usage (via costCommand), $.sidebar.clear (via hideGain), $.sidebar.set (via showGain), $.store.get (via discoverAll, readSettings), $.store.set (via setEnabled, setExcludes, setTrusted), $.tool.check (via withPlanFlags), $.ui.log (via activeRules, discoverAll, logOnce, refreshFile, showGain)
 
 Reach L2: it writes files and runs processes.
