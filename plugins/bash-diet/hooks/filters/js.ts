@@ -2,8 +2,20 @@ import { byRule, plural, type Issue } from './blocks'
 import { CAP_ERRORS, CAP_INVENTORY, CAP_LIST, capped, collapseBlanks, hasArg, linesOf, whole, type FilterResult, type FilterTable } from './common'
 import { cleanup } from './generic'
 
-/** npm's own chatter: notices, the `> pkg@1.0.0 script` header, and funding and audit nags. */
-const NPM_NOISE = /^npm (notice|verb|http|timing|sill)\b|^> \S+@\S+ \S+|^> |^\d+ packages? (are|is) looking for funding|^\s*run `npm fund`|^Run `npm audit` for details|^npm warn (config|using --force)/
+/** npm's own chatter: notices, and funding and audit nags. */
+const NPM_NOISE = /^npm (notice|verb|http|timing|sill)\b|^\d+ packages? (are|is) looking for funding|^\s*run `npm fund`|^Run `npm audit` for details|^npm warn (config|using --force)/
+
+/** The first line of the header npm and pnpm print above a script: `> pkg@1.0.0 build`. The command follows on `> ` lines. */
+const SCRIPT_HEAD = /^> \S+@\S+ \S+/
+
+/** The lines without npm's chatter and script headers; a `> ` line the script printed itself stays. */
+function withoutNpm(lines: string[]): string[] {
+  let inHead = false
+  return lines.filter(l => {
+    inHead = SCRIPT_HEAD.test(l) || (inHead && l.startsWith('> '))
+    return !inHead && !NPM_NOISE.test(l)
+  })
+}
 
 /** How many lines of one failure message a test report keeps. */
 const FAILURE_LINES = 12
@@ -11,21 +23,22 @@ const FAILURE_LINES = 12
 // -------------------------------------------------------------------------------------- package managers
 
 /**
- * An npm run, exec or install: npm's chatter goes, deprecation warnings become one count. A failed
- * call that leaves nothing else keeps what it printed, since `ok` or a bare count would hide the failure.
+ * An npm run, exec or install: npm's chatter goes, deprecation warnings become one count, and the full
+ * output keeps them. A failed call that leaves nothing else keeps what it printed, since `ok` or a bare
+ * count would hide the failure.
  */
 function npm(input: { text: string; exitCode: number }): FilterResult {
-  const lines = linesOf(input.text).filter(l => !NPM_NOISE.test(l))
+  const lines = withoutNpm(linesOf(input.text))
   const deprecated = lines.filter(l => /^npm warn deprecated /.test(l)).length
   const kept = lines.filter(l => !/^npm warn deprecated /.test(l) && l.trim() !== '')
   if (kept.length === 0 && input.exitCode !== 0) return cleanup(input.text)
   const tail = deprecated > 0 ? [`(${plural(deprecated, 'deprecation warning')})`] : []
-  return whole([...(kept.length === 0 && tail.length === 0 ? ['ok'] : kept), ...tail])
+  return { text: [...(kept.length === 0 && tail.length === 0 ? ['ok'] : kept), ...tail].join('\n'), elided: deprecated > 0 }
 }
 
 /** A dependency tree: the rows, capped. */
 function tree(input: { text: string }): FilterResult {
-  const rows = linesOf(input.text).filter(l => l.trim() !== '' && !/^Legend:/.test(l) && !NPM_NOISE.test(l))
+  const rows = withoutNpm(linesOf(input.text)).filter(l => l.trim() !== '' && !/^Legend:/.test(l))
   const c = capped(rows, CAP_INVENTORY, 'rows')
   return { text: c.lines.join('\n'), elided: c.elided }
 }
@@ -35,7 +48,7 @@ function tree(input: { text: string }): FilterResult {
  * failed install that leaves nothing else keeps what it printed.
  */
 function install(input: { text: string; exitCode: number }): FilterResult {
-  const kept = linesOf(input.text).filter(l => l.trim() !== '' && !/^(Progress: |Packages: [+-]|[+-]{2,}$|Already up to date|Lockfile is up to date|Resolving dependencies|Resolved, downloaded and extracted|\[\d+(\.\d+)?m?s\] )/.test(l.trim()) && !NPM_NOISE.test(l))
+  const kept = withoutNpm(linesOf(input.text)).filter(l => l.trim() !== '' && !/^(Progress: |Packages: [+-]|[+-]{2,}$|Already up to date|Lockfile is up to date|Resolving dependencies|Resolved, downloaded and extracted|\[\d+(\.\d+)?m?s\] )/.test(l.trim()))
   if (kept.length > 0) return whole(kept)
   return input.exitCode === 0 ? whole(['ok']) : cleanup(input.text)
 }
@@ -98,35 +111,57 @@ function fromReport(tool: string, r: Report): FilterResult {
 
 /** A test runner's text report: passing lines go; failure blocks and the summary stay. */
 function testText(input: { text: string }): FilterResult {
-  const lines = linesOf(input.text).filter(l => !NPM_NOISE.test(l))
+  const lines = withoutNpm(linesOf(input.text))
   const kept = lines.filter(l => !/^\s*(✓|√|\(pass\)|ok \d+|PASS\s)/.test(l) && !/^\s*(RUN\b|Start at\b|Snapshots:|Ran all test suites|Duration\b|Time:)/.test(l.trim()) && !/^bun test v/.test(l))
   return whole(kept.filter((l, i) => l.trim() !== '' || (kept[i - 1] ?? '').trim() !== ''))
 }
 
+/** Whether the run printed lines of its own around the JSON report, which only the full output keeps. */
+const printsAround = (text: string): boolean =>
+  withoutNpm(linesOf(`${text.slice(0, text.indexOf('{"num'))}\n${text.slice(text.lastIndexOf('}') + 1)}`)).some(l => l.trim() !== '')
+
 function tests(tool: string) {
   return (input: { args: string[]; text: string }): FilterResult => {
     const report = reportOf(input.text)
-    return report === undefined ? testText(input) : fromReport(tool, report)
+    if (report === undefined) return testText(input)
+    const r = fromReport(tool, report)
+    return { ...r, elided: r.elided || printsAround(input.text) }
   }
 }
 
 // ---------------------------------------------------------------------------------------- compilers
 
-/** `src/a.ts(1,14): error TS2322: Type ...` grouped by file, continuation lines kept. */
+/** `src/a.ts(1,14): error TS2322: Type ...` */
+const TSC_LINE = /^(.+?)\((\d+,\d+)\): (?:error|warning) (TS\d+): (.*)$/
+
+/** What a tsc run holds: errors by file, the file the last one belongs to, and the lines that name no file. */
+type TscScan = { files: Map<string, string[]>; last: string[] | undefined; other: string[]; count: number }
+
+/** One line: an error in a file, a row that goes on under it, or a line of its own, as `error TS5023: ...` is. */
+function tscLine(s: TscScan, line: string): void {
+  const m = TSC_LINE.exec(line)
+  if (m !== null) {
+    const file = m[1] ?? ''
+    s.last = s.files.get(file) ?? []
+    s.files.set(file, s.last)
+    s.last.push(`  (${m[2]}) ${m[3]}: ${m[4]}`)
+    s.count += 1
+  } else if (s.last !== undefined && /^\s/.test(line)) s.last.push(`  ${line}`)
+  else if (line.trim() !== '') {
+    s.last = undefined
+    s.other.push(line)
+    if (/^error TS\d+: /.test(line)) s.count += 1
+  }
+}
+
+/** tsc's errors grouped by file, below the lines that belong to none. */
 function tsc(input: { args: string[]; text: string }): FilterResult {
   if (hasArg(input.args, '--pretty', '--watch', '-w', '--listFiles', '--showConfig')) return cleanup(input.text)
-  const files = new Map<string, string[]>()
-  let last: string[] | undefined
-  let count = 0
-  for (const line of linesOf(input.text).filter(l => !NPM_NOISE.test(l))) {
-    const m = /^(.+?)\((\d+,\d+)\): (error|warning) (TS\d+): (.*)$/.exec(line)
-    if (m !== null) { last = files.get(m[1] ?? '') ?? []; files.set(m[1] ?? '', last); last.push(`  (${m[2]}) ${m[4]}: ${m[5]}`); count += 1 }
-    else if (last !== undefined && /^\s/.test(line)) last.push(`  ${line}`)
-  }
-  if (count === 0) return cleanup(input.text)
-  const lines = [...files].flatMap(([file, errs]) => [file, ...errs])
-  const c = capped(lines, CAP_ERRORS * 5, 'lines')
-  return { text: [...c.lines, `tsc: ${plural(count, 'error')} in ${plural(files.size, 'file')}`].join('\n'), elided: c.elided }
+  const s: TscScan = { files: new Map(), last: undefined, other: [], count: 0 }
+  for (const line of withoutNpm(linesOf(input.text))) tscLine(s, line)
+  if (s.files.size === 0) return cleanup(input.text)
+  const c = capped([...s.files].flatMap(([file, errs]) => [file, ...errs]), CAP_ERRORS * 5, 'lines')
+  return { text: [...s.other, ...c.lines, `tsc: ${plural(s.count, 'error')} in ${plural(s.files.size, 'file')}`].join('\n'), elided: c.elided }
 }
 
 /** eslint's JSON: messages grouped by rule. */
@@ -146,39 +181,50 @@ function eslintText(lines: string[]): Issue[] {
   let file = ''
   const issues: Issue[] = []
   for (const line of lines) {
-    const row = /^\s+\d+:\d+\s+(error|warning)\s+(.*?)\s{2,}(\S+)$/.exec(line)
-    if (row !== null) issues.push({ file, code: row[3] ?? '', text: row[2] ?? '' })
+    const row = /^\s+\d+:\d+\s+(error|warning)\s+(.*?)(?:\s{2,}(\S+))?$/.exec(line)
+    if (row !== null) issues.push({ file, code: row[3] ?? 'parse', text: row[2] ?? '' })
     else if (/^\S/.test(line) && !/^✖/.test(line)) file = line.trim()
   }
   return issues
 }
 
+/**
+ * An eslint run grouped by rule. Only a run that printed nothing, or an empty JSON report, says there are no
+ * issues: another format, `--version` or `--print-config` also ends with 0 and holds no row this reads.
+ */
 function eslint(input: { args: string[]; text: string; exitCode: number }): FilterResult {
-  const issues = eslintJson(input.text) ?? eslintText(linesOf(input.text))
-  if (issues.length === 0) return input.exitCode === 0 ? whole(['eslint: no issues']) : cleanup(input.text)
-  return byRule(issues, 'eslint')
+  const json = eslintJson(input.text)
+  const issues = json ?? eslintText(linesOf(input.text))
+  if (issues.length > 0) return byRule(issues, 'eslint')
+  const clean = input.exitCode === 0 && (json !== undefined || input.text.trim() === '')
+  return clean ? whole(['eslint: no issues']) : cleanup(input.text)
 }
 
-/** `[warn] src/a.ts` lines as one list of the files prettier would change. */
+/** `[warn] src/a.ts` lines as one list of the files prettier would change, below the errors of the files it could not read. */
 function prettier(input: { args: string[]; text: string; exitCode: number }): FilterResult {
-  const files = linesOf(input.text).map(l => /^\[warn\] (?!Code style issues)(.+)$/.exec(l)?.[1]).filter(f => f !== undefined)
+  const lines = linesOf(input.text)
+  const files = lines.map(l => /^\[warn\] (?!Code style issues)(.+)$/.exec(l)?.[1]).filter(f => f !== undefined)
   if (files.length === 0) return input.exitCode === 0 && hasArg(input.args, '--check', '-c') ? whole(['prettier: all files formatted']) : cleanup(input.text)
+  const errors = lines.filter(l => l.startsWith('[error] '))
   const c = capped(files.map(f => `  ${f}`), CAP_LIST, 'files')
-  return { text: [`prettier: ${plural(files.length, 'file')} need formatting`, ...c.lines].join('\n'), elided: c.elided }
+  return { text: [...errors, `prettier: ${plural(files.length, 'file')} need formatting`, ...c.lines].join('\n'), elided: c.elided }
 }
 
 /** A Next.js build: the route table becomes a count, progress lines go. */
 function nextBuild(input: { text: string }): FilterResult {
-  const lines = linesOf(input.text).filter(l => !NPM_NOISE.test(l))
+  const lines = withoutNpm(linesOf(input.text))
   const routes = lines.filter(l => /^[┌├└│]\s|^[○ƒ●◐λ]\s/.test(l.trim()))
   const kept = lines.filter(l => !routes.includes(l) && !/^\s*(Collecting page data|Generating static pages|Finalizing page optimization|Collecting build traces|Creating an optimized production build|Linting and checking validity)/.test(l.trim()) && !/^\s*\+ First Load JS shared/.test(l))
   const count = routes.length > 0 ? [`(${plural(routes.length, 'route line')} left out)`] : []
   return { text: [...kept.filter(l => l.trim() !== ''), ...count].join('\n'), elided: routes.length > 0 }
 }
 
-/** Prisma's boxed tips and update notices go; what it generated or migrated stays. */
-const prisma = (input: { text: string }): FilterResult =>
-  whole(linesOf(input.text).filter(l => !/^[┌│└─╭╮╰╯┐┘\s]*$/.test(l) && !/^\s*[│┃]/.test(l) && !/^(Tip:|Start (by|using)|Environment variables loaded|Prisma schema loaded)/.test(l.trim())))
+/** Prisma's boxes go, and the full output keeps what they say, since one can hold a warning; what it generated or migrated stays. */
+function prisma(input: { text: string }): FilterResult {
+  const lines = linesOf(input.text).filter(l => !/^[┌│└─╭╮╰╯┐┘\s]*$/.test(l) && !/^(Tip:|Start (by|using)|Environment variables loaded|Prisma schema loaded)/.test(l.trim()))
+  const kept = lines.filter(l => !/^\s*[│┃]/.test(l))
+  return { text: kept.join('\n'), elided: kept.length < lines.length }
+}
 
 /** Deno's download lines go. */
 const deno = (input: { text: string }): FilterResult => whole(linesOf(input.text).filter(l => !/^(Download|Check|Compile) /.test(l) && !/ \.\.\. ok \(/.test(l)))

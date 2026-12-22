@@ -187,3 +187,48 @@ describe('compilers and linters', () => {
       .toBe('prettier: 2 files need formatting\n  src/a.ts\n  src/d.js')
   })
 })
+
+/** What the mod shows for a whole command, as the pipeline runs it. */
+function shown(command: string, text: string, exitCode = 0): FilterResult {
+  const plan = planFor(command)
+  if (plan === undefined) throw new Error(`no plan for ${command}`)
+  return runFilter(plan, text, exitCode, false)
+}
+
+// README item 3: a filter keeps what you would read the output for, so a success line stands only for a clean run.
+describe('a run that is no clean lint', () => {
+  test('eslint says there are no issues only after a run that printed none', () => {
+    for (const [command, text] of [
+      ['npx eslint --print-config a.js', '{\n  "rules": {\n    "no-var": [\n      2\n    ]\n  }\n}'],
+      ['npx eslint --version', 'v9.39.1'],
+      ['npx eslint -f unix .', '/p/a.js:1:5: \'x\' is assigned a value but never used. [Warning/no-unused-vars]\n\n1 problem'],
+    ] as const) expect(shown(command, text).text).toBe(text)
+    expect(shown('npx eslint -f json .', '[{"filePath":"/p/a.js","messages":[]}]').text).toBe('eslint: no issues')
+  })
+
+  test('a file eslint, tsc or prettier could not read is named beside the findings of the others', () => {
+    const eslint = '/p/a.js\n  3:5  error  Parsing error: Unexpected token }\n\n/p/b.js\n  4:1  warning  Unexpected console statement  no-console\n\n✖ 2 problems (1 error, 1 warning)\n'
+    expect(shown('npx eslint .', eslint, 1).text).toContain('Parsing error: Unexpected token }')
+    const tsc = "error TS5023: Unknown compiler option 'foo'.\nsrc/a.ts(1,14): error TS2322: Type 'string' is not assignable to type 'number'.\n"
+    const r = shown('npx tsc -p .', tsc, 2).text
+    expect(r).toContain("error TS5023: Unknown compiler option 'foo'.")
+    expect(r).toContain('tsc: 2 errors in 1 file')
+    const prettier = 'Checking formatting...\n[warn] src/a.ts\n[error] src/b.ts: SyntaxError: Unexpected token (1:5)\n[warn] Code style issues found in the above file.\n'
+    expect(shown('npx prettier --check .', prettier, 2).text).toContain('[error] src/b.ts: SyntaxError: Unexpected token (1:5)')
+  })
+})
+
+// README: whenever a filter leaves something out, the full output is kept.
+describe('a line a script or a tool printed is shown or marked as left out', () => {
+  test('npm run drops its own header only, never a quoted line of the script', () => {
+    expect(shown('npm run build', '\n> p@1.0.0 build\n> node x.js\n\n> a line the script quotes\ndone\n').text).toBe('> a line the script quotes\ndone')
+  })
+
+  test('deprecation warnings, a box of prisma and lines around a JSON report are marked', () => {
+    expect(shown('npm install', 'npm warn deprecated inflight@1.0.6: This module leaks memory.\nadded 3 packages in 1s\n').elided).toBe(true)
+    expect(shown('npx prisma migrate dev', 'Applying migration 1\n┌──────────────┐\n│ Drift found  │\n└──────────────┘\n').elided).toBe(true)
+    const report = '{"numPassedTests":1,"numFailedTests":0,"numTotalTestSuites":1,"testResults":[]}'
+    expect(shown('npx jest --json', report).elided).toBe(false)
+    expect(shown('npx jest --json', `connected to the wrong server\n${report}`).elided).toBe(true)
+  })
+})

@@ -49,7 +49,11 @@ const MAX_RULE_LINES = 40
  */
 export function byRule(issues: Issue[], tool: string): { text: string; elided: boolean } {
   const groups = new Map<string, Issue[]>()
-  for (const i of issues) groups.set(i.code, [...(groups.get(i.code) ?? []), i])
+  for (const i of issues) {
+    const list = groups.get(i.code)
+    if (list === undefined) groups.set(i.code, [i])
+    else list.push(i)
+  }
   const sorted = [...groups].sort((a, b) => b[1].length - a[1].length)
   const lines = sorted.flatMap(([code, list]) => {
     const files = [...new Set(list.map(i => i.file))]
