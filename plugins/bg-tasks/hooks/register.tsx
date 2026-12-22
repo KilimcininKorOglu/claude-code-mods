@@ -62,13 +62,13 @@ type BashResult = BuiltinToolResults['Bash']
 
 /**
  * Who moved the command to the background. Each field the engine sets when it moved the command on its
- * own (a timeout, a turn abort, a plugin, a message that had to reach the model) reads as `auto`.
+ * own (a timeout, a turn abort, a plugin, a message that had to reach the model, the end of the job a
+ * command waited for) reads as `auto`.
  */
 function whoMoved(b: BashResult): Who {
   if (b.backgroundedByUser === true) return 'you'
-  const byEngine = b.timedOutAfterMs !== undefined || b.backgroundedByTurnAbort === true || b.backgroundedByPlugin === true
-    || b.backgroundedToDeliverMessage === true || b.backgroundedForAgentReport === true
-  return byEngine ? 'auto' : 'model'
+  const byEngine = [b.backgroundedByTurnAbort, b.backgroundedByPlugin, b.backgroundedToDeliverMessage, b.backgroundedForAgentReport, b.backgroundedAfterJob]
+  return b.timedOutAfterMs !== undefined || byEngine.includes(true) ? 'auto' : 'model'
 }
 
 /**

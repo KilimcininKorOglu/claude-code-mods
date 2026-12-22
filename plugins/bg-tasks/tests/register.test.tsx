@@ -54,6 +54,8 @@ type World = {
   paneRefused?: string
   /** Whether a foreground Bash call hits its timeout and the engine moves it to the background. */
   timesOut: boolean
+  /** Whether the engine moves a foreground Bash call because the job it waited for ended. */
+  afterJob?: true
   /** The other lines the mod wrote to the log. */
   logs: string[]
   /** How many prompts reached the engine beneath the mod. */
@@ -114,8 +116,9 @@ function failingClock(on: On, fails: () => boolean, held: () => Promise<void>): 
 function bashResult(w: World, e: { run_in_background?: boolean }): Record<string, unknown> {
   const bg = e.run_in_background === true
   const result: Record<string, unknown> = { stdout: '', stderr: '', interrupted: false }
-  if (bg || w.timesOut) result.backgroundTaskId = `b${++w.next}`
+  if (bg || w.timesOut || w.afterJob) result.backgroundTaskId = `b${++w.next}`
   if (!bg && w.timesOut) result.timedOutAfterMs = 120_000
+  if (!bg && w.afterJob) result.backgroundedAfterJob = true
   if (bg && w.endsWithAgent) result.backgroundEndsWithFinalResponse = true
   return result
 }
@@ -621,7 +624,9 @@ describe('bg-tasks', () => {
     await $.tool.call({ tool: 'Bash', command: 'make test' } as never)
     w.timesOut = false
     await background($, 'npm run dev')
-    expect((await $.command.run(run('list'))).text).toBe('on\nb1     <1m  auto   make test\nb2     <1m  model  npm run dev')
+    w.afterJob = true
+    await $.tool.call({ tool: 'Bash', command: 'sleep 30; tail out.log' } as never)
+    expect((await $.command.run(run('list'))).text).toBe('on\nb1     <1m  auto   make test\nb2     <1m  model  npm run dev\nb3     <1m  auto   sleep 30; tail out.log')
   })
 
   // `$.ui.open` answers `isPlaced: false` where no surface draws panes; the person must not read "pane open" there.
