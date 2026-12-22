@@ -234,18 +234,34 @@ export function isOver(s: State, now: number): boolean {
   return !s.endless && s.deadline > 0 && now >= s.deadline
 }
 
+/** Whether a ping that read and wrote this much was served by the cache. */
+const isWarmRead = (read: number, write: number): boolean => read > 0 && write < WARM_WRITE_RATIO * read
+
+export function isWarmPing(u: Usage): boolean {
+  return isWarmRead(u.cache_read_input_tokens, u.cache_creation_input_tokens)
+}
+
+/**
+ * When the last kept ping or turn left the cache readable, or 0. A ping that found the cache gone leaves
+ * none: what a fork writes is gone by the next ping (measured), so only the next turn's write lasts the hour.
+ */
+export function lastReadAt(s: State): number {
+  const last = s.lastRead
+  return last === null || (last.kind === 'ping' && !isWarmRead(last.read, last.write)) ? 0 : last.at
+}
+
+/** Whether the last ping found the cache gone and no request wrote it since. */
+const isGone = (s: State): boolean => s.lastRead !== null && s.lastRead.at > s.lastRequestAt && lastReadAt(s) === 0
+
+/** Whether the cache no longer holds the conversation, so a ping would pay for the write the next turn pays again. */
 export function isCold(s: State, now: number): boolean {
-  return s.lastRequestAt > 0 && !s.compacted && now - s.lastRequestAt >= s.ttl
+  return s.lastRequestAt > 0 && !s.compacted && (isGone(s) || now - s.lastRequestAt >= s.ttl)
 }
 
 /** Whether the cache lives no longer than the ping period, so every ping would come after its end. */
 export const isShortLived = (s: State): boolean => s.every >= s.ttl
 
 const shortText = (s: State): string => `no ping, the cache lives only ${fmtDuration(s.ttl)} and the ping period is ${fmtDuration(s.every)}`
-
-export function isWarmPing(u: Usage): boolean {
-  return u.cache_read_input_tokens > 0 && u.cache_creation_input_tokens < WARM_WRITE_RATIO * u.cache_read_input_tokens
-}
 
 /**
  * A request re-wrote the context when it read less than half of a sizeable prompt before it and wrote at
@@ -298,6 +314,7 @@ export const partsLine = (parts: Part[]): Line => ({ text: joined(parts), parts 
 
 /** When the cache lapses, one lifetime after the last request that read it, with the clock time as `clock` writes it. */
 function cacheEnd(s: State, now: number, clock: (at: number) => string = at => clockText(at, now)): string {
+  if (isGone(s)) return 'cache is gone'
   const end = s.lastRequestAt + s.ttl
   return `cache ${end > now ? 'holds until' : 'ended at'} ${clock(end)}`
 }
@@ -310,7 +327,7 @@ function nextText(s: State, now: number): string {
   if (s.pinging) return ' · pinging…'
   if (!s.lastRequestAt || s.compacted) return ' · waiting for the first turn'
   if (isShortLived(s)) return ` · ${shortText(s)}`
-  if (s.waitingReply) return ` · no ping before the next reply · ${cacheEnd(s, now)}`
+  if (s.waitingReply || isCold(s, now)) return ` · no ping before the next reply · ${cacheEnd(s, now)}`
   const left = s.lastRequestAt + s.every - now
   return left < MIN ? ' · ping now' : ` · ping in ${fmtDuration(left)}`
 }
@@ -318,6 +335,11 @@ function nextText(s: State, now: number): string {
 /** Why a ping could not go: this process has no reply to fork yet. */
 export function noReplyText(s: State, now: number): string {
   return `the conversation has no reply to fork yet; the ping waits for the next reply, and the ${cacheEnd(s, now)}`
+}
+
+/** Why a ping that came after the cache's end, as after the computer slept, did not go. */
+export function tooLateText(s: State, now: number): string {
+  return `the ${cacheEnd(s, now)}, before the ping could go; your next message writes it again, and the ping waits for its reply`
 }
 
 /** What one ping attempt did: sent, found the cache gone, not sent, or failed. */
@@ -340,7 +362,7 @@ export const KEEP_WARM_TEXT =
  */
 export function wantsKeepWarm(s: State, now: number): boolean {
   if (!s.interactive || !hasWindow(s) || s.compacted || s.ctx < BIG_TOKENS || s.resumedAt === 0) return false
-  return s.lastRequestAt > 0 && s.lastRequestAt < s.resumedAt && now - s.lastRequestAt < TTL_MS
+  return s.lastRequestAt > 0 && s.lastRequestAt < s.resumedAt && !isCold(s, now)
 }
 
 /** The stream entry of the keep-warm message. */
@@ -382,7 +404,7 @@ function waitText(s: State, now: number): string {
   if (!s.lastRequestAt || s.compacted) return ''
   // No clock time here: every turn moves it, and a line per turn is no change of state.
   if (isShortLived(s)) return `; ${shortText(s)}`
-  if (!s.waitingReply) return ''
+  if (!s.waitingReply && !isCold(s, now)) return ''
   return `; no ping before the next reply, ${cacheEnd(s, now, datedClock)}`
 }
 
@@ -432,7 +454,7 @@ export function statusTone(s: State, now: number): 'ok' | 'warn' | 'error' | 'di
   if (s.stopped) return 'error'
   if (!s.lastRequestAt || s.compacted) return 'dim'
   // No ping can keep the cache before the next reply.
-  if (s.waitingReply || isShortLived(s)) return 'warn'
+  if (s.waitingReply || isShortLived(s) || isCold(s, now)) return 'warn'
   if (s.endless) return 'ok'
   return s.deadline - now <= s.every ? 'warn' : 'ok'
 }
@@ -480,20 +502,21 @@ export type ResumeFields = {
  */
 function seedResumeClock(s: State, e: ResumeFields, now: number): void {
   if (typeof e.seconds_since_last_response === 'number') s.lastRequestAt = now - e.seconds_since_last_response * 1000
-  if (s.lastRead && s.lastRead.at > s.lastRequestAt) s.lastRequestAt = s.lastRead.at
+  s.lastRequestAt = Math.max(s.lastRequestAt, lastReadAt(s))
   s.resumedAt = now
   s.waitingReply = true
 }
 
-/** Whether a request this mod kept read the cache within its lifetime. */
-function readRecently(s: State, now: number): boolean {
-  return s.lastRead !== null && now - s.lastRead.at < TTL_MS
+/** Whether the resumed conversation's cache is gone, by the last ping or by the last reply no kept read came after. */
+function hasExpired(s: State, e: ResumeFields, now: number): boolean {
+  return isGone(s) || (e.prompt_cache_likely_expired === true && now - lastReadAt(s) >= TTL_MS)
 }
 
 /**
  * Applies the fields Claude Code computes for a resumed session; returns the line to log, if any. Claude
  * Code dates the cache from the transcript's last reply, which a ping never writes, so a ping this mod
- * kept (`s.lastRead`) within the cache's lifetime means the cache was warm when the session closed.
+ * kept (`s.lastRead`) within the cache's lifetime means the cache was warm when the session closed, and one
+ * that found the cache gone means it was not, however young the last reply is.
  */
 export function seedFromResume(s: State, e: ResumeFields, now: number): string | null {
   if (e.source !== 'resume' && e.source !== 'fork') return null
@@ -501,7 +524,7 @@ export function seedFromResume(s: State, e: ResumeFields, now: number): string |
   seedResumeClock(s, e, now)
   if (typeof e.model === 'string') s.model = e.model
   s.compacted = false
-  if (e.prompt_cache_likely_expired !== true || readRecently(s, now) || s.ctx < BIG_TOKENS) return null
+  if (!hasExpired(s, e, now) || s.ctx < BIG_TOKENS) return null
   const usd = typeof e.estimated_cache_write_usd === 'number' ? e.estimated_cache_write_usd : writeUsd(s.ctx, priceNow(s))
   return `the cache expired while the session was closed. The first message will re-write ${fmtCount(s.ctx)} tokens, about ${fmtUsd(usd)}.`
 }

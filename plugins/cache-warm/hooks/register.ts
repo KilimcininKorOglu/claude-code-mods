@@ -18,12 +18,14 @@ import {
   hasWindow,
   idleText,
   isAhead,
+  isCold,
   isDroppedRecord,
   isOver,
   isPingPeriod,
   isShortLived,
   isWarmPing,
   keepWarmLine,
+  lastReadAt,
   noReplyText,
   NO_WINDOW,
   parseWarmArgs,
@@ -35,6 +37,7 @@ import {
   seedFromResume,
   stateText,
   statusText,
+  tooLateText,
   TTL_MS,
   unsentText,
   wantsKeepWarm,
@@ -476,19 +479,18 @@ async function arm($: EngineInterface, s: State): Promise<void> {
 }
 
 /**
- * Records the ping's answer and schedules the next one. A ping that found the cache gone stops a window
- * with an end, because the write it paid for is the last thing that window wanted. The endless loop of
- * `always` carries on instead: that write is the new cache, and the next ping keeps it.
+ * Records the ping's answer and schedules the next one. A ping that found the cache gone stops the window
+ * and the endless loop of `always` alike: its write is gone long before the next ping (measured), which
+ * would only pay for the whole context again. The next turn's write lasts the hour, and that turn starts
+ * the loop again.
  */
 async function settlePing($: EngineInterface, s: State, o: Scored, now: number): Promise<void> {
   const { usage, usd } = o
   await keepLastRead($, s, { kind: 'ping', read: usage.cache_read_input_tokens, write: usage.cache_creation_input_tokens, usd, at: now })
   if (o.kind === 'cold') {
-    // The write this ping paid is a cold write of the session, whether the window stops or runs on.
-    const write = usage.cache_creation_input_tokens
-    s.coldWrites.push({ tokens: write, usd })
-    if (!s.endless) return stop($, s, coldPingText(usage, usd))
-    await logEvent($, s, `the ping found the cache gone and re-wrote ${fmtTok(write)} tokens (${fmtUsd(usd)}); always keeps the loop running. /cache-warm stop stops it here.`, coldWriteShort(write, usd))
+    // The write this ping paid is a cold write of the session.
+    s.coldWrites.push({ tokens: usage.cache_creation_input_tokens, usd })
+    return stop($, s, coldPingText(usage, usd))
   }
   s.lastRequestAt = now
   await arm($, s)
@@ -522,6 +524,15 @@ function outcomeOf(s: State, reply: ModelForkResult | Error, now: number): PingO
   return { kind: isWarmPing(reply.usage) ? 'sent' : 'cold', usage: reply.usage, usd: price ? responseUsd(reply.usage, price) : null }
 }
 
+/**
+ * Leaves out a ping whose cache is gone already, as after the computer slept: it would pay for the whole
+ * context, and the next message would pay for it again. That message's request sets the next ping.
+ */
+async function skipPing($: EngineInterface, s: State, now: number): Promise<void> {
+  await toStream($, s, pingLine({ kind: 'unsent', reason: tooLateText(s, now) }))
+  await showStatusAt($, s, now)
+}
+
 async function ping($: EngineInterface, s: State): Promise<void> {
   s.pending = null
   if (!(await isOn($, s)) || !hasWindow(s) || (await endedElsewhere($, s))) return
@@ -530,6 +541,7 @@ async function ping($: EngineInterface, s: State): Promise<void> {
   if (isOver(s, now) || now - s.lastRequestAt < s.every - 1000) return arm($, s)
   // Known before any fork: a resumed process has no reply to fork (measured: `nothing-to-fork`).
   if (s.waitingReply) return showStatusAt($, s, now)
+  if (isCold(s, now)) return skipPing($, s, now)
   const epoch = s.epoch
   const reply = await forkPing($, s)
   // The fork takes seconds: its answer is dated when it came, which is when the cache was last read.
@@ -846,7 +858,7 @@ async function afterTurn($: EngineInterface, s: State, durationMs: number, usage
     s.stopped = null
     s.event = undefined
   }
-  // `always` runs until /cache-warm off, so a ping that failed stopped the loop for this turn alone:
+  // `always` runs until /cache-warm off, so a ping that failed or found the cache gone stopped the loop until this turn only:
   // the next turn starts it again. Without this the session keeps `always` stored while running no
   // loop, and the next cold write arms a 6h window in its place. A window the person armed by hand
   // holds, because it is a window of its own. The switch is read from the store, so another session's
@@ -880,11 +892,12 @@ async function stampRequest($: EngineInterface, s: State): Promise<void> {
  * two counts, because a session kept warm by pings alone has a last turn older than the cache it holds.
  * Only a session with neither kept (one that ran an older version) reads the last write of its
  * transcript, which a reload's own line moves to the reload. Only a cache that is still warm is taken, so
- * a reload never pays for a cold ping the next message would pay anyway.
+ * a reload never pays for a cold ping the next message would pay anyway. A ping that found the cache gone
+ * read none, so it moves nothing here.
  */
 async function seedLastRequest($: EngineInterface, s: State, now: number): Promise<void> {
   const kept = await $.store.get(requestKey(s))
-  const latest = Math.max(typeof kept === 'number' ? kept : 0, s.lastRead?.at ?? 0)
+  const latest = Math.max(typeof kept === 'number' ? kept : 0, lastReadAt(s))
   if (latest === 0) return seedFromTranscript($, s)
   if (now - latest < TTL_MS) s.lastRequestAt = latest
 }

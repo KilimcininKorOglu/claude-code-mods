@@ -1078,18 +1078,50 @@ describe('always', () => {
     expect(status.text).toMatch(/keep warm   on, always · /)
   })
 
-  test('a ping that found the cache gone re-writes it and the endless loop carries on', async ($, on) => {
+  // Measured: what a fork writes to the cache is gone minutes later, so a ping after a cold one pays the whole
+  // context again, and only the write of a turn lasts the hour.
+  test('a ping that found the cache gone stops the endless loop until the next turn, so no later ping pays again', async ($, on) => {
     const cold: ForkAnswer = { read: 0, write: 200_000 }
     const w = world(on, [cold, warm], { store: [['always', true]] })
     await $.session.start(session)
     await $.turn.complete(turn())
-    await w.clock.advance(50 * MIN)
-    expect(w.logs.at(-1)).toBe('the ping found the cache gone and re-wrote 200k tokens ($4.00); always keeps the loop running. /cache-warm stop stops it here.')
+    await w.clock.advance(10 * HOUR)
+    expect(w.forks).toBe(1)
+    expect(w.statuses.at(-1)).toBe('stopped: the ping read 0 and wrote 200k tokens ($4.00), the cache was already gone')
+    await $.turn.complete(turn())
     await w.clock.advance(50 * MIN)
     expect(w.forks).toBe(2)
     const status = await $.command.run(run('cache-status'))
     expect(status.text).toMatch(/keep warm   on, always · /)
     expect(status.text).toMatch(/session     1 cold write paid, \$4\.00/)
+  })
+
+  test('a reload after a ping that found the cache gone pays for no ping before the next turn', async ($, on) => {
+    const cold = { kind: 'ping', read: 0, write: 200_000, usd: 4, at: START - 5 * MIN }
+    const w = world(on, [warm], { store: [['always', true], ['request:S1', START - 55 * MIN], ['last:S1', cold]] })
+    w.live.tokens = 200_000
+    await $.session.start(session)
+    await w.clock.advance(3 * HOUR)
+    expect(w.forks).toBe(0)
+    expect(w.statuses.at(-1)).toMatch(/^always · no ping before the next reply · cache is gone · last ping read 0/)
+    await $.turn.complete(turn())
+    await w.clock.advance(50 * MIN)
+    expect(w.forks).toBe(1)
+  })
+
+  test('a ping that comes after the end of the cache is not sent, and the next turn sets the next one', async ($, on) => {
+    const w = world(on, [warm])
+    await $.session.start(session)
+    await $.turn.complete(turn())
+    await w.clock.advance(2 * HOUR)
+    await $.command.run(run('cache-warm'))
+    await w.clock.advance(30 * MIN)
+    expect(w.forks).toBe(0)
+    expect(w.stream).toHaveLength(1)
+    expect(w.stream[0]).toMatch(/^ping not sent: the cache ended at (?:\d+ \w{3} )?\d\d:\d\d, before the ping could go; your next message writes it again, and the ping waits for its reply$/)
+    await $.turn.complete(turn())
+    await w.clock.advance(50 * MIN)
+    expect(w.forks).toBe(1)
   })
 
   // The API names the lifetime of each cache write; Claude Code asks for five minutes in place of an hour at times.
