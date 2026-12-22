@@ -119,7 +119,7 @@ function applyUse(tasks: Tasks | null, use: ToolUseSummary): Tasks | null {
 
 function fromTodoWrite(input: Record<string, unknown>): Tasks {
   const todos = input.todos
-  if (!Array.isArray(todos)) throw new Error('task-poke: TodoWrite input has no todos array')
+  if (!Array.isArray(todos)) throw new Error('TodoWrite input has no todos array')
   return new Map(todos.map((todo: unknown, i) => [String(i), parseStatus(field(todo, 'status'))]))
 }
 
@@ -128,7 +128,7 @@ function withCreate(tasks: Tasks | null, use: ToolUseSummary): Tasks | null {
   if (use.result === undefined) return tasks
   const id = field(field(use.result, 'task'), 'id')
   if (typeof id !== 'string' && typeof id !== 'number') {
-    throw new Error('task-poke: TaskCreate result has no task.id')
+    throw new Error('TaskCreate result has no task.id')
   }
   const next = new Map(tasks ?? [])
   next.set(String(id), 'pending')
@@ -174,7 +174,7 @@ export function tasksOfList(result: unknown): Tasks | null {
   if (!Array.isArray(rows)) return next
   for (const row of rows) {
     const id = field(row, 'id')
-    if (typeof id !== 'string' && typeof id !== 'number') throw new Error('task-poke: a TaskList row has no id')
+    if (typeof id !== 'string' && typeof id !== 'number') throw new Error('a TaskList row has no id')
     next.set(String(id), parseStatus(field(row, 'status')))
   }
   return next
@@ -217,9 +217,13 @@ export function streamLine(text: string): Line {
   return partsLine([part(text.slice(0, cut + 1), 'error'), part(text.slice(cut + 1), undefined)])
 }
 
+/** The characters of an unknown status an error line quotes. */
+const MAX_QUOTED = 80
+
 function parseStatus(value: unknown): TaskStatus {
   if (typeof value === 'string' && STATUSES.includes(value)) return value as TaskStatus
-  throw new Error(`task-poke: unknown task status ${JSON.stringify(value)}`)
+  // The value is the model's own text. JSON.stringify escapes the control characters below U+0020 only.
+  throw new Error(`unknown task status ${String(JSON.stringify(value)).slice(0, MAX_QUOTED).replace(/[\u007f-\u009f]/g, ' ')}`)
 }
 
 function field(value: unknown, key: string): unknown {

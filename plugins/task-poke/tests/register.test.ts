@@ -762,7 +762,19 @@ describe('task-poke', () => {
     await w.clock.settle()
     expect(w.submitted).toHaveLength(0)
     const errors = w.logs.filter(l => l.includes('cannot read the task list'))
-    expect(errors).toHaveLength(1)
-    expect(errors[0]).toContain('unknown task status "weird"')
+    // The engine prints the mod's name in front of the line, so the line does not repeat it.
+    expect(errors).toEqual(['cannot read the task list, no poke is sent: unknown task status "weird"'])
+  })
+
+  test('an oversized status with control characters becomes one short line', async ($, on) => {
+    const w = world(on)
+    w.setMessages([todoWrite(`\u009b31m\n${'x'.repeat(5000)}`)])
+    await $.session.start(session)
+    await $.turn.complete(turn())
+    await w.clock.settle()
+    expect(w.submitted).toHaveLength(0)
+    expect(w.logs).toHaveLength(1)
+    expect(w.logs[0]?.length).toBeLessThan(160)
+    expect([...(w.logs[0] ?? '')].some(c => c < ' ' || (c >= '\u007f' && c <= '\u009f'))).toBe(false)
   })
 })
