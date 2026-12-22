@@ -1,6 +1,6 @@
 import { anyLonger, CAP_INVENTORY, CAP_LIST, CAP_WARNINGS, capped, collapseBlanks, cutLine, hasArg, linesOf, orOk, whole, type FilterResult, type FilterTable } from './common'
 import { cleanup } from './generic'
-import { compactDiff, splitAtDiff } from './diff'
+import { compactDiff, isCombined, splitAtDiff } from './diff'
 
 /**
  * The long status options that pick a format, and whether that format is git's own compact or machine one,
@@ -31,9 +31,9 @@ function isOwnStatusFormat(args: string[]): boolean {
   }
   return own
 }
-const DIFF_OWN_FORMAT = ['--stat', '--numstat', '--shortstat', '--name-only', '--name-status', '--summary', '--word-diff', '--color-words', '--raw', '--check', '--dirstat', '--compact-summary', '-z', '--quiet', '--exit-code', '--no-patch', '-s']
+const DIFF_OWN_FORMAT = ['--stat', '--numstat', '--shortstat', '--name-only', '--name-status', '--summary', '--word-diff', '--color-words', '--raw', '--check', '--dirstat', '--compact-summary', '--binary', '-z', '--quiet', '--exit-code', '--no-patch', '-s']
 const LOG_OWN_FORMAT = ['--oneline', '--pretty', '--format', '--graph', '-p', '--patch', '-u', '--stat', '--numstat', '--shortstat', '--name-only', '--name-status', '--raw', '-z']
-const LOG_LIMIT = ['-n', '--max-count', '--since', '--after', '--until', '--before', '--author', '--grep', '-S', '-G', '-L']
+const LOG_LIMIT = ['-n', '--max-count', '--since', '--after', '--until', '--before', '--author', '--grep', '-S', '-G', '-L', '--reverse']
 
 /** How many commits a bare `git log` shows. */
 export const LOG_DEFAULT = 10
@@ -158,16 +158,23 @@ function status(input: { args: string[]; text: string }): FilterResult {
 
 // ------------------------------------------------------------------------------------------ diff, show
 
+/** A diff condensed, with every line before it; an output with no two-sided diff in it is left to the cleanup. */
 function diff(input: { args: string[]; text: string }): FilterResult {
-  if (hasArg(input.args, ...DIFF_OWN_FORMAT)) return cleanup(input.text)
-  const d = compactDiff(linesOf(input.text))
-  return { text: d.lines.join('\n'), elided: d.elided }
+  const { head, diff: body } = splitAtDiff(linesOf(input.text))
+  if (hasArg(input.args, ...DIFF_OWN_FORMAT) || body.length === 0 || isCombined(body)) return cleanup(input.text)
+  const d = compactDiff(body)
+  return { text: [...head, ...d.lines].join('\n'), elided: d.elided }
 }
 
-/** A commit header as `git show` prints it: the header lines kept, the message's blank lines folded. */
+/**
+ * A commit as `git show` prints it: the header lines kept, the message's blank lines folded, the diff
+ * condensed. `git show <rev>:<file>` prints a file's own lines, which stay as they are.
+ */
 function show(input: { args: string[]; text: string }): FilterResult {
   if (hasArg(input.args, ...DIFF_OWN_FORMAT, '--oneline', '--pretty', '--format')) return cleanup(input.text)
   const { head, diff: body } = splitAtDiff(linesOf(input.text))
+  if (!/^(commit|tag) /.test(head[0] ?? '')) return { text: input.text, elided: false }
+  if (isCombined(body)) return cleanup(input.text)
   const d = compactDiff(body)
   const top = collapseBlanks(head.map(l => cutLine(l, SHOW_LINE)))
   return { text: [...top, ...d.lines].join('\n').trim(), elided: d.elided || anyLonger(head, SHOW_LINE) }
@@ -185,7 +192,8 @@ function shortDate(date: string): string {
   return `${m[3]}-${String(month).padStart(2, '0')}-${(m[2] ?? '').padStart(2, '0')}`
 }
 
-type Commit = { hash: string; refs: string; author: string; date: string; message: string[] }
+/** A commit as read so far; `lost` is whether it held a line its short form does not show (`Merge:`, a note). */
+type Commit = { hash: string; refs: string; author: string; date: string; message: string[]; lost: boolean }
 
 const TRAILER = /^(Signed-off-by|Co-authored-by|Reviewed-by|Acked-by|Change-Id):/i
 
@@ -197,32 +205,35 @@ const LOG_BODY = 3
 
 /**
  * A commit of the default format as `hash subject (date) <author>` and up to three body lines; `cut` when a
- * line was cut short or body lines were left out.
+ * line was cut short or lines were left out.
  */
 function commitLines(c: Commit): { lines: string[]; cut: boolean } {
+  const lost = c.lost || c.message.some(l => TRAILER.test(l))
   const [subject = '', ...body] = c.message.filter(l => l !== '' && !TRAILER.test(l))
   const refs = c.refs === '' ? '' : ` ${c.refs}`
   const head = `${c.hash.slice(0, 7)}${refs} ${subject} (${shortDate(c.date)}) <${c.author}>`
   const kept = body.slice(0, LOG_BODY)
   const lines = [cutLine(head, LOG_HEAD), ...kept.map(l => `  ${cutLine(l, LOG_LINE)}`)]
-  const cut = head.length > LOG_HEAD || body.length > LOG_BODY || anyLonger(kept, LOG_LINE)
+  const cut = lost || head.length > LOG_HEAD || body.length > LOG_BODY || anyLonger(kept, LOG_LINE)
   return { lines: body.length > LOG_BODY ? [...lines, `  [+${body.length - LOG_BODY} lines]`] : lines, cut }
 }
 
 function logLine(commits: Commit[], line: string): void {
   const start = /^commit ([0-9a-f]{7,40})(?: \((.*)\))?/.exec(line)
-  if (start !== null) { commits.push({ hash: start[1] ?? '', refs: start[2] === undefined ? '' : `(${start[2]})`, author: '', date: '', message: [] }); return }
+  if (start !== null) { commits.push({ hash: start[1] ?? '', refs: start[2] === undefined ? '' : `(${start[2]})`, author: '', date: '', message: [], lost: false }); return }
   const c = commits[commits.length - 1]
   if (c === undefined) return
   const author = /^Author:\s+(.*?)(?: <.*>)?$/.exec(line)
   if (author !== null) { c.author = author[1] ?? ''; return }
   if (line.startsWith('Date:')) { c.date = line.slice(5); return }
   if (line.startsWith('    ') || line === '') c.message.push(line.trim())
+  else c.lost = true
 }
 
+/** A log as one line per commit. `-L`, `-U3` or a config option can print each commit's diff too, which then stays. */
 function log(input: { args: string[]; text: string }): FilterResult {
   const lines = linesOf(input.text)
-  if (hasArg(input.args, ...LOG_OWN_FORMAT)) return { text: lines.map(l => cutLine(l, LOG_LINE)).join('\n'), elided: anyLonger(lines, LOG_LINE) }
+  if (hasArg(input.args, ...LOG_OWN_FORMAT) || lines.some(l => l.startsWith('diff --'))) return { text: lines.map(l => cutLine(l, LOG_LINE)).join('\n'), elided: anyLonger(lines, LOG_LINE) }
   const commits: Commit[] = []
   for (const line of lines) logLine(commits, line)
   if (commits.length === 0) return cleanup(input.text)
@@ -245,7 +256,7 @@ function logFlags(args: string[]): string[] | undefined {
 const PROGRESS = /^(remote: )?(Enumerating|Counting|Compressing|Writing|Receiving|Resolving|Unpacking|Delta compression|Total|Finding sources)\b|^remote:\s*$|^remote: (Counting|Compressing|Total|Enumerating)/
 
 /** `   a1b2..c3d4  main -> main` as `main (a1b2..c3d4)`. */
-const REF_UPDATE = /^\s*[+*=!-]?\s*(\S+\.\.\.?\S+|\[new (?:branch|tag)\]|\[deleted\])\s+(\S+)\s+->\s+(\S+)/
+const REF_UPDATE = /^\s*(?:[+*=!-]\s*)?([\da-f]+\.\.\.?[\da-f]+|\[new (?:branch|tag)\]|\[deleted\])\s+(\S+)\s+->\s+(\S+)/
 
 function refLine(line: string): string | undefined {
   const m = REF_UPDATE.exec(line)
@@ -269,16 +280,23 @@ function remoteOp(verb: string) {
   }
 }
 
-/** A pull: the ref move, then `N files changed, +a -r` instead of the per-file stat bars. */
+/** A row that names one changed file: its stat bar, or the mode it was created or deleted with. */
+const isFileRow = (line: string): boolean => /^\s.*\|\s+(\d+|Bin)/.test(line) || /^\s*(create|delete) mode /.test(line)
+
+/** A pull: the ref move, then `N files changed, +a -r` instead of the row of each file, which the full output keeps. */
 function pull(input: { text: string; exitCode: number }): FilterResult {
-  const lines = linesOf(input.text).filter(l => !PROGRESS.test(l) && !/^From /.test(l) && !/^\s*\*\s+branch\s/.test(l) && refLine(l) === undefined)
-  if (input.exitCode !== 0) return whole(lines)
-  const stat = lines.find(l => /\d+ files? changed/.test(l))
+  const all = linesOf(input.text).filter(l => !PROGRESS.test(l) && !/^From /.test(l) && !/^\s*\*\s+branch\s/.test(l))
+  const lines = all.filter(l => refLine(l) === undefined)
+  if (input.exitCode !== 0) return whole(all)
+  const stat = lines.find(l => /\d files? changed/.test(l))
   const moved = lines.find(l => /^Updating [0-9a-f]+\.\.[0-9a-f]+/.test(l))
-  if (lines.some(l => /Already up to date/.test(l))) return whole(['ok pull (up to date)'])
-  const rest = lines.filter(l => !/^\s.*\|\s+\d+/.test(l) && l !== stat && l !== moved && !/^\s*(create|delete) mode /.test(l) && l.trim() !== 'Fast-forward')
+  const range = moved?.replace('Updating ', '').trim()
+  // The move of the pulled branch is on git's own `Updating` line; every other ref is left out.
+  const refsLeft = all.some(l => refLine(l) !== undefined && (range === undefined || !l.includes(range)))
+  if (lines.some(l => /Already up to date/.test(l))) return { text: 'ok pull (up to date)', elided: refsLeft }
+  const rest = lines.filter(l => !isFileRow(l) && l !== stat && l !== moved && l.trim() !== 'Fast-forward')
   const summary = stat === undefined ? 'ok pull' : `ok pull ${stat.trim()}`
-  return whole([moved === undefined ? summary : `${summary} (${moved.replace('Updating ', '')})`, ...rest])
+  return { text: [range === undefined ? summary : `${summary} (${range})`, ...rest].join('\n'), elided: refsLeft || lines.some(isFileRow) }
 }
 
 /** `[main a1b2c3d4] message` and its stat as `ok a1b2c3d main: message` and the one stat line. */
@@ -287,13 +305,14 @@ function commit(input: { text: string; exitCode: number }): FilterResult {
   const at = lines.findIndex(l => /^\[.+ [0-9a-f]{7,}\] /.test(l))
   if (input.exitCode !== 0 || at < 0) return cleanup(input.text)
   const m = /^\[(.+?)(?: \(root-commit\))? ([0-9a-f]{7,})\] (.*)$/.exec(lines[at] ?? '')
-  const stat = lines.slice(at).find(l => /\d+ files? changed/.test(l))
+  const stat = lines.slice(at).find(l => /\d files? changed/.test(l))
   const before = lines.slice(0, at).filter(l => l.trim() !== '')
   const head = m === null ? lines[at] ?? '' : `ok ${(m[2] ?? '').slice(0, 7)} ${m[1]}: ${m[3]}`
-  return whole([...before, head, ...(stat === undefined ? [] : [`  ${stat.trim()}`])])
+  const left = lines.slice(at + 1).some(l => l !== stat && l.trim() !== '')
+  return { text: [...before, head, ...(stat === undefined ? [] : [`  ${stat.trim()}`])].join('\n'), elided: left }
 }
 
-/** A branch list: the current branch, local ones, and remote-only branches capped. */
+/** A branch list: the current branch, local ones, and remote-only branches capped. A list that marks none (`-r`) stays. */
 function branch(input: { args: string[]; text: string }): FilterResult {
   if (input.args.some(a => !a.startsWith('-')) || hasArg(input.args, '-v', '-vv', '--format', '--contains', '--merged', '--no-merged', '--show-current')) return cleanup(input.text)
   let current = ''
@@ -305,6 +324,7 @@ function branch(input: { args: string[]; text: string }): FilterResult {
     else if (t.startsWith('remotes/')) { const b = t.replace(/^remotes\/[^/]+\//, ''); if (!b.startsWith('HEAD ')) remote.add(b) }
     else if (t !== '') local.push(t)
   }
+  if (current === '') return cleanup(input.text)
   const only = [...remote].filter(r => r !== current && !local.includes(r))
   const c = capped(only.map(r => `    ${r}`), CAP_WARNINGS)
   const tail = only.length === 0 ? [] : [`  remote-only (${only.length}):`, ...c.lines]

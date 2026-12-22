@@ -7,8 +7,8 @@ const OWN_FORMAT = ['--json', '--jq', '-q', '--template', '-t', '--web', '-w']
 /** How many body lines a PR or issue view keeps. */
 const MAX_BODY_LINES = 60
 
-/** Fields of a `view` header worth a line; empty ones are dropped. */
-const VIEW_FIELDS = ['title', 'state', 'author', 'number', 'url', 'labels', 'reviewers', 'assignees', 'milestone', 'additions', 'deletions', 'comments']
+/** A `view` header line that says nothing: a field with no value, auto-merge at its default, or a blank line. */
+const EMPTY_FIELD = /^(([\w -]+:)?\s*|auto-merge:\tdisabled)$/
 
 // -------------------------------------------------------------------------------------------- markdown
 
@@ -38,16 +38,13 @@ export function markdownBody(lines: string[]): string[] {
 
 // -------------------------------------------------------------------------------------------- views
 
-/** A `gh pr view` or `gh issue view` as the header fields that say something, then the body cut. */
+/** A `gh pr view` or `gh issue view` as the header fields that hold a value, then the body cut. */
 function view(input: { args: string[]; text: string }): FilterResult {
   if (hasArg(input.args, ...OWN_FORMAT, '--comments', '-c')) return cleanup(input.text)
   const lines = linesOf(input.text)
   const split = lines.indexOf('--')
   if (split < 0) return cleanup(input.text)
-  const head = lines.slice(0, split).filter(l => {
-    const [key = '', value = ''] = l.split(/:\t/)
-    return VIEW_FIELDS.includes(key) && value.trim() !== ''
-  }).map(l => l.replace(/:\t/, ': '))
+  const head = lines.slice(0, split).filter(l => !EMPTY_FIELD.test(l)).map(l => l.replace(/:\t/, ': '))
   const body = markdownBody(lines.slice(split + 1))
   const cut = body.length > MAX_BODY_LINES
   const shown = cut ? [...body.slice(0, MAX_BODY_LINES), `… +${body.length - MAX_BODY_LINES} body lines`] : body
@@ -93,8 +90,9 @@ function checks(input: { args: string[]; text: string }): FilterResult {
   if (rows.length === 0) return cleanup(input.text)
   const failing = rows.filter(r => /fail|cancel|timed_out/i.test(r[1] ?? ''))
   const pending = rows.filter(r => /pending|queued|in_progress/i.test(r[1] ?? ''))
-  const passed = rows.length - failing.length - pending.length
-  const head = `${passed} passed, ${failing.length} failing, ${pending.length} pending`
+  const skipped = rows.filter(r => /skip/i.test(r[1] ?? '')).length
+  const passed = rows.length - failing.length - pending.length - skipped
+  const head = `${passed} passed, ${failing.length} failing, ${pending.length} pending${skipped > 0 ? `, ${skipped} skipped` : ''}`
   return { text: [head, ...failing.map(r => `  ✗ ${r[0]} ${r[3] ?? ''}`.trimEnd()), ...pending.map(r => `  … ${r[0]}`)].join('\n'), elided: false }
 }
 

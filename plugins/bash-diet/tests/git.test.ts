@@ -245,4 +245,82 @@ describe('gh', () => {
     expect(run('gh pr', '[{"number":1}]\n', ['list', '--json', 'number']).text).toBe('[{"number":1}]')
     expect(markdownBody(['![img](a.png)', 'text', '', '', '***'])).toEqual(['text', ''])
   })
+
+  test('pr view keeps a project and an enabled auto-merge, and drops a field with no value', () => {
+    const head = 'title:\tAdd a mod\nstate:\tOPEN\nlabels:\t\nprojects:\tRoadmap (In progress)\nauto-merge:\tenabled\n--\nbody\n'
+    expect(run('gh pr', head, ['view', '42']).text).toBe('title: Add a mod\nstate: OPEN\nprojects: Roadmap (In progress)\nauto-merge: enabled\n\nbody')
+  })
+})
+
+/** What the mod shows for a whole command, as the pipeline runs it. */
+function shown(command: string, text: string, exitCode = 0): FilterResult {
+  const plan = planFor(command)
+  if (plan === undefined) throw new Error(`no plan for ${command}`)
+  return runFilter(plan, text, exitCode, false)
+}
+
+// README: whenever a filter leaves something out, the full output is kept, so a line that is neither shown
+// nor marked is lost. Every output below was captured from git in a scratch repository.
+describe('a line git writes is shown or marked as left out', () => {
+  test('git diff shows a mode change, a missing newline and a warning after the diff', () => {
+    expect(shown('git diff', 'diff --git a/run.sh b/run.sh\nold mode 100644\nnew mode 100755\n').text).toBe('run.sh\n  old mode 100644\n  new mode 100755')
+    const newline = 'diff --git a/n b/n\nindex 2e65efe..7898192 100644\n--- a/n\n+++ b/n\n@@ -1 +1 @@\n-a\n\\ No newline at end of file\n+a\n'
+    expect(shown('git diff', newline).text).toBe('n\n@@ -1 +1 @@\n-a\n\\ No newline at end of file\n+a\n  +1 -1')
+    const warning = "warning: in the working copy of 'n', LF will be replaced by CRLF the next time Git touches it"
+    expect(shown('git diff', `${newline}${warning}\n`).text).toBe(`n\n@@ -1 +1 @@\n-a\n\\ No newline at end of file\n+a\n  +1 -1\n${warning}`)
+  })
+
+  test('git diff keeps an error, and git stash show its file list', () => {
+    const fatal = "fatal: ambiguous argument 'nosuchrev': unknown revision or path not in the working tree.\nUse '--' to separate paths from revisions, like this:\n'git <command> [<revision>...] -- [<file>...]'"
+    expect(shown('git diff nosuchrev', fatal, 128).text).toBe(fatal)
+    expect(shown('git stash show', ' f | 1 +\n 1 file changed, 1 insertion(+)\n').text).toBe(' f | 1 +\n 1 file changed, 1 insertion(+)')
+  })
+
+  test('the diff of a merge keeps the marks of both sides', () => {
+    const merge = 'diff --cc f\nindex cba1f6a,ff921c5..0000000\n--- a/f\n+++ b/f\n@@@ -1,3 -1,3 +1,7 @@@\n  one\n++<<<<<<< HEAD\n +main\n++=======\n+ side\n++>>>>>>> side\n  three'
+    expect(shown('git diff', merge).text).toBe(merge)
+    const commit = `commit f85d52b91b690a7ba7d15d533902e71448bc82bd\nMerge: bbab853 282b876\nAuthor: Ada <ada@example.com>\n\n    Merge branch side\n\n${merge}`
+    expect(shown('git show', commit).text).toBe(commit)
+  })
+
+  test('git show of a file at a revision gives the file as it is', () => {
+    const file = `one\n\n\n${'x'.repeat(400)}\nsame\nsame\n`
+    expect(shown('git show HEAD:f', file)).toEqual({ text: file, elided: false })
+  })
+
+  test('git log keeps each patch it was asked for, and marks a merge whose parents it leaves out', () => {
+    const commit = 'commit 0d7dd2c91b690a7ba7d15d533902e71448bc82bd\nAuthor: Ada <ada@example.com>\nDate:   Tue Dec 22 10:00:00 2026 +0300\n\n    fix: x\n\n'
+    const patch = 'diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,3 +1,3 @@\n one\n-two\n+2\n three'
+    for (const command of ['git log -L1,3:f', 'git log -U3 -1']) expect(shown(command, commit + patch).text, command).toContain(patch)
+    const merge = 'commit f85d52b91b690a7ba7d15d533902e71448bc82bd\nMerge: bbab853 282b876\nAuthor: Ada <ada@example.com>\nDate:   Tue Dec 22 10:00:00 2026 +0300\n\n    Merge branch side\n'
+    expect(shown('git log -5', merge).elided).toBe(true)
+  })
+
+  // README item 4: the flag is added when no count, range or format is given; a search or the oldest commits
+  // cut to ten would answer another question.
+  test('git log gets no count beside a search, a line range, the reverse order or a count of its own', () => {
+    for (const command of ['git log --reverse', 'git log -Sfoo', 'git log -Gfoo', 'git log -L1,3:f', 'git log -n5']) expect(planFor(command)?.flags, command).toEqual([])
+  })
+
+  test('the files a pull or a commit names are marked as left out, and a list of remote branches stays', () => {
+    const pull = 'Updating 0d7dd2c..5407a59\nFast-forward\n f     | 1 +\n y.txt | 1 +\n 2 files changed, 2 insertions(+)\n create mode 100644 y.txt\n'
+    expect(shown('git pull', pull)).toEqual({ text: 'ok pull 2 files changed, 2 insertions(+) (0d7dd2c..5407a59)', elided: true })
+    expect(shown('git commit -m x', '[main 0d7dd2c] swap files\n 2 files changed, 1 insertion(+), 1 deletion(-)\n delete mode 100644 s.txt\n create mode 100755 z.txt\n').elided).toBe(true)
+    const remote = '  origin/HEAD -> origin/main\n  origin/main\n  origin/side'
+    expect(shown('git branch -r', remote).text).toBe(remote)
+  })
+
+  test('git pull marks the refs it leaves out', () => {
+    const tag = ' * [new tag]         v2         -> v2'
+    const moved = '   926d49f..6a6cd6b  main       -> origin/main'
+    const end = 'Updating 926d49f..6a6cd6b\nFast-forward\n 1 file changed, 1 insertion(+)\n'
+    expect(shown('git pull', `From /r\n${tag}\nAlready up to date.\n`)).toEqual({ text: 'ok pull (up to date)', elided: true })
+    expect(shown('git pull', `From /r\n${moved}\n${tag}\n${end}`).elided).toBe(true)
+    expect(shown('git pull', `From /r\n${tag}\n${end}`).elided).toBe(true)
+    expect(shown('git pull', `From /r\n${moved}\n${end}`).elided).toBe(false)
+  })
+
+  test('gh pr checks counts a skipped check apart from the passed ones', () => {
+    expect(shown('gh pr checks 42', 'build\tpass\t1m\thttps://example.com/1\nlint\tskipping\t0\thttps://example.com/2\n').text).toBe('1 passed, 0 failing, 0 pending, 1 skipped')
+  })
 })

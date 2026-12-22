@@ -57,10 +57,15 @@ function openFile(d: Diff, header: string): void {
   d.inHunk = false
 }
 
-/** A line between a file header and its first hunk: only a new, deleted or renamed file says something. */
+/** Header lines that repeat what the path line says, or name git's own objects. */
+const META_NOISE = /^(index |--- |\+\+\+ |(dis)?similarity index |rename (from|to) |$)/
+
+/** A line between a file header and its first hunk: a mode change or any other line git writes there stays. */
 function fileMeta(d: Diff, line: string): void {
-  if (/^(new|deleted) file mode/.test(line)) d.out.push(`  (${line.split(' ')[0]} file)`)
-  else if (line.startsWith('Binary files')) d.out.push('  (binary)')
+  if (META_NOISE.test(line)) return
+  const kind = /^(new|deleted) file mode/.exec(line)?.[1]
+  if (kind !== undefined) d.out.push(`  (${kind} file)`)
+  else d.out.push(line.startsWith('Binary files') ? '  (binary)' : `  ${line}`)
 }
 
 function change(d: Diff, line: string): void {
@@ -84,10 +89,23 @@ function context(d: Diff, line: string): void {
   if (d.context.length > LEADING_CONTEXT) d.context.shift()
 }
 
+/** `\ No newline at end of file` belongs to the line above it, so it shows when that line is a change shown. */
+function noNewline(d: Diff, line: string): void {
+  if (d.context.length === 0 && d.skippedAdd + d.skippedDel === 0) d.out.push(line)
+}
+
 function hunkLine(d: Diff, line: string): void {
-  if (line.startsWith('\\')) return
+  if (line.startsWith('\\')) return noNewline(d, line)
   if (line.startsWith('+') || line.startsWith('-')) return change(d, line)
   context(d, line)
+}
+
+/** A line outside every file, such as a warning on stderr or the next commit's header, stays as it is. */
+function outside(d: Diff, line: string): void {
+  if (d.inHunk) closeFile(d)
+  d.inHunk = false
+  d.file = ''
+  d.out.push(line)
 }
 
 function step(d: Diff, line: string): void {
@@ -99,7 +117,8 @@ function step(d: Diff, line: string): void {
     d.hunkShown = 0
     return
   }
-  if (d.inHunk) return hunkLine(d, line)
+  if (d.inHunk && /^([ +\\-]|$)/.test(line)) return hunkLine(d, line)
+  if (d.inHunk || d.file === '') return outside(d, line)
   fileMeta(d, line)
 }
 
@@ -111,6 +130,12 @@ export function compactDiff(lines: string[]): { lines: string[]; elided: boolean
   while (d.out[0] === '') d.out.shift()
   return { lines: d.out, elided: d.elided }
 }
+
+/**
+ * Whether a diff compares more than two sides (`diff --cc` of a merge): its lines carry one mark per side,
+ * so a change can begin with a space, which `compactDiff` would read as context.
+ */
+export const isCombined = (lines: string[]): boolean => lines.some(l => /^diff --(cc|combined) /.test(l))
 
 /** Splits an output at its first `diff --` header: what comes before (a commit header) and the diff. */
 export function splitAtDiff(lines: string[]): { head: string[]; diff: string[] } {
