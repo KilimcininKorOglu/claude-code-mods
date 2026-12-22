@@ -1,16 +1,17 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register, Timer } from 'claude-code'
-import { counted, countLine, countTone, isPersonOrigin, namesList, readTurn, signatureOf, streamLine, workedThisTurn, type Count, type Tasks } from './tasks'
+import { counted, countLine, countTone, isPersonOrigin, namesList, readTurn, signatureOf, streamLine, workOf, type Count, type Tasks, type Work } from './tasks'
 
 /** Pokes sent for one stretch of unfinished tasks, until the person sets another limit. */
 export const DEFAULT_MAX_POKES = 99
 
 /**
- * Pokes in a row that moved nothing before the mod stops: no status changed and no tool ran. One, because
- * the poke asks the model to say so and stop when a task is blocked, and a second poke buys the same answer
- * (measured: three pokes on a task waiting for the person bought three replies that it waits).
+ * Pokes in a row that moved nothing before the mod stops: no task changed status and no file was edited,
+ * though tools ran. A model that checks a blocked task again each time runs a tool at every poke (measured:
+ * three more pokes went out after it had said both tasks were blocked). A poke answered with words alone
+ * stops the mod at once, because the poke asks the model to say so and stop when a task is blocked.
  */
-export const MAX_STALLS = 1
+const MAX_UNMOVED = 3
 
 /** The band `/task-poke limit <n>` takes; a value outside it is refused, never clamped. */
 const MIN_LIMIT = 1
@@ -45,8 +46,9 @@ type State = Count & {
   /** Why the engine's list could not be read last time, so the same failure is said once. */
   listError?: string
   tasks: Tasks | null
-  /** Pokes in a row that moved nothing, and the list as it stood at the last reading. */
-  stalls: number
+  /** The pokes sent when something last moved, whether the last poke got words alone, and the list as last read. */
+  movedAt: number
+  onlyWords: boolean
   signature: string
   /** Background tasks in flight when the main loop last stopped, from `classic.Stop` just before `turn.complete`. */
   background: number
@@ -143,8 +145,11 @@ async function sendPoke($: EngineInterface, state: State, open: number): Promise
  * while one may.
  */
 function stopReason(state: State): [key: string, text: string] | undefined {
-  if (state.stalls >= MAX_STALLS) {
+  if (state.onlyWords) {
     return ['stall', 'stopped after a poke that moved nothing: no task changed status and no tool ran. Send a prompt to start again.']
+  }
+  if (state.pokes - state.movedAt >= MAX_UNMOVED) {
+    return ['stall', `stopped after ${MAX_UNMOVED} pokes that moved nothing: no task changed status and no file was edited. Send a prompt to start again.`]
   }
   if (state.pokes < state.max) return undefined
   return ['limit', `stopped after ${counted(state.pokes, 'poke')} with unfinished tasks. Send a prompt to reset the count.`]
@@ -159,12 +164,13 @@ async function stop($: EngineInterface, state: State, open: number, [key, text]:
 }
 
 /**
- * Counts the pokes that moved nothing. A turn after a poke moved something when a task changed
- * status or a tool ran; a turn that only wrote words moved nothing, and poking again would buy the
- * same answer a second time. The count goes back to zero at the first turn that moved something.
+ * Notes whether the turn moved something: a task changed status, or a file was edited. The answer to the
+ * person's own prompt is no answer to a poke, so words alone there still get one.
  */
-function trackStall(state: State, signature: string, worked: boolean): void {
-  if (state.pokes > 0) state.stalls = signature !== state.signature || worked ? 0 : state.stalls + 1
+function trackStall(state: State, signature: string, work: Work): void {
+  const moved = signature !== state.signature || work === 'edit'
+  if (moved) state.movedAt = state.pokes
+  state.onlyWords = !moved && work === 'words' && state.pokes > 0
   state.signature = signature
 }
 
@@ -188,7 +194,8 @@ function resetCount(state: State): void {
   cancelPending(state)
   state.pokes = 0
   state.stopped = false
-  state.stalls = 0
+  state.movedAt = 0
+  state.onlyWords = false
 }
 
 /** What turning the mod on or off does: the count starts again, and off takes it down. */
@@ -278,7 +285,7 @@ async function afterTurn($: EngineInterface, state: State): Promise<void> {
   // While background work runs, its notification wakes the session; a poke would only buy a "waiting"
   // reply (measured: three in a row while two agents ran), so none is sent and none counts as a stall.
   if (waitsInBackground(state) && reading.open > 0) return toCount($, state, reading.open)
-  trackStall(state, signatureOf(reading.tasks), workedThisTurn(messages))
+  trackStall(state, signatureOf(reading.tasks), workOf(messages))
   if (reading.open === 0) return clearCount($, state)
   // A turn the person did not start, such as cache-warm's after a resume, must not set the tasks going.
   if (!state.armed || reading.askedUser) return toCount($, state, reading.open)
@@ -291,7 +298,7 @@ export const register: Register = on => {
   // Armed from the start, because a hooks reload in the middle of a conversation gets no SessionStart.
   const state: State = {
     enabled: true, armed: true, max: DEFAULT_MAX_POKES, pokes: 0, stopped: false, tasks: null,
-    stalls: 0, signature: '', background: 0,
+    movedAt: 0, onlyWords: false, signature: '', background: 0,
   }
 
   on('session.start', async ($, e, next) => {

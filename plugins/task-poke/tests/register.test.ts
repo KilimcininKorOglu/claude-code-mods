@@ -10,7 +10,7 @@ import type {
   TurnCompleteReason,
 } from 'claude-code'
 
-import { DEFAULT_MAX_POKES, MAX_STALLS, limitOf } from '../hooks/register'
+import { DEFAULT_MAX_POKES, limitOf } from '../hooks/register'
 import { countLine, isPersonOrigin, streamLine, tasksOfList } from '../hooks/tasks'
 
 test('an empty TaskList answer is the empty list, so a task the engine deleted leaves the count', () => {
@@ -54,8 +54,8 @@ const use = (tool: string, input: Record<string, unknown>, result?: unknown): To
 const assistant = (...toolUses: ToolUseSummary[]): SessionMessage => ({ role: 'assistant', text: '', toolUses })
 const prompted = (text = 'go on'): SessionMessage => ({ role: 'user', text, toolUses: [] })
 
-/** A turn that did work: a prompt, then a tool. Without one the mod counts the poke as moving nothing. */
-const working = (...before: SessionMessage[]): SessionMessage[] => [...before, prompted(), assistant(use('Read', { file_path: '/x' }))]
+/** A turn that moved something: a prompt, then an edited file. */
+const working = (...before: SessionMessage[]): SessionMessage[] => [...before, prompted(), assistant(use('Edit', { file_path: '/x' }))]
 
 const todoWrite = (...statuses: string[]): SessionMessage =>
   assistant(use('TodoWrite', { todos: statuses.map((status, i) => ({ content: `t${i}`, status, activeForm: `t${i}` })) }))
@@ -633,7 +633,7 @@ describe('task-poke', () => {
     w.setMessages([todoWrite('pending'), prompted()])
     await $.session.start(session)
     const running = [{ id: 'a1', type: 'subagent', status: 'running', description: 'Explore the runtime' }]
-    for (let i = 0; i < MAX_STALLS + 2; i += 1) {
+    for (let i = 0; i < 3; i += 1) {
       await $.classic.Stop({ stop_hook_active: false, background_tasks: running })
       await $.turn.complete(turn())
       await w.clock.settle()
@@ -650,16 +650,16 @@ describe('task-poke', () => {
     const w = world(on)
     w.setMessages([todoWrite('pending'), prompted()])
     await $.session.start(session)
-    for (let i = 0; i < MAX_STALLS + 1; i += 1) {
+    for (let i = 0; i < 2; i += 1) {
       await $.turn.complete(turn())
       await w.clock.settle()
     }
-    expect(w.submitted).toHaveLength(MAX_STALLS)
+    expect(w.submitted).toHaveLength(1)
     // A reload runs session.start again over the same conversation.
     await $.session.start(session)
     await $.turn.complete(turn())
     await w.clock.settle()
-    expect(w.submitted).toHaveLength(MAX_STALLS)
+    expect(w.submitted).toHaveLength(1)
   })
 
   test('a reload keeps the count, so the limit still stands', async ($, on) => {
@@ -808,9 +808,9 @@ describe('task-poke', () => {
     const w = world(on)
     // The shape $.session.messages() answers (measured): each tool result is a user row of its own,
     // and the turn ends with an assistant row of text alone.
-    const result: SessionMessage = { role: 'user', text: '', toolUses: [], toolResults: [{ tool_use_id: 'Read-1', text: 'x', isError: false, result: undefined }] }
+    const result: SessionMessage = { role: 'user', text: '', toolUses: [], toolResults: [{ tool_use_id: 'Edit-1', text: 'x', isError: false, result: undefined }] }
     const answered: SessionMessage = { role: 'assistant', text: 'done', toolUses: [] }
-    w.setMessages([todoWrite('pending'), prompted(), assistant(use('Read', { file_path: '/x' })), result, answered])
+    w.setMessages([todoWrite('pending'), prompted(), assistant(use('Edit', { file_path: '/x' })), result, answered])
     await $.session.start(session)
     for (let i = 0; i < 6; i += 1) {
       await $.turn.complete(turn())
@@ -818,6 +818,33 @@ describe('task-poke', () => {
     }
     expect(w.logs.filter(l => l.includes('moved nothing'))).toHaveLength(0)
     expect(w.submitted).toHaveLength(6)
+  })
+
+  // The person's choice: three pokes with no status change and no edited file, then the mod waits for a prompt.
+  test('stops after three pokes that ran tools but edited no file and finished no task', async ($, on) => {
+    const w = world(on)
+    const turns = async (n: number, ...uses: ToolUseSummary[]): Promise<void> => {
+      w.setMessages([todoWrite('pending'), prompted(), assistant(...uses)])
+      for (let i = 0; i < n; i += 1) {
+        await $.turn.complete(turn())
+        await w.clock.settle()
+      }
+    }
+    const read = use('Read', { file_path: '/x' })
+    const failedEdit: ToolUseSummary = { ...use('Edit', { file_path: '/x' }), isError: true }
+    await $.session.start(session)
+    // Two pokes that moved nothing, then an edit: the count of such pokes starts again.
+    await turns(3, read)
+    await turns(1, use('Edit', { file_path: '/x' }))
+    expect(w.submitted).toHaveLength(4)
+    await turns(6, read, use('Bash', { command: 'ls' }), failedEdit)
+    expect(w.submitted).toHaveLength(6)
+    expect(w.logs.filter(l => l.includes('moved nothing'))).toEqual([
+      'stopped after 3 pokes that moved nothing: no task changed status and no file was edited. Send a prompt to start again.',
+    ])
+    await $.prompt.submit(typed())
+    await turns(6, read)
+    expect(w.submitted.filter(t => t !== 'go on')).toHaveLength(9)
   })
 
   test('a turn that only read the task list, or only loaded a tool, moved nothing', async ($, on) => {

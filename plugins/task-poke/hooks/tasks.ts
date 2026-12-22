@@ -83,16 +83,22 @@ export function isPersonOrigin(origin: { kind?: string; name?: string } | undefi
  */
 const READ_ONLY_TOOLS: ReadonlySet<string> = new Set(['TaskList', 'TaskGet', 'ToolSearch'])
 
+/** Tools that change a file, the work a long task shows before its status changes. */
+const EDIT_TOOLS: ReadonlySet<string> = new Set(['Edit', 'Write', 'NotebookEdit'])
+
+/** What a turn did: it only wrote words, it ran tools, or it changed a file. */
+export type Work = 'words' | 'tools' | 'edit'
+
 /**
- * True when a tool that does work ran in the turn that just ended: the messages after the newest
- * prompt, the user message that started it. A tool result is a user message too, so a user message
- * that carries tool results is not a prompt. A turn that only wrote words, or only read the task list,
- * did no work, and a poke that buys another such turn buys the same answer again.
+ * What the turn that just ended did: the messages after the newest prompt, the user message that started
+ * it. A tool result is a user message too, so a user message that carries tool results is not a prompt. A
+ * turn that only read the task list counts as words, and an edit that failed changed no file.
  */
-export function workedThisTurn(messages: readonly SessionMessage[]): boolean {
+export function workOf(messages: readonly SessionMessage[]): Work {
   const prompt = messages.findLastIndex(m => m.role === 'user' && (m.toolResults ?? []).length === 0)
-  if (prompt === -1) return false
-  return messages.slice(prompt + 1).some(m => m.toolUses.some(u => !READ_ONLY_TOOLS.has(u.tool)))
+  const uses = prompt === -1 ? [] : messages.slice(prompt + 1).flatMap(m => m.toolUses)
+  if (uses.some(u => EDIT_TOOLS.has(u.tool) && u.isError !== true)) return 'edit'
+  return uses.some(u => !READ_ONLY_TOOLS.has(u.tool)) ? 'tools' : 'words'
 }
 
 /** True when the last assistant message asked the user a question through AskUserQuestion. */
