@@ -49,6 +49,8 @@ import {
 const PING_PROMPT = 'Reply with the single word: warm'
 /** How long after a resume the keep-warm message waits, so the session is idle and a quick prompt of the person's goes first. */
 const KEEP_WARM_AFTER_MS = 3000
+/** How long a transcript line of an in-process /resume or /branch waits for that transcript to be on the screen. */
+const NEW_TRANSCRIPT_MS = 1000
 const KEY_ALWAYS = 'always'
 /** Holds false while the mod is off; absent means on, so a fresh install is on. */
 const KEY_ENABLED = 'enabled'
@@ -123,12 +125,21 @@ async function reportHookFailure<R>($: EngineInterface, s: State, step: string, 
 }
 
 /**
+ * Writes one transcript line. An in-process /resume or /branch puts its transcript on the screen after the
+ * hook that takes it in, and a line written before that is lost with the transcript it stood in (measured).
+ */
+function toTranscript($: EngineInterface, s: State, text: string): void {
+  if (!s.moving) $.ui.log(text)
+  else $.clock.after(NEW_TRANSCRIPT_MS, () => { if (s.enabled) $.ui.log(text) })
+}
+
+/**
  * Writes a failure line once per step: the same failure again says nothing new, so a store that stays down
  * does not write a line at every message, and a failure of another kind is said at once.
  */
 function logOnce($: EngineInterface, s: State, step: string, text: string): void {
   if (!s.enabled) return
-  if (text !== s.lastErrors.get(step)) $.ui.log(text)
+  if (text !== s.lastErrors.get(step)) toTranscript($, s, text)
   s.lastErrors.set(step, text)
 }
 
@@ -158,7 +169,7 @@ async function streamEntry($: EngineInterface, key: string, line: Line): Promise
 async function logEvent($: EngineInterface, s: State, text: string, short: Line): Promise<void> {
   if (!s.enabled) return
   s.event = short
-  if (hasWindow(s) || (await readAlways($, s)) || !(await streamEntry($, 'event', { text }))) $.ui.log(text)
+  if (hasWindow(s) || (await readAlways($, s)) || !(await streamEntry($, 'event', { text }))) toTranscript($, s, text)
 }
 
 /**
@@ -196,7 +207,7 @@ async function showStatusAt($: EngineInterface, s: State, now: number): Promise<
   const text = stateText(s, now)
   if (text === s.shown) return
   s.shown = text
-  $.ui.log(text)
+  toTranscript($, s, text)
 }
 
 async function showStatus($: EngineInterface, s: State): Promise<void> {
@@ -747,6 +758,7 @@ async function moveSession($: EngineInterface, s: State, e: SessionEntry): Promi
  */
 async function enterSession($: EngineInterface, s: State, e: SessionEntry): Promise<void> {
   const moved = s.sid !== '' && s.sid !== e.session_id
+  s.moving = moved
   if (moved) await moveSession($, s, e)
   s.sid = e.session_id
   // The conditions are read when the timer fires, which scheduleKeepWarm starts after session.start too.
@@ -984,12 +996,12 @@ function scheduleKeepWarm($: EngineInterface, s: State): void {
 async function seedFromTranscript($: EngineInterface, s: State): Promise<void> {
   const { transcriptPath: path } = await $.session.info()
   if (path === '') {
-    $.ui.log('the last request time of this session was not read: the session keeps no transcript on this machine')
+    toTranscript($, s, 'the last request time of this session was not read: the session keeps no transcript on this machine')
     return
   }
   try {
     if (!(await $.fs.exists(path))) {
-      $.ui.log(`the last request time of this session was not read: ${path} does not exist`)
+      toTranscript($, s, `the last request time of this session was not read: ${path} does not exist`)
       return
     }
     const { mtimeMs } = await $.fs.stat(path)
@@ -997,7 +1009,7 @@ async function seedFromTranscript($: EngineInterface, s: State): Promise<void> {
     const now = await $.clock.now()
     if (!isAhead(mtimeMs, now) && now - mtimeMs < TTL_MS) s.lastRequestAt = mtimeMs
   } catch (err) {
-    $.ui.log(`the last request time of this session was not read from ${path}: ${errorText(err)}`)
+    toTranscript($, s, `the last request time of this session was not read from ${path}: ${errorText(err)}`)
   }
 }
 
@@ -1025,8 +1037,9 @@ export const register: Register = on => {
     if (e.agent_id !== undefined) return r
     if (e.source === 'clear') await clearSession($, s, e.session_id)
     else await enterSession($, s, e)
+    s.moving = false
     return r
-  }).catch(($, e, next) => reportHookFailure($, s, 'session start', next.error, () => next(e)))
+  }).catch(($, e, next) => reportHookFailure($, s, 'session start', next.error, () => next(e)).finally(() => { s.moving = false }))
 
   // Only the origin is read; the prompt text passes through untouched.
   on('prompt.submit', async ($, e, next) => {

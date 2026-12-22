@@ -134,6 +134,8 @@ export interface State {
   loaded: boolean
   /** The read of the stored state in flight, which every hook that needs it waits for instead of starting another. */
   loading?: Promise<void>
+  /** An in-process /resume or /branch is being taken in, and its transcript is not on the screen yet. */
+  moving: boolean
 }
 
 /** The rates the session bills now: its model, at fast mode rates while the setting says so. */
@@ -145,7 +147,7 @@ export function freshState(): State {
   return {
     sid: '', deadline: 0, endless: false, enabled: true, halted: false, shown: NO_WINDOW, window: 0, renew: null, every: PING_AFTER_MS, always: false, lastRequestAt: 0, model: null, fast: false, ctx: 0,
     compacted: false, coldWrites: [], turnCold: [], epoch: 0, pending: null, lastRead: null, stopped: null, pinging: false, waitingReply: false, interactive: false, resumedAt: 0,
-    started: false, keepWarmDue: false, lastErrors: new Map(), loaded: false,
+    started: false, keepWarmDue: false, lastErrors: new Map(), loaded: false, moving: false,
   }
 }
 

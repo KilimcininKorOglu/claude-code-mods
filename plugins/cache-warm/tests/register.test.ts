@@ -1842,6 +1842,21 @@ describe('a conversation change inside the running session', () => {
     expect(w.forks).toBe(1)
   })
 
+  // Measured live: the new transcript comes on the screen after the start hook, and a line written in the hook is lost.
+  test('a closed sidebar gets the lines of a /resume once its transcript is on the screen', async ($, on) => {
+    const w = world(on, [], { sid: 'A', store: [['always', true]] })
+    w.bar.open = false
+    on('classic.SessionStart', () => ({}))
+    w.live.tokens = 300_000
+    await $.session.start(session)
+    w.logs.length = 0
+    await $.classic.SessionStart(resumed(2 * 3600, 300_000, 'B'))
+    expect(w.logs).toEqual([])
+    await w.clock.advance(1000)
+    expect(w.logs.filter(l => l.startsWith('the cache expired while the session was closed'))).toHaveLength(1)
+    expect(w.logs.filter(l => l.startsWith('always on, a ping 50m after the last request; no ping before the next reply, cache ended at'))).toHaveLength(1)
+  })
+
   // README, `/cache-warm stop` under always: it holds until /clear, and a branch is no /clear.
   test('a stop of the always loop holds in a /branch, and is stored under its id', async ($, on) => {
     const w = world(on, [warm], { sid: 'A', store: [['always', true]] })
