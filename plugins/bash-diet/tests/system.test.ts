@@ -181,3 +181,92 @@ describe('containers and clouds', () => {
       .toBe('\nNo changes. Your infrastructure matches the configuration.')
   })
 })
+
+/** What the mod shows for a whole command, as the pipeline runs it. */
+function shown(command: string, text: string, exitCode = 0): FilterResult {
+  const plan = planFor(command)
+  if (plan === undefined) throw new Error(`no plan for ${command}`)
+  return runFilter(plan, text, exitCode, false)
+}
+
+// README threat model: env values of credential-like names are masked.
+describe('credentials in env', () => {
+  test('a short credential name and a login in any URL are masked, and a directory is not', () => {
+    const rows = ['DATABASE_URL=postgres://u:hunter2@db.example.com/app', 'DB_PASS=hunter2', 'ENCRYPTION_KEY=hunter2', 'GH_PAT=hunter2', 'MYSQL_PWD=hunter2', 'REDIS_URL=redis://:hunter2@cache.example.com', 'SENTRY_DSN=https://hunter2@sentry.example.com/1', 'PWD=/p/app', 'OLDPWD=/p']
+    const r = shown('env', `${rows.join('\n')}\n`)
+    expect(r.text).not.toContain('hunter2')
+    expect(r.redacted).toBe(true)
+    expect(r.text).toContain('DATABASE_URL=postgres://***@db.example.com/app')
+    expect(r.text).toContain('OLDPWD=/p\nPWD=/p/app')
+  })
+
+  test('env -0 is read row by row, so a credential after the first row is masked too', () => {
+    expect(shown('env -0', 'A=1\0GITHUB_TOKEN=ghp_example\0B=2\0')).toEqual({ text: 'A=1\nB=2\nGITHUB_TOKEN=***', elided: true, redacted: true })
+  })
+})
+
+// README: whenever a filter leaves something out, the full output is kept, so a line that is neither shown nor
+// marked is lost.
+describe('a line a listing, a search or a log holds is shown or marked as left out', () => {
+  test('a search that prints no file names keeps its lines, and one over files names each file once', () => {
+    const numbered = '1:ERROR: a\n2:INFO: b\n3:ERROR: c'
+    const bare = 'ERROR: a\nINFO: b\nERROR: c'
+    for (const [command, text] of [['grep -n : app.log', numbered], ['rg -n : app.log', numbered], ['cat app.log | grep -n :', numbered], ['grep : app.log', bare]] as const) {
+      expect(shown(command, text).text, command).toBe(text)
+    }
+    for (const [command, root] of [['grep -rn x src', ''], ['grep -rn x .', './'], ['rg -n x', ''], ['grep -n x src/*.ts', ''], ['rg -n -g "*.ts" x src/', '']] as const) {
+      const text = shown(command, `${root}src/a.ts:1:x one\n${root}src/a.ts:2:x two\n${root}src/b.ts:7:x three\n`).text
+      expect(text.split('src/a.ts'), command).toHaveLength(2)
+      expect(text, command).toContain('x three')
+    }
+  })
+
+  test('ls keeps the order it was asked for and the target of a link', () => {
+    const long = 'total 16\n-rw-r--r--  1 u  staff  20 Dec 22 10:03 new.txt\ndrwxr-xr-x  2 u  staff  64 Dec 22 10:02 dir\nlrwxr-xr-x  1 u  staff   7 Dec 22 10:01 current -> rel/1\n-rw-r--r--  1 u  staff  10 Dec 22 10:00 old.txt\n'
+    const r = shown('ls -lt', long)
+    const at = ['new.txt', 'dir/', 'current → rel/1', 'old.txt'].map(n => r.text.indexOf(n))
+    expect(at).not.toContain(-1)
+    expect(at).toEqual([...at].sort((a, b) => a - b))
+    expect(r.elided).toBe(true)
+  })
+
+  test('tree shows a generated directory it was asked to list', () => {
+    expect(shown('tree -L 1', '.\n├── node_modules\n└── src\n\n2 directories, 0 files\n').text).toContain('node_modules')
+  })
+
+  test('a folded run of log lines that differ is marked, and one of equal lines is not', () => {
+    for (const command of ['kubectl logs web', 'docker logs web', 'docker compose -f x.yml -p app logs web']) {
+      expect(shown(command, '10:00:01 GET / 200 2ms\n10:00:02 GET / 500 2ms\n10:00:03 GET / 200 2ms').elided, command).toBe(true)
+      expect(shown(command, 'retry\nretry\nretry'), command).toEqual({ text: 'retry (×3 similar)', elided: false })
+    }
+  })
+
+  test('docker compose drops a pull\'s progress and nothing a container\'s own command printed', () => {
+    const own = 'Waiting for the lock\nExtracting rows\nDownloading the report'
+    for (const command of ['docker compose exec web ./job', 'docker compose -f x.yml run web ./job']) expect(shown(command, own).text, command).toBe(own)
+    expect(shown('docker compose -f x.yml up -d', ' 4f4fb700ef54 Waiting\n 4f4fb700ef54 Downloading [==>   ]  1.2MB/9MB\n Container app-db-1  Started').text).toBe(' Container app-db-1  Started')
+  })
+
+  test('a table that loses a column is marked', () => {
+    const ps = 'CONTAINER ID   IMAGE         COMMAND       CREATED       STATUS       PORTS     NAMES\n0123456789ab   app:latest    "./serve"     2 hours ago   Up 2 hours             web\n'
+    expect(shown('docker ps -a', ps).elided).toBe(true)
+  })
+
+  test('curl and wget drop their own meters and keep a page that reads like one', () => {
+    const page = 'Resolving the dispute\nLength: 12\n 12  34 56 78 90\n1 2 3 4 5 6'
+    expect(shown('curl -s https://example.com', page).text).toBe(page)
+    expect(shown('wget -qO- https://example.com', page).text).toBe(page)
+    const wget = '--2026-12-22 10:00:00--  https://example.com/a\nResolving example.com... 192.0.2.1\nLength: 12 [text/html]\nSaving to: ‘a’\n\n2026-12-22 10:00:01 (1 MB/s) - ‘a’ saved [12/12]'
+    expect(shown('wget https://example.com/a', wget).text).toContain('‘a’ saved [12/12]')
+    expect(shown('wget https://example.com/a', wget).text).not.toContain('Resolving')
+  })
+})
+
+describe('json', () => {
+  // README item 3: a filter keeps what you would read the output for. Parsing and printing again rounds a
+  // number past 2^53, shortens 1.10 and drops a repeated key.
+  test('only the whitespace between tokens goes; every value stays as it was written', () => {
+    expect(shown('aws ec2 describe-instances', '{\n  "id": 12345678901234567890,\n  "price": 1.10,\n  "a": 1,\n  "a": 2,\n  "text": "two  spaces \\" and\\\\"\n}\n').text)
+      .toBe('{"id":12345678901234567890,"price":1.10,"a":1,"a":2,"text":"two  spaces \\" and\\\\"}')
+  })
+})

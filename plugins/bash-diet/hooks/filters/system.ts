@@ -23,7 +23,7 @@ function longRow(line: string): string | undefined {
   const name = m[3] ?? ''
   if (name === '.' || name === '..') return ''
   if (m[1] === 'd') return `${name}/`
-  if (m[1] === 'l') return name.replace(/ -> .*/, ' →')
+  if (m[1] === 'l') return name.replace(' -> ', ' → ')
   return `${name}  ${humanSize(Number(m[2]))}`
 }
 
@@ -33,7 +33,13 @@ function humanSize(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)}M`
 }
 
-/** A listing: directories first with a slash, files with their size, noise directories named only. */
+/** Whether the caller asked for an order of its own: by time, by size, by extension, by version, unsorted or reversed. */
+const isSorted = (args: string[]): boolean => args.some(a => /^-[a-zA-Z0-9]*[tSUfrXv]/.test(a) || /^--(sort|reverse)/.test(a))
+
+/**
+ * A listing: directories first with a slash unless the caller chose the order, files with their size, noise
+ * directories named only. A long row's mode, owner and date stay in the full output.
+ */
 function ls(input: { args: string[]; text: string }): FilterResult {
   const all = linesOf(input.text)
   if (all.some((_, i) => isSectionHeader(all, i))) return lsSections(input.args, all)
@@ -41,10 +47,12 @@ function ls(input: { args: string[]; text: string }): FilterResult {
   const rows = lines.map(l => longRow(l) ?? l).filter(r => r !== '')
   const noise = rows.filter(r => NOISE_DIRS.has(r.replace(/\/$/, '')))
   const kept = rows.filter(r => !noise.includes(r))
-  const sorted = [...kept.filter(r => r.endsWith('/')), ...kept.filter(r => !r.endsWith('/'))]
+  const sorted = isSorted(input.args) ? kept : [...kept.filter(r => r.endsWith('/')), ...kept.filter(r => !r.endsWith('/'))]
   const c = capped(sorted, CAP_INVENTORY, 'entries')
-  return { text: [...c.lines, ...(noise.length > 0 ? [`(${noise.join(' ')} not listed)`] : [])].join('\n'), elided: c.elided }
+  return { text: [...c.lines, ...(noise.length > 0 ? [`(${noise.join(' ')} not listed)`] : [])].join('\n'), elided: c.elided || hasLongRow(lines) }
 }
+
+const hasLongRow = (lines: string[]): boolean => lines.some(l => longRow(l) !== undefined)
 
 type Section = { dir: string; rows: string[] }
 
@@ -84,7 +92,7 @@ function lsSections(args: string[], lines: string[]): FilterResult {
   const skipped = sections.length - kept.length
   const total = `${plural(entries.flat().length, 'entry', 'entries')} in ${plural(kept.length, 'directory', 'directories')}`
   const noise = skipped === 0 ? '' : `; ${plural(skipped, 'directory', 'directories')} under noise directories not listed`
-  return { text: [...c.lines, total + noise].join('\n'), elided: c.elided || skipped > 0 || anyLonger(rows, DIR_LINE) }
+  return { text: [...c.lines, total + noise].join('\n'), elided: c.elided || skipped > 0 || anyLonger(rows, DIR_LINE) || hasLongRow(lines) }
 }
 
 // ------------------------------------------------------------------------------ cp, mv, rm, ln -v
@@ -115,6 +123,13 @@ function fileOp(verb: string) {
 /** find's options whose output is not one path a line. */
 const FIND_OWN_FORMAT = ['-exec', '-execdir', '-print0', '-printf', '-fprintf', '-ls', '-fls', '-delete', '-ok', '-okdir']
 
+/** Adds a value to a key's list in place: a copied list per value takes seconds on tens of thousands of lines. */
+function addTo(groups: Map<string, string[]>, key: string, value: string): void {
+  const list = groups.get(key)
+  if (list === undefined) groups.set(key, [value])
+  else list.push(value)
+}
+
 /** Paths grouped by their directory, with a count per extension. */
 function find(input: { args: string[]; text: string }): FilterResult {
   if (hasArg(input.args, ...FIND_OWN_FORMAT)) return cleanup(input.text)
@@ -124,7 +139,7 @@ function find(input: { args: string[]; text: string }): FilterResult {
   for (const p of paths) {
     const slash = p.lastIndexOf('/')
     const dir = slash < 0 ? '.' : p.slice(0, slash) || '/'
-    dirs.set(dir, [...(dirs.get(dir) ?? []), p.slice(slash + 1)])
+    addTo(dirs, dir, p.slice(slash + 1))
   }
   const rows = [...dirs].map(([dir, names]) => `${dir}/ ${names.join(' ')}`)
   const c = capped(rows.map(r => cutLine(r, DIR_LINE)), CAP_INVENTORY, 'directories')
@@ -146,14 +161,43 @@ function matchOf(line: string): Match | undefined {
   return { file: m[1] ?? '', rest: `${m[2] ?? ''}${m[3] ?? ''}` }
 }
 
+/** Options that take the next word, and those among them that give the pattern, so the first operand is a path. */
+const GREP_PATTERN = new Set(['-e', '--regexp', '-f', '--file', '-p', '--pattern'])
+const GREP_VALUES = new Set([...GREP_PATTERN, '-g', '--glob', '--iglob', '-t', '--type', '-T', '--type-not', '-m', '--max-count', '-j', '--threads', '-M', '--max-columns', '--include', '--exclude', '--exclude-dir', '--sort'])
+
+/** The paths a search was given: its operands without the pattern. */
+function searchPaths(args: string[]): string[] {
+  const operands = args.filter((a, i) => !a.startsWith('-') && !GREP_VALUES.has(args[i - 1] ?? ''))
+  return args.some(a => GREP_PATTERN.has(a)) ? operands : operands.slice(1)
+}
+
+/** Whether a name the search printed can come from a path as written: that file, one below it, or one its glob takes. */
+function isUnder(path: string, file: string): boolean {
+  if (/[$`~]/.test(path)) return true
+  const glob = /^([^*?[{]*)[*?[{](?:.*[*?\]}])?([^*?\]}]*)$/.exec(path)
+  if (glob !== null) return file.startsWith(glob[1] ?? '') && file.endsWith(glob[2] ?? '')
+  const dir = path.replace(/\/+$/, '')
+  return file === path || file.startsWith(`${dir}/`)
+}
+
+/**
+ * Whether the text before each match's colon names a file. A search of one file or of a pipe prints no names,
+ * so there it is a line number or a part of the line (`ERROR: ...`).
+ */
+function namesFiles(args: string[], files: string[]): boolean {
+  const paths = searchPaths(args)
+  return files.every(f => (paths.length === 0 ? /^\S*[./]\S*$/.test(f) : paths.some(p => isUnder(p, f))))
+}
+
 /** Matches grouped by file, each file capped, long lines cut, and a count of what was left out. */
 function grep(input: { args: string[]; text: string }): FilterResult {
   if (hasArg(input.args, ...GREP_OWN_FORMAT)) return cleanup(input.text)
   const lines = linesOf(input.text).filter(l => l !== '')
   const matches = lines.map(matchOf)
-  if (matches.some(m => m === undefined) || new Set(matches.map(m => m?.file)).size < 2) return cleanup(input.text)
+  if (matches.some(m => m === undefined)) return cleanup(input.text)
   const files = new Map<string, string[]>()
-  for (const m of matches as Match[]) files.set(m.file, [...(files.get(m.file) ?? []), m.rest])
+  for (const m of matches as Match[]) addTo(files, m.file, m.rest)
+  if (files.size < 2 || !namesFiles(input.args, [...files.keys()])) return cleanup(input.text)
   const g = byFile(files)
   const left = g.shown < matches.length
   return { text: [...g.out, `${plural(matches.length, 'match', 'matches')} in ${plural(files.size, 'file')}${left ? `, ${g.shown} shown` : ''}`].join('\n'), elided: left || g.cut }
@@ -177,30 +221,42 @@ function byFile(files: Map<string, string[]>): { out: string[]; shown: number; c
 
 // ------------------------------------------------------------------------------------ env and processes
 
-/** A variable whose value may be a credential. */
-const SECRET_NAME = /(TOKEN|SECRET|PASSWORD|PASSWD|PRIVATE|CREDENTIAL|API_?KEY|ACCESS_?KEY|AUTH|SESSION|COOKIE)/i
+/**
+ * A variable whose value may be a credential. The short words count only as the name's last part after an
+ * underscore, because `PWD` and `OLDPWD` name directories.
+ */
+const SECRET_NAME = /TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|PRIVATE|CREDENTIAL|API_?KEY|ACCESS_?KEY|AUTH|SESSION|COOKIE|_(KEY|PASS|PWD|PAT|DSN)$/i
+
+/** A word with the login of its URL (`postgres://user:password@host`) masked, which any variable may hold. */
+function withoutLogin(word: string): string {
+  const scheme = word.indexOf('://')
+  const at = word.lastIndexOf('@')
+  return scheme === -1 || at < scheme ? word : `${word.slice(0, scheme + 3)}***${word.slice(at)}`
+}
 
 /** A `NAME=value` word or line. */
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/
 
-/** A `NAME=value` row with a credential's value masked, else cut to one line. */
-function envRow(row: string): string {
+/** A `NAME=value` row with a credential masked: the whole value by its name, a URL's login by its shape. */
+function maskedRow(row: string): string {
   const at = row.indexOf('=')
-  return SECRET_NAME.test(row.slice(0, at)) && row.slice(at + 1) !== '' ? `${row.slice(0, at)}=***` : cutLine(row, 160)
+  if (SECRET_NAME.test(row.slice(0, at)) && row.slice(at + 1) !== '') return `${row.slice(0, at)}=***`
+  return row.replace(/\S+/g, withoutLogin)
 }
 
 /**
  * `env` and `printenv`: sorted, credentials masked, long values cut. `env FOO=1` and `env -u FOO` list the
  * whole environment too; a name (`printenv HOME`) prints one value and `env -S 'cmd'` runs a command, both
- * left to the cleanup.
+ * left to the cleanup. `env -0` ends each row with a NUL, so every row is read apart from the next.
  */
 function env(input: { args: string[]; text: string }): FilterResult {
   const options = optionWords(input.args, ENV_OPTIONS)
   if (options === undefined || input.args.slice(options).some(a => !ASSIGNMENT.test(a))) return cleanup(input.text)
-  const rows = linesOf(input.text).filter(l => ASSIGNMENT.test(l)).sort()
-  const shown = rows.map(envRow)
-  const masked = shown.some(s => s.endsWith('=***'))
-  return { text: shown.join('\n'), elided: shown.some((s, i) => s !== rows[i]), ...(masked ? { redacted: true as const } : {}) }
+  const lines = linesOf(input.text.split('\0').join('\n')).filter(l => l.trim() !== '')
+  const rows = lines.filter(l => ASSIGNMENT.test(l)).sort()
+  const safe = rows.map(maskedRow)
+  const masked = safe.some((s, i) => s !== rows[i])
+  return { text: safe.map(s => cutLine(s, 160)).join('\n'), elided: masked || rows.length < lines.length || anyLonger(safe, 160), ...(masked ? { redacted: true as const } : {}) }
 }
 
 /** `ps` rows cut to one line each and capped. */
@@ -213,7 +269,7 @@ function ps(input: { text: string }): FilterResult {
 function tree(input: { text: string }): FilterResult {
   const lines = linesOf(input.text)
   const summary = lines.filter(l => /^\d+ director(y|ies)(, \d+ files?)?$/.test(l.trim()))
-  const body = lines.filter(l => !summary.includes(l) && !NOISE_DIRS.has(l.replace(/^[│├└─\s]+/, '').trim()))
+  const body = lines.filter(l => !summary.includes(l))
   const c = capped(body, CAP_INVENTORY * 2, 'lines')
   return { text: [...c.lines, ...summary].join('\n'), elided: c.elided }
 }

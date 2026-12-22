@@ -24,9 +24,9 @@ const isHeader = (line: string): boolean => /^[A-Z][A-Z ()/-]+$/.test(line.trim(
 
 /**
  * The table's rows as the chosen columns, those the header has, joined by two spaces; undefined when no
- * header is found. The first column that exists names the row.
+ * header is found. The first column that exists names the row; `dropped` is whether the table had others.
  */
-export function pickColumns(lines: string[], wanted: string[]): { rows: string[]; header: string } | undefined {
+export function pickColumns(lines: string[], wanted: string[]): { rows: string[]; header: string; dropped: boolean } | undefined {
   const at = lines.findIndex(isHeader)
   if (at < 0) return undefined
   const cols = columnsOf(lines[at] ?? '')
@@ -36,5 +36,5 @@ export function pickColumns(lines: string[], wanted: string[]): { rows: string[]
     const cells = cellsOf(l, cols)
     return names.map(n => cells[n] ?? '').filter(v => v !== '').join('  ')
   })
-  return { rows, header: names.join('  ') }
+  return { rows, header: names.join('  '), dropped: names.length < cols.length }
 }
