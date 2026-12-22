@@ -31,16 +31,21 @@ export function jsonError(text: string): string | undefined {
 }
 
 /**
- * Whether a JSON file is read by its tool as JSON with comments: a `.jsonc` file, a TypeScript or
- * JavaScript project file, a VS Code setting and a dev container file, where `//`, `/* *\/` and a trailing
- * comma are valid.
+ * The files their tool reads as JSON with comments, where `//`, `/* *\/` and a trailing comma are valid: the
+ * names VS Code opens as `jsonc`. Its own settings files count under `.vscode/` alone, because a
+ * `settings.json` or `tasks.json` elsewhere is an ordinary name.
  */
+const JSONC_PATHS = [
+  /\.jsonc$/i,
+  /(?:^|\/)[tj]sconfig(?:[.-][^/]+)?\.json$/i,
+  /(?:^|\/)\.?devcontainer\.json$/i,
+  /(?:^|\/)(?:babel\.config|\.babelrc|\.eslintrc|typedoc)\.json$/i,
+  /(?:language-configuration|icon-theme|color-theme)\.json$/i,
+  /(?:^|\/)(?:\.vscode|\.github\/hooks)\/[^/]+\.json$/i,
+]
+
 export function isJsonc(path: string): boolean {
-  const name = path.split('/').at(-1) ?? ''
-  return /\.jsonc$/i.test(name)
-    || /^[tj]sconfig(\..+)?\.json$/i.test(name)
-    || /^\.?devcontainer\.json$/i.test(name)
-    || /(^|\/)\.vscode\/[^/]+\.json$/i.test(path)
+  return JSONC_PATHS.some(p => p.test(path))
 }
 
 /** A JSON string, kept as it is, or a comment, blanked; one pass, so `//` inside a string stays text. */

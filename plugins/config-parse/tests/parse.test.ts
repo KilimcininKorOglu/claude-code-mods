@@ -21,10 +21,15 @@ describe('parse', () => {
   })
 
   test('reads a JSON-with-comments file as its tool does, and keeps a strict one strict', async () => {
-    for (const path of ['/a/tsconfig.json', '/a/tsconfig.build.json', '/a/jsconfig.json', '/a/.vscode/settings.json', '/a/.devcontainer/devcontainer.json', '/a/x.jsonc']) {
+    // The names VS Code's own extensions map to `jsonc`.
+    for (const path of [
+      '/a/tsconfig.json', '/a/tsconfig.build.json', '/a/tsconfig-base.json', '/a/jsconfig.json', '/a/.vscode/settings.json',
+      '/a/.devcontainer/devcontainer.json', '/a/x.jsonc', '/a/babel.config.json', '/a/.babelrc.json', '/a/.eslintrc.json',
+      '/a/typedoc.json', '/a/language-configuration.json', '/a/themes/dark-color-theme.json', '/a/.github/hooks/lint.json',
+    ]) {
       expect(isJsonc(path), path).toBe(true)
     }
-    for (const path of ['/a/package.json', '/a/composer.json', '/a/vscode/settings.json']) expect(isJsonc(path), path).toBe(false)
+    for (const path of ['/a/package.json', '/a/composer.json', '/a/vscode/settings.json', '/a/settings.json', '/a/tsconfigs.json', '/a/tsconfig-x/package.json']) expect(isJsonc(path), path).toBe(false)
     expect(kindOf('/a/x.jsonc')).toBe('json')
     const tsconfig = '{\n  // the build\n  "compilerOptions": { "strict": true, /* on */ "outDir": "dist", },\n  "include": ["src/**/*", "http://x//y"],\n}\n'
     expect(jsonError(tsconfig)).not.toBe(undefined)
