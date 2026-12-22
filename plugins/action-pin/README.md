@@ -8,7 +8,7 @@ A GitHub Actions step written as `actions/checkout@v4` runs whatever code that t
 
 1. It watches the Edit and Write tools. A call is checked when its path is `.github/workflows/<name>.yml` or `.github/actions/<name>/action.yml` (`.yaml` too).
 2. The workflow is read before and after the tool runs, and only the lines the edit added to the file count. A change to the ref alone (`@v3` to `@v4`) counts, and a Write over a workflow names only the refs it added. A `uses:` value whose ref is a 40 or 64 character lowercase hex commit is already pinned and passes; one in capitals is looked up, and the note gives its lowercase SHA. A local action (`./.github/actions/setup`) and a container (`docker://alpine:3.20`) have no commit to pin, so they pass too. Every other ref, a tag (`@v4`) or a branch (`@main`), is reported, `actions/*` and `github/*` included.
-3. For each reported action it asks `https://api.github.com/repos/<owner>/<repo>/commits/<ref>` with the `Accept: application/vnd.github.sha` header, and GitHub answers the commit as plain text. No token is sent, so the anonymous rate limit applies (60 requests an hour per address). A ref GitHub answered is asked once per session; one whose lookup failed is asked again at the next edit that adds it.
+3. For each reported action it asks `https://api.github.com/repos/<owner>/<repo>/commits/<ref>` with the `Accept: application/vnd.github.sha` header, and GitHub answers the commit as plain text. No token is sent, so the anonymous rate limit applies (60 requests an hour per address). The edit waits for the answer, at most 10 seconds. A ref GitHub answered is asked once per session; one whose lookup failed is asked again at the next edit that adds it.
 4. Right after the tool's result, the model reads this note:
 
        action-pin: this edit uses actions by a moving ref: actions/checkout@v4 → 08c6903cd8c0fde910a37f88322edcfb5dd907a8. A tag or a branch can be moved to other code after a review, so a workflow with write access runs whatever it points at then. Write each as the SHA with the tag as a comment, for example: uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v4
@@ -69,7 +69,7 @@ Reach L3: it reaches the network.
     2. Runs:     git rev-parse --show-toplevel once at the session's start, to show workflows against the repository root
     3. Sends:    the public action name and its ref (for example actions/checkout and v4) to api.github.com, at most 10 per edit, once each per session; no token, no repository content, no file path
     4. Persists: in $.store, the on/off setting and the mode; the resolved SHAs live in memory for one session
-    5. Hostile input: an action whose owner or repository breaks GitHub's naming rules (`a/..`, `a/b?x`), or whose ref is empty, `.` or `..`, is never sent; the answer is used only when it is 40 hex characters, and it is written into the note alone; the mod never edits a file
+    5. Hostile input: an action whose owner or repository breaks GitHub's naming rules (`a/..`, `a/b?x`), or whose ref is empty, `.` or `..`, is never sent; a `uses:` value ends at a control character and at 500 characters, so neither reaches the terminal or the note; the answer is used only when it is 40 hex characters, and it is written into the note alone; the mod never edits a file
 
 ## Limits
 
