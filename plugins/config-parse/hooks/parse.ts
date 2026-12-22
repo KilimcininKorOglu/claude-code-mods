@@ -139,13 +139,30 @@ export function bareError(message: string): string {
   return message.replace(/^HooksError: /, '').replace(/^config-parse: /, '')
 }
 
-/** Whether the failure is a missing python or a missing module, so the kind is skipped instead of reported. */
-export function isMissingTool(stderr: string): boolean {
-  return /ModuleNotFoundError|No module named|command not found|ImportError/.test(stderr)
-}
-
 /** The line a python exception starts at, `yaml.scanner.ScannerError: ...`, not a `raise` line of the traceback. */
 const EXCEPTION_LINE = /^[\w.]*(Error|Exception):\s/
+
+/** The exception that ended a python run, or undefined when python printed none. */
+const exceptionLine = (stderr: string): string | undefined =>
+  stderr.split('\n').map(l => l.trim()).findLast(l => EXCEPTION_LINE.test(l))
+
+/**
+ * Whether the failure is a missing python or a missing module, so the kind is skipped instead of reported.
+ * Read from the exception alone: a path or an alias in the text around it may hold the same words.
+ */
+export function isMissingTool(stderr: string): boolean {
+  const line = exceptionLine(stderr)
+  return line === undefined ? /command not found/.test(stderr) : /^(ModuleNotFoundError|ImportError):/.test(line)
+}
+
+/**
+ * Whether the run failed before it parsed the file, which proves nothing about it: python printed no
+ * exception (it was killed, or a stub stands in its place), or the file did not open (`[Errno 13]`).
+ */
+export function isUnparsed(stderr: string): boolean {
+  const line = exceptionLine(stderr)
+  return line === undefined || /^\w+: \[Errno -?\d+\]/.test(line)
+}
 
 /** A PyYAML mark line, `in "<file>", line 1, column 5`, whose position is kept and whose file name is not. */
 const MARK_LINE = /^in ".*", (line \d+, column \d+)$/

@@ -87,6 +87,8 @@ describe('parse', () => {
     expect(pythonCode('toml')).toContain('tomllib.load')
     expect(isMissingTool("ModuleNotFoundError: No module named 'yaml'")).toBe(true)
     expect(isMissingTool('yaml.scanner.ScannerError: mapping values are not allowed here')).toBe(false)
+    // The words in the file's own text or path name no missing tool: the exception alone does.
+    expect(isMissingTool(`yaml.composer.ComposerError: found undefined alias 'ImportError'\n  in "/w/No module named.yml", line 1, column 4`)).toBe(false)
     // The engine's rejection of a program it did not find is no parse result: the kind is skipped.
     expect(isSpawnMissing("posix_spawn 'python3' failed: ENOENT")).toBe(true)
     expect(isSpawnMissing('config-parse: $.process.run(python3) failed to start: ENOENT: Executable not found in $PATH: "python3"')).toBe(true)

@@ -1,6 +1,6 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, ProcessRunResult, Register, ToolCallResult } from 'claude-code'
-import { bareError, denyText, doneLines, doneLog, envError, failsClosed, goneLines, goneLog, isGuarded, isJsonc, isMissingTool, isSpawnMissing, jsoncText, jsonError, kindOf, logText, modeOf, noteText, openNote, pythonCode, pythonError, sectionKey, shownPath, sidebarLines, type Kind, type Line, type Mode } from './parse'
+import { bareError, denyText, doneLines, doneLog, envError, failsClosed, goneLines, goneLog, isGuarded, isJsonc, isMissingTool, isSpawnMissing, isUnparsed, jsoncText, jsonError, kindOf, logText, modeOf, noteText, openNote, pythonCode, pythonError, sectionKey, shownPath, sidebarLines, type Kind, type Line, type Mode } from './parse'
 
 const ENABLED_KEY = 'enabled'
 const MODE_KEY = 'mode'
@@ -68,32 +68,35 @@ async function fileText($: EngineInterface, state: State, path: string): Promise
 }
 
 /** Leaves a kind this machine cannot parse unchecked for the session, and says why once. */
-function skipKind($: EngineInterface, state: State, kind: 'yaml' | 'toml', reason: string): undefined {
+function skipKind($: EngineInterface, state: State, kind: 'yaml' | 'toml', reason: string): string {
   state.skipped.add(kind)
-  $.ui.log(`${kind.toUpperCase()} files are not checked on this machine: ${reason}`)
-  return undefined
+  logOnce($, state, `skip ${kind}`, `${kind.toUpperCase()} files are not checked on this machine: ${reason}`)
+  return UNREAD
+}
+
+/** A python run that parsed nothing is no parse result: the file reads as unread, so the edit and the gate go on. */
+function notChecked($: EngineInterface, state: State, kind: 'yaml' | 'toml', path: string, reason: string): string {
+  logOnce($, state, `python ${path}`, `${kind.toUpperCase()} file ${path} was not checked: ${reason}`)
+  return UNREAD
 }
 
 /**
- * The parse error python found, or undefined when the file parses or this machine cannot parse the kind.
+ * The parse error python found, undefined when the file parses, or `UNREAD` when python did not parse it.
  * python runs in `/`, which always exists, so a spawn that finds nothing (ENOENT) means python3 is missing,
  * never that the session's directory went away; the edited path is absolute, so the directory changes
  * nothing python reads.
  */
 async function pythonCheck($: EngineInterface, state: State, kind: 'yaml' | 'toml', path: string): Promise<string | undefined> {
-  if (state.skipped.has(kind)) return undefined
   let r: ProcessRunResult
   try {
     r = await $.process.run(['python3', '-c', pythonCode(kind), path], { cwd: '/', timeoutMs: 10_000 })
   } catch (err) {
-    if (isSpawnMissing(errorText(err))) return skipKind($, state, kind, errorText(err))
-    // python3 that did not finish in time is no parse result: the file reads as unread, so the edit and the gate go on.
-    logOnce($, state, `python ${path}`, `${kind.toUpperCase()} file ${path} was not checked: ${errorText(err)}`)
-    return UNREAD
+    return isSpawnMissing(errorText(err)) ? skipKind($, state, kind, errorText(err)) : notChecked($, state, kind, path, errorText(err))
   }
   if (r.exitCode === 0) return undefined
-  if (!isMissingTool(r.stderr)) return pythonError(r.stderr)
-  return skipKind($, state, kind, pythonError(r.stderr))
+  const error = pythonError(r.stderr)
+  if (isMissingTool(r.stderr)) return skipKind($, state, kind, error)
+  return isUnparsed(r.stderr) ? notChecked($, state, kind, path, error) : error
 }
 
 /** Whether the file is no longer on disk; a path that could not be measured is not gone. */
@@ -162,25 +165,34 @@ async function landedPath($: EngineInterface, path: string): Promise<string> {
   }
 }
 
+/** A configuration file an edit touched: where it landed, its kind and the path it is shown by. */
+type Edited = { path: string; kind: Kind; shown: string }
+
+/** The file to check after an edit, or undefined when it is no configuration, the mod is off or its kind is skipped. */
+async function editedFile($: EngineInterface, state: State, given: string): Promise<Edited | undefined> {
+  const kind = kindOf(given)
+  if (kind === undefined) return undefined
+  await readSettings($, state)
+  if (!state.enabled) return undefined
+  const path = await landedPath($, given)
+  const shown = shownPath(path, state.root ?? (await $.session.root()))
+  // An open finding is measured again also while its kind is skipped: a python that is back can close it.
+  return state.skipped.has(kind) && !state.open.has(shown) ? undefined : { path, kind, shown }
+}
+
 /** Checks the file an edit touched, and adds the note when it no longer parses. */
 async function afterEdit($: EngineInterface, state: State, given: string, r: ToolCallResult): Promise<ToolCallResult> {
   if (r.deny !== undefined || r.isError === true) return r
-  const kind = kindOf(given)
-  if (kind === undefined) return r
-  await readSettings($, state)
-  if (!state.enabled) return r
-  const path = await landedPath($, given)
-  const shown = shownPath(path, state.root ?? (await $.session.root()))
-  const error = await checkFile($, state, kind, path)
-  // A mod turned off while python ran writes nothing about what it found.
-  const note = state.enabled ? await recordCheck($, state, { path, kind, shown }, error) : undefined
+  const file = await editedFile($, state, given)
+  if (file === undefined) return r
+  const note = await recordCheck($, state, file, await checkFile($, state, file.kind, file.path))
   return note === undefined ? r : { ...r, context: [...(r.context ?? []), note] }
 }
 
 /** Opens or closes the finding of the file an edit touched, by what its check said; the note for the model, when one opened. */
-async function recordCheck($: EngineInterface, state: State, file: { path: string; kind: Kind; shown: string }, error: string | undefined): Promise<string | undefined> {
-  const { path, kind, shown } = file
-  if (error === UNREAD) return undefined
+async function recordCheck($: EngineInterface, state: State, { path, kind, shown }: Edited, error: string | undefined): Promise<string | undefined> {
+  // A mod turned off while python ran writes nothing about what it found.
+  if (!state.enabled || error === UNREAD) return undefined
   if (error === undefined) {
     if (state.open.has(shown)) await closeOne($, state, kind, shown)
     return undefined

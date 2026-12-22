@@ -344,6 +344,38 @@ describe('config-parse', () => {
     expect(python(w)).toHaveLength(1)
   })
 
+  // README 3 and 5: only a parse error is a finding, and a file that was not parsed keeps the finding it has.
+  test('a python that parsed nothing opens no finding, closes none, and says the file was not checked', async ($, on) => {
+    const w = world(on)
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    const end = (turnId: string) => $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId, reason: 'answer' })
+    await started($)
+    // The file does not open, python was killed, and the macOS stub that stands in for a python3 not installed.
+    const nothingParsed = [
+      ['a.yml', "PermissionError: [Errno 13] Permission denied: 'a.yml'"],
+      ['b.yml', ''],
+      ['c.yml', 'xcode-select: note: No developer tools were found, requesting install.'],
+    ] as const
+    for (const [file, stderr] of nothingParsed) {
+      w.python = { exitCode: 1, stderr }
+      expect((await edit($, file)).context, file).toBe(undefined)
+      expect(w.logs.at(-1), file).toMatch(new RegExp(`^YAML file .*/${file} was not checked: `))
+    }
+    expect((await $.command.run(run(''))).text).toBe('on · mode note · no file is open')
+    w.python = { exitCode: 1, stderr: 'yaml.scanner.ScannerError: mapping values are not allowed here' }
+    await edit($, 'ci.yml')
+    // PyYAML goes away with the finding open: the file is unmeasured, so the finding stands and never reads as fixed.
+    w.python = { exitCode: 1, stderr: "ModuleNotFoundError: No module named 'yaml'" }
+    await end('t1')
+    await end('t2')
+    expect(w.logs.slice(4)).toEqual(["YAML files are not checked on this machine: No module named 'yaml'"])
+    expect((await $.command.run(run(''))).text).toBe('on · mode note · ci.yml does not parse')
+    // PyYAML is back and the file parses: the finding closes.
+    w.python = { exitCode: 0, stderr: '' }
+    await end('t3')
+    expect(w.logs.at(-1)).toBe('ci.yml parses as YAML again')
+  })
+
   test('python runs in a directory that always exists, so a spawn that finds nothing names python3', async ($, on) => {
     const w = world(on)
     await started($)
@@ -928,9 +960,9 @@ describe('config-parse', () => {
     expect(w.logs).toHaveLength(2)
     expect(w.logs[1]).toMatch(/^the edited file .*\/package\.json was not read: /)
     expect((await $.command.run(run(''))).text).toContain('package.json does not parse')
-    // A YAML file python cannot open any more is gone, not broken: it closes, and says why.
+    // A YAML file that is gone closes too, and says why.
     w.unreadable = undefined
-    w.python = { exitCode: 1, stderr: "FileNotFoundError: [Errno 2] No such file or directory: 'ci.yml'" }
+    w.python = { exitCode: 1, stderr: 'yaml.scanner.ScannerError: mapping values are not allowed here' }
     await edit($, 'ci.yml')
     w.gone = true
     await end('t2')
