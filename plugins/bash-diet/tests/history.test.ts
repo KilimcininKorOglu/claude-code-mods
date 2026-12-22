@@ -107,4 +107,14 @@ describe('learn', () => {
     expect(correctionsOf(calls)).toEqual([])
     expect(learnText([], 3, 30)).toBe('no corrected command in 3 session(s) of the last 30 days')
   })
+
+  // A command that may carry a credential is never written down.
+  test('a credential with no telling word beside it keeps its command out of the report', () => {
+    const corrected = (cmd: string) => correctionsOf([call(`${cmd} --x`, 'Exit code 2\nerror: unknown option --x', 2), call(cmd, 'ok')])
+    expect(corrected('docker ps')).toHaveLength(1)
+    for (const cmd of [
+      'git clone https://ada:hunter2@example.com/r.git', 'curl -u ada:hunter2 https://example.com', 'mysql -phunter2 shop',
+      'redis-cli -a hunter2 ping', 'env DB_PASS=hunter2 ./seed', './deploy ghp_example1234',
+    ]) expect(corrected(cmd), cmd).toEqual([])
+  })
 })

@@ -176,8 +176,17 @@ const MISTAKES: [kind: string, pattern: RegExp][] = [
   ['wrong syntax', /syntax error|parse error|unexpected token/i],
 ]
 
-/** A command that may carry a credential is never written down. */
-const SECRET = /token|secret|password|passwd|api[_-]?key|authorization|bearer /i
+/**
+ * A command that may carry a credential is never written down: a word that names one, a login in a URL or
+ * after `-u`, a client's `-p` or `-a` password, or a value with the prefix of a known access token.
+ */
+const SECRET = new RegExp([
+  'token|secret|password|passwd|passphrase|api[_-]?key|authorization|bearer |_(key|pass|pwd|pat|dsn)=',
+  '://\\S*@',
+  '\\s(-u|--user)[ =]?\\S*:',
+  '\\b(sshpass|mysql\\w*|mariadb\\w*|mongo\\w*|redis-cli)\\b.*\\s-[pa]',
+  '\\b(gh[pousr]_|github_pat_|glpat-|xox[a-z]-|akia|eyj|sk-[\\w-]{16})',
+].join('|'), 'i')
 
 /** How many calls after a failure the correction may come. */
 const LOOKAHEAD = 3
