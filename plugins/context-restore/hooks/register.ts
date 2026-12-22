@@ -314,9 +314,12 @@ export const register: Register = on => {
     return r
   }).catch(($, e, next) => goOn($, state, 'write', next, () => next(e)))
 
-  // `nested_memory` is a rules file with `paths:`, loaded once a file it names is read.
+  // `nested_memory` is a rules file with `paths:`, loaded once a file it names is read. A subagent's attachment
+  // says nothing of what the main loop has, so it leaves the records alone.
   on('prompt.attachment', { type: /^(?:instructions|nested_memory)$/ }, async ($, e, next) => {
-    if ((await settingOf($, state)) !== false) await recordRules($, state, e.text)
+    if (e.agentId === undefined && (await settingOf($, state)) !== false) {
+      await recordRules($, state, e.text)
+    }
     return next(e)
   })
 

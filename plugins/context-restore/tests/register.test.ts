@@ -726,6 +726,16 @@ describe('context-restore', () => {
     expect(w.notes[0]?.[0]?.endsWith('Scoped two.')).toBe(true)
   })
 
+  test('the instructions a subagent gets do not count as read by the main loop, so a change still reaches it', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await attach($, RULES_ATTACHMENT)
+    w.files.set(RULES_FILE, { text: 'Use parameters, always.', mtimeMs: T0 + 10 })
+    await attach($, `Contents of ${RULES_FILE} (user's private global instructions for all projects):\n\nUse parameters, always.`, { agentId: 'agent-1' })
+    await prompt($)
+    expect(w.notes[0]?.[0]?.endsWith('\n\nUse parameters, always.')).toBe(true)
+  })
+
   test('a call whose setting cannot be read keeps the engine\'s text, says so once, and gets the current text once it reads', async ($, on) => {
     const w = world(on)
     await started($)
