@@ -56,7 +56,7 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 `claude plugin validate` ile doğrulandı:
 
     ❯ ./register.ts hooks: session.start, classic.SessionStart, command.run{command=subagent-ledger}, agent.spawn, turn.step, turn.complete
-    ❯ ./register.ts calls: $.clock.now (via show), $.command.register, $.sidebar.clear (via clearShown), $.sidebar.set (via show), $.store.get (via readLimit, readSettings), $.store.set (via setEnabled, setLimit), $.ui.log (via show)
+    ❯ ./register.ts calls: $.clock.now (via show), $.command.register, $.session.id, $.sidebar.clear (via clearShown), $.sidebar.set (via show), $.store.get (via readLimit, readSettings), $.store.set (via setEnabled, setLimit), $.ui.log (via show)
 
 Reach L0: mod sadece ekrana çizer ve bellekte tutar.
 
@@ -73,7 +73,7 @@ Reach L0: mod sadece ekrana çizer ve bellekte tutar.
 - Bu modun spawn'ını görmediği bir subagent (mod yüklenmeden önce başlamış bir subagent) `agent` etiketiyle sayılır, çünkü agent type'ını sadece spawn verir. Turn'lerinden biri bir model verene kadar modeli boştur. Modeli olmayan bir satır bu alan olmadan çizilir.
 - Token'lar engine'in turn başına kendi sayımlarıdır. Cevap almamış bir turn token taşımaz ve toplama sıfır ekler.
 - Token dolar değildir. Bir cache okumasının bir aboneliğin limitlerinden ne kadar düştüğü belgelenmemiştir.
-- Defter her konuşma için ayrıdır. Yeniden başlatma, `/clear`, resume ve fork defteri boş başlatır. Önceki konuşmadan bir subagent'ın geç gelen turn'ü sayılmaz. Compact ise defteri korur. Sayımlar diske yazılmaz.
+- Defter her konuşma için ayrıdır. Yeniden başlatma, `/clear`, resume ve fork defteri boş başlatır. Compact ise defteri korur. Ayrıldığınız bir konuşmadaki subagent'ın geç gelen turn'ü sayılmaz. O konuşmaya resume ile dönerseniz, o konuşmanın kendi subagent'ları sıfırdan ve `agent` etiketiyle yeniden sayılır. Sayımlar diske yazılmaz.
 
 ## Geliştirme
 

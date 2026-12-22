@@ -47,7 +47,7 @@ Function hooks are early access. Claude Code loads them by default, so there is 
 Validated with `claude plugin validate`:
 
     ❯ ./register.ts hooks: session.start, classic.SessionStart, command.run{command=subagent-ledger}, agent.spawn, turn.step, turn.complete
-    ❯ ./register.ts calls: $.clock.now (via show), $.command.register, $.sidebar.clear (via clearShown), $.sidebar.set (via show), $.store.get (via readLimit, readSettings), $.store.set (via setEnabled, setLimit), $.ui.log (via show)
+    ❯ ./register.ts calls: $.clock.now (via show), $.command.register, $.session.id, $.sidebar.clear (via clearShown), $.sidebar.set (via show), $.store.get (via readLimit, readSettings), $.store.set (via setEnabled, setLimit), $.ui.log (via show)
 
 Reach L0, draws and remembers.
 
@@ -64,7 +64,7 @@ Reach L0, draws and remembers.
 - A subagent whose spawn this mod did not see (one started before it loaded) is counted under the label `agent`, because only the spawn names the type. Its model is empty until one of its turns names one, and a row without a model draws without that field.
 - The tokens are the engine's own per-turn counts. A turn that got no response carries none and adds zero.
 - Tokens are not dollars. What a cache read costs against a subscription's limits is not documented.
-- The ledger is per conversation. A restart, `/clear`, a resume and a fork start it empty, and a late turn of a subagent from before is not counted; a compaction keeps it. The counts are not written to disk.
+- The ledger is per conversation. A restart, `/clear`, a resume and a fork start it empty; a compaction keeps it. A late turn of a subagent from a conversation you left is not counted. After a resume back into that conversation, its own subagents are counted again, from zero and under the label `agent`. The counts are not written to disk.
 
 ## Development
 
