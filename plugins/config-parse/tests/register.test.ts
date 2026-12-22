@@ -58,6 +58,8 @@ type World = {
   startFails?: true
   registerFails?: true
   commands: string[]
+  /** The `Chart.yaml` files on the disk. */
+  charts: Set<string>
   links: Map<string, string>
   stats: string[]
   pythonCwd: (string | undefined)[]
@@ -116,7 +118,7 @@ function bashTool(w: World) {
 }
 
 function world(on: On): World {
-  const w: World = { file: '', python: { exitCode: 0, stderr: '' }, pythonCwd: [], argv: [], logs: [], top: ROOT, cwd: ROOT, commands: [], links: new Map(), stats: [], store: new Map() }
+  const w: World = { file: '', python: { exitCode: 0, stderr: '' }, pythonCwd: [], argv: [], logs: [], top: ROOT, cwd: ROOT, commands: [], charts: new Set(), links: new Map(), stats: [], store: new Map() }
   on('store.get', (_, e) => {
     if (w.storeFails === true) throw new Error('the store file is locked')
     return { value: w.store.get(e.key) }
@@ -146,9 +148,9 @@ function world(on: On): World {
     if (w.unreadable === true) throw new Error('EACCES')
     return { value: w.file } as never
   })
-  on('fs.exists', () => {
+  on('fs.exists', (_, e) => {
     if (w.existsFails === true) throw new Error('EIO: the volume did not answer')
-    return { value: w.gone !== true } as never
+    return { value: e.path.endsWith('/Chart.yaml') ? w.charts.has(e.path) : w.gone !== true } as never
   })
   on('fs.stat', (_, e) => statAnswer(w, e.path, e.resolve))
   on('process.run', (_, e) => {
@@ -280,6 +282,26 @@ describe('config-parse', () => {
     expect(python(w)[0]?.at(-1)).toBe(`${ROOT}/.github/workflows/ci.yml`)
     expect(r.context?.[0]).toContain('does not parse as YAML after this edit: yaml.scanner.ScannerError: mapping values are not allowed here')
     expect(w.logs).toEqual(['.github/workflows/ci.yml does not parse as YAML: yaml.scanner.ScannerError: mapping values are not allowed here'])
+  })
+
+  // Helm's chart layout: every file under `templates/` beside a Chart.yaml is a Go template, no YAML until Helm renders it.
+  test('a template of a Helm chart is not parsed, and one written before its Chart.yaml closes once the chart is there', async ($, on) => {
+    const w = world(on)
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    await started($)
+    w.python = { exitCode: 1, stderr: 'yaml.scanner.ScannerError: while scanning for the next token' }
+    w.charts.add(`${ROOT}/charts/web/Chart.yaml`)
+    for (const file of ['charts/web/templates/service.yaml', 'charts/web/templates/tests/ping.yaml']) {
+      expect((await edit($, file)).context, file).toBe(undefined)
+    }
+    expect(python(w)).toEqual([])
+    // The chart's own files, and a `templates` directory of no chart, are configuration.
+    expect((await edit($, 'charts/web/values.yaml')).context?.[0]).toContain('does not parse as YAML')
+    expect((await edit($, 'charts/api/templates/service.yaml')).context?.[0]).toContain('does not parse as YAML')
+    w.charts.add(`${ROOT}/charts/api/Chart.yaml`)
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+    expect(w.logs.at(-1)).toBe('charts/api/templates/service.yaml is a Helm template, so it is not parsed')
+    expect((await $.command.run(run(''))).text).toBe('on · mode note · charts/web/values.yaml does not parse')
   })
 
   test('a python run that does not finish leaves the edit as it is: no note, no finding, and the reason said', async ($, on) => {

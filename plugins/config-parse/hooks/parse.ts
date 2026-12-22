@@ -11,6 +11,15 @@ export function kindOf(path: string): Kind | undefined {
   return /^\.env(\.[\w.-]+)?$/.test(name) ? 'env' : undefined
 }
 
+/**
+ * The `Chart.yaml` whose presence makes this path a Helm template: Helm renders every file under a chart's
+ * `templates/` as a Go template first, so the file on disk is no YAML yet. One path for each `templates`
+ * directory on the way, because a chart may hold deeper ones.
+ */
+export function chartFiles(path: string): string[] {
+  return [...path.matchAll(/\/templates(?=\/)/g)].map(m => `${path.slice(0, m.index)}/Chart.yaml`)
+}
+
 /** The parse error of a JSON text, or undefined when it parses. */
 export function jsonError(text: string): string | undefined {
   try {
@@ -347,6 +356,13 @@ export function goneLog(shown: string): string {
 }
 
 export const goneLines = (shown: string): { text: string; kind: 'ok' }[] => [{ text: goneLog(shown), kind: 'ok' }]
+
+/** The closing of a file whose chart was written after it: Helm renders it, so it is not parsed as it stands. */
+export function templateLog(shown: string): string {
+  return `${shown} is a Helm template, so it is not parsed`
+}
+
+export const templateLines = (shown: string): { text: string; kind: 'ok' }[] => [{ text: templateLog(shown), kind: 'ok' }]
 
 function label(kind: Kind): string {
   return kind === 'env' ? 'a .env file' : kind.toUpperCase()

@@ -1,6 +1,6 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, ProcessRunResult, Register, ToolCallResult } from 'claude-code'
-import { bareError, denyText, doneLines, doneLog, envError, failsClosed, goneLines, goneLog, isGuarded, isJsonc, isMissingTool, isSpawnMissing, isUnparsed, jsoncText, jsonError, kindOf, logText, modeOf, noteText, openNote, pythonCode, pythonError, sectionKey, shownPath, sidebarLines, type Kind, type Line, type Mode } from './parse'
+import { bareError, chartFiles, denyText, doneLines, doneLog, envError, failsClosed, goneLines, goneLog, isGuarded, isJsonc, isMissingTool, isSpawnMissing, isUnparsed, jsoncText, jsonError, kindOf, logText, modeOf, noteText, openNote, pythonCode, pythonError, sectionKey, shownPath, sidebarLines, templateLines, templateLog, type Kind, type Line, type Mode } from './parse'
 
 const ENABLED_KEY = 'enabled'
 const MODE_KEY = 'mode'
@@ -135,15 +135,25 @@ async function toPerson($: EngineInterface, shown: string, title: string, lines:
   $.ui.log(line)
 }
 
-/** Says, once, why the finding closed (the file parses, or it is gone), and drops it. */
-async function closeOne($: EngineInterface, state: State, kind: Kind, shown: string, gone = false): Promise<void> {
+/** Whether the file is a Helm chart's template, which Helm renders before anything reads it as configuration. */
+async function isTemplate($: EngineInterface, path: string): Promise<boolean> {
+  for (const chart of chartFiles(path)) if (await $.fs.exists(chart)) return true
+  return false
+}
+
+/** Why a finding closed: the file parses, it is gone, or it turned out to be a Helm template. */
+type Closing = 'parses' | 'gone' | 'template'
+
+/** Says, once, why the finding closed, and drops it. */
+async function closeOne($: EngineInterface, state: State, kind: Kind, shown: string, why: Closing): Promise<void> {
   state.open.delete(shown)
   try {
     await $.sidebar.clear({ consumer: CONSUMER, key: sectionKey(shown) })
   } catch {
     // The sidebar mod is not installed.
   }
-  if (gone) await toPerson($, shown, 'config is gone', goneLines(shown), goneLog(shown))
+  if (why === 'gone') await toPerson($, shown, 'config is gone', goneLines(shown), goneLog(shown))
+  else if (why === 'template') await toPerson($, shown, 'config is a template', templateLines(shown), templateLog(shown))
   else await toPerson($, shown, 'config parses again', doneLines(shown), doneLog(kind, shown))
 }
 
@@ -168,13 +178,14 @@ async function landedPath($: EngineInterface, path: string): Promise<string> {
 /** A configuration file an edit touched: where it landed, its kind and the path it is shown by. */
 type Edited = { path: string; kind: Kind; shown: string }
 
-/** The file to check after an edit, or undefined when it is no configuration, the mod is off or its kind is skipped. */
+/** The file to check after an edit, or undefined when it is no configuration, a template, the mod is off or its kind is skipped. */
 async function editedFile($: EngineInterface, state: State, given: string): Promise<Edited | undefined> {
   const kind = kindOf(given)
   if (kind === undefined) return undefined
   await readSettings($, state)
   if (!state.enabled) return undefined
   const path = await landedPath($, given)
+  if (await isTemplate($, path)) return undefined
   const shown = shownPath(path, state.root ?? (await $.session.root()))
   // An open finding is measured again also while its kind is skipped: a python that is back can close it.
   return state.skipped.has(kind) && !state.open.has(shown) ? undefined : { path, kind, shown }
@@ -194,13 +205,21 @@ async function recordCheck($: EngineInterface, state: State, { path, kind, shown
   // A mod turned off while python ran writes nothing about what it found.
   if (!state.enabled || error === UNREAD) return undefined
   if (error === undefined) {
-    if (state.open.has(shown)) await closeOne($, state, kind, shown)
+    if (state.open.has(shown)) await closeOne($, state, kind, shown, 'parses')
     return undefined
   }
   state.open.set(shown, { path, kind })
   // The note goes to the model, the line to the person: neither reads the other's channel.
   await toPerson($, shown, 'config does not parse', sidebarLines(shown, error), logText(kind, shown, error))
   return noteText(kind, shown, error)
+}
+
+/** Why the finding on this file closes now, or undefined when it stands. */
+async function closingOf($: EngineInterface, state: State, kind: Kind, path: string): Promise<Closing | undefined> {
+  if (await isGone($, path)) return 'gone'
+  // The model may write a chart's templates before its Chart.yaml.
+  if (await isTemplate($, path)) return 'template'
+  return (await checkFile($, state, kind, path)) === undefined ? 'parses' : undefined
 }
 
 /**
@@ -210,10 +229,9 @@ async function recordCheck($: EngineInterface, state: State, { path, kind, shown
  */
 async function recheckOpen($: EngineInterface, state: State): Promise<void> {
   for (const [shown, { path, kind }] of [...state.open]) {
-    const gone = await isGone($, path)
-    const closes = gone || (await checkFile($, state, kind, path)) === undefined
+    const why = await closingOf($, state, kind, path)
     if (!state.enabled) return
-    if (closes) await closeOne($, state, kind, shown, gone)
+    if (why !== undefined) await closeOne($, state, kind, shown, why)
   }
 }
 
