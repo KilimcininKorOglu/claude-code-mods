@@ -646,6 +646,44 @@ describe('task-poke', () => {
     expect(w.submitted).toHaveLength(1)
   })
 
+  // The person's choice: a dev server must not hold the pokes for the whole session.
+  test('waits ten minutes for a background shell, then pokes and waits for that shell no more', async ($, on) => {
+    const w = world(on)
+    on('classic.Stop', () => ({}))
+    w.setMessages(working(todoWrite('pending')))
+    await $.session.start(session)
+    const turnWith = async (...background_tasks: { id: string; type: string; status: string; description: string }[]): Promise<void> => {
+      await $.classic.Stop({ stop_hook_active: false, background_tasks })
+      await $.turn.complete(turn())
+      await w.clock.settle()
+    }
+    const pokes = (): number => w.submitted.filter(t => t !== 'go on').length
+    const shell = { id: 'b1', type: 'shell', status: 'running', description: 'npm run dev' }
+    const agent = { id: 'a1', type: 'subagent', status: 'running', description: 'Explore' }
+    await turnWith(shell)
+    await w.clock.advance(6 * 60_000)
+    // Another turn in between does not start the ten minutes again.
+    await turnWith(shell)
+    await w.clock.advance(3 * 60_000)
+    expect(pokes()).toBe(0)
+    await w.clock.advance(60_000)
+    expect(pokes()).toBe(1)
+    await turnWith(shell)
+    expect(pokes()).toBe(2)
+    await $.prompt.submit(typed())
+    await turnWith(shell)
+    expect(pokes()).toBe(3)
+    // An agent's end always wakes the session, so it is waited for however long it runs, a shell beside it or not.
+    await turnWith(shell, agent)
+    await w.clock.advance(60 * 60_000)
+    expect(pokes()).toBe(3)
+    // A new shell is waited for, and a turn that starts meanwhile takes the wait back.
+    await turnWith({ ...shell, id: 'b2' })
+    await $.turn.start({ text: '', turnId: 't2' })
+    await w.clock.advance(20 * 60_000)
+    expect(pokes()).toBe(3)
+  })
+
   test('a reload keeps the stop: only a prompt starts the pokes again', async ($, on) => {
     const w = world(on)
     w.setMessages([todoWrite('pending'), prompted()])

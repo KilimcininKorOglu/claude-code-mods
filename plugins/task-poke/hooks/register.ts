@@ -27,6 +27,12 @@ const POKE_TEXT =
 /** The section this mod owns in the shared sidebar: the count of the running stretch. */
 const SECTION = { consumer: 'task-poke', key: 'pokes' }
 
+/** Background work whose end wakes the session for certain, so the pokes wait for it with no limit. */
+const AGENTS: readonly string[] = ['subagent', 'workflow']
+
+/** How long the pokes wait for any other background work, counted from the first turn's end that lists it. */
+const SHELL_WAIT_MS = 10 * 60_000
+
 /** What the engine says of a tool the session does not offer: with TodoWrite in use there is no TaskList. */
 const NO_TOOL = /\bno tool named\b/
 
@@ -51,7 +57,9 @@ type State = Count & {
   onlyWords: boolean
   signature: string
   /** Background tasks in flight when the main loop last stopped, from `classic.Stop` just before `turn.complete`. */
-  background: number
+  background: readonly { id: string; type: string }[]
+  /** When a turn's end first listed each of them. */
+  seen: Map<string, number>
   /** The work a turn's end left on a timer. */
   pending?: Timer
 }
@@ -252,16 +260,36 @@ async function followNewConversation($: EngineInterface, state: State): Promise<
   state.signature = ''
   state.lastError = undefined
   state.listError = undefined
-  state.background = 0
+  state.background = []
+  state.seen.clear()
   resetCount(state)
   if (state.enabled) await clearCount($, state)
 }
 
-/** Whether the main loop stopped with background work in flight; each stop's count is read once. */
-function waitsInBackground(state: State): boolean {
-  const waits = state.background > 0
-  state.background = 0
-  return waits
+/**
+ * How long the pokes still wait for the background work in flight, 0 when they do not. Its notification
+ * wakes the session, and a poke before that only buys a "waiting" reply (measured: three in a row while two
+ * agents ran). A shell can run for the whole session, as a dev server does, so its wait has an end.
+ */
+function waitLeft(state: State, now: number): number {
+  let left = 0
+  for (const { id, type } of state.background) {
+    const since = state.seen.get(id) ?? now
+    state.seen.set(id, since)
+    left = Math.max(left, AGENTS.includes(type) ? Infinity : since + SHELL_WAIT_MS - now)
+  }
+  return left
+}
+
+/** Draws the count while background work runs, and comes back when the wait for it ends. */
+async function waitForWork($: EngineInterface, state: State, open: number, left: number): Promise<void> {
+  if (left !== Infinity) {
+    later($, state, left, async () => {
+      await readSettings($, state)
+      if (state.enabled) await afterTurn($, state)
+    })
+  }
+  await toCount($, state, open)
 }
 
 /** A list the parser cannot read: each distinct error is reported once. */
@@ -282,9 +310,9 @@ async function afterTurn($: EngineInterface, state: State): Promise<void> {
   if (!reading.ok) return unreadable($, state, reading.error)
   state.lastError = undefined
   state.tasks = reading.tasks
-  // While background work runs, its notification wakes the session; a poke would only buy a "waiting"
-  // reply (measured: three in a row while two agents ran), so none is sent and none counts as a stall.
-  if (waitsInBackground(state) && reading.open > 0) return toCount($, state, reading.open)
+  // A turn that only waits counts as no stall, so this comes before the stall is tracked.
+  const left = waitLeft(state, await $.clock.now())
+  if (left > 0 && reading.open > 0) return waitForWork($, state, reading.open, left)
   trackStall(state, signatureOf(reading.tasks), workOf(messages))
   if (reading.open === 0) return clearCount($, state)
   // A turn the person did not start, such as cache-warm's after a resume, must not set the tasks going.
@@ -298,7 +326,7 @@ export const register: Register = on => {
   // Armed from the start, because a hooks reload in the middle of a conversation gets no SessionStart.
   const state: State = {
     enabled: true, armed: true, max: DEFAULT_MAX_POKES, pokes: 0, stopped: false, tasks: null,
-    movedAt: 0, onlyWords: false, signature: '', background: 0,
+    movedAt: 0, onlyWords: false, signature: '', background: [], seen: new Map(),
   }
 
   on('session.start', async ($, e, next) => {
@@ -367,7 +395,7 @@ export const register: Register = on => {
   // The main loop's stop comes just before its turn.complete (measured: 3 ms), and carries the
   // background work still in flight. A subagent's stop is SubagentStop, so it never lands here.
   on('classic.Stop', async (_, e, next) => {
-    state.background = (e.background_tasks ?? []).length
+    state.background = e.background_tasks ?? []
     return next(e)
   })
 
