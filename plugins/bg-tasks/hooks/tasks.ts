@@ -17,6 +17,12 @@ const MINUTE = 60_000
 /** The longest label shown. */
 const MAX_LABEL = 80
 
+/** The part of a command's first line a label is made from, so a huge line costs nothing. */
+const MAX_READ = 1000
+
+/** Characters that move the cursor or turn the text's direction, which would let a command draw over its row. */
+const UNDRAWN = /[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu
+
 const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 
 /**
@@ -24,8 +30,9 @@ const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
  * character (a flag, a joined emoji, a letter with a separate accent), so a cut never splits one.
  */
 export function labelOf(command: string): string {
-  const chars = Array.from(GRAPHEMES.segment(command.trim().split('\n')[0] ?? ''), s => s.segment)
-  return chars.length > MAX_LABEL ? `${chars.slice(0, MAX_LABEL - 1).join('')}…` : chars.join('')
+  const line = command.trim().split('\n')[0] ?? ''
+  const chars = Array.from(GRAPHEMES.segment(line.slice(0, MAX_READ).replace(UNDRAWN, ' ')), s => s.segment)
+  return chars.length > MAX_LABEL || line.length > MAX_READ ? `${chars.slice(0, MAX_LABEL - 1).join('')}…` : chars.join('')
 }
 
 /** Durations as limit-watch and cache-warm write them: `<1m`, `45m`, `2h 36m`, `3h`, `5d 11h`. */

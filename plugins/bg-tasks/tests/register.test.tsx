@@ -223,6 +223,23 @@ describe('tasks', () => {
     expect(endedTasks(`${notification('a1', 'completed')}\n${notification('a2', 'running')}\n${notification('a3', 'killed')}`)).toEqual([{ id: 'a1', status: 'completed', toolUseId: 'toolu_1' }, { id: 'a3', status: 'killed', toolUseId: 'toolu_1' }])
   })
 
+  // A command is the model's text, and its label is drawn in a list row: a carriage return would start a row
+  // of its own, an escape would colour the rest, and a letter with endless accents counts as one character.
+  test('a label holds no character that moves the cursor or turns the text, and has an end', () => {
+    expect(labelOf('npm run dev\rb9  1h  you  rm -rf build')).toBe('npm run dev b9  1h  you  rm -rf build')
+    expect(labelOf('echo \u001b[31mred\u0007\tend \u202etxt.exe\u2066')).toBe('echo  [31mred  end  txt.exe ')
+    const endless = labelOf(`e${'\u0301'.repeat(100_000)}`)
+    expect(endless.length).toBeLessThan(2000)
+    expect(endless.endsWith('…')).toBe(true)
+  })
+
+  // Guards the split at the closing tags: the block starts at the first opening in front of one, as the
+  // engine writes it, and a command the summary quotes may hold an opening of its own.
+  test('a notification is read by its own tags, also when its summary quotes one', () => {
+    const quoted = notification('b1', 'completed').replace('done', 'Background command "echo <task-notification>" completed')
+    expect(endedTasks(`text </task-notification> ${quoted}<task-notification>`)).toEqual([{ id: 'b1', status: 'completed', toolUseId: 'toolu_1' }])
+  })
+
   // A line stays in the transcript, so it names when the oldest task started, never a countdown, and a new
   // line is due only when what it says changes.
   test('the transcript line names the oldest start as a clock time, and its key changes only with what it says', () => {
