@@ -44,8 +44,9 @@ function logOnce($: EngineInterface, state: State, step: string, text: string): 
   state.lastErrors.set(step, text)
 }
 
-/** Says a step that failed, or that ran out of time when nothing was thrown. */
-function tellFailure($: EngineInterface, state: State, step: string, error: { message?: string }): void {
+/** Says a step that failed, or that ran out of time when nothing was thrown; an off mod says nothing. */
+async function tellFailure($: EngineInterface, state: State, step: string, error: { message?: string }): Promise<void> {
+  if ((await settingOf($, state)) === false) return
   logOnce($, state, step, `the ${step} step failed, ${error.message === undefined ? 'it took too long' : bareError(error.message)}`)
 }
 
@@ -56,11 +57,11 @@ function tellFailure($: EngineInterface, state: State, step: string, error: { me
  */
 async function goOn<R>($: EngineInterface, state: State, step: string, failure: { error: { message?: string }; called: boolean }, replay: () => Promise<R>): Promise<R> {
   if (!failure.called) {
-    tellFailure($, state, step, failure.error)
+    await tellFailure($, state, step, failure.error)
     return replay()
   }
   const r = await replay()
-  tellFailure($, state, step, failure.error)
+  await tellFailure($, state, step, failure.error)
   return r
 }
 

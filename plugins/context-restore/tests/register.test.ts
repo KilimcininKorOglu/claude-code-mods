@@ -677,6 +677,14 @@ describe('context-restore', () => {
     expect(await call($, 'rules-skill', SKILL)).toBe(UPDATED)
   })
 
+  test('an off mod says nothing of a step that failed', async ($, on) => {
+    const w = world(on)
+    w.store.set('enabled', false)
+    w.fail.add('command.register')
+    await started($)
+    expect(w.logs).toEqual([])
+  })
+
   test('a session start whose store cannot be read registers the command, and a call reads the store itself', async ($, on) => {
     const w = world(on)
     w.fail.add('store.get')
