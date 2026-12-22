@@ -343,6 +343,18 @@ describe('subagent-ledger', () => {
     expect((await $.command.run(run(''))).text).toBe('on · limit 200k · no subagent ran yet')
   })
 
+  // Measured live: a SendMessage after /branch raises agent.spawn again with the subagent's old id.
+  test('a subagent continued from a fork is counted in the fork', async ($, on) => {
+    world(on)
+    await started($)
+    await spawn($, 'first', 'x')
+    await $.turn.complete(turn({ agentId: 'a-first' }))
+    await $.classic.SessionStart({ source: 'fork', session_id: 'forked' } as never)
+    await spawn($, 'first', 'x')
+    await $.turn.complete(turn({ agentId: 'a-first' }))
+    expect((await $.command.run(run(''))).text).toContain('on · limit 200k · 1 subagent · 1 turn')
+  })
+
   withSidebar('a clear takes the pane section down while on, and drops the counts without a word while off', async ($, on) => {
     world(on)
     const bar: Bar = { open: true, sections: [], cleared: 0 }

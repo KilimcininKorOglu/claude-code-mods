@@ -180,6 +180,9 @@ export const register: Register = on => {
   on('agent.spawn', async ($, e, next) => {
     const r = await next(e)
     if (r.agentId === undefined) return r
+    // A SendMessage spawns a finished subagent again under its old id, also from a fork of its conversation,
+    // and the conversation that continues it is the one it now belongs to.
+    state.dropped.delete(r.agentId)
     await readSettings($, state)
     if (!state.enabled) return r
     state.runs.set(r.agentId, { type: e.subagentType, description: e.description, model: r.model, turns: 0, ms: 0, tokens: 0, split: NO_SPLIT, status: 'running' })
