@@ -20,7 +20,7 @@ export function skillDirOf(text: string): string | undefined {
  * The frontmatter as the engine takes it off (measured): a byte order mark in front and CRLF line ends are
  * fine, an empty block counts, the first `---` after the opening one ends it, and the blanks after it go too.
  */
-const FRONTMATTER = /^\uFEFF?---\s*\n[\s\S]*?---\s*/
+const FRONTMATTER = /^\uFEFF?---[^\S\n]*\n[\s\S]*?---\s*/
 const RULE_HEADER = /^Contents of (.+?)(?: \(|:$)/gm
 /** What the engine adds after a file none of whose placeholders took an argument when the call carries some. */
 const ARGUMENTS_TAIL = '\n\nARGUMENTS: '
@@ -46,7 +46,7 @@ export function argumentNames(declared: unknown): string[] {
  */
 function placeholders(names: readonly string[]): RegExp {
   const named = names.map(n => `|${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`).join('')
-  return new RegExp(`\`\`\`![\\s\\S]*?\\n\`\`\`|!\`[^\`\\n]*\`|\\\\?\\$(?:\\{[^}\\n]*\\}|ARGUMENTS(?:\\[\\d+\\])?|\\d+${named})`, 'g')
+  return new RegExp(`\`\`\`![\\s\\S]*?\\n\`\`\`|!\`[^\`\\n]*\`|\\\\?\\$(?:\\{[^{}\\n]*\\}|ARGUMENTS(?:\\[\\d+\\])?|\\d+${named})`, 'g')
 }
 
 /**

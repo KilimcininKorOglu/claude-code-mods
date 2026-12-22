@@ -38,6 +38,14 @@ describe('restore', () => {
     })
   }
 
+  // A look that starts over at every line of these takes longer than a test may run.
+  test('a long file whose frontmatter or placeholder is never closed is read at once', () => {
+    const open = `---\n${'\n'.repeat(500_000)}`
+    expect(bodyOfFile(open, 'x')).toBe(open)
+    const braces = '${'.repeat(300_000)
+    expect(isStale(braces, braces)).toBe(false)
+  })
+
   test('the arguments of a call of a file with no placeholder are left out of the comparison', () => {
     // The engine adds the arguments after the file's text (measured with the no-ai skill).
     const called = `${SKILL}\n\nARGUMENTS: the README`
