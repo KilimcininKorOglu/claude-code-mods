@@ -1529,6 +1529,24 @@ describe('bash-diet', () => {
     expect([lines('s1').length, lines('s2').length, lines('s3').length]).toEqual([2, 0, 1])
   })
 
+  // AGENTS.md rules 2 and 13: a resume in the same window shows its transcript after the start hooks and drops
+  // a line written before that, so the saving of the conversation it opens waits until the transcript stands.
+  test('a resume writes the saving of the conversation it opens once its transcript is shown', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.stdout = NOISY
+    await bash($, './build.sh')
+    w.sid = 's2'
+    await $.classic.SessionStart({ source: 'clear', session_id: 's2' } as never)
+    await w.clock.advance(1000)
+    expect(w.gains).toHaveLength(1)
+    await $.classic.SessionStart({ source: 'resume', session_id: 's1' } as never)
+    await w.clock.advance(50)
+    expect(w.gains).toHaveLength(1)
+    await w.clock.advance(950)
+    expect(w.gains.slice(1)).toEqual([expect.stringMatching(/^1 result\(s\) shrunk/)])
+  })
+
   // AGENTS.md rule 3: a report started while on and turned off before it ends writes nothing.
   test('discover all turned off before its report is ready writes no line', async ($, on) => {
     const w = world(on)

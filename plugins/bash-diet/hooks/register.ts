@@ -205,6 +205,12 @@ async function applyEnabled($: EngineInterface, state: State, enabled: boolean):
 const NEW_CONVERSATION: readonly string[] = ['clear', 'resume', 'fork']
 
 /**
+ * How long after a new conversation's start its gain is drawn. A resume and a fork in the same window put
+ * the new transcript on the screen after the start hooks, and drop a line written before that.
+ */
+const NEW_TRANSCRIPT_MS = 1000
+
+/**
  * Begins the counts again for the conversation `sessionId`: the saving records are kept per session id, and a
  * count carried over would mix two conversations. A compaction keeps the id and its counts. The id is the
  * event's, because $.session.id() still answers the conversation left behind on a resume and a fork.
@@ -217,7 +223,8 @@ async function followSession($: EngineInterface, state: State, sessionId: string
   if (state.gain !== undefined) state.gain = { ...state.gain, sessionId }
   if (!state.enabled) return
   await seedGain($, state)
-  await showGain($, state)
+  // Nothing awaits the draw, and it rejects only for a call the person cut, which this is not.
+  $.clock.after(NEW_TRANSCRIPT_MS, () => void showGain($, state))
 }
 
 /** The directory the full-output files go in; the first write there makes it. */
