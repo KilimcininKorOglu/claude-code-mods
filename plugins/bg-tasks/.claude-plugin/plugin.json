@@ -8,6 +8,7 @@
     "url": "https://x.com/koroglan"
   },
   "license": "MIT",
+  "types": "./types/index.d.ts",
   "network": {
     "hosts": []
   }

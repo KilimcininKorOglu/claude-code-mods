@@ -1,8 +1,12 @@
 import type {} from '../types/sidebar'
+import type { Task, Who } from '../types/index.d'
 import type { BuiltinToolResults, EngineInterface, Register, ToolCallResult } from 'claude-code'
-import { bareError, byAge, doneLine, doneTitle, endedTasks, endingWith, hasAgentTask, labelOf, listText, logKey, logLine, namesItsCall, paneRowText, sectionKey, sidebarLines, type Task, type Who } from './tasks'
+import { bareError, byAge, doneLine, doneTitle, endedTasks, endingWith, hasAgentTask, labelOf, listText, logKey, logLine, namesItsCall, paneRowText, sectionKey, sidebarLines } from './tasks'
 
 type Elements = ReturnType<EngineInterface['ui']['resolve']>
+
+/** The list as the host keeps it for the session, which outlives a reload of this module. */
+const KEPT = { plugin: 'bg-tasks', key: 'tasks' } as const
 
 const ENABLED_KEY = 'enabled'
 
@@ -169,17 +173,36 @@ function logChange($: EngineInterface, state: State, now: number): void {
   $.ui.log(logLine(tasks, now))
 }
 
-/** Redraws the sidebar, the transcript line and the pane after the task list changed. */
-async function changed($: EngineInterface, state: State): Promise<void> {
+/** Redraws the sidebar, the transcript line and the pane. */
+async function draw($: EngineInterface, state: State): Promise<void> {
   await show($, state)
   $.ui.invalidate('ui.render')
 }
 
-/** The timer's redraw, which nothing awaits: a failure writes one line, and the next tick tries again. */
+/** Keeps the changed list with the session, then redraws it, so a redraw that fails loses no task. */
+async function changed($: EngineInterface, state: State): Promise<void> {
+  await $.state.set(KEPT, [...state.tasks.values()])
+  await draw($, state)
+}
+
+/**
+ * Takes back the list a reload of this module (a plugin update, `/reload-plugins`) would lose while its
+ * tasks run on. The transcript already holds the list's line, so it is not written again.
+ */
+async function restore($: EngineInterface, state: State): Promise<void> {
+  const tasks = (await $.state.get(KEPT)).value ?? []
+  if (tasks.length === 0) return
+  for (const task of tasks) state.tasks.set(task.id, task)
+  state.logged = logKey(tasks, await $.clock.now())
+  await readSettings($, state)
+  await changed($, state)
+}
+
+/** A timer's redraw, which nothing awaits: a failure writes one line, and the next tick tries again. */
 async function tick($: EngineInterface, state: State): Promise<void> {
   try {
-    await readSettings($, state)
-    await changed($, state)
+    await syncSettings($, state)
+    await draw($, state)
   } catch (err) {
     logOnce($, state, 'redraw', `the redraw step failed, ${errorText(err)}`)
   }
@@ -325,8 +348,8 @@ function paneTree(els: Elements, state: State, now: number | undefined, onStop: 
 export const register: Register = on => {
   const state: State = { tasks: new Map(), enabled: true, lastErrors: new Map(), logged: NONE_LOGGED }
 
-  // Every hook that acts on the setting reads it itself, so the start reads none. The tick is set first,
-  // so a command the engine refuses leaves the ages running.
+  // Every hook that acts on the setting reads it itself, so a start with no list to take back reads none.
+  // The tick is set first, so a command the engine refuses leaves the ages running.
   on('session.start', async ($, e, next) => {
     const r = await next(e)
     // The tick redraws the pane's and the sidebar's ages and writes the line for a task that passes the
@@ -340,6 +363,7 @@ export const register: Register = on => {
   on('command.run', { command: 'bg-tasks' }, async ($, e) => ({ text: await runCommand($, state, String(e.args ?? '')) }))
 
   // A clear, a resume and a fork begin a new transcript, which gets the list of the tasks still listed again.
+    await restore($, state)
   on('classic.SessionStart', async ($, e, next) => {
     const r = await next(e)
     if (e.agent_id !== undefined || !NEW_CONVERSATION.includes(e.source)) return r

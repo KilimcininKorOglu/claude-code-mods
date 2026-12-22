@@ -32,7 +32,7 @@ const TURN = { answer: 'done', durationMs: 1000, isAborted: false, turnId: 't1',
 const notification = (id: string, status: string, toolUseId: string | null = 'toolu_1'): string =>
   `<task-notification>\n<task-id>${id}</task-id>\n${toolUseId === null ? '' : `<tool-use-id>${toolUseId}</tool-use-id>\n`}<status>${status}</status>\n<summary>done</summary>\n</task-notification>`
 
-/** `stopped` are the ids TaskStop was called with; `stopFails` makes TaskStop fail. */
+/** `stopped` are the ids TaskStop was called with; `stopFails` is the error TaskStop answers with. */
 type World = {
   clock: MockClock
   /** The transcript lines about the task list. */
@@ -40,7 +40,9 @@ type World = {
   panes: UiPane[]
   stopped: string[]
   consents: string[]
-  stopFails: boolean
+  stopFails?: string
+  /** The list the host keeps for the session, as a module loaded before this one left it. */
+  kept?: unknown
   next: number
   /** Whether a background Bash call reads as one the engine ends with its subagent's final answer. */
   endsWithAgent: boolean
@@ -120,7 +122,7 @@ function bashResult(w: World, e: { run_in_background?: boolean }): Record<string
 
 function world(on: On): World {
   const clock = failingClock(on, () => w.clockFails === true, () => passPark(w, 'clock.now'))
-  const w: World = { clock: mock.clock(clock, { now: Date.parse('2026-09-19T10:00:00Z') }), lines: [], panes: [], stopped: [], consents: [], stopFails: false, next: 0, endsWithAgent: false, agentMessages: [], store: new Map(), timesOut: false, logs: [], submits: 0 }
+  const w: World = { clock: mock.clock(clock, { now: Date.parse('2026-09-19T10:00:00Z') }), lines: [], panes: [], stopped: [], consents: [], next: 0, endsWithAgent: false, agentMessages: [], store: new Map(), timesOut: false, logs: [], submits: 0 }
   on('ui.log', (_, e) => { (STATE_LINE.test(e.text) ? w.lines : w.logs).push(e.text); return { value: undefined } })
   on('classic.SessionStart', () => ({}))
   on('session.messages', () => ({ value: w.messagesDeny === undefined ? w.agentMessages : { deny: w.messagesDeny } }) as never)
@@ -136,6 +138,8 @@ function world(on: On): World {
   on('session.start', (_, e) => {
     if (w.failsBeneath === true) throw new Error('the session failed to start beneath')
     return { cwd: e.cwd }
+  on('state.get', () => ({ value: { value: w.kept, version: 1 } }) as never)
+  on('state.set', (_, e) => { w.kept = (e as { value: unknown }).value; return { value: { isSet: true, version: 1 } } as never })
   })
   on('command.register', (_, e) => {
     if (w.registerFails === true) throw new Error('the command is refused')
@@ -159,7 +163,7 @@ function world(on: On): World {
     return { result, text: 'ok' } as never
   })
   on('tool.call', { tool: 'TaskStop' }, (_, e) => {
-    if (w.stopFails) return { result: 'Error', text: 'No task found', isError: true } as never
+    if (w.stopFails !== undefined) return { result: 'Error', text: `<tool_use_error>${w.stopFails}</tool_use_error>`, isError: true } as never
     w.stopped.push(e.task_id ?? '')
     if (w.failsBeneath === true) throw new Error('the stop failed beneath')
     w.consents.push(String((e as { consent?: string }).consent ?? ''))
@@ -322,7 +326,7 @@ describe('bg-tasks', () => {
     const w = world(on)
     await started($)
     await background($, 'sleep 600')
-    w.stopFails = true
+    w.stopFails = 'the shell does not answer'
     await $.command.run(run(''))
     const ui = await pane($)
     await ui.press({ key: 'stop:b1' })
@@ -359,6 +363,50 @@ describe('bg-tasks', () => {
     await background($, 'npm run dev')
     expect(w.lines.at(-1)).toMatch(listed(1, 'npm run dev'))
     expect((await $.command.run(run('list'))).text).toBe('on\nb3     <1m  model  npm run dev')
+    // The tag around a tool's error is for the model, not for the person.
+    expect((await $.command.run(run('stop b1'))).text).toBe('not stopped: sleep 600: the shell does not answer')
+  })
+
+  // A task stopped in the engine's own task view runs no longer, and its notification waits for the next
+  // turn, so a stop of it must take it off the list. Both answers are the engine's own words.
+  test('a stop of a task the engine says runs no longer takes it off the list', async ($, on) => {
+    const w = world(on)
+    await started($)
+    for (const [i, reason] of ['Task b1 is not running (status: killed)', 'No task found with ID: b2'].entries()) {
+      w.stopFails = undefined
+      await background($, 'sleep 600')
+      w.stopFails = reason
+      expect((await $.command.run(run(`stop b${i + 1}`))).text).toBe('already ended: sleep 600')
+      expect((await $.command.run(run('list'))).text).toBe('on\nno background shell task is running')
+    }
+    expect(w.stopped).toEqual([])
+  })
+
+  // A plugin update or /reload-plugins loads the module anew while the shells run on; the README promises
+  // that a task stays in sight until it ends.
+  test('a reload of the module takes the running tasks back with their start, and writes no line again', async ($, on) => {
+    const w = world(on)
+    const startedAt = Date.parse('2026-09-19T09:48:00Z')
+    w.kept = [{ id: 'b7', label: 'npm run dev', startedAt, by: 'you', toolUseId: 'toolu_7' }, { id: 'b8', label: 'sleep 600', startedAt: startedAt + 5 * MINUTE, by: 'model' }]
+    await started($)
+    expect((await $.command.run(run('list'))).text).toBe('on\nb7     12m  you    npm run dev\nb8      7m  model  sleep 600')
+    await w.clock.advance(30_000)
+    expect([w.lines, w.logs]).toEqual([[], []])
+    expect((await $.command.run(run('stop b8'))).text).toBe('stopped: sleep 600')
+    await $.prompt.submit({ text: notification('b7', 'completed', 'toolu_7'), origin: { kind: 'task-notification' } } as never)
+    expect(w.kept).toEqual([])
+    await background($, 'sleep 700')
+    expect((w.kept as { label: string }[]).map(t => t.label)).toEqual(['sleep 700'])
+  })
+
+  test('a reload while the mod is off takes no task back', async ($, on) => {
+    const w = world(on)
+    w.kept = [{ id: 'b7', label: 'npm run dev', startedAt: Date.parse('2026-09-19T09:48:00Z'), by: 'you' }]
+    w.store.set('enabled', false)
+    await started($)
+    w.store.set('enabled', true)
+    expect((await $.command.run(run('list'))).text).toBe('on\nno background shell task is running')
+    expect([w.kept, w.lines]).toEqual([[], []])
   })
 
   // Every command reads the setting first, so a store that cannot answer must leave the person a failure
