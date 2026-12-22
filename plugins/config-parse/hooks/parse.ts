@@ -104,13 +104,16 @@ const SAFE_PATH = ['import sys', 'sys.path[:]=[p for p in sys.path if p]']
 
 /**
  * The YAML program: every document of a `---` stream is read, and an application tag (`!Ref`, `!GetAtt`,
- * `!vault`) builds nothing instead of failing, because both are valid YAML that `safe_load` refuses.
+ * `!vault`) builds nothing instead of failing, because both are valid YAML that `safe_load` refuses. A
+ * scalar stays its own text: PyYAML turns `2026-13-45` into a date and fails, where another reader takes the
+ * string, and a value is not what this mod checks.
  */
 const YAML_CODE = [
   ...SAFE_PATH,
   'import yaml',
   'class L(yaml.SafeLoader):pass',
   'L.add_multi_constructor("",lambda l,s,n:None)',
+  'for t in "int float timestamp binary bool null".split():L.add_constructor("tag:yaml.org,2002:"+t,lambda l,n:l.construct_scalar(n))',
   'for _ in yaml.load_all(open(sys.argv[1],"rb"),L):pass',
 ].join('\n')
 

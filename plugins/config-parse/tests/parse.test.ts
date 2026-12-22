@@ -84,6 +84,9 @@ describe('parse', () => {
     expect(pythonCode('yaml')).toContain('yaml.load_all(')
     expect(pythonCode('yaml')).toContain('class L(yaml.SafeLoader)')
     expect(pythonCode('yaml')).toContain('L.add_multi_constructor("",')
+    // YAML 1.2 leaves a plain scalar's type to the reader, so a value PyYAML cannot convert (`2026-13-45`) is no parse error.
+    const asText = /for t in "([a-z ]+)"\.split\(\):L\.add_constructor\("tag:yaml\.org,2002:"\+t,lambda l,n:l\.construct_scalar\(n\)\)/.exec(pythonCode('yaml'))
+    expect(asText?.[1]?.split(' ').sort()).toEqual(['binary', 'bool', 'float', 'int', 'null', 'timestamp'])
     expect(pythonCode('toml')).toContain('tomllib.load')
     expect(isMissingTool("ModuleNotFoundError: No module named 'yaml'")).toBe(true)
     expect(isMissingTool('yaml.scanner.ScannerError: mapping values are not allowed here')).toBe(false)
