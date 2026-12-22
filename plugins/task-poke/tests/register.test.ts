@@ -291,8 +291,28 @@ describe('task-poke', () => {
     w.setMessages(working())
     await $.turn.complete(turn())
     await w.clock.settle()
-    expect(w.logs.at(-1)).toContain('1 unfinished task, poke 2/99')
+    expect((await $.command.run(run(''))).text).toContain('2/99 pokes')
     expect(w.submitted).toHaveLength(2)
+  })
+
+  test('without the sidebar the transcript gets the count when its colour changes, not at every poke', async ($, on) => {
+    const w = world(on, {}, { limit: 4 })
+    w.setMessages(working(todoWrite('pending')))
+    await $.session.start(session)
+    for (let i = 0; i < 6; i += 1) {
+      await $.turn.complete(turn())
+      await w.clock.settle()
+    }
+    await $.prompt.submit(typed())
+    await $.turn.complete(turn())
+    await w.clock.settle()
+    expect(w.logs).toEqual([
+      '1 unfinished task, poke 1/4',
+      '1 unfinished task, poke 4/4',
+      '1 unfinished task, poke 4/4, stopped',
+      'stopped after 4 pokes with unfinished tasks. Send a prompt to reset the count.',
+      '1 unfinished task, poke 1/4',
+    ])
   })
 
   // Measured: a subagent's TaskUpdate stands in the engine's list and in no row of the main transcript.
@@ -759,7 +779,7 @@ describe('task-poke', () => {
     await $.classic.SessionStart(sessionSwitch('clear', 'a1'))
     await $.turn.complete(turn())
     await w.clock.settle()
-    expect(w.logs.at(-1)).toContain('1 unfinished task, poke 2/99')
+    expect((await $.command.run(run(''))).text).toContain('2/99 pokes')
   })
 
   test('a turn whose tool results follow its tool calls counts as work', async ($, on) => {

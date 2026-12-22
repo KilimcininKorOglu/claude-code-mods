@@ -1,6 +1,6 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register, Timer } from 'claude-code'
-import { counted, countLine, isPersonOrigin, namesList, readTurn, signatureOf, streamLine, workedThisTurn, type Count, type Tasks } from './tasks'
+import { counted, countLine, countTone, isPersonOrigin, namesList, readTurn, signatureOf, streamLine, workedThisTurn, type Count, type Tasks } from './tasks'
 
 /** Pokes sent for one stretch of unfinished tasks, until the person sets another limit. */
 export const DEFAULT_MAX_POKES = 99
@@ -40,6 +40,8 @@ const NEW_CONVERSATION: readonly string[] = ['clear', 'resume', 'fork']
  */
 type State = Count & {
   enabled: boolean
+  /** The tone of the last count line the transcript got, while the sidebar did not take it. */
+  logged?: ReturnType<typeof countTone>
   lastError?: string
   /** Why the engine's list could not be read last time, so the same failure is said once. */
   listError?: string
@@ -67,22 +69,26 @@ function limitText(limit: number | undefined): string {
 }
 
 /**
- * The count the person watches: a section of the shared sidebar, rewritten at each turn. With the
- * sidebar closed, and without that mod installed, only a turn that sent a poke writes the line, as
- * before, because a line per turn would fill the transcript.
+ * The count the person watches: a section of the shared sidebar, rewritten at each turn. With the sidebar
+ * closed, and without that mod installed, the transcript gets the line when its colour changed since the
+ * last one there, because a line per poke would fill it.
  */
-async function toCount($: EngineInterface, state: State, open: number, log: boolean): Promise<void> {
+async function toCount($: EngineInterface, state: State, open: number): Promise<void> {
   const line = countLine(open, state)
   try {
     if (await $.sidebar.set({ ...SECTION, title: 'task list', lines: [line], until: 'session', order: 20 })) return
   } catch {
     // The sidebar mod is not installed.
   }
-  if (log) $.ui.log(line.text)
+  const tone = countTone(state)
+  if (tone === state.logged) return
+  state.logged = tone
+  $.ui.log(line.text)
 }
 
 /** Takes the count down, because a finished list has nothing to show. */
-async function clearCount($: EngineInterface): Promise<void> {
+async function clearCount($: EngineInterface, state: State): Promise<void> {
+  state.logged = undefined
   try {
     await $.sidebar.clear(SECTION)
   } catch {
@@ -128,7 +134,7 @@ function later($: EngineInterface, state: State, ms: number, run: () => Promise<
 async function sendPoke($: EngineInterface, state: State, open: number): Promise<void> {
   state.pokes += 1
   state.stopped = false
-  await toCount($, state, open, true)
+  await toCount($, state, open)
   const sent = await $.prompt.submit({ text: POKE_TEXT, asUser: true })
   if (sent.drop !== undefined && state.enabled) await toStream($, 'dropped', 'poke dropped', `the poke was dropped: ${sent.drop}`)
 }
@@ -149,7 +155,7 @@ function stopReason(state: State): [key: string, text: string] | undefined {
 async function stop($: EngineInterface, state: State, open: number, [key, text]: [string, string]): Promise<void> {
   const isNew = !state.stopped
   state.stopped = true
-  await toCount($, state, open, false)
+  await toCount($, state, open)
   if (isNew) await toStream($, key, 'pokes stopped', text)
 }
 
@@ -189,7 +195,7 @@ function resetCount(state: State): void {
 /** What turning the mod on or off does: the count starts again, and off takes it down. */
 async function followSwitch($: EngineInterface, state: State): Promise<void> {
   resetCount(state)
-  if (!state.enabled) await clearCount($)
+  if (!state.enabled) await clearCount($, state)
 }
 
 /**
@@ -242,7 +248,7 @@ async function followNewConversation($: EngineInterface, state: State): Promise<
   state.listError = undefined
   state.background = 0
   resetCount(state)
-  if (state.enabled) await clearCount($)
+  if (state.enabled) await clearCount($, state)
 }
 
 /** Whether the main loop stopped with background work in flight; each stop's count is read once. */
@@ -272,10 +278,10 @@ async function afterTurn($: EngineInterface, state: State): Promise<void> {
   state.tasks = reading.tasks
   // While background work runs, its notification wakes the session; a poke would only buy a "waiting"
   // reply (measured: three in a row while two agents ran), so none is sent and none counts as a stall.
-  if (waitsInBackground(state) && reading.open > 0) return toCount($, state, reading.open, false)
+  if (waitsInBackground(state) && reading.open > 0) return toCount($, state, reading.open)
   trackStall(state, signatureOf(reading.tasks), workedThisTurn(messages))
-  if (reading.open === 0) return clearCount($)
-  if (reading.askedUser) return toCount($, state, reading.open, false)
+  if (reading.open === 0) return clearCount($, state)
+  if (reading.askedUser) return toCount($, state, reading.open)
   const reason = stopReason(state)
   if (reason !== undefined) return stop($, state, reading.open, reason)
   later($, state, 0, () => sendPoke($, state, reading.open))
