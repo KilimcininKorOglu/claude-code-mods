@@ -625,6 +625,17 @@ describe('task-poke', () => {
     expect((await $.command.run(run(''))).text).toBe('on · 0/99 pokes since your last prompt')
   })
 
+  withSidebar('a /clear while off writes nothing, the count taken down included', async ($, on) => {
+    world(on, {}, { enabled: false })
+    on('classic.SessionStart', () => ({}))
+    const bar: Bar = { open: true, sections: [], cleared: [] }
+    seatSidebar(on, bar)
+    await $.session.start(session)
+    bar.cleared = []
+    await $.classic.SessionStart(sessionSwitch('clear'))
+    expect([bar.sections, bar.cleared]).toEqual([[], []])
+  })
+
   test('a /clear drops the old list also when the engine list of the new conversation cannot be read', async ($, on) => {
     const w = world(on)
     on('classic.SessionStart', () => ({}))

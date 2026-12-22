@@ -233,7 +233,7 @@ async function followNewConversation($: EngineInterface, state: State): Promise<
   state.listError = undefined
   state.background = 0
   resetCount(state)
-  await clearCount($)
+  if (state.enabled) await clearCount($)
 }
 
 /** Whether the main loop stopped with background work in flight; each stop's count is read once. */
