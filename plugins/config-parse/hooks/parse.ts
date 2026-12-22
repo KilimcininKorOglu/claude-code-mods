@@ -34,9 +34,9 @@ export function jsonError(text: string): string | undefined {
 }
 
 /**
- * The files their tool reads as JSON with comments, where `//`, `/* *\/` and a trailing comma are valid: the
- * names VS Code opens as `jsonc`. Its own settings files count under `.vscode/` alone, because a
- * `settings.json` or `tasks.json` elsewhere is an ordinary name.
+ * The files their tool reads as JSON with comments, where `//` and `/* *\/` are valid: names VS Code opens as
+ * `jsonc`, each checked against the parser of the tool that reads it. VS Code's own settings files count under
+ * `.vscode/` alone, because a `settings.json` or `tasks.json` elsewhere is an ordinary name.
  */
 const JSONC_PATHS = [
   /\.jsonc$/i,
@@ -44,11 +44,16 @@ const JSONC_PATHS = [
   /(?:^|\/)\.?devcontainer\.json$/i,
   /(?:^|\/)(?:babel\.config|\.babelrc|\.eslintrc|typedoc)\.json$/i,
   /(?:language-configuration|icon-theme|color-theme)\.json$/i,
-  /(?:^|\/)(?:\.vscode|\.github\/hooks)\/[^/]+\.json$/i,
+  /(?:^|\/)\.vscode\/[^/]+\.json$/i,
 ]
 
 export function isJsonc(path: string): boolean {
   return JSONC_PATHS.some(p => p.test(path))
+}
+
+/** ESLint strips the comments of its `.eslintrc.json` and parses the rest strictly, so a trailing comma breaks it. */
+export function allowsTrailingComma(path: string): boolean {
+  return !/(?:^|\/)\.eslintrc\.json$/i.test(path)
 }
 
 /** A JSON string, kept as it is, or a comment, blanked; one pass, so `//` inside a string stays text. */
@@ -60,10 +65,11 @@ const STRING_OR_TRAILING_COMMA = /("(?:\\.|[^"\\])*")|,(?=\s*[}\]])/g
 /** Every character but a line break as a space, so a parse error still names the right line and column. */
 const blank = (text: string): string => text.replace(/[^\n]/g, ' ')
 
-/** A JSON-with-comments text as plain JSON: comments and trailing commas blanked, every position kept. */
-export function jsoncText(text: string): string {
+/** A JSON-with-comments text as plain JSON: comments, and trailing commas its tool takes, blanked, every position kept. */
+export function jsoncText(text: string, trailingCommas = true): string {
   const keepString = (m: string, str: string | undefined): string => str ?? blank(m)
-  return text.replace(STRING_OR_COMMENT, keepString).replace(STRING_OR_TRAILING_COMMA, keepString)
+  const bare = text.replace(STRING_OR_COMMENT, keepString)
+  return trailingCommas ? bare.replace(STRING_OR_TRAILING_COMMA, keepString) : bare
 }
 
 /**

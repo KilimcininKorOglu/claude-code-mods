@@ -1,6 +1,6 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, ProcessRunResult, Register, ToolCallResult } from 'claude-code'
-import { bareError, chartFiles, denyText, doneLines, doneLog, envError, failsClosed, goneLines, goneLog, isGuarded, isJsonc, isMissingTool, isSpawnMissing, isUnparsed, jsoncText, jsonError, kindOf, logText, modeOf, noteText, openNote, pythonCode, pythonError, sectionKey, shownPath, sidebarLines, templateLines, templateLog, type Kind, type Line, type Mode } from './parse'
+import { allowsTrailingComma, bareError, chartFiles, denyText, doneLines, doneLog, envError, failsClosed, goneLines, goneLog, isGuarded, isJsonc, isMissingTool, isSpawnMissing, isUnparsed, jsoncText, jsonError, kindOf, logText, modeOf, noteText, openNote, pythonCode, pythonError, sectionKey, shownPath, sidebarLines, templateLines, templateLog, type Kind, type Line, type Mode } from './parse'
 
 const ENABLED_KEY = 'enabled'
 const MODE_KEY = 'mode'
@@ -118,7 +118,7 @@ async function checkFile($: EngineInterface, state: State, kind: Kind, path: str
   const text = await fileText($, state, path)
   if (text === undefined) return UNREAD
   if (kind === 'env') return envError(text)
-  return jsonError(isJsonc(path) ? jsoncText(text) : text)
+  return jsonError(isJsonc(path) ? jsoncText(text, allowsTrailingComma(path)) : text)
 }
 
 /**

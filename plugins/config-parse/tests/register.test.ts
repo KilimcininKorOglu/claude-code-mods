@@ -284,6 +284,17 @@ describe('config-parse', () => {
     expect(w.logs).toEqual(['.github/workflows/ci.yml does not parse as YAML: yaml.scanner.ScannerError: mapping values are not allowed here'])
   })
 
+  // ESLint reads this file with `JSON.parse(stripComments(text))`, so a comment passes and a trailing comma fails there.
+  test('a trailing comma in .eslintrc.json is reported, a comment in it is not, and a tsconfig may hold both', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.file = '{\n  // the team rules\n  "root": true\n}'
+    expect((await edit($, '.eslintrc.json')).context).toBe(undefined)
+    w.file = '{\n  // the team rules\n  "root": true,\n}'
+    expect((await edit($, 'tsconfig.json')).context).toBe(undefined)
+    expect((await edit($, '.eslintrc.json')).context?.[0]).toContain('.eslintrc.json does not parse as JSON')
+  })
+
   // Helm's chart layout: every file under `templates/` beside a Chart.yaml is a Go template, no YAML until Helm renders it.
   test('a template of a Helm chart is not parsed, and one written before its Chart.yaml closes once the chart is there', async ($, on) => {
     const w = world(on)

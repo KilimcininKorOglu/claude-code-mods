@@ -35,7 +35,7 @@ describe('parse', () => {
     for (const path of [
       '/a/tsconfig.json', '/a/tsconfig.build.json', '/a/tsconfig-base.json', '/a/jsconfig.json', '/a/.vscode/settings.json',
       '/a/.devcontainer/devcontainer.json', '/a/x.jsonc', '/a/babel.config.json', '/a/.babelrc.json', '/a/.eslintrc.json',
-      '/a/typedoc.json', '/a/language-configuration.json', '/a/themes/dark-color-theme.json', '/a/.github/hooks/lint.json',
+      '/a/typedoc.json', '/a/language-configuration.json', '/a/themes/dark-color-theme.json',
     ]) {
       expect(isJsonc(path), path).toBe(true)
     }
