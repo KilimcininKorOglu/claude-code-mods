@@ -137,10 +137,14 @@ async function withFileText($: EngineInterface, state: State, e: SkillPromptInpu
   return withCurrent(text, body, e.path, names)
 }
 
-/** Records a file the main loop's Read tool read, with the time it was last written. */
-async function recordRead($: EngineInterface, state: State, e: { file_path: string; agentId?: string }, r: ToolCallResult): Promise<void> {
+/**
+ * Records a file the main loop's Read tool read, with the time it was last written. The model's own Edit or
+ * Write of a file it read is no change it does not know of, so that takes the new time too (`isKnown`).
+ */
+async function recordRead($: EngineInterface, state: State, e: { file_path: string; agentId?: string }, r: ToolCallResult, isKnown: boolean): Promise<void> {
   // A subagent's reads live in its own context, so only the main loop's count.
   if (e.agentId !== undefined || r.deny !== undefined || r.isError === true) return
+  if (isKnown && !state.reads.has(e.file_path)) return
   if ((await settingOf($, state)) === false) return
   try {
     const at = await mtimeOf($, e.file_path)
@@ -294,9 +298,21 @@ export const register: Register = on => {
 
   on('tool.call', { tool: 'Read' }, async ($, e, next) => {
     const r = await next(e)
-    await recordRead($, state, e, r)
+    await recordRead($, state, e, r, false)
     return r
   }).catch(($, e, next) => goOn($, state, 'read', next, () => next(e)))
+
+  on('tool.call', { tool: 'Edit' }, async ($, e, next) => {
+    const r = await next(e)
+    await recordRead($, state, e, r, true)
+    return r
+  }).catch(($, e, next) => goOn($, state, 'edit', next, () => next(e)))
+
+  on('tool.call', { tool: 'Write' }, async ($, e, next) => {
+    const r = await next(e)
+    await recordRead($, state, e, r, true)
+    return r
+  }).catch(($, e, next) => goOn($, state, 'write', next, () => next(e)))
 
   on('prompt.attachment', { type: 'instructions' }, async ($, e, next) => {
     if ((await settingOf($, state)) !== false) await recordRules($, state, e.text)

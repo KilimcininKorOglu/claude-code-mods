@@ -174,6 +174,8 @@ const PATHS: Record<string, string> = { 'rules-skill': SKILL_FILE, review: COMMA
 const call = async ($: Engine, skill: string, text: string, path = PATHS[skill], frontmatter: Record<string, string> = {}) =>
   (await $.skill.prompt({ skill, text, frontmatter, ...(path === undefined ? {} : { path }) })).text
 const read = ($: Engine, path: string, agentId?: string) => $.tool.call({ tool: 'Read', file_path: path, ...(agentId === undefined ? {} : { agentId }) } as never)
+/** The model's own change of a file, through the Edit or the Write tool. */
+const change = ($: Engine, tool: 'Edit' | 'Write', path: string, text: string) => $.tool.call({ tool, file_path: path, old_string: '', content: text, new_string: text } as never)
 const attach = ($: Engine, text: string, more: Record<string, unknown> = {}) => $.prompt.attachment({ type: 'instructions', text, origin: { kind: 'engine' }, ...more } as never)
 const prompt = ($: Engine, text = 'go') => $.prompt.submit({ text, origin: { kind: 'composer' }, wait: false })
 
@@ -246,6 +248,23 @@ describe('context-restore', () => {
     expect(await call($, 'review', text, COMMAND_FILE, { arguments: 'branch' })).toBe(text)
     expect(w.logs).toEqual([])
   })
+
+  for (const tool of ['Edit', 'Write'] as const) {
+    test(`a file the model read and then changed with ${tool} is not named, and a later change of it from outside is`, async ($, on) => {
+      const w = world(on)
+      const ssrf = `${SKILL_DIR}/subcommands/ssrf.md`
+      const unread = `${SKILL_DIR}/subcommands/unread.md`
+      w.files.set(ssrf, { text: 'Check fetch calls.', mtimeMs: T0 - 5 })
+      await started($)
+      await read($, ssrf)
+      await change($, tool, ssrf, 'Check fetch calls and redirects.')
+      await change($, tool, unread, 'New.')
+      expect(await call($, 'rules-skill', SKILL)).toBe(SKILL)
+      w.files.set(ssrf, { text: 'Check everything.', mtimeMs: T0 + 10 })
+      w.files.set(unread, { text: 'Newer.', mtimeMs: T0 + 10 })
+      expect((await call($, 'rules-skill', SKILL)).endsWith('read them again before you use them: subcommands/ssrf.md')).toBe(true)
+    })
+  }
 
   test('a skill call names the files of its directory the model read and that changed since, until they are read again', async ($, on) => {
     const w = world(on)
