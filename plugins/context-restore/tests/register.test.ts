@@ -744,8 +744,33 @@ describe('context-restore', () => {
     expect(w.notes[0]?.[0]?.endsWith('\n\nUse parameters, always.')).toBe(true)
   })
 
-  // Measured: with the first prompt after each of these the engine itself sends every rules file that changed before it.
-  for (const source of ['resume', 'fork', 'compact'] as const) {
+  // Measured: the engine sends no rules file with a fork, and never one it loaded on demand again.
+  for (const [source, type] of [['fork', 'instructions'], ['fork', 'nested_memory'], ['compact', 'nested_memory']] as const) {
+    test(`a rules file from ${type} that changed before a ${source} reaches the model after it, once`, async ($, on) => {
+      const w = world(on)
+      await started($)
+      await attach($, `Contents of ${RULES_FILE}:\n\nUse parameters.`, { type })
+      w.files.set(RULES_FILE, { text: 'Use parameters, always.', mtimeMs: T0 + 10 })
+      await $.classic.SessionStart({ source } as never)
+      await prompt($)
+      await prompt($)
+      expect(w.notes.map(n => n.map(t => t.split('\n\n').at(-1)))).toEqual([['Use parameters, always.'], []])
+    })
+  }
+
+  test('a resume drops a rules file the conversation before it loaded on demand', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await attach($, `Contents of ${RULES_FILE}:\n\nUse parameters.`, { type: 'nested_memory' })
+    await $.classic.SessionStart({ source: 'resume' } as never)
+    await prompt($)
+    w.files.set(RULES_FILE, { text: 'Use parameters, always.', mtimeMs: T0 + 10 })
+    await prompt($)
+    expect(w.notes).toEqual([[], []])
+  })
+
+  // Measured: with the first prompt after each of these the engine itself sends the other rules files that changed before it.
+  for (const source of ['resume', 'compact'] as const) {
     test(`a rules file that changed before a ${source} is not sent again, and one that changes after it is`, async ($, on) => {
       const w = world(on)
       await started($)
