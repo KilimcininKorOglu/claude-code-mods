@@ -65,6 +65,8 @@ type World = {
   git: (e: { argv: readonly string[]; init?: { cwd?: string } }) => unknown
   /** Called when a request to api.github.com waits for its answer. */
   reached?: () => void
+  /** The time limit of every request to api.github.com; the engine's own is 30 s when a request names none. */
+  limits: (number | undefined)[]
 }
 
 /** macOS reaches /tmp through a link to /private/tmp. */
@@ -149,7 +151,7 @@ async function githubAnswer(w: World, url: string) {
 }
 
 function world(on: On): World {
-  const w: World = { urls: [], logs: [], fails: false, holdUntil: 1, held: [], readFails: false, storeFails: false, files: new Map(), store: new Map(), toolFails: false, registerFails: false, commands: [], startFails: false, setFails: false, bashFails: false, stats: [], statDown: false, statWithheld: false, fetchRejects: false, existsFails: false, git: e => gitAnswer(e.argv, e.init?.cwd) }
+  const w: World = { urls: [], limits: [], logs: [], fails: false, holdUntil: 1, held: [], readFails: false, storeFails: false, files: new Map(), store: new Map(), toolFails: false, registerFails: false, commands: [], startFails: false, setFails: false, bashFails: false, stats: [], statDown: false, statWithheld: false, fetchRejects: false, existsFails: false, git: e => gitAnswer(e.argv, e.init?.cwd) }
   on('process.run', (_, e) => w.git(e) as never)
   on('store.get', (_, e) => {
     if (w.storeFails) throw new Error('the store is not readable')
@@ -160,7 +162,10 @@ function world(on: On): World {
   on('session.root', () => ({ value: w.root ?? w.startedIn ?? ROOT }))
   on('command.register', (_, e) => registerAnswer(w, e.name))
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
-  on('http.fetch', (_, e) => githubAnswer(w, e.url))
+  on('http.fetch', (_, e) => {
+    w.limits.push(e.init?.timeoutMs)
+    return githubAnswer(w, e.url)
+  })
   on('fs.exists', (_, e) => existsAnswer(w, e.path))
   on('fs.stat', (_, e) => statAnswer(w, e.path, e.resolve === true))
   on('fs.read', (_, e) => readAnswer(w, e.path))
@@ -335,6 +340,14 @@ describe('action-pin', () => {
       `${WORKFLOW} uses actions by a moving ref: actions/checkout@v4 → ${SHA}`,
       `${WORKFLOW} uses actions by a moving ref: actions/checkout@v4 → ${SHA}`,
     ])
+  })
+
+  test('a GitHub that does not answer holds an edit for ten seconds at most', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await edit($, WORKFLOW, '', '  - uses: actions/checkout@v4\n  - uses: actions/cache@v4')
+    expect(w.limits).toHaveLength(2)
+    for (const limit of w.limits) expect(limit ?? Infinity).toBeLessThanOrEqual(10_000)
   })
 
   test('a lookup whose request fails is logged once, and the note still asks for a pin', async ($, on) => {

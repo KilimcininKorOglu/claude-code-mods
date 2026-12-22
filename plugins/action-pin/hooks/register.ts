@@ -10,6 +10,9 @@ const USAGE = 'expects nothing (the status), on, off or mode note | deny'
 /** The GitHub API answers the plain SHA of a ref with this Accept header. */
 const HEADERS = { Accept: 'application/vnd.github.sha', 'User-Agent': 'action-pin' }
 
+/** How long one lookup may take: the edit waits for it, and the note asks for the pin without a SHA too. */
+const LOOKUP_MS = 10_000
+
 /**
  * The on/off setting and the mode as the store held them at the last read, the SHAs already resolved in
  * this session, so one workflow does not ask GitHub twice, the refs the model is owed a note for, the last
@@ -67,7 +70,7 @@ async function resolveSha($: EngineInterface, state: State, use: Unpinned): Prom
   if (known !== undefined) return known
   const url = commitUrl(use.action, use.ref)
   if (url === undefined) throw new Error(`${key} is not a ref of a GitHub repository`)
-  const r = await $.http.fetch(url, { headers: HEADERS })
+  const r = await $.http.fetch(url, { headers: HEADERS, timeoutMs: LOOKUP_MS })
   if (!r.ok) throw new Error(`api.github.com answered HTTP ${r.status} for ${key}`)
   const sha = r.text.trim()
   if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error(`api.github.com answered no commit for ${key}`)
