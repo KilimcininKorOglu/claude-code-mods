@@ -63,11 +63,15 @@ export function jsoncText(text: string): string {
   return text.replace(STRING_OR_COMMENT, keepString).replace(STRING_OR_TRAILING_COMMA, keepString)
 }
 
-/** A setting line of a .env file: `KEY=value`, or a bare `KEY` with an optional comment, `export` in front. */
-const ENV_LINE = /^\s*(export\s+)?[A-Za-z_][A-Za-z0-9_]*\s*(?:=|#|$)/
+/**
+ * A setting line of a .env file: `KEY=value`, or a bare `KEY` with an optional comment, `export` in front. A
+ * key may hold a dot or a hyphen and start with a digit (`spring.profile`, `my-key`), which python-dotenv and
+ * Compose take, though a shell does not.
+ */
+const ENV_LINE = /^\s*(export\s+)?[\w.-]+\s*(?:=|#|$)/
 
 /** A setting whose value starts with a quote after `=` and spaces, which python-dotenv reads across lines. */
-const QUOTED = /^\s*(?:export\s+)?[A-Za-z_][A-Za-z0-9_]*\s*=[ \t]*(["'])/
+const QUOTED = /^\s*(?:export\s+)?[\w.-]+\s*=[ \t]*(["'])/
 
 /**
  * The rest of a quoted value through its closing quote, read from where the quote opened. A backslash

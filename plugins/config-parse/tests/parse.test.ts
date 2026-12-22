@@ -43,7 +43,15 @@ describe('parse', () => {
   test('finds the first line of a .env file that is not a setting', async () => {
     expect(envError('# note\n\nA=1\nexport B=2\nC =3\n')).toBe(undefined)
     expect(envError('A=1\nthis is prose\n')).toBe('line 2 is not a setting: this is prose')
-    expect(envError('1BAD=2')).toBe('line 1 is not a setting: 1BAD=2')
+    // The shape of another format, a shell's test and a key python-dotenv and Compose both refuse.
+    for (const line of ['A: 1', '[section]', 'if [ -n "$A" ]; then', 'A B=1']) expect(envError(line), line).toBe(`line 1 is not a setting: ${line}`)
+  })
+
+  // python-dotenv reads a key as every character up to `=`, `#` or a space; Compose takes letters, digits, `_`, `.` and `-`.
+  test('takes a .env key with a dot, a hyphen or a digit in front as a setting, its quoted value too', () => {
+    expect(envError('spring.profile=dev\nmy-key=1\n2FA_SECRET=x\nexport a.b-c\n')).toBe(undefined)
+    expect(envError('log.format="two words\nmore words"\nB=1\n')).toBe(undefined)
+    expect(envError('my-key="open\n')).toBe('line 1 opens a quote that is never closed')
   })
 
   // python-dotenv's parse_binding reads a key with no `=` as a setting with no value, then an optional
