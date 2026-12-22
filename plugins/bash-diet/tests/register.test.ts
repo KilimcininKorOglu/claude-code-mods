@@ -250,8 +250,9 @@ function world(on: On): World {
     return {}
   })
   // A non-zero exit is an error result whose text is `Exit code N` and the output, as the engine answers.
-  on('tool.call', { tool: 'Bash' }, (_, e) => {
+  on('tool.call', { tool: 'Bash' }, async (_, e) => {
     w.ran.push(e.command)
+    await passPark(w, `run:${e.command}`)
     if (w.failsBeneath === true) throw new Error('the command failed beneath')
     if (w.malformed === true) return { result: { stdout: null, stderr: 'warning: noise', interrupted: false }, text: 'warning: noise' } as never
     if (w.stopped === true) return stoppedAnswer(w.stdout) as never
@@ -790,6 +791,17 @@ describe('bash-diet', () => {
     expect((await $.command.run(run('trust'))).text).toBe('there is no .bash-diet/filters.json in this repository')
   })
 
+  // The file of a cloned repository is read before anybody trusted it.
+  test('an untrusted rule file full of mistakes writes one short line with no escape sequence', async ($, on) => {
+    const w = world(on)
+    await started($)
+    put(w, PROJECT_RULES, JSON.stringify({ filters: Object.fromEntries(Array.from({ length: 500 }, (_, i) => [`r${i}\u001b[2J\n`, { colour: true }])) }))
+    await bash($, 'git status')
+    expect(w.logs).toHaveLength(1)
+    expect(w.logs[0]).not.toMatch(/\p{Cc}/u)
+    expect(w.logs[0]?.length).toBeLessThan(1100)
+  })
+
   test('each shrunk result is recorded in the day\'s file, and gain and cost report over the records', async ($, on) => {
     const w = world(on)
     await started($)
@@ -818,7 +830,7 @@ describe('bash-diet', () => {
     w.stdout = NOISY
     await bash($, './build.sh')
     expect((w.files.get(file) ?? '').split('\n')).toEqual([before, expect.stringContaining('"family":"other"')])
-    expect(w.gains.at(-1)).toMatch(/^2 result\(s\) shrunk/)
+    expect((await $.command.run(run(''))).text).toMatch(/^on · 2 result\(s\) shrunk/)
     expect(w.logs).toEqual([])
   })
 
@@ -1343,7 +1355,7 @@ describe('bash-diet', () => {
     const second = stdoutOf(await bash($, './build.sh'))
     // Yesterday's record, today's, the result shrunk while the file could not be read, and this one.
     const raw = 2 * old.raw + 2 * NOISY.length, shown = 2 * old.shown + first.length + second.length
-    expect(w.gains.at(-1)).toBe(`4 result(s) shrunk · ${savingText(raw, shown)}`)
+    expect((await $.command.run(run(''))).text).toBe(`on · 4 result(s) shrunk · ${savingText(raw, shown)}`)
     await bash($, './build.sh')
     const kept = (w.files.get(today) ?? '').split('\n').filter(l => l !== '').map(l => JSON.parse(l) as Record<string, unknown>)
     expect(kept).toHaveLength(3)
@@ -1365,7 +1377,7 @@ describe('bash-diet', () => {
     w.stdout = NOISY
     await bash($, './build.sh')
     // Yesterday's record, today's and this one.
-    expect(w.gains.at(-1)).toMatch(/^3 result\(s\) shrunk/)
+    expect((await $.command.run(run(''))).text).toMatch(/^on · 3 result\(s\) shrunk/)
     const kept = (w.files.get(today) ?? '').split('\n').filter(l => l !== '').map(l => JSON.parse(l) as Record<string, unknown>)
     expect(kept).toHaveLength(2)
     expect(kept[0]).toEqual(old)
@@ -1395,9 +1407,9 @@ describe('bash-diet', () => {
     expect(kept).toHaveLength(3)
   })
 
-  // AGENTS.md rule 2: the sidebar decides where a line goes, never whether. A pane that does not take the
-  // section gets the line in the transcript, only when its text changed; the status line is never used.
-  withSidebar('an open pane takes the saving, and a closed one gets it in the transcript once per change, never on the status line', async ($, on) => {
+  // AGENTS.md rule 2: the sidebar decides where a line goes, never whether. While the pane does not take the
+  // section, the transcript gets the line only when a discrete state changed: a count that grows adds none.
+  withSidebar('an open pane takes the saving, and a closed one gets it in the transcript once until /clear or an off and on', async ($, on) => {
     const w = world(on)
     const bar: Bar = { open: true, sections: [] }
     seatSidebar(on, bar)
@@ -1409,10 +1421,36 @@ describe('bash-diet', () => {
     bar.open = false
     await bash($, './build.sh')
     expect(w.gains).toEqual([expect.stringMatching(/^2 result\(s\) shrunk/)])
-    // The status command draws the same gain again: no second line.
+    // A higher count and the status command draw the gain again: no second line.
+    await bash($, './build.sh')
     await $.command.run(run(''))
     expect(w.gains).toHaveLength(1)
+    await $.command.run(run('off'))
+    await $.command.run(run('on'))
+    expect(w.gains.slice(1)).toEqual([expect.stringMatching(/^3 result\(s\) shrunk/)])
+    await $.classic.SessionStart({ source: 'clear', session_id: 's2' } as never)
+    expect(w.gains).toHaveLength(2)
+    await bash($, './build.sh')
+    expect(w.gains.slice(2)).toEqual([expect.stringMatching(/^1 result\(s\) shrunk/)])
     expect(w.statuses).toEqual([])
+  })
+
+  // AGENTS.md rules 3 and 13: a command that ends after /clear, as a background subagent's can, belongs to the
+  // conversation it was started in, so it changes no count and no record of the new one.
+  test('a command that ends after /clear is filtered, and counted in neither conversation', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.stdout = NOISY
+    const held = park(w, 'run:./build.sh')
+    const late = bash($, './build.sh')
+    await held.reached
+    w.sid = 's2'
+    await $.classic.SessionStart({ source: 'clear', session_id: 's2' } as never)
+    held.release()
+    expect(stdoutOf(await late)).toBe('step\nretrying (×40)\ndone')
+    expect((await $.command.run(run(''))).text).toBe('on · no Bash result shrunk yet')
+    expect([...w.files.keys()].filter(k => k.startsWith(GAIN_DIR))).toEqual([])
+    expect(w.gains).toEqual([])
   })
 
   // AGENTS.md rule 1: off clears the section at once and draws nothing until on; rule 6: an off another

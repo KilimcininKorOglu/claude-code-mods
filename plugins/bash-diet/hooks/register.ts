@@ -4,7 +4,7 @@ import { BUILTIN_RULES } from './builtin-rules'
 import { withEnv, withFlags } from './command'
 import { rulesOf, type Rule } from './dsl'
 import { catFailure, correctionsOf, discoverText, finish, learnFile, learnText, scan, scannerOf, unreadText, type BashCall } from './history'
-import type { FilterResult } from './filters/common'
+import { cutLine, type FilterResult } from './filters/common'
 import { dayOf, gainFileName, gainReport, linesOfRecords, recordsOf, staleGainFiles, type GainRecord } from './gain'
 import { failureOf, isAborted, isStopped, joined, persistedPathOf, planFor, replaces, runFilter, StoppedCall, type Plan } from './pipeline'
 import { PLAYWRIGHT_TOOL, resultWithoutEcho } from './playwright'
@@ -16,6 +16,9 @@ const ENABLED_KEY = 'enabled'
 const EXCLUDES_KEY = 'excludes'
 /** The SHA-256 each trusted project rule file had when the person trusted it, by path. */
 const TRUSTED_KEY = 'trusted'
+
+/** The longest list of a rule file's mistakes, because a cloned repository's file may hold any number. */
+const MISTAKES_SHOWN = 1000
 
 /** Keys of a Bash record that point at the engine's own copy of the unfiltered output. */
 const PERSISTED_KEYS = ['persistedOutputPath', 'persistedOutputSize', 'rawOutputPath'] as const
@@ -43,8 +46,10 @@ type State = {
   places?: Places
   /** The read of the places in flight, which a second caller waits for instead of reading again. */
   locating?: Promise<Located>
-  /** The gain line last written to the transcript while the sidebar did not take it. */
-  logged?: string
+  /** Moves on when another conversation begins, so a call started before it is not counted in the new one. */
+  epoch: number
+  /** Whether the transcript has the gain line of this conversation, written while the sidebar did not take it. */
+  told: boolean
   /** True when this conversation started while the mod was off, so the model has not read the note yet. */
   noteOwed?: boolean
 }
@@ -55,6 +60,8 @@ type State = {
  */
 type Call = {
   stopped: () => boolean
+  /** The conversation the command was started in, as `State.epoch` counted it. */
+  epoch: number
   /** The full-output file this call made; one that was there before stays. */
   full?: string
   record?: GainRecord
@@ -136,19 +143,21 @@ function wasCut(err: unknown, call?: Call): boolean {
   return err instanceof AggregateError && err.errors.some(e => isAborted(errorText(e)))
 }
 
+/** Whether the call's conversation was left, as when a background subagent's command ends after a `/clear`. */
+const isLeft = (state: State, call: Call): boolean => call.epoch !== state.epoch
+
 /** Throws StoppedCall when the person's Escape threw the call away, so nothing more is written for it. */
 function goOnUnlessStopped(call: Call): void {
   if (call.stopped()) throw new StoppedCall()
 }
 
 /**
- * The session's gain in the shared sidebar while the mod is on. A pane that does not take it gets the same
- * line in the transcript, only when its text changed since the last line written there, so a redraw of an
- * unchanged gain adds nothing; a start with nothing shrunk writes nothing.
+ * The session's gain in the shared sidebar while the mod is on. Where the pane does not take it, the
+ * transcript gets the line once, at the first saving: the numbers grow with nearly every command, so a line
+ * for each would bury the conversation. `/clear`, a resume, a fork and an off and on begin it again.
  */
 async function showGain($: EngineInterface, state: State, call?: Call): Promise<void> {
   if (!state.enabled) return
-  const text = sessionText(state.calls, state.rawChars, state.shownChars)
   try {
     const taken = await $.sidebar.set({
       consumer: 'bash-diet',
@@ -164,16 +173,16 @@ async function showGain($: EngineInterface, state: State, call?: Call): Promise<
     // sidebar mod is not installed, and the transcript carries the gain.
     if (call !== undefined && wasCut(err, call)) throw new StoppedCall()
   }
-  if (text === (state.logged ?? sessionText(0, 0, 0))) return
+  if (state.told || state.calls === 0) return
   // A transcript line cannot be taken back, so a call the person threw away writes none.
   if (call !== undefined) goOnUnlessStopped(call)
-  state.logged = text
-  $.ui.log(text)
+  state.told = true
+  $.ui.log(sessionText(state.calls, state.rawChars, state.shownChars))
 }
 
-/** Clears the section and forgets the last transcript line, so the gain is written again once the mod is on. */
+/** Clears the section and forgets the transcript line, so the gain is written again once the mod is on. */
 async function hideGain($: EngineInterface, state: State): Promise<void> {
-  state.logged = undefined
+  state.told = false
   try {
     await $.sidebar.clear({ consumer: 'bash-diet', key: 'session' })
   } catch (err) {
@@ -201,7 +210,10 @@ const NEW_CONVERSATION: readonly string[] = ['clear', 'resume', 'fork']
  * event's, because $.session.id() still answers the conversation left behind on a resume and a fork.
  */
 async function followSession($: EngineInterface, state: State, sessionId: string): Promise<void> {
-  Object.assign(state, { calls: 0, rawChars: 0, shownChars: 0, records: [], seeded: false, logged: undefined })
+  state.epoch += 1
+  // A read of the records of the conversation left behind ends first, so what it adds is dropped below.
+  await state.seeding
+  Object.assign(state, { calls: 0, rawChars: 0, shownChars: 0, records: [], seeded: false, told: false })
   if (state.gain !== undefined) state.gain = { ...state.gain, sessionId }
   if (!state.enabled) return
   await seedGain($, state)
@@ -374,10 +386,24 @@ const previewStays = (out: Output, filtered: FilterResult, text: string, before:
   out.persisted !== undefined && filtered.redacted !== true && text.length >= before.length
 
 /**
- * Filters one call's result, keeps its full output when something was left out, and counts the gain. Each
- * step first checks that the person's Escape did not throw the call away, and notes in `call` what it
- * changed, so a cut found later takes back exactly this call's share.
+ * Counts one shrunk result and draws the gain. Each step first checks that the person's Escape did not
+ * throw the call away, and notes in `call` what it changed, so a cut found later takes back exactly this
+ * call's share. A call whose conversation was left is counted nowhere.
  */
+async function count($: EngineInterface, state: State, call: Call, family: string, raw: number, shown: number): Promise<void> {
+  await seedGain($, state)
+  goOnUnlessStopped(call)
+  await recordGain($, state, call, family, raw, shown)
+  goOnUnlessStopped(call)
+  if (isLeft(state, call)) return
+  state.calls += 1
+  state.rawChars += raw
+  state.shownChars += shown
+  call.counted = { raw, shown }
+  await showGain($, state, call)
+}
+
+/** Filters one call's result, keeps its full output when something was left out, and counts the gain. */
 async function shrink($: EngineInterface, state: State, call: Call, command: string, plan: Plan, flagged: boolean, r: ToolCallResult<'Bash'>): Promise<ToolCallResult<'Bash'>> {
   const out = await outputOf($, r)
   if (out === undefined) return r
@@ -390,15 +416,7 @@ async function shrink($: EngineInterface, state: State, call: Call, command: str
   if (text === undefined) return r
   const before = unfiltered(r, out)
   if (previewStays(out, filtered, text, before)) return r
-  await seedGain($, state)
-  goOnUnlessStopped(call)
-  await recordGain($, state, call, plan.family, before.length, text.length)
-  goOnUnlessStopped(call)
-  state.calls += 1
-  state.rawChars += before.length
-  state.shownChars += text.length
-  call.counted = { raw: before.length, shown: text.length }
-  await showGain($, state, call)
+  await count($, state, call, plan.family, before.length, text.length)
   return shaped(r, out, text)
 }
 
@@ -425,12 +443,12 @@ async function writeDay($: EngineInterface, state: State, g: Gain, at: number): 
 async function takeBack($: EngineInterface, state: State, call: Call): Promise<void> {
   try {
     const { record, counted, full } = call
-    if (record !== undefined && state.gain !== undefined) {
+    if (record !== undefined && state.gain !== undefined && !isLeft(state, call)) {
       dropRecord(state, record)
       await writeDay($, state, state.gain, record.at)
     }
     if (full !== undefined) await removeAll($, [full])
-    if (counted === undefined) return
+    if (counted === undefined || isLeft(state, call)) return
     state.calls -= 1
     state.rawChars -= counted.raw
     state.shownChars -= counted.shown
@@ -533,6 +551,7 @@ async function recordGain($: EngineInterface, state: State, call: Call, family: 
   try {
     const at = await $.clock.now()
     goOnUnlessStopped(call)
+    if (isLeft(state, call)) return
     record = { at, project: g.project, family, raw, shown }
     state.records.push(record)
     await writeDay($, state, g, at)
@@ -753,7 +772,7 @@ async function refreshFile($: EngineInterface, f: RuleFile): Promise<void> {
   const text = await $.fs.read(f.path)
   const compiled = rulesOf(text, f.source)
   Object.assign(f, { mtimeMs, hash: await sha256Of(text), rules: compiled.rules })
-  if (compiled.errors.length > 0) $.ui.log(`${f.shown}: ${compiled.errors.join('; ')}`)
+  if (compiled.errors.length > 0) $.ui.log(`${f.shown}: ${cutLine(compiled.errors.join('; '), MISTAKES_SHOWN)}`)
 }
 
 const isTrusted = (state: State, f: RuleFile): boolean => f.source === 'global' || (f.hash !== undefined && state.trusted[f.path] === f.hash)
@@ -872,7 +891,6 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
   return (await subcommand($, state, word, rest)) ?? USAGE
 }
 
-/** Filters one Bash call; everything the plan leaves alone runs as the model wrote it. */
 /** The `next` of a tool call hook: its signal aborts when the person's Escape throws the call away. */
 type Next = ((e: ToolCallInput) => Promise<ToolCallResult<'Bash'>>) & { readonly signal: AbortSignal }
 
@@ -883,10 +901,11 @@ async function filterCall($: EngineInterface, state: State, e: ToolCallInput & {
   const plan = state.enabled ? planFor(e.command, await activeRules($, state)) : undefined
   if (plan === undefined || (plan.target !== undefined && isExcluded(state.excludes, plan.target.words))) return next(e)
   const command = await withPlanFlags($, e.command, plan)
+  const { epoch } = state
   const r = await next(command === e.command ? e : { ...e, command })
   // An off that came while the command ran (the command is immediate) leaves its result alone.
   if (!state.enabled) return r
-  return shrunk($, state, { stopped: () => next.signal.aborted }, e.command, plan, command !== e.command, r)
+  return shrunk($, state, { stopped: () => next.signal.aborted, epoch }, e.command, plan, command !== e.command, r)
 }
 
 /**
@@ -912,7 +931,7 @@ async function shrunk($: EngineInterface, state: State, call: Call, command: str
 }
 
 export const register: Register = on => {
-  const state: State = { enabled: true, excludes: [], calls: 0, rawChars: 0, shownChars: 0, lastErrors: new Map(), files: [], trusted: {}, records: [], seeded: false }
+  const state: State = { enabled: true, excludes: [], calls: 0, rawChars: 0, shownChars: 0, lastErrors: new Map(), files: [], trusted: {}, records: [], seeded: false, told: false, epoch: 0 }
 
   // The command is registered before the settings and the places are read, so a store that does not answer
   // does not keep it from being registered. A mod that is off reads nothing more: no git, no pruning, no
