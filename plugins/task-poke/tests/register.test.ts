@@ -75,6 +75,8 @@ type World = {
   submitFails?: true
   /** When set, the engine answers a submitted prompt only once this settles. */
   held?: Promise<void>
+  /** When set, the engine answers its task list only once this settles. */
+  listHeld?: Promise<void>
   /** The mod sends its poke from a timer, so a test settles this clock before it reads what was sent. */
   clock: MockClock
   logs: string[]
@@ -108,11 +110,13 @@ function world(on: On, env: Record<string, string> = {}, store: Record<string, u
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('session.messages', () => ({ value: messages }))
-  on('tool.call', (_, e) => {
+  on('tool.call', async (_, e) => {
     if (e.tool !== 'TaskList') throw new Error(`the world answers TaskList only, not ${e.tool}`)
     w.listCalls += 1
-    if (w.taskRows === undefined) return { deny: w.listDeny }
-    return { result: { tasks: w.taskRows.map(r => ({ ...r, subject: r.id, blockedBy: [] })) }, text: '' }
+    const rows = w.taskRows
+    await w.listHeld
+    if (rows === undefined) return { deny: w.listDeny }
+    return { result: { tasks: rows.map(r => ({ ...r, subject: r.id, blockedBy: [] })) }, text: '' }
   })
   on('ui.log', (_, e) => {
     w.logs.push(e.text)
@@ -235,6 +239,31 @@ describe('task-poke', () => {
       expect(w.submitted.filter(t => t !== 'go on'), name).toEqual([])
       expect((await $.command.run(run(''))).text, name).toContain('0/99 pokes')
     }
+  })
+
+  test('a list still read when the conversation changes is not the list of the new one', async ($, on) => {
+    const w = world(on)
+    on('classic.SessionStart', () => ({}))
+    let release = (): void => undefined
+    w.listHeld = new Promise<void>(resolve => {
+      release = resolve
+    })
+    w.taskRows = [{ id: '1', status: 'pending' }]
+    await $.session.start(session)
+    const ended = $.turn.complete(turn())
+    await w.clock.settle()
+    expect(w.listCalls).toBe(1)
+    await $.classic.SessionStart(sessionSwitch('clear'))
+    await $.prompt.submit(typed())
+    release()
+    await ended
+    await w.clock.settle()
+    expect(w.submitted).toEqual(['go on'])
+    // The new conversation has no task and its list cannot be read: nothing of the old one answers for it.
+    w.taskRows = undefined
+    await $.turn.complete(turn())
+    await w.clock.settle()
+    expect(w.submitted).toEqual(['go on'])
   })
 
   test('a poke dropped after the mod was turned off leaves no line', async ($, on) => {

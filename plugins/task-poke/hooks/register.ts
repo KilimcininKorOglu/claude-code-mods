@@ -62,6 +62,8 @@ type State = Count & {
   seen: Map<string, number>
   /** The work a turn's end left on a timer. */
   pending?: Timer
+  /** Counts what ended a turn's end: a reading still in flight then belongs to a state that is over. */
+  epoch: number
 }
 
 /** The limit a `/task-poke limit <word>` argument names, or undefined when it is not one. */
@@ -115,8 +117,9 @@ async function toStream($: EngineInterface, key: string, title: string, text: st
   $.ui.log(text)
 }
 
-/** Takes back the work that waits on the timer, because what it was decided on no longer holds. */
+/** Takes back what the last turn's end decided or still reads, because what it was decided on no longer holds. */
 function cancelPending(state: State): void {
+  state.epoch += 1
   state.pending?.cancel()
   state.pending = undefined
 }
@@ -143,8 +146,8 @@ function later($: EngineInterface, state: State, ms: number, run: () => Promise<
 async function sendPoke($: EngineInterface, state: State, open: number): Promise<void> {
   state.pokes += 1
   state.stopped = false
-  await toCount($, state, open)
-  const sent = await $.prompt.submit({ text: POKE_TEXT, asUser: true })
+  // Together, because the person can speak while the count is drawn, and the poke must not follow that prompt.
+  const [sent] = await Promise.all([$.prompt.submit({ text: POKE_TEXT, asUser: true }), toCount($, state, open)])
   if (sent.drop !== undefined && state.enabled) await toStream($, 'dropped', 'poke dropped', `the poke was dropped: ${sent.drop}`)
 }
 
@@ -305,13 +308,17 @@ async function unreadable($: EngineInterface, state: State, error: string): Prom
  * list is unreadable.
  */
 async function afterTurn($: EngineInterface, state: State): Promise<void> {
+  const epoch = state.epoch
   const messages = await $.session.messages()
-  const reading = readTurn(messages, state.tasks, await engineList($, state))
+  const engine = await engineList($, state)
+  const now = await $.clock.now()
+  if (epoch !== state.epoch) return
+  const reading = readTurn(messages, state.tasks, engine)
   if (!reading.ok) return unreadable($, state, reading.error)
   state.lastError = undefined
   state.tasks = reading.tasks
   // A turn that only waits counts as no stall, so this comes before the stall is tracked.
-  const left = waitLeft(state, await $.clock.now())
+  const left = waitLeft(state, now)
   if (left > 0 && reading.open > 0) return waitForWork($, state, reading.open, left)
   trackStall(state, signatureOf(reading.tasks), workOf(messages))
   if (reading.open === 0) return clearCount($, state)
@@ -326,7 +333,7 @@ export const register: Register = on => {
   // Armed from the start, because a hooks reload in the middle of a conversation gets no SessionStart.
   const state: State = {
     enabled: true, armed: true, max: DEFAULT_MAX_POKES, pokes: 0, stopped: false, tasks: null,
-    movedAt: 0, onlyWords: false, signature: '', background: [], seen: new Map(),
+    movedAt: 0, onlyWords: false, signature: '', background: [], seen: new Map(), epoch: 0,
   }
 
   on('session.start', async ($, e, next) => {
