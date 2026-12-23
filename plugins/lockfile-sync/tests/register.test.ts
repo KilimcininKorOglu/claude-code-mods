@@ -1245,6 +1245,22 @@ describe('lockfile-sync', () => {
     expect(w.logs).toEqual([])
   })
 
+  // The person reads what closed when it closes, also in a finding that keeps another pair.
+  withSidebar('a finding that closes in part says which pair closed and which still stands', async ($, on) => {
+    const w = world(on)
+    const bar: Bar = { open: true, sections: [], cleared: [] }
+    seatSidebar(on, bar)
+    w.files.add(`${ROOT}/Cargo.lock`)
+    w.names = 'M\tpackage.json\nM\tCargo.toml\n'
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m bump' })
+    const key = bar.sections[0]?.key
+    w.names = 'M\tpackage-lock.json\n'
+    w.next = 'ccc'
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m lock' })
+    expect(bar.sections).toEqual([{ key, title: 'lockfiles the commit left out', lines: ['package-lock.json now matches package.json', 'Cargo.toml but not Cargo.lock'] }])
+    expect((await $.command.run(run(''))).text).toBe('on · mode note · Cargo.lock still behind')
+  })
+
   // A turn's end and a Bash call of a background agent may measure at the same time.
   test('two measures that run together close a finding once', async ($, on) => {
     const w = world(on)

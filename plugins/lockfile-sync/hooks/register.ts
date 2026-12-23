@@ -310,6 +310,9 @@ async function toPerson($: EngineInterface, key: string, title: string, lines: L
   $.ui.log(line)
 }
 
+/** The title of a finding's entry while any of its pairs stands. */
+const LEFT_OUT_TITLE = 'lockfiles the commit left out'
+
 /** Drops the sidebar entries of one finding, so a lockfile that caught up leaves no warning behind. */
 async function dropEntry($: EngineInterface, key: string): Promise<void> {
   try {
@@ -367,12 +370,15 @@ function afterOutcomes(open: Open, outcomes: ReadonlyMap<string, Outcome>): Meas
   return after
 }
 
-/** Writes the closing of one finding: what closed each of its pairs, in place of its entry. */
-async function closeOne($: EngineInterface, state: State, { open, ...now }: Measured): Promise<void> {
+/** Writes what closed the pairs of one finding, in place of its entry, with the pairs that still stand after them. */
+async function sayClosed($: EngineInterface, state: State, { open, ...now }: Measured): Promise<void> {
+  if (now.updated.length + now.settled.length === 0) return
   const updated = await shown($, state, open.root, now.updated)
   const settled = await shown($, state, open.root, now.settled)
+  const left = await shown($, state, open.root, now.left)
   await dropEntry($, open.key)
-  await toPerson($, open.key, doneTitle(updated, settled), doneLines(updated, settled), doneLog(updated, settled))
+  const title = left.length === 0 ? doneTitle(updated, settled) : LEFT_OUT_TITLE
+  await toPerson($, open.key, title, [...doneLines(updated, settled), ...sidebarLines(left)], doneLog(updated, settled))
 }
 
 /**
@@ -388,7 +394,7 @@ async function measurePairs($: EngineInterface, state: State, root: string): Pro
   const measured = state.open.filter(o => o.root === root).map(o => afterOutcomes(o, outcomes))
   const leftOf = new Map(measured.map(m => [m.open, m.left]))
   state.open = state.open.map(o => ({ ...o, stale: leftOf.get(o) ?? o.stale })).filter(o => o.stale.length > 0)
-  for (const m of measured) if (m.left.length === 0) await closeOne($, state, m)
+  for (const m of measured) await sayClosed($, state, m)
 }
 
 /**
@@ -531,7 +537,7 @@ async function commitNote($: EngineInterface, state: State, made: Made): Promise
     state.open.push({ key, root, stale: fresh })
     const named = await shown($, state, root, fresh)
     // The note goes to the model, the finding to the person: neither reads the other's channel.
-    await toPerson($, key, 'lockfiles the commit left out', sidebarLines(named), logText(named))
+    await toPerson($, key, LEFT_OUT_TITLE, sidebarLines(named), logText(named))
   }
   return noteText(await shown($, state, root, stale))
 }
