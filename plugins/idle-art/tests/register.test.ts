@@ -24,6 +24,13 @@ type World = {
   duringRead?: () => void
 }
 
+/** The bytes of a small base64 text, and back, to change single bytes of a fixture. */
+const bytesIn = (b64: string): number[] => [...atob(b64)].map(c => c.charCodeAt(0))
+const base64Of = (bytes: number[]): string => btoa(bytes.map(b => String.fromCharCode(b)).join(''))
+
+/** Full blocks of image data in which every three-bit code is 4, the clear code of the smallest code size: 680 a block. */
+const clearCodes = (blocks: number): number[] => Array.from({ length: blocks }, () => [255, ...Array.from({ length: 85 }, () => [0x24, 0x49, 0x92]).flat()]).flat()
+
 /** A clip of one frame, two cells wide, as another window's import leaves it in the store. */
 const WINK = { width: 2, height: 1, delays: [100], frames: [[[['ab', '#ffffff']]]] }
 
@@ -243,6 +250,46 @@ describe('register', () => {
     expect((await $.command.run(run('import ok.gif a'))).text).toMatch(/^cannot save a: .+ The store holds 4 MiB in all; \/idle-art remove <name> frees room\.$/)
     expect(w.store.clips).toBeUndefined()
     expect((await $.command.run(run('list'))).text).toContain('saved clips: none')
+  })
+
+  test('a GIF without its trailer imports, a huge screen costs nothing, and a huge image is refused', async ($, on) => {
+    const w = world(on)
+    const gif = bytesIn(TWO_FRAMES)
+    // Browsers show a GIF whose last byte, the trailer, is missing.
+    w.files.set('/work/no-trailer.gif', base64Of(gif.slice(0, -1)))
+    // The logical screen's width and height stand in bytes 6 to 9: 65,535 by 65,535, which is 17 GB of pixels.
+    w.files.set('/work/screen.gif', base64Of(gif.map((b, i) => (i >= 6 && i < 10 ? 255 : b))))
+    // An image's place and size follow its 0x2c: the first image claims 65,535 by 65,535.
+    const image = gif.indexOf(0x2c)
+    w.files.set('/work/image.gif', base64Of(gif.map((b, i) => (i >= image + 5 && i < image + 9 ? 255 : b))))
+    await $.session.start(start)
+    expect((await $.command.run(run('import no-trailer.gif a'))).text).toContain('saved a: 2 frames, 32×8 cells')
+    expect((await $.command.run(run('import screen.gif b'))).text).toContain('saved b: 2 frames, 16×8 cells')
+    expect((await $.command.run(run('import image.gif c'))).text).toBe('cannot import image.gif: a GIF image of 65535x65535 pixels is too large')
+    expect(w.store.clips).toEqual(['a', 'b'])
+  })
+
+  // The engine unloads a mod whose code holds the hooks worker for about 20 seconds (measured with a 7.6 MB GIF).
+  test('an import gives the worker back between two frames, and within a frame that takes long', async ($, on) => {
+    let clockReads = 0
+    const counted = ((event: string, hook: unknown, ...rest: unknown[]) => {
+      if (event !== 'clock.now') return (on as unknown as (...a: unknown[]) => void)(event, hook, ...rest)
+      return (on as unknown as (...a: unknown[]) => void)(event, (...a: unknown[]) => {
+        clockReads += 1
+        return (hook as (...b: unknown[]) => unknown)(...a)
+      })
+    }) as unknown as On
+    const w = world(counted)
+    w.files.set('/work/two.gif', TWO_FRAMES)
+    await $.session.start(start)
+    clockReads = 0
+    await $.command.run(run('import two.gif two'))
+    expect(clockReads).toBeGreaterThanOrEqual(2)
+    // One image of 4 by 2 pixels whose data is two million clear codes, which draw nothing and never end it.
+    w.files.set('/work/clears.gif', base64Of([...bytesIn(TWO_FRAMES).slice(0, 19), 0x2c, 0, 0, 0, 0, 4, 0, 2, 0, 0, 2].concat(clearCodes(3000), 0, 0x3b)))
+    clockReads = 0
+    expect((await $.command.run(run('import clears.gif clears'))).text).toContain('saved clears: 1 frames')
+    expect(clockReads).toBeGreaterThanOrEqual(3)
   })
 
   test('a word every object answers to is a scene name like any other', async ($, on) => {

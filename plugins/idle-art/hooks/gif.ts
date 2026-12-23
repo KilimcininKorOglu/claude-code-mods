@@ -1,33 +1,25 @@
-/** One composed frame of a GIF: RGBA pixels of the whole logical screen, and how long it shows. */
+/** One composed frame of a GIF: RGBA pixels of the picture as it is read, and how long it shows. */
 export type GifFrame = { rgba: Uint8Array; delayMs: number }
 
+/** A picture's size in pixels. */
+export type Size = { width: number; height: number }
+
 /** The frame control a Graphic Control Extension sets for the next image. */
-type Control = { delayMs: number; transparent: number | null; disposal: number }
+type Control = { delayMs: number; transparent: number; disposal: number }
 
 /** A delay of 0 or 10 ms is played by browsers as 100 ms; so is it here. */
 const MIN_DELAY_MS = 20
 const DEFAULT_DELAY_MS = 100
 /** Stop decoding past this many frames; the store could not hold more anyway. */
 const MAX_FRAMES = 500
+/** The largest single image, in pixels: a few bytes of a broken or hostile file can claim 65,535 by 65,535. */
+const MAX_PIXELS = 50_000_000
+/** How many LZW codes are read between two pauses, about a quarter of a second of work. */
+const PAUSE_CODES = 500_000
 
-const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
-
-/** The bytes of a base64 text, as `$.fs.read(path, { as: 'bytes' })` hands them. */
+/** The bytes of a base64 text, line breaks allowed, as `$.fs.read(path, { as: 'bytes' })` and `base64` hand them. */
 export function bytesOf(base64: string): Uint8Array {
-  const text = base64.replace(/[^A-Za-z0-9+/]/g, '')
-  const out = new Uint8Array(Math.floor((text.length * 3) / 4))
-  let acc = 0
-  let bits = 0
-  let o = 0
-  for (const ch of text) {
-    acc = ((acc << 6) | B64.indexOf(ch)) & 0xffff
-    bits += 6
-    if (bits >= 8) {
-      bits -= 8
-      out[o++] = (acc >> bits) & 0xff
-    }
-  }
-  return out.subarray(0, o)
+  return (Uint8Array as unknown as { fromBase64: (text: string) => Uint8Array }).fromBase64(base64)
 }
 
 class Reader {
@@ -35,6 +27,9 @@ class Reader {
   readonly bytes: Uint8Array
   constructor(bytes: Uint8Array) {
     this.bytes = bytes
+  }
+  isAtEnd(): boolean {
+    return this.pos >= this.bytes.length
   }
   byte(): number {
     const b = this.bytes[this.pos]
@@ -53,209 +48,230 @@ class Reader {
   }
   /** The data sub-blocks up to their zero terminator, joined. */
   blocks(): Uint8Array {
-    const parts: Uint8Array[] = []
+    const from = this.pos
     let total = 0
     for (let n = this.byte(); n !== 0; n = this.byte()) {
-      parts.push(this.take(n))
+      this.pos += n
       total += n
     }
     const out = new Uint8Array(total)
-    let at = 0
-    for (const p of parts) {
-      out.set(p, at)
-      at += p.length
+    for (let at = 0, p = from; at < total; ) {
+      const n = this.bytes[p] as number
+      out.set(this.bytes.subarray(p + 1, p + 1 + n), at)
+      at += n
+      p += n + 1
     }
     return out
   }
 }
 
-function colorTable(r: Reader, packed: number): Uint8Array {
-  return r.take(3 * (1 << ((packed & 7) + 1)))
+/** A color table as one 32-bit RGBA value for each index, black where the table ends early. */
+function colorTable(r: Reader, packed: number): Uint32Array {
+  const n = 1 << ((packed & 7) + 1)
+  const rgb = r.take(3 * n)
+  const out = new Uint32Array(256).fill(0xff000000)
+  for (let i = 0; i < n; i++) out[i] = ((rgb[i * 3] as number) | ((rgb[i * 3 + 1] as number) << 8) | ((rgb[i * 3 + 2] as number) << 16) | 0xff000000) >>> 0
+  return out
 }
 
-/** Reads the variable-width, least-significant-bit-first codes of an LZW stream. */
-class Codes {
-  private pos = 0
-  private acc = 0
-  private bits = 0
-  private readonly data: Uint8Array
-  constructor(data: Uint8Array) {
-    this.data = data
-  }
-  /** The next code of `size` bits, or -1 when the data ends. */
-  next(size: number): number {
-    while (this.bits < size) {
-      const b = this.data[this.pos++]
-      if (b === undefined) return -1
-      this.acc |= b << this.bits
-      this.bits += 8
-    }
-    const code = this.acc & ((1 << size) - 1)
-    this.acc >>>= size
-    this.bits -= size
-    return code
-  }
-}
-
-/** The LZW string table: each code past the roots is a prefix code plus one suffix index. */
-class Table {
-  readonly prefix = new Int16Array(4096).fill(-1)
-  readonly suffix = new Uint8Array(4096)
-  readonly first = new Uint8Array(4096)
-  private readonly stack = new Uint8Array(4096)
+/**
+ * The LZW string table. Every string already stands in the output, so a code is where its string was written
+ * and how long it is, and writing it again is one copy instead of a walk through its prefixes.
+ */
+class Strings {
+  private readonly at = new Uint32Array(4096)
+  private readonly len = new Uint32Array(4096)
+  private readonly out: Uint8Array
   readonly clear: number
-  next = 0
+  private readonly minCodeSize: number
+  /** The code the next new string takes, and the bits a code has now. */
+  private next = 0
   size = 0
-  readonly minCodeSize: number
-  constructor(minCodeSize: number) {
+  /** Where the string of the code before was written, and its length; 0 right after a clear. */
+  private prevAt = 0
+  private prevLen = 0
+  /** How much of the output is written. */
+  o = 0
+  constructor(minCodeSize: number, out: Uint8Array) {
     this.minCodeSize = minCodeSize
     this.clear = 1 << minCodeSize
-    for (let i = 0; i < this.clear; i++) {
-      this.suffix[i] = i
-      this.first[i] = i
-    }
+    this.out = out
     this.reset()
   }
   reset(): void {
     this.size = this.minCodeSize + 1
     this.next = this.clear + 2
+    this.prevLen = 0
   }
-  /** Writes the string of `code` into `out` from `o`; the code being defined is the previous string plus its first index. */
-  expand(code: number, prev: number, out: Uint8Array, o: number): number {
-    if (code > this.next || (code === this.next && prev === -1)) throw new Error('the GIF image data is broken')
-    let sp = 0
-    let c = code
-    if (code === this.next) {
-      this.stack[sp++] = this.first[prev] as number
-      c = prev
-    }
-    while (c >= this.clear) {
-      this.stack[sp++] = this.suffix[c] as number
-      c = this.prefix[c] as number
-    }
-    this.stack[sp++] = c
-    while (sp > 0 && o < out.length) out[o++] = this.stack[--sp] as number
-    return o
+  /** Writes the string of `code`, and adds the string before it plus this one's first index to the table. */
+  write(code: number): void {
+    const at = this.o
+    const len = code < this.clear ? this.one(code) : this.again(code)
+    if (this.prevLen > 0 && this.next < 4096) this.add()
+    this.prevAt = at
+    this.prevLen = len
   }
-  /** Adds the previous string plus the first index of the current one. */
-  add(code: number, prev: number): void {
-    if (prev === -1 || this.next >= 4096) return
-    this.prefix[this.next] = prev
-    this.suffix[this.next] = this.first[code === this.next ? prev : code] as number
-    this.first[this.next] = this.first[prev] as number
+  private one(code: number): number {
+    this.out[this.o++] = code
+    return 1
+  }
+  private again(code: number): number {
+    if (code > this.next || this.prevLen === 0) throw new Error('the GIF image data is broken')
+    const isNew = code === this.next
+    const from = isNew ? this.prevAt : (this.at[code] as number)
+    const len = isNew ? this.prevLen : (this.len[code] as number)
+    this.out.copyWithin(this.o, from, Math.min(from + len, from + this.out.length - this.o))
+    this.o += len
+    // The code being defined is the string before it plus that string's own first index.
+    if (isNew) this.out[this.o++] = this.out[from] as number
+    return isNew ? len + 1 : len
+  }
+  private add(): void {
+    this.at[this.next] = this.prevAt
+    this.len[this.next] = this.prevLen + 1
     this.next += 1
     if (this.next === 1 << this.size && this.size < 12) this.size += 1
   }
 }
 
-/** The LZW-coded pixel indices of one image, `count` of them; a short stream leaves the rest 0. */
-export function lzwDecode(data: Uint8Array, minCodeSize: number, count: number): Uint8Array {
+/**
+ * The LZW-coded pixel indices of one image, `count` of them; a short stream leaves the rest 0. It pauses on the
+ * codes read, not on the pixels written, because a stream of clear codes alone writes none.
+ */
+function* lzwDecode(data: Uint8Array, minCodeSize: number, count: number): Generator<undefined, Uint8Array> {
   if (minCodeSize < 2 || minCodeSize > 8) throw new Error('the GIF image data is broken')
   const out = new Uint8Array(count)
-  const table = new Table(minCodeSize)
-  const codes = new Codes(data)
-  let prev = -1
-  let o = 0
-  while (o < count) {
-    const code = codes.next(table.size)
-    if (code === -1 || code === table.clear + 1) break
-    if (code === table.clear) {
-      table.reset()
-      prev = -1
-      continue
+  const strings = new Strings(minCodeSize, out)
+  const clear = strings.clear
+  let acc = 0
+  let bits = 0
+  let pos = 0
+  for (let codes = 1; strings.o < count; codes++) {
+    if (codes % PAUSE_CODES === 0) yield
+    const size = strings.size
+    for (; bits < size; bits += 8) {
+      if (pos >= data.length) return out
+      acc |= (data[pos++] as number) << bits
     }
-    o = table.expand(code, prev, out, o)
-    table.add(code, prev)
-    prev = code
+    const code = acc & ((1 << size) - 1)
+    acc >>>= size
+    bits -= size
+    if (code === clear) strings.reset()
+    else if (code === clear + 1) return out
+    else strings.write(code)
   }
   return out
 }
 
-/** The row order of an interlaced image: every 8th from 0, every 8th from 4, every 4th from 2, every 2nd from 1. */
-function interlacedRows(h: number): number[] {
-  const rows: number[] = []
-  for (const [start, stepBy] of [[0, 8], [4, 8], [2, 4], [1, 2]] as const) for (let y = start; y < h; y += stepBy) rows.push(y)
-  return rows
+/** Where each row of an interlaced image stands in its data: every 8th from 0, every 8th from 4, every 4th from 2, every 2nd from 1. */
+function interlacedRows(h: number): Uint32Array {
+  const at = new Uint32Array(h)
+  let i = 0
+  for (const [start, stepBy] of [[0, 8], [4, 8], [2, 4], [1, 2]] as const) for (let y = start; y < h; y += stepBy) at[y] = i++
+  return at
 }
 
 function readControl(r: Reader): Control {
   const block = r.blocks()
   const packed = block[0] ?? 0
   const delay = ((block[1] ?? 0) | ((block[2] ?? 0) << 8)) * 10
-  return { disposal: (packed >> 2) & 7, transparent: packed & 1 ? (block[3] ?? 0) : null, delayMs: delay < MIN_DELAY_MS ? DEFAULT_DELAY_MS : delay }
+  return { disposal: (packed >> 2) & 7, transparent: packed & 1 ? (block[3] ?? 0) : -1, delayMs: delay < MIN_DELAY_MS ? DEFAULT_DELAY_MS : delay }
 }
 
-type Screen = { width: number; height: number; canvas: Uint8Array; global: Uint8Array | null }
+/** The picture as it is composed: only the screen's columns `xs` and rows `ys` are kept. */
+type Screen = { xs: Uint32Array; ys: Uint32Array; canvas: Uint32Array; global: Uint32Array | null }
+
+/** `n` positions spread evenly over `size` pixels, each in the middle of its share; every pixel when `n` is not smaller. */
+function spread(size: number, n: number): Uint32Array {
+  return n >= size ? Uint32Array.from({ length: size }, (_, i) => i) : Uint32Array.from({ length: n }, (_, i) => Math.floor(((i + 0.5) * size) / n))
+}
+
+/** An image's place on the screen. */
+type Rect = { x: number; y: number; w: number; h: number }
+
+function readRect(r: Reader): Rect {
+  const rect = { x: r.u16(), y: r.u16(), w: r.u16(), h: r.u16() }
+  if (rect.w * rect.h > MAX_PIXELS) throw new Error(`a GIF image of ${rect.w}x${rect.h} pixels is too large`)
+  return rect
+}
+
+/** The first and the one-past-last of the kept positions that fall in `from` to `from + n`. */
+function within(kept: Uint32Array, from: number, n: number): [number, number] {
+  const first = kept.findIndex(v => v >= from)
+  if (first === -1) return [0, 0]
+  const end = kept.findIndex(v => v >= from + n)
+  return [first, end === -1 ? kept.length : end]
+}
 
 /** Draws one image onto the canvas and answers the frame the screen then shows. */
-function drawImage(r: Reader, s: Screen, ctl: Control): GifFrame {
-  const x0 = r.u16()
-  const y0 = r.u16()
-  const w = r.u16()
-  const h = r.u16()
+function* drawImage(r: Reader, s: Screen, ctl: Control): Generator<undefined, GifFrame> {
+  const rect = readRect(r)
   const packed = r.byte()
   const table = packed & 0x80 ? colorTable(r, packed) : s.global
   if (table === null) throw new Error('a GIF image has no color table')
   const minCodeSize = r.byte()
-  const indices = lzwDecode(r.blocks(), minCodeSize, w * h)
+  const indices = yield* lzwDecode(r.blocks(), minCodeSize, rect.w * rect.h)
   const saved = ctl.disposal === 3 ? s.canvas.slice() : null
-  const rows = packed & 0x40 ? interlacedRows(h) : Array.from({ length: h }, (_, y) => y)
-  rows.forEach((y, i) => paintRow(s, table, indices.subarray(i * w, i * w + w), x0, y0 + y, ctl.transparent))
-  const frame = { rgba: s.canvas.slice(), delayMs: ctl.delayMs }
-  if (ctl.disposal === 2) clearRect(s, x0, y0, w, h)
+  const rows = packed & 0x40 ? interlacedRows(rect.h) : null
+  const [top, bottom] = within(s.ys, rect.y, rect.h)
+  const cols = within(s.xs, rect.x, rect.w)
+  for (let i = top; i < bottom; i++) {
+    const y = (s.ys[i] as number) - rect.y
+    paintRow(s, table, indices, (rows === null ? y : (rows[y] as number)) * rect.w - rect.x, i * s.xs.length, cols, ctl.transparent)
+  }
+  const frame = { rgba: new Uint8Array(s.canvas.slice().buffer), delayMs: ctl.delayMs }
+  if (ctl.disposal === 2) for (let i = top; i < bottom; i++) s.canvas.fill(0, i * s.xs.length + cols[0], i * s.xs.length + cols[1])
   if (saved !== null) s.canvas = saved
   return frame
 }
 
-function paintRow(s: Screen, table: Uint8Array, row: Uint8Array, x0: number, y: number, transparent: number | null): void {
-  if (y < 0 || y >= s.height) return
-  row.forEach((index, i) => {
-    const x = x0 + i
-    if (index === transparent || x < 0 || x >= s.width) return
-    const p = (y * s.width + x) * 4
-    s.canvas.set([table[index * 3] ?? 0, table[index * 3 + 1] ?? 0, table[index * 3 + 2] ?? 0, 255], p)
-  })
-}
-
-function clearRect(s: Screen, x0: number, y0: number, w: number, h: number): void {
-  for (let y = Math.max(0, y0); y < Math.min(s.height, y0 + h); y++) s.canvas.fill(0, (y * s.width + Math.max(0, x0)) * 4, (y * s.width + Math.min(s.width, x0 + w)) * 4)
+/** Draws one row's kept columns: `from` is where screen column 0 of the row stands in the image's data. */
+function paintRow(s: Screen, table: Uint32Array, indices: Uint8Array, from: number, to: number, cols: [number, number], transparent: number): void {
+  const { xs, canvas } = s
+  const end = cols[1]
+  for (let c = cols[0]; c < end; c++) {
+    const index = indices[from + (xs[c] as number)] as number
+    if (index !== transparent) canvas[to + c] = table[index] as number
+  }
 }
 
 /** The signature, the logical screen and the global color table. */
-function readScreen(r: Reader): Screen {
+function readScreen(r: Reader, keptOf: (size: Size) => Size): Screen {
   const sig = String.fromCharCode(...r.take(6))
   if (sig !== 'GIF87a' && sig !== 'GIF89a') throw new Error('the file is not a GIF')
-  const width = r.u16()
-  const height = r.u16()
+  const size = { width: r.u16(), height: r.u16() }
   const packed = r.byte()
   r.take(2)
-  if (width === 0 || height === 0) throw new Error('the GIF has no size')
-  return { width, height, canvas: new Uint8Array(width * height * 4), global: packed & 0x80 ? colorTable(r, packed) : null }
+  if (size.width === 0 || size.height === 0) throw new Error('the GIF has no size')
+  const kept = keptOf(size)
+  const xs = spread(size.width, kept.width)
+  const ys = spread(size.height, kept.height)
+  return { xs, ys, canvas: new Uint32Array(xs.length * ys.length), global: packed & 0x80 ? colorTable(r, packed) : null }
 }
 
 /**
- * Decodes a GIF87a or GIF89a file frame by frame, handing each composed frame
- * to `visit` as it is made, so no more than one frame's pixels are held at once.
- * Answers the screen's size and the number of frames. Throws with a reason on a
- * file it cannot read.
+ * Decodes a GIF87a or GIF89a file one composed frame at a time, so no more than one frame's pixels are held at
+ * once; it also yields nothing now and then within a large frame, so the caller can pause there too. `keptOf`
+ * answers how many of the screen's columns and rows a frame keeps, spread evenly; the rest are never composed.
+ * Throws with a reason on a file it cannot read.
  */
-export function readGif(bytes: Uint8Array, visit: (frame: GifFrame, width: number, height: number) => void): { width: number; height: number; count: number } {
+export function* gifFrames(bytes: Uint8Array, keptOf: (size: Size) => Size): Generator<(GifFrame & Size) | undefined> {
   const r = new Reader(bytes)
-  const s = readScreen(r)
+  const s = readScreen(r, keptOf)
   let count = 0
-  let ctl: Control = { delayMs: DEFAULT_DELAY_MS, transparent: null, disposal: 0 }
-  while (count < MAX_FRAMES) {
+  let ctl: Control = { delayMs: DEFAULT_DELAY_MS, transparent: -1, disposal: 0 }
+  // A file that ends after a whole image lacks only its trailer; browsers show it.
+  while (count < MAX_FRAMES && !(count > 0 && r.isAtEnd())) {
     const kind = r.byte()
     if (kind === 0x3b) break
     if (kind === 0x2c) {
-      visit(drawImage(r, s, ctl), s.width, s.height)
+      yield { ...(yield* drawImage(r, s, ctl)), width: s.xs.length, height: s.ys.length }
       count += 1
-      ctl = { delayMs: DEFAULT_DELAY_MS, transparent: null, disposal: 0 }
+      ctl = { delayMs: DEFAULT_DELAY_MS, transparent: -1, disposal: 0 }
     } else if (kind === 0x21) ctl = readExtension(r, ctl)
     else throw new Error(`the GIF holds an unknown block 0x${kind.toString(16)}`)
   }
   if (count === 0) throw new Error('the GIF has no image')
-  return { width: s.width, height: s.height, count }
 }
 
 function readExtension(r: Reader, ctl: Control): Control {

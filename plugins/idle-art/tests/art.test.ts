@@ -3,15 +3,23 @@ import { SCENES } from '../hooks/art/scenes'
 import { mirrored } from '../hooks/art/cat'
 import { rngOf, runsOf, sceneDone, textOf } from '../hooks/art/grid'
 import { configOf, parseArgs, pickStyle, STYLES } from '../hooks/config'
-import { bytesOf, readGif, type GifFrame } from '../hooks/gif'
-import { clipFromFrames, clipFromGif, MAX_CLIP_CHARS, playClip } from '../hooks/clip'
-import { TWO_FRAMES } from './fixtures'
+import { bytesOf, gifFrames, type GifFrame } from '../hooks/gif'
+import { clipFromGif, clipOf, MAX_CLIP_CHARS, playClip, type Converted } from '../hooks/clip'
+import { HALVES, TWO_FRAMES } from './fixtures'
 
-/** Every composed frame of a small GIF at once, with the picture's size. */
+/** Every composed frame of a small GIF at once, every pixel kept, with the picture's size. */
 function framesOf(bytes: Uint8Array): { width: number; height: number; frames: GifFrame[] } {
-  const frames: GifFrame[] = []
-  const { width, height } = readGif(bytes, f => frames.push(f))
-  return { width, height, frames }
+  const frames = [...gifFrames(bytes, size => size)].filter(f => f !== undefined)
+  return { width: frames[0]?.width ?? 0, height: frames[0]?.height ?? 0, frames }
+}
+
+/** A GIF's clip for the band, all its steps taken at once. */
+function convert(bytes: Uint8Array): Converted {
+  const steps = clipFromGif(bytes, 100, 8)
+  for (;;) {
+    const step = steps.next()
+    if (step.done === true) return step.value
+  }
 }
 
 tier('user')
@@ -176,13 +184,21 @@ describe('gif', () => {
   })
 
   test('refuses a file that is not a GIF, and one cut short', () => {
-    expect(() => clipFromGif(new TextEncoder().encode('PNG....'), 100, 8)).toThrow('not a GIF')
-    expect(() => clipFromGif(bytesOf(TWO_FRAMES).subarray(0, 20), 100, 8)).toThrow('ends early')
+    expect(() => convert(new TextEncoder().encode('PNG....'))).toThrow('not a GIF')
+    expect(() => convert(bytesOf(TWO_FRAMES).subarray(0, 20))).toThrow('ends early')
+    // A file cut inside its second image is broken, though its first frame is whole.
+    expect(() => convert(bytesOf(TWO_FRAMES).subarray(0, -4))).toThrow('ends early')
+  })
+
+  test('a picture with more pixels than its cells need reads as the same halves, red on the left and white on the right', () => {
+    const { clip, frames } = convert(bytesOf(HALVES))
+    expect([clip.width, clip.height, frames]).toEqual([32, 8, 1])
+    for (const row of clip.frames[0] ?? []) expect(row).toEqual([['.'.repeat(16), '#ff0000'], ['@'.repeat(16), '#ffffff']])
   })
 
   test('a clip fills the band with the picture\'s shape kept, draws the dim half dim and the bright half bright, and loops by its delays', () => {
     // 4x2 pixels scale by 8 into the 8 rows: 32 columns, two pixel rows per cell row.
-    const { clip, dropped, frames } = clipFromGif(bytesOf(TWO_FRAMES), 100, 8)
+    const { clip, dropped, frames } = convert(bytesOf(TWO_FRAMES))
     expect([clip.width, clip.height, dropped, frames]).toEqual([32, 8, 0, 2])
     expect(clip.frames[0]?.[0]).toEqual([['.'.repeat(16), '#ff0000'], [' '.repeat(16), '']])
     expect(clip.frames[1]?.[7]).toEqual([[' '.repeat(16), ''], ['@'.repeat(16), '#ffffff']])
@@ -204,7 +220,7 @@ describe('gif', () => {
     const endless = SCENES.fire(10, 4, rngOf(1))
     expect([sceneDone(endless, 19_900), sceneDone(endless, 20_000)]).toEqual([false, true])
     // The clip loops every 500 ms: from 20,000 ms it is done at each end of a loop, and between them not.
-    const clip = playClip(clipFromGif(bytesOf(TWO_FRAMES), 100, 8).clip, 40, 8, 100)
+    const clip = playClip(convert(bytesOf(TWO_FRAMES)).clip, 40, 8, 100)
     const done: number[] = []
     for (let ms = 100; ms <= 21_000; ms += 100) {
       clip.step()
@@ -214,12 +230,8 @@ describe('gif', () => {
   })
 
   test('a clip over the size limit drops every other frame until it fits', () => {
-    const frame = { rgba: new Uint8Array(200 * 16 * 4).map((_, i) => (i % 4 === 3 ? 255 : (i * 37) % 256)), delayMs: 100 }
-    const source = (visit: (f: GifFrame, width: number, height: number) => void): { count: number } => {
-      for (let i = 0; i < 400; i++) visit(frame, 200, 16)
-      return { count: 400 }
-    }
-    const { clip, dropped } = clipFromFrames(source, 100, 8)
+    const frame = Array.from({ length: 8 }, (_, y) => Array.from({ length: 100 }, (_, x) => ({ r: (x * 37) % 256, g: (y * 53) % 256, b: (x * y) % 256, cover: 1 })))
+    const { clip, dropped } = clipOf({ cols: 100, rows: 8, means: Array.from({ length: 400 }, () => frame), delays: Array.from({ length: 400 }, () => 100) })
     expect(JSON.stringify(clip).length).toBeLessThanOrEqual(MAX_CLIP_CHARS)
     expect(dropped).toBeGreaterThan(0)
     expect(clip.frames.length + dropped).toBe(400)

@@ -1,6 +1,6 @@
 import type { EngineInterface, Register, Timer } from 'claude-code'
 import { BAND_ROWS, CLIP_COLUMNS, clipNames, configOf, editNames, helpText, isPastedImage, isStyle, parseArgs, pickStyle, sceneOf, statusText, STYLES, unknownText, type Action, type Config } from './config'
-import { clipFromGif, isClip, type Clip } from './clip'
+import { clipFromGif, isClip, type Clip, type Converted } from './clip'
 import { bytesOf } from './gif'
 import type { NextMessage, SceneProps } from './scene'
 
@@ -214,6 +214,19 @@ async function writeClipNames($: EngineInterface, state: State, name: string, ke
   await refreshClips($, state)
 }
 
+/**
+ * A GIF's bytes as a clip. One stretch of code that holds the hooks worker for about 20 seconds ends the worker
+ * and unloads the mod, so a `$` call between two frames gives the worker back.
+ */
+async function convert($: EngineInterface, bytes: Uint8Array): Promise<Converted> {
+  const steps = clipFromGif(bytes, CLIP_COLUMNS, BAND_ROWS)
+  for (;;) {
+    const step = steps.next()
+    if (step.done === true) return step.value
+    await $.clock.now()
+  }
+}
+
 /** Turns a GIF into a clip, keeps it in the store under its name, and says what was kept. */
 async function importGif($: EngineInterface, state: State, typed: string, name: string): Promise<string> {
   if (isPastedImage(typed)) return `cannot import ${typed}: Claude Code put the picture in place of the path you pasted. Type the path by hand, or paste the whole command at once.`
@@ -222,7 +235,7 @@ async function importGif($: EngineInterface, state: State, typed: string, name: 
   let dropped: number
   let frames: number
   try {
-    ;({ clip, dropped, frames } = clipFromGif(await readGifBytes($, path), CLIP_COLUMNS, BAND_ROWS))
+    ;({ clip, dropped, frames } = await convert($, await readGifBytes($, path)))
   } catch (err) {
     return `cannot import ${typed}: ${errorText(err)}`
   }

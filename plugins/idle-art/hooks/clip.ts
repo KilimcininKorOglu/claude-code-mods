@@ -1,4 +1,4 @@
-import { readGif, type GifFrame } from './gif'
+import { gifFrames, type Size } from './gif'
 import { BLANK, blankFrame, runsOf, type Animation, type Cell, type Frame } from './art/grid'
 
 /** A run of one colour in a stored row: its text and its colour ('' for none). */
@@ -116,11 +116,15 @@ function thinned(clip: Clip): Clip {
   return { ...clip, frames, delays }
 }
 
+/** The pixels a cell is measured from at most, spread evenly over it, so the time to read them does not grow with the picture. */
+const CELL_WIDTH = 16
+const CELL_HEIGHT = 32
+
 /** The cell means and delays of every frame, as the frames are decoded. */
-type Means = { cols: number; rows: number; means: Mean[][][]; delays: number[] }
+export type Means = { cols: number; rows: number; means: Mean[][][]; delays: number[] }
 
 /** A clip from the frames' cell means, with frames dropped until it fits the size limit. */
-function clipOf(m: Means): { clip: Clip; dropped: number } {
+export function clipOf(m: Means): { clip: Clip; dropped: number } {
   const range = rangeOf(m.means)
   let clip: Clip = { width: m.cols, height: m.rows, delays: m.delays, frames: m.means.map(f => frameRows(f, range)) }
   while (JSON.stringify(clip).length > MAX_CLIP_CHARS && clip.frames.length > 1) clip = thinned(clip)
@@ -128,27 +132,28 @@ function clipOf(m: Means): { clip: Clip; dropped: number } {
   return { clip, dropped: m.means.length - clip.frames.length }
 }
 
-/** Hands each composed frame of a picture to `visit`, with the picture's size, and answers the frame count. */
-export type FrameSource = (visit: (frame: GifFrame, width: number, height: number) => void) => { count: number }
+/** A clip made of a GIF, how many of its frames were dropped to fit, and how many it had. */
+export type Converted = { clip: Clip; dropped: number; frames: number }
 
 /**
- * A GIF file's bytes as a clip for a band of `cols` by `rows`: each frame is
- * reduced to its cell means as it is decoded, so a large GIF never holds more
- * than one frame of pixels.
+ * A GIF file's bytes as a clip for a band of `cols` by `rows`, a frame or less at each step, so the caller can
+ * pause between two. A frame is composed only at the pixels its cells are measured from, and reduced to its
+ * cell means at once, so a large GIF never holds more than one such frame.
  */
-export function clipFromGif(bytes: Uint8Array, cols: number, rows: number): { clip: Clip; dropped: number; frames: number } {
-  return clipFromFrames(visit => readGif(bytes, visit), cols, rows)
-}
-
-/** The frames a source hands over as a clip for a band of `cols` by `rows`, one frame of pixels at a time. */
-export function clipFromFrames(source: FrameSource, cols: number, rows: number): { clip: Clip; dropped: number; frames: number } {
+export function* clipFromGif(bytes: Uint8Array, cols: number, rows: number): Generator<undefined, Converted> {
   const m: Means = { cols: 0, rows: 0, means: [], delays: [] }
-  const { count } = source((frame, width, height) => {
-    if (m.means.length === 0) Object.assign(m, fitSize(width, height, cols, rows))
-    m.means.push(frameMeans(frame.rgba, width, height, m.cols, m.rows))
-    m.delays.push(frame.delayMs)
-  })
-  return { ...clipOf(m), frames: count }
+  const keptOf = (size: Size): Size => {
+    Object.assign(m, fitSize(size.width, size.height, cols, rows))
+    return { width: m.cols * CELL_WIDTH, height: m.rows * CELL_HEIGHT }
+  }
+  for (const frame of gifFrames(bytes, keptOf)) {
+    if (frame !== undefined) {
+      m.means.push(frameMeans(frame.rgba, frame.width, frame.height, m.cols, m.rows))
+      m.delays.push(frame.delayMs)
+    }
+    yield
+  }
+  return { ...clipOf(m), frames: m.means.length }
 }
 
 /** Whether a stored value has the shape of a clip, so a broken store entry is refused rather than drawn. */
