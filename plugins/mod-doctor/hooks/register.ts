@@ -145,13 +145,14 @@ async function clearShown($: EngineInterface, state: State): Promise<void> {
   }
 }
 
-/** Measures, then draws the finding or takes the old one down. */
-async function check($: EngineInterface, state: State): Promise<void> {
+/** Measures, then draws the finding or takes the old one down; answers what the measure found. */
+async function check($: EngineInterface, state: State): Promise<Mod[] | undefined> {
   const behind = await measure($, state)
   // A measure that finished after the mod was turned off belongs to the state it started in; it draws nothing (rule 3).
-  if (!state.enabled) return
+  if (!state.enabled) return behind
   if (behind === undefined || behind.length === 0) await clearShown($, state)
   else await toPerson($, state)
+  return behind
 }
 
 /** A thrown value's message, for one report line. */
@@ -246,10 +247,8 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
   // While off the status answer measures and draws nothing; it names the setting and the scope (rule 1).
   if (!state.enabled) return offStatusText(state.scope)
   // The person asked, so the answer is measured now rather than read from the session's start.
-  const behind = await measure($, state)
+  const behind = await check($, state)
   if (behind === undefined) return missingText(state.scope)
-  if (behind.length === 0) await clearShown($, state)
-  else await toPerson($, state)
   return statusText(state.enabled, state.scope, state.count, behind)
 }
 

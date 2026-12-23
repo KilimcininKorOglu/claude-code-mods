@@ -417,7 +417,7 @@ describe('mod-doctor', () => {
     let armed = false
     let reachedGate = false
     let openGate: () => void = () => {}
-    const gate = new Promise<void>(resolve => { openGate = resolve })
+    let gate = new Promise<void>(resolve => { openGate = resolve })
     on('fs.read', async (_, e) => {
       if (armed && e.path.endsWith('installed_plugins.json')) { reachedGate = true; await gate }
       if (e.path.endsWith('installed_plugins.json')) return { value: RECORD }
@@ -440,6 +440,19 @@ describe('mod-doctor', () => {
     await pending
     // The late measure belongs to the state it started in; off, it draws nothing (rule 3).
     expect(bar.sections).toHaveLength(1)
+    // The status command measures too: an off that lands while it reads leaves the pane empty as well.
+    store.set('enabled', true)
+    armed = false
+    await $.turn.complete(turn())
+    expect(bar.sections).toHaveLength(2)
+    armed = true
+    gate = new Promise<void>(resolve => { openGate = resolve })
+    const status = $.command.run(run(''))
+    await clock.settle()
+    await $.command.run(run('off'))
+    openGate()
+    await status
+    expect(bar.sections).toHaveLength(2)
   })
 
   withSidebar('a failed measure is one line in the open sidebar, not in the transcript', async ($, on) => {
