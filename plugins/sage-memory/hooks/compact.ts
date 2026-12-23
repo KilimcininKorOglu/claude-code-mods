@@ -66,7 +66,8 @@ function entryOf(m: Memory, index: number): string {
 }
 
 export function compactSystem(memories: readonly Memory[]): string {
-  return COMPACT_SYSTEM.replace('__ENTRIES__', memories.map(entryOf).join('\n\n'))
+  // A function, because `replace` reads `$&` and `$'` in a string as parts of the prompt, and a memory's text may hold them.
+  return COMPACT_SYSTEM.replace('__ENTRIES__', () => memories.map(entryOf).join('\n\n'))
 }
 
 export function compactPrompt(count: number): string {

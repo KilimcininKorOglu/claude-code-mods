@@ -1,5 +1,5 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
-import { planOf } from '../hooks/compact'
+import { compactSystem, planOf } from '../hooks/compact'
 import { additionsOf, anchorsOf, CONSOLIDATOR_SYSTEM } from '../hooks/consolidate'
 import { attributionsOf } from '../hooks/shared/attribution'
 import { CURATOR_SYSTEM, stepsOf, tallyLine } from '../hooks/curate'
@@ -17,6 +17,13 @@ function memory(id: string, permanent = false): Memory {
 
 const SHOWN = [memory('a'), memory('b'), memory('p', true)]
 const steps = (operations: unknown[]) => stepsOf(JSON.stringify({ operations }), SHOWN, { sessionId: 's1', root: '/repo' })
+
+describe('compact', () => {
+  test('the model reads a memory text with dollar signs as it is stored', () => {
+    const text = "Quote the regex as '^a$' and keep $& and $` as they are."
+    expect(compactSystem([{ ...memory('a'), text }])).toContain(`a\n   ${text}\n`)
+  })
+})
 
 describe('curate', () => {
   test('a memory the session made wrong is deleted, never one the curator was not shown or a permanent one', () => {
