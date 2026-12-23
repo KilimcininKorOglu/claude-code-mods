@@ -34,7 +34,7 @@ def leave_traces() -> Path:
     name = Path.cwd().name
     transcript = CONFIG / "projects" / re.sub(r"[^A-Za-z0-9]", "-", os.getcwd()) / f"session-of-{name}.jsonl"
     plans = CONFIG / "plans"
-    for path in (CONFIG / "sidebar" / f"{name}-2026-01-01.log", CONFIG / "sage-memory" / f"{name}-abc" / "sage.db", Path.home() / ".cli-tweaks" / "memory" / name / "MEMORY.md", plans / f"plan-of-{name}.md", plans / f"{transcript.stem}-drafts" / "plan.md", transcript):
+    for path in (CONFIG / "sidebar" / f"{name}-2026-01-01.log", CONFIG / "sage-memory" / f"{name}-abc" / "sage.db", Path.home() / ".cli-tweaks" / "memory" / name / "MEMORY.md", plans / f"plan-of-{name}.md", plans / f"{transcript.stem}-drafts" / "plan.md", CONFIG / "session-env" / transcript.stem / "hook.sh", transcript):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({"type": "system", "slug": f"plan-of-{name}"}) + "\n")
     STORE.write_text("probe")

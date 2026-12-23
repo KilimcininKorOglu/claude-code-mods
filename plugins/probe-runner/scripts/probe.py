@@ -295,10 +295,11 @@ def purge(workdir: str) -> str:
 def left_paths(name: str, encoded: str) -> list[Path]:
     """What the session and the plugins under test name after the probe's directory."""
     entries = list(entries_of(encoded))
-    plans = {f"{entry['slug']}.md" for _, entry in entries if isinstance(entry.get("slug"), str)}
-    plans |= {f"{transcript.stem}-drafts" for transcript, _ in entries}
+    sessions = {transcript.stem for transcript, _ in entries}
+    left = {CONFIG / "plans" / f"{Path(entry['slug']).name}.md" for _, entry in entries if isinstance(entry.get("slug"), str)}
+    left |= {CONFIG / "plans" / f"{s}-drafts" for s in sessions} | {CONFIG / "session-env" / s for s in sessions}
     return [
-        *(p for p in (CONFIG / "plans" / name for name in sorted(plans)) if p.exists()),
+        *(p for p in sorted(left) if p.exists()),
         *(temp_base() / f"claude-{os.getuid()}").glob(f"{encoded}*"),
         *(CONFIG / "sidebar").glob(f"{name}-*"),
         *(CONFIG / "sage-memory").glob(f"{name}-*"),
