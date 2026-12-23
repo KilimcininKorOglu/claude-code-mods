@@ -167,9 +167,9 @@ function moodFindings(subject: string): Finding[] {
   return [note('subject not imperative', `The subject starts with "${word}"; the skill writes subjects in the imperative mood ("add", not "added" or "adding").`)]
 }
 
-/** Every rule of the skill the message breaks, measured against the repository's style. */
+/** Every rule of the skill the message breaks, measured against the repository's style; git drops the empty lines in front. */
 export function messageFindings(text: string, style: Style): Finding[] {
-  const subject = (text.split('\n')[0] ?? '').trim()
+  const subject = (text.trimStart().split('\n')[0] ?? '').trim()
   const signature = signatureLine(text)
   const signed = signature === undefined ? [] : [deny('AI signature in the message', `The message carries an AI signature line (\`${signature}\`), which the skill never adds. Remove that line.`)]
   const line = lineFindings(subject)

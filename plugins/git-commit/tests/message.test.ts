@@ -84,7 +84,9 @@ describe('messageFindings', () => {
   test('stops the hard rules of the first line and the signature', async () => {
     expect(rules(`fix: ${'x'.repeat(70)}`)).toEqual(['deny:subject over 72 characters'])
     expect(rules('fix: stop the leak.')).toEqual(['deny:subject ends with a period'])
-    expect(rules('\nbody only')).toEqual(['deny:empty subject'])
+    expect(rules('\n \n')).toEqual(['deny:empty subject'])
+    expect(rules('\n\nfix: stop the leak\n\nWhy.')).toEqual([])
+    expect(rules('\nfix: stop the leak.')).toEqual(['deny:subject ends with a period'])
     expect(rules('fix: a\n\nCo-authored-by: GPT <x>')).toEqual(['deny:AI signature in the message'])
   })
 
