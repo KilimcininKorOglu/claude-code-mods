@@ -35,6 +35,8 @@ type World = {
   node: string
   /** Whether git does not finish, as when the engine cuts it at its time limit. */
   gitDown?: true
+  /** Whether the engine drops the next prompts, as after the person's Escape. */
+  dropsPrompt?: boolean
   /** The error git ends with, when it runs but gives no answer. */
   gitFails?: string
   /** The session's id, `sess-1` when unset. */
@@ -238,7 +240,7 @@ function world(on: On): World {
   on('tool.register', (_, e) => { w.tools.push(e.name); return { value: undefined } as never })
   on('tool.describe', (_, e) => ({ description: e.description }))
   on('session.usage', () => ({ value: { startedAt: 0, context: { percent: w.percent }, rateLimits: [] } as never }))
-  on('prompt.submit', (_, e) => ({ text: e.text, context: e.context }))
+  on('prompt.submit', (_, e) => (w.dropsPrompt === true ? { drop: 'the session was stopped' } : { text: e.text, context: e.context }))
   on('prompt.section', (_, e) => ({ text: e.text }))
   on('prompt.context', (_, e) => ({ blocks: e.blocks }))
   on('prompt.attachment', (_, e) => ({ text: e.text }))
@@ -790,7 +792,7 @@ describe('memory reminders', () => {
     const w = readyWorld(on)
     w.routes.set('/remind/prompt', { candidates: [ranked(PNPM)], rejected: [] })
     await $.session.start(START)
-    await $.prompt.submit(typed('/compact'))
+    await $.prompt.submit({ text: '/compact', command: { name: 'compact', args: '' }, origin: { kind: 'composer' }, wait: false } as never)
     await $.command.run(run('off'))
     await $.prompt.submit(typed('which package manager?'))
     expect(bodiesOf(w, '/remind/prompt')).toEqual([])
@@ -3174,4 +3176,42 @@ withSidebar('a git that fails for another reason than a missing repository choos
   await $.session.start(START)
   expect((await $.command.run(run(''))).text).toContain('dubious ownership')
   expect(w.fetches).toEqual([])
+})
+
+describe('the prompts that carry the rules', () => {
+  const TURKISH = memory('g1', 'All text the user reads must be in Turkish.', { scope: 'global', kind: 'preference' })
+
+  withSidebar('the global rules of a dropped prompt come with the next one, and its text is not consolidated', async ($, on) => {
+    const w = readyWorld(on)
+    w.modelText = '{"candidates":[]}'
+    w.routes.set('/remind/global', globalRoute(w, () => [TURKISH]))
+    await $.session.start(START)
+    w.dropsPrompt = true
+    await $.prompt.submit(typed('first question'))
+    w.dropsPrompt = false
+    const r = await $.prompt.submit(typed('second question'))
+    expect(r.context?.join('\n') ?? '').toContain('must be in Turkish')
+    await $.turn.complete(answered('The daemon closes itself five minutes after its last request.'))
+    await settled(w)
+    expect(w.asked[0]?.prompt).toContain('second question')
+    expect(w.asked[0]?.prompt).not.toContain('first question')
+  })
+
+  for (const [name, text, origin, isAsked] of [
+    ['typed with a path at its start', '/Users/k/notes.md dosyasını oku', { kind: 'composer' }, true],
+    ['a script sends', 'which package manager?', { kind: 'sdk' }, true],
+    ['a press in prompt-deck sends', 'which package manager?', { kind: 'plugin', name: 'prompt-deck', asUser: true }, true],
+    ['another mod sends', 'Continue with the open tasks.', { kind: 'plugin', name: 'task-poke', asUser: true }, false],
+    ['a finished background task starts', 'The task ended.', { kind: 'task-notification' }, false],
+  ] as const) {
+    withSidebar(`a prompt ${name} carries the global rules${isAsked ? ' and its own reminder' : ' alone'}`, async ($, on) => {
+      const w = readyWorld(on)
+      w.routes.set('/remind/global', globalRoute(w, () => [TURKISH]))
+      w.routes.set('/remind/prompt', { candidates: [ranked(PNPM)], rejected: [] })
+      await $.session.start(START)
+      const context = (await $.prompt.submit({ text, origin, wait: false } as never)).context?.join('\n') ?? ''
+      expect(context).toContain('must be in Turkish')
+      expect(context.includes('Install packages with pnpm')).toBe(isAsked)
+    })
+  }
 })

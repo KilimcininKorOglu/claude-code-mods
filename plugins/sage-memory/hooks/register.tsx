@@ -1366,14 +1366,14 @@ const TRIGGER_TOOLS = /^(?!mcp__sage-memory__).+$/
 const GUARDED_TOOLS = /^(Edit|Write|NotebookEdit|MultiEdit)$/
 
 /**
- * What goes with a prompt the person typed: the user's global rules when the context has not had
- * them, then the reminder of the prompt, or nothing. The global rules are recorded first, so the
- * prompt's ranking leaves them out.
+ * What goes with a prompt: the user's global rules when the context has not had them, the rules of
+ * every prompt, then the reminder of the person's own words (`asked`), or nothing. The global rules
+ * are recorded first, so the prompt's ranking leaves them out.
  */
-async function beforePrompt($: EngineInterface, state: State, text: string): Promise<string[]> {
+async function beforePrompt($: EngineInterface, state: State, asked: string | undefined): Promise<string[]> {
   const opening = await contextOpening($, state, true)
   const prompt = await guarded($, state, 'the prompt rules', () => triggerBlock($, state, MAIN_LOOP, { event: 'prompt' }, 'prompt', opening.shown))
-  const related = await guarded($, state, 'the reminder with the prompt', () => promptRelated($, state, text))
+  const related = asked === undefined ? undefined : await guarded($, state, 'the reminder with the prompt', () => promptRelated($, state, asked))
   return entries(opening.texts, prompt, related)
 }
 
@@ -2617,9 +2617,18 @@ function showLater($: EngineInterface, state: State): void {
   })
 }
 
-/** A prompt the person typed, not a command: the prompts a reminder goes with. */
-function isTyped(e: { text: string; origin: { kind: string } }): boolean {
-  return (e.origin.kind === 'composer' || e.origin.kind === 'bridge') && !e.text.startsWith('/')
+/** Where the person's own words come from: the terminal, Remote Control, or a script that runs the session. */
+const PERSON_ORIGINS: readonly string[] = ['composer', 'bridge', 'sdk']
+
+/** Whether a prompt is the person's own words, also the ones a press in prompt-deck sends; a prompt another mod or the engine sends is not. */
+function isAsked(origin: { kind: string; name?: string; asUser?: boolean }): boolean {
+  return PERSON_ORIGINS.includes(origin.kind) || (origin.kind === 'plugin' && origin.name === 'prompt-deck' && origin.asUser === true)
+}
+
+/** A prompt the engine dropped never reached the model: its text is not consolidated, and what went with it goes again. */
+async function takeBackPrompt($: EngineInterface, state: State, text: string, isSent: boolean): Promise<void> {
+  state.asked = state.asked.filter(asked => asked !== text)
+  if (isSent) await newContext($, state, MAIN_LOOP)
 }
 
 export const register: Register = on => {
@@ -2745,13 +2754,15 @@ export const register: Register = on => {
   })
 
   on('prompt.submit', async ($, e, next) => {
-    if (isTyped(e)) {
-      await guarded($, state, 'following the setting', () => follow($, state))
-      await guarded($, state, 'connecting again', () => retryLink($, state))
-      noteAsked(state, e.text)
-    }
-    const texts = isTyped(e) ? ((await guarded($, state, 'the reminder with the prompt', () => beforePrompt($, state, e.text))) ?? []) : []
-    return next(texts.length === 0 ? e : { ...e, context: [...(e.context ?? []), ...texts] })
+    if (e.command !== undefined) return next(e)
+    await guarded($, state, 'following the setting', () => follow($, state))
+    await guarded($, state, 'connecting again', () => retryLink($, state))
+    const asked = isAsked(e.origin) ? e.text : undefined
+    if (asked !== undefined) noteAsked(state, asked)
+    const texts = (await guarded($, state, 'the reminder with the prompt', () => beforePrompt($, state, asked))) ?? []
+    const r = await next(texts.length === 0 ? e : { ...e, context: [...(e.context ?? []), ...texts] })
+    if ('drop' in r && r.drop !== undefined) await guarded($, state, 'taking a dropped prompt back', () => takeBackPrompt($, state, e.text, texts.length > 0))
+    return r
   })
 
   on('agent.spawn', async ($, e, next) => {
