@@ -157,11 +157,22 @@ function messageOf(err: unknown): string {
  * Reports a failed settings read or measure once, until the next clean one, so a timer that fails every
  * minute writes one line, not sixty (rule 2, rule 8).
  */
-function reportFailure($: EngineInterface, state: State, err: unknown): void {
+async function reportFailure($: EngineInterface, state: State, err: unknown): Promise<void> {
   // While off the mod writes nothing, so a failed read on the last-known-off state is silent (rule 1).
   if (!state.enabled || state.failed) return
   state.failed = true
-  $.ui.log(`could not measure the installed plugins: ${messageOf(err)}`)
+  const text = `could not measure the installed plugins: ${messageOf(err)}`
+  if (!(await toStream($, text))) $.ui.log(text)
+}
+
+/** Writes one line into the sidebar's stream; false while the pane is closed or its mod is not installed. */
+async function toStream($: EngineInterface, text: string): Promise<boolean> {
+  try {
+    return await $.sidebar.set({ consumer: SECTION.consumer, key: 'failure', title: 'mod-doctor', lines: [{ text, kind: 'error' }], until: 'stream' })
+  } catch {
+    // The sidebar mod is not installed.
+    return false
+  }
 }
 
 /**
@@ -177,7 +188,7 @@ async function measureAgain($: EngineInterface, state: State): Promise<void> {
     if (state.enabled) await check($, state)
     state.failed = false
   } catch (err) {
-    reportFailure($, state, err)
+    await reportFailure($, state, err)
   } finally {
     state.measuring = false
   }

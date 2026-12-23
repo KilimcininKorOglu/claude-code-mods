@@ -57,13 +57,16 @@ const CLONE: Record<string, string> = {
 
 /**
  * The logged lines of the person's channel, the paths read, the record file of this world, and the store
- * every window shares, which a test writes as another window.
+ * every window shares, which a test writes as another window. While `isStoreGone` each store read throws.
  */
-type World = { logs: string[]; reads: string[]; record: string; store: Map<string, unknown> }
+type World = { logs: string[]; reads: string[]; record: string; store: Map<string, unknown>; isStoreGone?: boolean }
 
 function world(on: On, record: string, env: Record<string, string> = { HOME: '/Users/u' }, manifests = MANIFESTS): World {
   const w: World = { logs: [], reads: [], record, store: new Map() }
-  on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
+  on('store.get', (_, e) => {
+    if (w.isStoreGone === true) throw new Error('store is gone')
+    return { value: w.store.get(e.key) }
+  })
   on('store.set', (_, e) => {
     w.store.set(e.key, e.value)
     return { value: undefined }
@@ -435,6 +438,18 @@ describe('mod-doctor', () => {
     await pending
     // The late measure belongs to the state it started in; off, it draws nothing (rule 3).
     expect(bar.sections).toHaveLength(1)
+  })
+
+  withSidebar('a failed measure is one line in the open sidebar, not in the transcript', async ($, on) => {
+    const w = world(on, RECORD)
+    const bar: Bar = { open: true, sections: [], cleared: 0 }
+    seatSidebar(on, bar)
+    w.isStoreGone = true
+    await started($)
+    await $.turn.complete(turn())
+    expect(bar.sections).toHaveLength(1)
+    expect(bar.sections[0]?.lines[0]).toContain('could not measure the installed plugins')
+    expect(w.logs).toEqual([])
   })
 
   test('a settings read that throws keeps the command and leaks no rejection', async ($, on) => {
