@@ -16,10 +16,20 @@ const RESET_JITTER = 5 * MINUTE
 /** A fall in the percentage larger than this starts a new cycle when the limit reports no reset time. */
 const PERCENT_JITTER = 0.5
 
+/**
+ * A fall up to this many points inside one cycle is a reading that came late, never a restart (measured: a
+ * window's answer lagged one point behind another window's).
+ */
+const LATE_POINTS = 5
+
 export type Sample = { at: number; percent: number }
 
-/** What limit-watch remembers about one limit during its current cycle. */
-export type Track = { resetsAt?: string; samples: Sample[]; warned: number[] }
+/**
+ * What limit-watch remembers about one limit during its current cycle. `since` is when the percentage was
+ * first seen to fall with the reset time unchanged: the provider can restart a limit in the middle of its
+ * cycle (measured twice: 82% to 0% and 98% to 0%).
+ */
+export type Track = { resetsAt?: string; since?: number; samples: Sample[]; warned: number[] }
 
 export type Tracks = Record<string, Track>
 
@@ -67,17 +77,29 @@ export function isEnded(limit: SessionRateLimit, now: number): boolean {
 
 /** Whether a reading starts a new cycle of the limit the track holds: its percentage fell, or its reset moved. */
 export function isNewCycle(track: Track, limit: SessionRateLimit): boolean {
-  const last = track.samples.at(-1)
-  if (last !== undefined && limit.percentUsed < last.percent - PERCENT_JITTER) return true
-  if (track.resetsAt === undefined || limit.resetsAt === undefined) return false
-  return Math.abs(Date.parse(limit.resetsAt) - Date.parse(track.resetsAt)) > RESET_JITTER
+  const fall = (track.samples.at(-1)?.percent ?? 0) - limit.percentUsed
+  if (track.resetsAt === undefined || limit.resetsAt === undefined) return fall > PERCENT_JITTER
+  return fall > LATE_POINTS || Math.abs(Date.parse(limit.resetsAt) - Date.parse(track.resetsAt)) > RESET_JITTER
+}
+
+/** The track a reading continues: an empty one in a new cycle, which keeps its start when the reset did not move. */
+function continued(track: Track | undefined, limit: SessionRateLimit, now: number): Track {
+  if (track === undefined) return { samples: [], warned: [] }
+  if (!isNewCycle(track, limit)) return track
+  return { since: isSameCycle(track, limit) ? now : undefined, samples: [], warned: [] }
 }
 
 function recordOne(track: Track | undefined, limit: SessionRateLimit, now: number): Track {
-  const current = track === undefined || isNewCycle(track, limit) ? { samples: [], warned: [] } : track
+  const { since, samples, warned } = continued(track, limit, now)
   const oldest = now - profile(limit.kind).lookback
-  const kept = current.samples.filter(s => s.at >= oldest).slice(-(MAX_SAMPLES - 1))
-  return { resetsAt: limit.resetsAt, samples: [...kept, { at: now, percent: limit.percentUsed }], warned: current.warned }
+  const kept = samples.filter(s => s.at >= oldest).slice(-(MAX_SAMPLES - 1))
+  return {
+    resetsAt: limit.resetsAt,
+    since,
+    samples: [...kept, { at: now, percent: limit.percentUsed }],
+    // A level far above the reading was passed before a restart, so it is due again.
+    warned: warned.filter(level => level <= limit.percentUsed + LATE_POINTS),
+  }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -92,7 +114,7 @@ function isTrack(value: unknown): value is Track {
   if (!isRecord(value)) return false
   const resetsAtOk = value.resetsAt === undefined || typeof value.resetsAt === 'string'
   const warnedOk = Array.isArray(value.warned) && value.warned.every(w => typeof w === 'number')
-  return resetsAtOk && warnedOk && Array.isArray(value.samples) && value.samples.every(isSample)
+  return resetsAtOk && warnedOk && optionalNumber(value.since) && Array.isArray(value.samples) && value.samples.every(isSample)
 }
 
 /**
@@ -173,13 +195,14 @@ export function pace(track: Track | undefined, kind: string, now: number): Pace 
  * The pace a forecast uses. A limit with a `cycle` and a reset time averages its percentage over
  * the whole cycle so far, nights and idle hours included, because a few busy hours of samples
  * stretched over days put the 7-day limit at 100% days too early (measured: 4% after 2.4 busy hours
- * read as full in 2d 8h). Any other limit reads the pace from its samples.
+ * read as full in 2d 8h). A restart in the middle of the cycle starts that average over. Any other
+ * limit reads the pace from its samples.
  */
 export function limitPace(limit: SessionRateLimit, track: Track | undefined, now: number): Pace {
   const { cycle, minSpan } = profile(limit.kind)
   const reset = resetTime(limit)
   if (cycle === undefined || reset === undefined) return pace(track, limit.kind, now)
-  const span = now - (reset - cycle)
+  const span = now - Math.max(reset - cycle, track?.since ?? 0)
   if (span < minSpan) return { missing: minSpan - span }
   return { perHour: (limit.percentUsed / span) * HOUR, span }
 }
@@ -224,7 +247,7 @@ export function mergeWarned(tracks: Tracks, stored: Tracks): Tracks {
   const next: Tracks = { ...tracks }
   for (const [kind, track] of Object.entries(tracks)) {
     const other = stored[kind]
-    if (other === undefined || !isSameCycle(track, other)) continue
+    if (other === undefined || other.since !== track.since || !isSameCycle(track, other)) continue
     next[kind] = { ...track, warned: [...new Set([...track.warned, ...other.warned])] }
   }
   return next

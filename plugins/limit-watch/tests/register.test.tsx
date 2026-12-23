@@ -229,6 +229,25 @@ describe('limit-watch', () => {
     expect(w.logs.filter(l => l.includes('passed'))).toHaveLength(2)
   })
 
+  // Measured on the account: the 7-day limit went from 98% to 0% with its reset time unchanged.
+  test('a limit restarted in the middle of its cycle warns again and starts its pace over', async ($, on) => {
+    const w = world(on)
+    const sevenDay = (percentUsed: number): SessionRateLimit => ({ kind: 'seven_day', percentUsed, resetsAt: '2026-09-21T00:00:00Z' })
+    const reading = async (): Promise<string> => String((await $.tool.call({ tool: 'mcp__limit-watch__limits' } as never)).result)
+    w.setLimits([sevenDay(98)])
+    await $.session.start(session)
+    await w.clock.advance(60_000)
+    w.setLimits([sevenDay(0)])
+    expect(await reading()).toContain('pace: measuring')
+    // 39% over the 26 hours since the restart is 1.5% an hour; over the whole cycle it would read 0.3%.
+    await w.clock.advance(26 * 3_600_000)
+    w.setLimits([sevenDay(39)])
+    expect(await reading()).toContain('pace +1.5%/h over the last 1d 2h')
+    w.setLimits([sevenDay(81)])
+    await $.turn.complete(turn())
+    expect(w.logs.filter(l => l.includes('passed')).map(l => l.slice(0, 22))).toEqual(['7-day limit passed 95%', '7-day limit passed 80%'])
+  })
+
   test('keeps the warning state across sessions through the store', async ($, on) => {
     const stored = { five_hour: { resetsAt: RESET, samples: [{ at: T0 - 60_000, percent: 81 }], warned: [80] } }
     const w = world(on, { tracks: stored })

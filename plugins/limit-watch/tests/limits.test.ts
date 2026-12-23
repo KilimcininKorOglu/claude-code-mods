@@ -173,6 +173,14 @@ describe('cycles', () => {
     expect(tracks.five_hour?.samples).toHaveLength(2)
   })
 
+  // Measured: another window's answer lagged one point behind, 92% and then 91% a minute later.
+  test('a reading that comes a point late keeps the samples and the warnings', async () => {
+    let tracks = markWarned(readings([[0, 40], [30, 81]]), 'five_hour', [80])
+    tracks = record(tracks, [fiveHour(79)], T0 + 31 * MINUTE)
+    expect(tracks.five_hour?.samples).toHaveLength(3)
+    expect(tracks.five_hour?.warned).toEqual([80])
+  })
+
   test('without a reset time a falling percentage starts a new cycle', async () => {
     const tracks = readings(
       [
