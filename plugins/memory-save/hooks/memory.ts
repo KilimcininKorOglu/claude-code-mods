@@ -343,6 +343,16 @@ function oneLine(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() !== '' && !value.includes('\n') ? value : undefined
 }
 
+/**
+ * A new bullet's text. Another line break than '\n', or an escape sequence, would sit in the file unseen,
+ * and a reader that breaks the line there could find a heading in it. A line of the file is named with
+ * `oneLine` alone, so a remove can still take out a line that already holds one.
+ */
+function newText(value: unknown): string | undefined {
+  const text = oneLine(value)
+  return text === undefined || /(?!\t)[\p{Cc}\p{Zl}\p{Zp}]/u.test(text) ? undefined : text
+}
+
 function sectionOf(value: unknown): Section | undefined {
   return SECTIONS.find(s => typeof value === 'string' && s.toLowerCase() === value.trim().toLowerCase())
 }
@@ -357,7 +367,7 @@ function shown(value: unknown): string {
 
 function parseOp(value: unknown): Op | string {
   if (!isRecord(value)) return 'an op is not an object'
-  const text = oneLine(value.text)
+  const text = newText(value.text)
   const line = oneLine(value.line)
   if (value.op === 'add') {
     const section = oneLine(value.section)

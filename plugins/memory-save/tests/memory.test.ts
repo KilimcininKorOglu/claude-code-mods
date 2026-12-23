@@ -121,6 +121,16 @@ describe('parseReply', () => {
     expect(r.reply.refused).toEqual(['add: text is not one line', 'unknown op "move"'])
   })
 
+  test('refuses a bullet with a hidden line break or an escape sequence, and still removes such a line', async () => {
+    for (const hidden of ['\r', '\u2028', '\u2029', '\u0085', '\u001b[2J']) {
+      const text = `- a${hidden}## Notes`
+      const r = parseReply(JSON.stringify({ ops: [{ op: 'add', section: 'Active Warnings', text }, { op: 'replace', line: '- b', text }, { op: 'remove', line: text }] }))
+      if (!r.ok) throw new Error(r.error)
+      expect(r.reply.ops, JSON.stringify(hidden)).toEqual([{ op: 'remove', line: text }])
+      expect(r.reply.refused).toHaveLength(2)
+    }
+  })
+
   test('reads the JSON after a sentence that holds braces of its own', async () => {
     const r = parseReply('A matcher is written `{ tool: \'Edit\' }`, never `{ tool: \'Update\' }`.\n{"ops":[{"op":"remove","line":"- x"}],"topics":[]}')
     if (!r.ok) throw new Error(r.error)
