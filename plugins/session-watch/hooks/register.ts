@@ -259,11 +259,12 @@ async function seedFromTail($: EngineInterface, state: State): Promise<void> {
 
 /**
  * The git state of the session's directory, from one `git status` run. Git runs in the C locale, because
- * `failedGit` reads its English message and a localized git words it otherwise.
+ * `failedGit` reads its English message and a localized git words it otherwise. It takes no optional lock:
+ * a status that refreshes the index holds `index.lock`, and a `git add` or commit beside it then fails.
  */
 async function readGit($: EngineInterface, state: State): Promise<GitState> {
   try {
-    const r = await $.process.run(['git', 'status', '--porcelain=v2', '--branch'], { cwd: state.root, timeoutMs: GIT_MS, env: { LC_ALL: 'C' } })
+    const r = await $.process.run(['git', 'status', '--porcelain=v2', '--branch'], { cwd: state.root, timeoutMs: GIT_MS, env: { LC_ALL: 'C', GIT_OPTIONAL_LOCKS: '0' } })
     return r.exitCode === 0 ? parseStatus(r.stdout) : failedGit(r.stderr)
   } catch (err) {
     return { kind: 'error', message: errorText(err) }

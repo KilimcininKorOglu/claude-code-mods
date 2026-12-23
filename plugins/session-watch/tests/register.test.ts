@@ -48,7 +48,7 @@ const SUB = `${DIR}/${SID}/subagents/agent-a1.jsonl`
 type Line = { text: string; kind?: string; parts?: { text: string; kind?: string }[] }
 
 /** The world: what git prints, what the usage says, the files, the store, and what the person saw. */
-type World = { sid: string; live: number[]; killDown: boolean; killHeld: Promise<void> | null; killRuns: number; ended: string | null; tailFail: string | null; stepUsage: TurnUsage | null; git: { exitCode: number; stdout: string; stderr: string; isStdoutTruncated: false; isStderrTruncated: false }; gitRuns: number; percent?: number; usageDown: boolean; settings: Record<string, unknown>; files: Map<string, string>; store: Record<string, unknown>; kept: Record<string, { input: number }>[]; statuses: (string | undefined)[]; logs: string[]; bar: { open: boolean; lines: Line[][]; stream: string[]; held: Promise<void> | null }; clock: MockClock }
+type World = { sid: string; live: number[]; killDown: boolean; killHeld: Promise<void> | null; killRuns: number; ended: string | null; tailFail: string | null; stepUsage: TurnUsage | null; git: { exitCode: number; stdout: string; stderr: string; isStdoutTruncated: false; isStderrTruncated: false }; gitRuns: number; locks: (string | undefined)[]; percent?: number; usageDown: boolean; settings: Record<string, unknown>; files: Map<string, string>; store: Record<string, unknown>; kept: Record<string, { input: number }>[]; statuses: (string | undefined)[]; logs: string[]; bar: { open: boolean; lines: Line[][]; stream: string[]; held: Promise<void> | null }; clock: MockClock }
 
 /** `kill -0 <pids>`: names the pids that are gone, or a run that did not finish in time. */
 async function killRun(w: World, argv: readonly string[]) {
@@ -57,6 +57,15 @@ async function killRun(w: World, argv: readonly string[]) {
   if (w.killDown) return { deny: 'still running after 10000ms' }
   const gone = argv.slice(2).filter(p => !w.live.includes(Number(p)))
   return { value: { isStdoutTruncated: false as const, isStderrTruncated: false as const, exitCode: gone.length === 0 ? 0 : 1, stdout: '', stderr: gone.map(p => `kill: ${p}: No such process\n`).join('') } }
+}
+
+/** `git status`: what it prints, with the environment it was asked with noted. */
+function gitRun(w: World, env: Readonly<Record<string, string | undefined>> | undefined) {
+  w.gitRuns += 1
+  w.locks.push(env?.GIT_OPTIONAL_LOCKS)
+  // A git with a Turkish locale words its message in Turkish unless the run asks for the C locale.
+  const localized = w.git.exitCode === 128 && env?.LC_ALL !== 'C'
+  return { value: localized ? { ...w.git, stderr: 'onulmaz: bir git deposu (veya üst dizinlerinden birisi) değil: .git\n' } : w.git }
 }
 
 /** One transcript row of a model response, as the engine writes one per content block. */
@@ -90,7 +99,7 @@ async function* spawnReply(w: World, argv: readonly string[]): AsyncGenerator<Sp
 }
 
 function world(on: On, store: Record<string, unknown> = {}): World {
-  const w: World = { sid: SID, live: [], killDown: false, killHeld: null, killRuns: 0, ended: null, tailFail: null, stepUsage: null, git: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: CLEAN, stderr: '' }, gitRuns: 0, percent: 12, usageDown: false, settings: {}, files: new Map(), store: { ...store }, kept: [], statuses: [], logs: [], bar: { open: false, lines: [], stream: [], held: null }, clock: mock.clock(on, { now: T0 }) }
+  const w: World = { sid: SID, live: [], killDown: false, killHeld: null, killRuns: 0, ended: null, tailFail: null, stepUsage: null, git: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: CLEAN, stderr: '' }, gitRuns: 0, locks: [], percent: 12, usageDown: false, settings: {}, files: new Map(), store: { ...store }, kept: [], statuses: [], logs: [], bar: { open: false, lines: [], stream: [], held: null }, clock: mock.clock(on, { now: T0 }) }
   mock.env(on, { HOME: '/Users/u' })
   on('store.get', (_, e) => ({ value: w.store[e.key] }))
   on('store.set', (_, e) => { w.store[e.key] = e.value; w.kept.push(e.value as Record<string, { input: number }>); return { value: undefined } })
@@ -121,10 +130,7 @@ function world(on: On, store: Record<string, unknown> = {}): World {
     if (e.argv[0] === 'tail') return { value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: (w.files.get(argvPath(e.argv)) ?? '').slice(-Number(e.argv[2])), stderr: '' } }
     if (e.argv[0] === 'kill' && e.argv[1] === '-0') return killRun(w, e.argv)
     if (e.argv.join(' ') !== 'git status --porcelain=v2 --branch') throw new Error(`unexpected ${e.argv.join(' ')}`)
-    w.gitRuns += 1
-    // A git with a Turkish locale words its message in Turkish unless the run asks for the C locale.
-    const localized = w.git.exitCode === 128 && e.init?.env?.LC_ALL !== 'C'
-    return { value: localized ? { ...w.git, stderr: 'onulmaz: bir git deposu (veya üst dizinlerinden birisi) değil: .git\n' } : w.git }
+    return gitRun(w, e.init?.env)
   })
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('settings.read', () => ({ value: w.settings }))
@@ -460,6 +466,12 @@ describe('session-watch', () => {
     expect(w.gitRuns).toBe(afterStart + 1)
     await w.clock.advance(10_000)
     expect(w.gitRuns).toBe(afterStart + 2)
+  })
+
+  test('git is read without the optional index lock, which would make a git add or a commit beside it fail', async ($, on) => {
+    const w = world(on)
+    await started($, w)
+    expect([...new Set(w.locks)]).toEqual(['0'])
   })
 
   test('a directory outside git reads as no repository in every locale, and a failed read is said once, not thrown', async ($, on) => {
