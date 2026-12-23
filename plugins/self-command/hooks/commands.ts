@@ -21,16 +21,18 @@ export const INPUT_SCHEMA = {
 
 export type Request = { command: string; args: string }
 
+const textOf = (value: unknown): string => (typeof value === 'string' ? value.trim() : '')
+
 /**
  * The command a tool call asks for, or why it is refused. A leading slash is dropped, and a name written
- * with its arguments (`sage-memory triage`) is split at the first space when `args` is left out.
+ * with its arguments (`sage-memory triage`) is split at the first space, in front of what `args` holds.
  */
 export function requestOf(input: Record<string, unknown>, known: readonly string[]): Request | string {
-  const [name = '', ...rest] = (typeof input.command === 'string' ? input.command : '').trim().replace(/^\//, '').split(/\s+/)
+  const [, name = '', rest = ''] = /^\/?(\S*)\s*(.*)$/s.exec(textOf(input.command)) ?? []
   if (name === '') return 'command is required: the command name without its slash'
   if (BLOCKED.has(name)) return `/${name} clears, ends or swaps the session, so it is not run for the model`
   if (!known.includes(name)) return `/${name} is not a command of this session`
-  const args = typeof input.args === 'string' ? input.args.trim() : rest.join(' ')
+  const args = [rest, textOf(input.args)].filter(part => part !== '').join(' ')
   // A bare /model opens a picker that waits for a person, so the queue would stall behind it.
   if (name === 'model' && args === '') return '/model needs a model name in args: without one it opens a picker that waits for a person'
   return { command: name, args }

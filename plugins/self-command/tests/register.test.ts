@@ -53,6 +53,12 @@ describe('requests', () => {
     expect(requestOf({ command: 'sage-memory', args: ' triage ' }, KNOWN)).toEqual({ command: 'sage-memory', args: 'triage' })
   })
 
+  test('arguments written with the name are kept, as they were typed, when args holds something or is empty', () => {
+    expect(requestOf({ command: 'sage-memory forget old note', args: '' }, KNOWN)).toEqual({ command: 'sage-memory', args: 'forget old note' })
+    expect(requestOf({ command: '/sage-memory triage', args: 'apply' }, KNOWN)).toEqual({ command: 'sage-memory', args: 'triage apply' })
+    expect(requestOf({ command: 'sage-memory import "a  b.md"' }, KNOWN)).toEqual({ command: 'sage-memory', args: 'import "a  b.md"' })
+  })
+
   test('a command that clears, ends or swaps the session, an unknown one and none at all are refused', () => {
     expect(requestOf({ command: 'clear' }, KNOWN)).toBe('/clear clears, ends or swaps the session, so it is not run for the model')
     expect(requestOf({ command: 'reset' }, KNOWN)).toBe('/reset is not a command of this session')
