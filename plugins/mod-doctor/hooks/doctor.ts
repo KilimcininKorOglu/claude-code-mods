@@ -175,12 +175,16 @@ function firstDifference(offered: string, installed: string): { at: number; isUp
 }
 
 /**
- * Whether `offered` is newer than `installed`, by the numbers and words of each part. A comparable version
- * carries at least one dot; a dotless tag (a commit sha, a bare number) is opaque and never newer, so a
- * marketplace that versions its plugins by commit sha reports nothing.
+ * Whether two versions can be compared: each carries at least one dot. A dotless tag (a commit sha, a bare
+ * number) is opaque, so a plugin the marketplace versions by commit sha is never reported.
  */
+export function isComparable(offered: string, installed: string): boolean {
+  return offered.includes('.') && installed.includes('.')
+}
+
+/** Whether `offered` is newer than `installed`, by the numbers and words of each part. */
 export function isNewer(offered: string, installed: string): boolean {
-  if (!offered.includes('.') || !installed.includes('.')) return false
+  if (!isComparable(offered, installed)) return false
   return firstDifference(offered, installed)?.isUp === true
 }
 
@@ -256,10 +260,16 @@ function scopeText(scope: string): string {
   return scope === ALL ? 'every marketplace' : scope
 }
 
+/** What the measure saw; the plugins it could not compare are named, because nothing is known of them. */
+function seenText(count: number, skipped: number, behind: number): string {
+  const rest = skipped > 0 ? `, ${skipped} without a version to compare` : ''
+  if (behind > 0) return `${behind} of ${count} plugin(s) behind${rest}`
+  return `${count} plugin(s) installed, ${skipped > 0 ? 'none behind' : "each at its clone's version"}${rest}`
+}
+
 /** The `/mod-doctor` answer: the setting, the scope, and every plugin that is behind. */
-export function statusText(enabled: boolean, scope: string, count: number, mods: readonly Mod[]): string {
-  const seen = mods.length === 0 ? `${count} plugin(s) installed, each at its clone's version` : `${mods.length} of ${count} plugin(s) behind`
-  const head = `${enabled ? 'on' : 'off'} · ${scopeText(scope)} · ${seen}`
+export function statusText(enabled: boolean, scope: string, count: number, skipped: number, mods: readonly Mod[]): string {
+  const head = `${enabled ? 'on' : 'off'} · ${scopeText(scope)} · ${seenText(count, skipped, mods.length)}`
   if (mods.length === 0) return head
   return `${head}\n${mods.map(rowText).join('\n')}\n${fixText(mods)}`
 }

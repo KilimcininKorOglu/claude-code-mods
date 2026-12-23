@@ -145,7 +145,7 @@ describe('mod-doctor', () => {
     expect(isNewer('1.2.0', 'c447c320')).toBe(false)
     expect(rowText({ name: 'sidebar', marketplace: 'my-mods', installed: '0.4.1', offered: '0.5.0' })).toBe('sidebar 0.4.1 → 0.5.0')
     for (const bad of ['', 'a b', 'a/b', '.', '..']) expect(marketplaceOf(bad), bad).toBe(undefined)
-    expect(statusText(true, 'all', 3, [])).toBe("on · every marketplace · 3 plugin(s) installed, each at its clone's version")
+    expect(statusText(true, 'all', 3, 0, [])).toBe("on · every marketplace · 3 plugin(s) installed, each at its clone's version")
   })
 
   test('the pane draws eight rows, counts the rest, and ends with the update command', () => {
@@ -212,6 +212,9 @@ describe('mod-doctor', () => {
     await started($)
     expect((await $.command.run(run('marketplace turkish-native'))).text).toBe('marketplace turkish-native: that marketplace alone is checked from now on')
     expect((await $.command.run(run(''))).text).toContain('on · turkish-native · 1 of 1 plugin(s) behind')
+    // A plugin of another repository has no version here, so the status does not say it is up to date.
+    await $.command.run(run('marketplace claude-plugins-official'))
+    expect((await $.command.run(run(''))).text).toBe('on · claude-plugins-official · 1 plugin(s) installed, none behind, 1 without a version to compare')
     expect((await $.command.run(run('marketplace all'))).text).toContain('every marketplace')
     expect((await $.command.run(run(''))).text).toContain('2 of 4 plugin(s) behind')
   })

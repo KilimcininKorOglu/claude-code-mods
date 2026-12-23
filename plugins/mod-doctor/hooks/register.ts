@@ -1,6 +1,6 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register } from 'claude-code'
-import { ALL, configDirOf, installedOf, isNewer, logText, marketplaceOf, marketplaceText, missingText, offStatusText, sidebarLines, sourcesOf, statusText, versionOf, type Installed, type Mod, type Source } from './doctor'
+import { ALL, configDirOf, installedOf, isComparable, isNewer, logText, marketplaceOf, marketplaceText, missingText, offStatusText, sidebarLines, sourcesOf, statusText, versionOf, type Installed, type Mod, type Source } from './doctor'
 
 const ENABLED_KEY = 'enabled'
 const MARKETPLACE_KEY = 'marketplace'
@@ -20,11 +20,11 @@ const MEASURE_MS = 60_000
 const NEW_TRANSCRIPT_MS = 1000
 
 /**
- * The on/off setting, the scope read, how many plugins are installed in it, which are behind, the host's
+ * The on/off setting, the scope read, how many plugins are installed in it, how many of them name no version to compare, which are behind, the host's
  * config directory, the directory the session started in, what was last said to the person, whether a
  * measure after the session's start is under way, and whether the last one failed (so it is reported once).
  */
-type State = { enabled: boolean; scope: string; count: number; behind: Mod[]; config: string; cwd: string; said: string; measuring: boolean; failed: boolean }
+type State = { enabled: boolean; scope: string; count: number; skipped: number; behind: Mod[]; config: string; cwd: string; said: string; measuring: boolean; failed: boolean }
 
 /** Where the host keeps the record of every installed plugin. */
 function recordPath(config: string): string {
@@ -99,10 +99,12 @@ async function measure($: EngineInterface, state: State): Promise<Mod[] | undefi
   state.count = installed.length
   const sources = new Map<string, Map<string, Source>>()
   const behind: Mod[] = []
+  state.skipped = 0
   for (const mod of installed) {
     if (!sources.has(mod.marketplace)) sources.set(mod.marketplace, await readSources($, state, mod.marketplace))
     const offered = await readOffered($, state, mod, sources.get(mod.marketplace)?.get(mod.name))
-    if (offered !== undefined && isNewer(offered, mod.version)) behind.push({ ...mod, installed: mod.version, offered })
+    if (offered === undefined || !isComparable(offered, mod.version)) state.skipped += 1
+    else if (isNewer(offered, mod.version)) behind.push({ ...mod, installed: mod.version, offered })
   }
   behind.sort((a, b) => a.name.localeCompare(b.name))
   state.behind = behind
@@ -249,11 +251,11 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
   // The person asked, so the answer is measured now rather than read from the session's start.
   const behind = await check($, state)
   if (behind === undefined) return missingText(state.scope)
-  return statusText(state.enabled, state.scope, state.count, behind)
+  return statusText(state.enabled, state.scope, state.count, state.skipped, behind)
 }
 
 export const register: Register = on => {
-  const state: State = { enabled: true, scope: ALL, count: 0, behind: [], config: '', cwd: '', said: '', measuring: false, failed: false }
+  const state: State = { enabled: true, scope: ALL, count: 0, skipped: 0, behind: [], config: '', cwd: '', said: '', measuring: false, failed: false }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
@@ -300,6 +302,7 @@ export const register: Register = on => {
       state.said = ''
       state.behind = []
       state.count = 0
+      state.skipped = 0
       state.failed = false
       $.clock.after(NEW_TRANSCRIPT_MS, () => void measureAgain($, state))
     }
