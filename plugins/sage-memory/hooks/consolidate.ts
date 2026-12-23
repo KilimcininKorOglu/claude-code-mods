@@ -51,7 +51,20 @@ export function noted(list: readonly string[], value: string, max = 20): string[
   return [...list.filter(item => item !== value), value].slice(-max)
 }
 
-const SENSITIVE = /(?:password|passwd|secret|token|api[_-]?key|authorization|bearer)\s*[:=]/i
+/** The forms a credential takes in a command: a named value, a flag with a value, a login, a URL with a password, a provider's token. */
+const SENSITIVE = new RegExp(
+  [
+    '(?:password|passwd|secret|token|api[_-]?key|authorization|bearer)\\s*[:=]',
+    '--(?:[a-z]+-)*(?:password|passwd|secret|token|api-?key)\\s+[^\\s-]',
+    '\\bbearer\\s+\\S{16,}',
+    '\\bsshpass\\s+-p',
+    '\\b(?:mysql|mysqldump|mysqladmin|mariadb)\\b.*\\s-p\\S',
+    '\\bcurl\\b.*\\s(?:-u|--user)\\s*\\S+:[^\\s/]',
+    '://[^\\s/:@]*:[^\\s/@]+@',
+    '\\b(?:sk-|gh[pousr]_|github_pat_|glpat-|xox[abprs]-|npm_|hf_|AKIA|AIza)(?=[A-Za-z_-]*\\d)[A-Za-z0-9_-]{16,}',
+  ].join('|'),
+  'i',
+)
 
 /** A command as evidence: one line, cut at 300 characters, and hidden when it carries a credential. */
 export function safeCommand(value: string): string | undefined {

@@ -52,6 +52,15 @@ describe('a text a memory stores is cut between characters', () => {
     expect(safeCommand(split(300))).toBe(head(300))
   })
 
+  test('a command that carries a credential is hidden, and one that only names the word is not', () => {
+    const fake = 'x7'.repeat(12)
+    for (const command of [
+      `gh auth login --token ${fake}`, `deploy --access-token ${fake}`, `sshpass -p ${fake} ssh host.example.com`, `mysql -u root -p${fake} shop`, `curl -u admin:${fake} https://example.com`,
+      `git clone https://me:${fake}@example.com/a.git`, `psql postgres://app:${fake}@db.example.com/app`, `curl -H "Authorization: Bearer ${fake}" https://example.com`, `echo ghp_${fake}`, `PGPASSWORD=${fake} psql`,
+    ]) expect(safeCommand(command)).toBe('[redacted sensitive command]')
+    for (const command of ['rg token src/auth.ts', 'npm run test -- --token-limit 5', 'mysql -u root shop', 'curl -u https://example.com', 'git clone https://example.com/a.git', 'mkdir -p /tmp/a && mysql --version', 'du -sh disk-usage-report-of-the-week', 'rg npm_config_user_agent src']) expect(safeCommand(command)).toBe(command)
+  })
+
   test('a kept memory text from the model keeps 2000 units, ended before a split character', () => {
     const kept = additionsOf(JSON.stringify({ candidates: [{ is: 'keep', memory: { text: split(2000), kind: 'fact', anchors: [] } }] }), context)
     expect(kept.map(input => input.text)).toEqual([head(2000)])
