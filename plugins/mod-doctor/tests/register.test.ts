@@ -1,7 +1,7 @@
 import { describe, expect, mock, test, tier, type Engine, type Plugin, type TestBody } from 'claude-code/testing'
 import type { CommandRunInput, On, TurnCompleteInput } from 'claude-code'
 
-import { installedOf, isNewer, jumpTone, marketplaceOf, rowText, sidebarLines, sourcesOf, statusText, versionOf } from '../hooks/doctor'
+import { installedOf, isNewer, jumpTone, logText, marketplaceOf, rowText, sidebarLines, sourcesOf, statusText, versionOf } from '../hooks/doctor'
 
 tier('user')
 
@@ -152,6 +152,10 @@ describe('mod-doctor', () => {
     expect(lines[0]).toEqual({ text: 'm0 0.1.0 → 0.2.0', parts: [{ text: 'm0 ' }, { text: '0.1.0', kind: 'dim' }, { text: ' → ' }, { text: '0.2.0', kind: 'warn' }] })
     expect(lines[8]).toEqual({ text: '2 more plugin(s) behind', kind: 'dim' })
     expect(lines[9]?.text).toContain('claude plugin update m0@my-mods')
+    // The transcript line names the same eight, so forty plugins do not fill the screen.
+    const log = logText(mods)
+    expect(log).toContain('m7 0.1.0 → 0.2.0 and 2 more. Run: claude plugin update m0@my-mods; ')
+    expect(log).not.toContain('m8')
   })
 
   test('the offered version is red for a major jump, yellow for a minor one and green for a patch', () => {
@@ -161,7 +165,8 @@ describe('mod-doctor', () => {
   test('every marketplace is read, each plugin against its own clone', async ($, on) => {
     const w = world(on, RECORD)
     await started($)
-    expect(w.logs).toEqual(['2 plugin(s) are behind their clone: sidebar 0.4.1 → 0.5.0, turkish-native 1.0.0 → 1.2.0'])
+    // With the sidebar closed the line carries the command too, as the pane does.
+    expect(w.logs).toEqual(['2 plugin(s) are behind their clone: sidebar 0.4.1 → 0.5.0, turkish-native 1.0.0 → 1.2.0. Run: claude plugin update sidebar@kilimcininkoroglu-mods; claude plugin update turkish-native@turkish-native'])
     const text = (await $.command.run(run(''))).text
     expect(text).toContain('on · every marketplace · 2 of 4 plugin(s) behind')
     // `claude plugin update` takes one plugin, so each one gets its own command.
@@ -260,7 +265,7 @@ describe('mod-doctor', () => {
     // Turned on again there, this window measures the stored scope at its next turn's end.
     w.store.set('enabled', true)
     await $.turn.complete(turn())
-    expect(w.logs.at(-1)).toBe('1 plugin(s) are behind their clone: turkish-native 1.0.0 → 1.2.0')
+    expect(w.logs.at(-1)).toContain('1 plugin(s) are behind their clone: turkish-native 1.0.0 → 1.2.0.')
     w.store.set('enabled', false)
     const readsOff = w.reads.length
     const logsOff = w.logs.length
@@ -311,7 +316,8 @@ describe('mod-doctor', () => {
       },
     }))
     await started($)
-    expect(w.logs).toEqual(['2 plugin(s) are behind their clone: cache-warm 0.4.0 → 0.5.0, sidebar 0.4.1 → 0.5.0'])
+    expect(w.logs).toHaveLength(1)
+    expect(w.logs[0]).toContain('2 plugin(s) are behind their clone: cache-warm 0.4.0 → 0.5.0, sidebar 0.4.1 → 0.5.0.')
   })
 
   test('the command names the scope of the install it must reach when the plugin has more than one', async ($, on) => {
@@ -345,7 +351,8 @@ describe('mod-doctor', () => {
     }))
     // A Bash cd took the shell out of the project, then the module loaded again: the engine starts the session there.
     await $.session.start({ surface: null, isInteractive: true, cwd: '/scratch' })
-    expect(w.logs).toEqual(['1 plugin(s) are behind their clone: cache-warm 0.4.0 → 0.5.0'])
+    expect(w.logs).toHaveLength(1)
+    expect(w.logs[0]).toContain('1 plugin(s) are behind their clone: cache-warm 0.4.0 → 0.5.0.')
   })
 
   test('CLAUDE_CONFIG_DIR moves the record and the clones, as it moves them for the host', async ($, on) => {

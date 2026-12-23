@@ -244,9 +244,11 @@ export function sidebarLines(mods: readonly Mod[]): Line[] {
   return lines
 }
 
-/** The transcript line the person reads while the sidebar is closed. */
+/** The transcript line the person reads while the sidebar is closed: what the pane's rows say, in one line. */
 export function logText(mods: readonly Mod[]): string {
-  return `${mods.length} plugin(s) are behind their clone: ${mods.map(rowText).join(', ')}`
+  const named = mods.slice(0, ROWS)
+  const rest = mods.length - named.length
+  return `${mods.length} plugin(s) are behind their clone: ${named.map(rowText).join(', ')}${rest > 0 ? ` and ${rest} more` : ''}. Run: ${fixText(named)}`
 }
 
 /** How the status text names what was read. */
