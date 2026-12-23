@@ -82,7 +82,7 @@ function checkIgnore(w: World, g: Git): Answer {
   return hits.length > 0 ? ok(out) : failed()
 }
 
-/** `git add` and `git rm --cached` into a temporary index; into the real one they are recorded as a fault. */
+/** `git add`, and the calls that take paths out of the index, into a temporary index; into the real one they are recorded as a fault. */
 function stage(w: World, g: Git): Answer {
   if (g.index === undefined) {
     w.realAdds.push(g.args)
@@ -92,7 +92,7 @@ function stage(w: World, g: Git): Answer {
   w.indexes.set(g.index, index)
   const paths = g.args.includes('-u') ? w.modified : operands(g.args.slice(1)).map(p => repoPath(g.cwd, p))
   for (const p of paths) {
-    if (g.args[0] === 'rm') index.delete(p)
+    if (g.args[0] !== 'add') index.delete(p)
     else index.add(p)
   }
   return ok()
@@ -119,6 +119,8 @@ const ANSWERS: Record<string, (w: World, g: Git) => Answer> = {
   'ls-files': (w, g) => ok([...w.untracked, ...(g.args.includes('--cached') ? w.modified : [])].filter(p => operands(g.args).some(o => p === o || p.startsWith(`${o}/`))).join('\0')),
   add: stage,
   rm: stage,
+  restore: stage,
+  reset: stage,
   'read-tree': readTree,
 }
 
@@ -328,6 +330,25 @@ describe('what the commit records', () => {
     await openSkill($, '--modified')
     expect((await bash($, 'git commit -am "docs: note it"')).deny).toContain('The commit holds `AGENTS.md`, which /home/u/.gitignore_global:3 (`AGENTS.md`) ignores')
     expect(w.realAdds).toEqual([])
+  })
+
+  test('what the command takes out of the index before the commit is not held against it', async ($, on) => {
+    const w = world(on)
+    w.staged = ['.env', 'src/a.ts']
+    await started($)
+    await openSkill($)
+    expect((await bash($, COMMIT)).deny).toContain('The commit holds `.env`')
+    for (const first of ['git restore --staged -- .env', 'git rm .env', 'git reset -q', 'git reset -q HEAD -- .env']) expect((await bash($, `${first} && ${COMMIT}`)).deny, first).toBe(undefined)
+    expect((await bash($, `git reset -q && git add .env && ${COMMIT}`)).deny).toContain('The commit holds `.env`')
+    expect(w.realAdds).toEqual([])
+  })
+
+  test('a commit after an index change the mod cannot repeat runs with a note, not on an old measure', async ($, on) => {
+    const w = world(on)
+    w.staged = ['.env']
+    await started($)
+    await openSkill($)
+    expect((await bash($, `git stash && ${COMMIT}`)).context?.[0]).toContain('The mod did not measure what the commit holds')
   })
 
   test('a large commit across two packages runs with notes', async ($, on) => {

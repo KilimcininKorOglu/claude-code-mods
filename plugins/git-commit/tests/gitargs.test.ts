@@ -1,6 +1,8 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 
-import { addArgs, checkoutKind, commitArgs, isBranchChange, isConfigWrite, isDryCommit, isInteractiveRebase, pushArgs } from '../hooks/gitargs'
+import * as gitargs from '../hooks/gitargs'
+
+const { addArgs, checkoutKind, commitArgs, indexChange, isBranchChange, isConfigWrite, isDryCommit, isInteractiveRebase, pushArgs } = gitargs
 
 tier('user')
 
@@ -76,6 +78,34 @@ describe('checkoutKind', () => {
     expect(checkoutKind(['main', 'a.ts'])).toBe('paths')
     expect(checkoutKind([])).toBe('none')
     expect(checkoutKind(['main'])).toEqual({ operand: 'main' })
+  })
+})
+
+describe('indexChange', () => {
+  const change = (line: string) => {
+    const [sub = '', ...args] = line.split(' ')
+    const c = indexChange(sub, args, file => file === 'written.patch')
+    return typeof c === 'object' ? c.join(' ') : c
+  }
+
+  test('repeats what touches only the index, and never what touches the files or HEAD', async () => {
+    expect(change('rm a.ts')).toBe('rm --cached a.ts')
+    expect(change('rm -r --cached lib')).toBe('rm -r --cached lib')
+    expect(change('restore --staged -- a.ts')).toBe('restore --staged -- a.ts')
+    expect(change('apply --cached fix.patch')).toBe('apply --cached fix.patch')
+    expect(change('update-index --chmod=+x run.sh')).toBe('update-index --chmod=+x run.sh')
+    expect(change('reset -q')).toBe('read-tree HEAD')
+    expect(change('reset HEAD')).toBe('read-tree HEAD')
+    expect(change('reset -q HEAD -- a.ts')).toBe('reset -q HEAD -- a.ts')
+    for (const line of ['reset --soft HEAD~1', 'reset --hard', 'reset HEAD~1', 'restore -SW a.ts', 'apply --index fix.patch', 'mv a.ts b.ts', 'stash', 'stash pop', 'merge --no-commit x', 'checkout HEAD -- a.ts']) expect(change(line), line).toBe('unread')
+  })
+
+  test('says it cannot repeat a patch the command writes or pipes in', async () => {
+    for (const line of ['apply --cached written.patch', 'apply --cached', 'apply --cached -', 'update-index --index-info']) expect(change(line), line).toBe('unread')
+  })
+
+  test('leaves the calls alone that keep the index', async () => {
+    for (const line of ['restore a.ts', 'apply fix.patch', 'stash list', 'checkout -- a.ts', 'merge x', 'status', 'update-index --refresh']) expect(change(line), line).toBe(undefined)
   })
 })
 

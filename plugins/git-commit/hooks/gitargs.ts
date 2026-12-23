@@ -202,6 +202,96 @@ export function isBranchChange(args: readonly string[]): boolean {
   return p.operands.length > 0
 }
 
+const RESTORE = spec({
+  short: { S: 'staged', W: 'worktree', p: 'patch', q: 'quiet' },
+  shortValue: { s: 'source' },
+  long: same('staged', 'worktree', 'patch', 'quiet'),
+  longValue: same('source', 'pathspec-from-file'),
+})
+
+const APPLY = spec({
+  shortValue: { p: 'strip', C: 'context' },
+  long: same('cached', 'index'),
+  longValue: same('directory', 'include', 'exclude', 'whitespace'),
+})
+
+const RESET = spec({
+  short: { q: 'quiet', p: 'patch', N: 'intent-to-add' },
+  long: same('quiet', 'mixed', 'soft', 'hard', 'keep', 'merge', 'patch'),
+  longValue: same('pathspec-from-file'),
+})
+
+/**
+ * What a git call that is not an `add` or a `commit` does to the index: the arguments of a call that does
+ * the same and touches nothing else, `unread` when none does, undefined when the index keeps its content.
+ */
+type IndexChange = readonly string[] | 'unread' | undefined
+
+/** `git restore --staged`; with `--worktree` too, only its index half can be repeated. */
+function restoreChange(args: readonly string[]): IndexChange {
+  const p = parseArgs(args, RESTORE)
+  if (!p.flags.has('staged')) return undefined
+  return ['worktree', 'patch', 'pathspec-from-file'].some(f => p.flags.has(f)) ? 'unread' : ['restore', ...args]
+}
+
+/** `git apply --cached <file>...`; `writes` says whether the command itself writes a file first. */
+function applyChange(args: readonly string[], writes: (file: string) => boolean): IndexChange {
+  const p = parseArgs(args, APPLY)
+  if (p.flags.has('index')) return 'unread'
+  if (!p.flags.has('cached')) return undefined
+  return p.operands.length === 0 || p.operands.some(file => file === '-' || writes(file)) ? 'unread' : ['apply', ...args]
+}
+
+/** `git reset` of the whole index to HEAD, or of paths; any other moves HEAD or the files. */
+function resetChange(args: readonly string[]): IndexChange {
+  const p = parseArgs(args, RESET)
+  if ([...p.flags].some(f => !['quiet', 'mixed', '--'].includes(f))) return 'unread'
+  const [first, ...paths] = p.operands
+  if (first === undefined || (first === 'HEAD' && paths.length === 0)) return ['read-tree', 'HEAD']
+  return p.flags.has('--') || first === 'HEAD' ? ['reset', ...args] : 'unread'
+}
+
+/** `git update-index`, whose other options change no content. */
+function updateIndexChange(args: readonly string[]): IndexChange {
+  if (args.some(a => a === '--stdin' || a === '--index-info')) return 'unread'
+  return args.some(a => /^--(?:add|remove|force-remove|cacheinfo|chmod=.*)$/.test(a)) ? ['update-index', ...args] : undefined
+}
+
+/** `git stash`, apart from the subcommands that leave the index alone. */
+function stashChange(args: readonly string[]): IndexChange {
+  return ['list', 'show', 'drop', 'clear', 'create', 'store'].includes(args[0] ?? '') ? undefined : 'unread'
+}
+
+/** `git checkout <tree> -- <paths>`, which takes the paths into the index too; without a tree it only writes files. */
+function checkoutChange(args: readonly string[]): IndexChange {
+  return args.slice(0, Math.max(args.indexOf('--'), 0)).some(a => !a.startsWith('-')) ? 'unread' : undefined
+}
+
+/** `git merge`, `git cherry-pick` and `git revert`, which leave their result staged when told not to commit. */
+function mergeChange(args: readonly string[]): IndexChange {
+  return args.some(a => a === '--no-commit' || a === '--squash') ? 'unread' : undefined
+}
+
+const CHANGES: Partial<Record<string, (args: readonly string[], writes: (file: string) => boolean) => IndexChange>> = {
+  rm: args => ['rm', ...(args.includes('--cached') ? [] : ['--cached']), ...args],
+  restore: restoreChange,
+  apply: applyChange,
+  reset: resetChange,
+  'update-index': updateIndexChange,
+  stash: stashChange,
+  checkout: checkoutChange,
+  merge: mergeChange,
+  'cherry-pick': mergeChange,
+  revert: mergeChange,
+  mv: () => 'unread',
+  'read-tree': () => 'unread',
+}
+
+/** The change a git call makes to the index, by its subcommand. */
+export function indexChange(sub: string, args: readonly string[], writes: (file: string) => boolean): IndexChange {
+  return CHANGES[sub]?.(args, writes)
+}
+
 const CHECKOUT = spec({
   short: { f: 'force', q: 'quiet', m: 'merge', p: 'patch', l: 'reflog', t: 'track' },
   shortValue: { b: 'create', B: 'create' },

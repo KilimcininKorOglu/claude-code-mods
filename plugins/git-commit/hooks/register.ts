@@ -3,7 +3,7 @@ import type { EngineInterface, ProcessRunResult, Register, ToolCallResult } from
 import { gitCalls, heredocsOf, joinPath, writesFile, type GitCall, type Heredoc } from './command'
 import { parseStatus, readNumstat, stateBlock } from './context'
 import { note, type Finding } from './finding'
-import { addArgs, checkoutKind, commitArgs, isBranchChange, isConfigWrite, isDryCommit, isInteractiveRebase, pushArgs, type Parsed } from './gitargs'
+import { addArgs, checkoutKind, commitArgs, indexChange, isBranchChange, isConfigWrite, isDryCommit, isInteractiveRebase, pushArgs, type Parsed } from './gitargs'
 import { messageFindings, messageOf, styleOf } from './message'
 import { addFlagFindings, argumentsOf, blanketFinding, blanketReason, branchFindings, commitFlagFindings, configFindings, denyText, hookSkipFindings, ignoreHits, ignoredFindings, logText, noteText, optionsOf, pathspecFindings, pushFindings, rebaseFindings, secretLineFindings, secretNameFindings, sizeFindings, SKILL, spreadFindings, typedSkill, untrackedFindings } from './rules'
 import { isSecretName, secretLines } from './secrets'
@@ -121,8 +121,8 @@ async function scratchIndex($: EngineInterface, run: Run, top: string): Promise<
 }
 
 /**
- * Replays one index-only git call (`add`, `rm --cached`) into the scratch index of its repository. It
- * never runs without a scratch index, so the real index is never touched.
+ * Replays one git call that changes only the index (`add`, `rm --cached`, `restore --staged`) into the
+ * scratch index of its repository. It never runs without a scratch index, so the real index is never touched.
  */
 async function replay($: EngineInterface, run: Run, dir: string, args: readonly string[]): Promise<void> {
   const top = await topOf($, dir)
@@ -196,11 +196,13 @@ async function judgeAdd($: EngineInterface, state: State, run: Run, call: GitCal
   return out
 }
 
-/** A `git rm --cached` before a commit changes only the index, so it is replayed; any other `git rm` is left alone. */
-async function judgeRemoval($: EngineInterface, run: Run, call: GitCall): Promise<Finding[]> {
+/** Replays what a call other than an `add` does to the index before the commit, or says that it cannot be replayed. */
+async function replayChange($: EngineInterface, run: Run, call: GitCall): Promise<void> {
   const dir = dirOf(run, call)
-  if (run.hasCommit && dir !== undefined && call.args.includes('--cached')) await replay($, run, dir, ['rm', ...call.args])
-  return []
+  const change = indexChange(call.sub, call.args, file => writesFile(run.command, file))
+  if (change === undefined || dir === undefined) return
+  if (change === 'unread' || call.fromXargs) run.replayFailed = true
+  else await replay($, run, dir, change)
 }
 
 /** The last 20 subjects of the repository, newest first; none before the first commit. */
@@ -332,8 +334,8 @@ function judgeArgs(state: State, run: Run, call: GitCall): Finding[] {
 
 async function judgeCall($: EngineInterface, state: State, run: Run, call: GitCall): Promise<Finding[]> {
   if (call.sub === 'add') return judgeAdd($, state, run, call)
-  if (call.sub === 'rm') return judgeRemoval($, run, call)
   if (call.sub === 'commit') return judgeCommit($, state, run, call)
+  if (run.hasCommit) await replayChange($, run, call)
   if (call.sub === 'checkout') return judgeCheckout($, state, run, call)
   return judgeArgs(state, run, call)
 }
