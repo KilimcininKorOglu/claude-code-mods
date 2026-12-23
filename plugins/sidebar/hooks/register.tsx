@@ -122,14 +122,21 @@ function report($: EngineInterface, state: State, what: string, err: unknown): v
   if (line !== undefined) $.ui.log(line)
 }
 
-/** Runs the slash command a button names, as the person would. */
-async function pressButton($: EngineInterface, state: State, command: string, args: string | undefined): Promise<void> {
+/** The first line of a button's command, or why it did not run. */
+async function answerOf($: EngineInterface, command: string, args: string | undefined): Promise<Answer> {
   try {
     const r = await $.command.run({ command, ...(args === undefined ? {} : { args }) })
-    state.message = { command, text: (r.text ?? '').trim().split('\n')[0] || 'ran', failed: false }
+    return { command, text: (r.text ?? '').trim().split('\n')[0] || 'ran', failed: false }
   } catch (err) {
-    state.message = { command, text: errorText(err), failed: true }
+    return { command, text: errorText(err), failed: true }
   }
+}
+
+/** Runs the slash command a button names, as the person would. A pane closed meanwhile keeps no answer. */
+export async function pressButton($: EngineInterface, state: State, command: string, args: string | undefined): Promise<void> {
+  const answer = await answerOf($, command, args)
+  if (!state.open) return
+  state.message = answer
   $.ui.invalidate('ui.render')
 }
 

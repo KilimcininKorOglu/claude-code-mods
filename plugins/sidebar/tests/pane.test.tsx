@@ -1,7 +1,7 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 import type { SidebarSection } from '../types/index.d'
 
-import { createSidebar, emptyState, endTurn, paneTree, type State } from '../hooks/register'
+import { createSidebar, emptyState, endTurn, paneTree, pressButton, type State } from '../hooks/register'
 
 tier('user')
 
@@ -93,6 +93,15 @@ describe('the answer of a button', () => {
 })
 
 describe('the row of a button answer', () => {
+  test('a command that ends after the pane closed leaves no answer for the pane opened next', async () => {
+    for (const stays of [true, false]) {
+      const state: State = { ...emptyState(), open: true }
+      const run = async () => { state.open = stays; return { text: 'stopped' } }
+      await pressButton({ command: { run }, ui: { invalidate: () => undefined } } as never, state, 'bg-tasks', 'stop b1')
+      expect(state.message?.text).toBe(stays ? 'stopped' : undefined)
+    }
+  })
+
   test("an answer longer than the pane is cut to its one row, and the turn's end takes it away", () => {
     for (const failed of [true, false]) {
       const state: State = { ...emptyState(), open: true, message: { command: 'bg-tasks', text: 'word '.repeat(60), failed } }
