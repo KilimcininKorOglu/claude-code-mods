@@ -442,9 +442,20 @@ export function gitLine(git: GitState | undefined): Line {
 /** Another live session, from its registry file under `<config dir>/sessions/<pid>.json`. */
 export type OtherSession = { pid: number; sessionId: string; busy: boolean; place: string }
 
-/** A positive integer pid, or undefined: a registry file's pid field is not trusted to be one, and ps is run on it. */
+/**
+ * A positive 32-bit pid, or undefined: a registry file's pid field is not trusted to be one, and `kill -0`
+ * checks no pid at all when one of them is out of that range.
+ */
 function intPid(v: unknown): number | undefined {
-  return typeof v === 'number' && Number.isInteger(v) && v > 0 ? v : undefined
+  return typeof v === 'number' && Number.isInteger(v) && v > 0 && v <= 0x7fff_ffff ? v : undefined
+}
+
+/**
+ * The pids `kill -0` names as gone. A process of another user answers `Operation not permitted`, so it runs.
+ */
+export function gonePids(stderr: string): Set<number> {
+  const lines = stderr.split('\n').filter(l => l.includes('No such process'))
+  return new Set(lines.flatMap(l => l.match(/\d+/g) ?? []).map(Number))
 }
 
 /**

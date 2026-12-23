@@ -1,7 +1,7 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register } from 'claude-code'
 import {
-  addSplit, bareError, endFile, failedGit, logKey, otherSessionOf, thinkingOf, usageOf, valueOf, NO_SPLIT, parseStatus, scanUsage, sentEffort, settingsEffort, lastEffortOf, lastSplitOf, sidebarLines, statusText, storedSplits, sumSplits, transcriptDir, usageScannerOf, usageTotal, withSplit,
+  addSplit, bareError, endFile, failedGit, gonePids, logKey, otherSessionOf, thinkingOf, usageOf, valueOf, NO_SPLIT, parseStatus, scanUsage, sentEffort, settingsEffort, lastEffortOf, lastSplitOf, sidebarLines, statusText, storedSplits, sumSplits, transcriptDir, usageScannerOf, usageTotal, withSplit,
   type Effort, type GitState, type OtherSession, type Reading, type Split, type Usage, type UsageScanner,
 } from './watch'
 
@@ -52,7 +52,7 @@ async function toPerson($: EngineInterface, text: string): Promise<void> {
 
 /**
  * Says a step's failure once in a conversation until that step fails another way. A step that works again
- * in between keeps its line: `ps` hangs for some seconds many times a day, and each time is no news.
+ * in between keeps its line: under load one can fail many times a day, and each time is no news.
  */
 async function logOnce($: EngineInterface, state: State, step: string, text: string): Promise<void> {
   if (text === state.lastErrors.get(step)) return
@@ -270,11 +270,16 @@ async function readGit($: EngineInterface, state: State): Promise<GitState> {
   }
 }
 
-/** The pids of those that still run, from one `ps`: a session that crashed leaves its registry file behind. */
+/**
+ * The pids of those that still run: a session that crashed leaves its registry file behind. Asked with
+ * `kill -0`, which signals nothing, and not with `ps`: a `ps` on these pids hung for over ten seconds while
+ * `kill -0` on the same pids, run beside it, took 0.02 s.
+ */
 async function livePids($: EngineInterface, pids: readonly number[]): Promise<Set<number>> {
   if (pids.length === 0) return new Set()
-  const r = await $.process.run(['ps', '-o', 'pid=', '-p', pids.join(',')], { timeoutMs: GIT_MS })
-  return new Set(r.stdout.split('\n').map(l => Number(l.trim())).filter(n => n > 0))
+  const r = await $.process.run(['kill', '-0', ...pids.map(String)], { timeoutMs: GIT_MS, env: { LC_ALL: 'C' } })
+  const gone = gonePids(r.stderr)
+  return new Set(pids.filter(p => !gone.has(p)))
 }
 
 /** The text of a registry file; a session that ended after the directory was listed took its file with it. */
@@ -307,7 +312,7 @@ async function readOthers($: EngineInterface, state: State): Promise<OtherSessio
     const live = await livePids($, found.map(s => s.pid))
     state.others = found.filter(s => live.has(s.pid))
   } catch (err) {
-    // A `ps` that does not finish in time costs this line alone; the rest of the section is still drawn.
+    // A check that does not finish in time costs this line alone; the rest of the section is still drawn.
     await logOnce($, state, 'others', `the other sessions were not read, the last list stays: ${errorText(err)}`)
   }
   return state.others ?? []
@@ -351,7 +356,7 @@ async function refresh($: EngineInterface, state: State): Promise<void> {
 
 /**
  * Reads and shows, one at a time. What is asked while a reading runs shares one more reading after it, so a
- * `ps` or git that hangs piles up no processes, and an old reading is never drawn over a newer one.
+ * git that hangs piles up no processes, and an old reading is never drawn over a newer one.
  */
 async function draw($: EngineInterface, state: State): Promise<void> {
   state.redrawAsked = true
@@ -367,7 +372,7 @@ async function draw($: EngineInterface, state: State): Promise<void> {
   }
 }
 
-/** Redraws from a timer, so no tool call, turn end or session start waits for git and `ps`. */
+/** Redraws from a timer, so no tool call, turn end or session start waits for git. */
 function redrawLater($: EngineInterface, state: State): void {
   $.clock.after(0, () => void draw($, state))
 }

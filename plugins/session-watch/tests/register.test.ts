@@ -48,14 +48,15 @@ const SUB = `${DIR}/${SID}/subagents/agent-a1.jsonl`
 type Line = { text: string; kind?: string; parts?: { text: string; kind?: string }[] }
 
 /** The world: what git prints, what the usage says, the files, the store, and what the person saw. */
-type World = { sid: string; live: number[]; psDown: boolean; psHeld: Promise<void> | null; psRuns: number; ended: string | null; tailFail: string | null; stepUsage: TurnUsage | null; git: { exitCode: number; stdout: string; stderr: string; isStdoutTruncated: false; isStderrTruncated: false }; gitRuns: number; percent?: number; usageDown: boolean; settings: Record<string, unknown>; files: Map<string, string>; store: Record<string, unknown>; kept: Record<string, { input: number }>[]; statuses: (string | undefined)[]; logs: string[]; bar: { open: boolean; lines: Line[][]; stream: string[]; held: Promise<void> | null }; clock: MockClock }
+type World = { sid: string; live: number[]; killDown: boolean; killHeld: Promise<void> | null; killRuns: number; ended: string | null; tailFail: string | null; stepUsage: TurnUsage | null; git: { exitCode: number; stdout: string; stderr: string; isStdoutTruncated: false; isStderrTruncated: false }; gitRuns: number; percent?: number; usageDown: boolean; settings: Record<string, unknown>; files: Map<string, string>; store: Record<string, unknown>; kept: Record<string, { input: number }>[]; statuses: (string | undefined)[]; logs: string[]; bar: { open: boolean; lines: Line[][]; stream: string[]; held: Promise<void> | null }; clock: MockClock }
 
-/** `ps -o pid= -p <pids>`: the pids that still run, or a run that did not finish in time. */
-async function psRun(w: World) {
-  w.psRuns += 1
-  await w.psHeld
-  if (w.psDown) return { deny: 'still running after 10000ms' }
-  return { value: { isStdoutTruncated: false as const, isStderrTruncated: false as const, exitCode: 0, stdout: w.live.map(p => `  ${p}\n`).join(''), stderr: '' } }
+/** `kill -0 <pids>`: names the pids that are gone, or a run that did not finish in time. */
+async function killRun(w: World, argv: readonly string[]) {
+  w.killRuns += 1
+  await w.killHeld
+  if (w.killDown) return { deny: 'still running after 10000ms' }
+  const gone = argv.slice(2).filter(p => !w.live.includes(Number(p)))
+  return { value: { isStdoutTruncated: false as const, isStderrTruncated: false as const, exitCode: gone.length === 0 ? 0 : 1, stdout: '', stderr: gone.map(p => `kill: ${p}: No such process\n`).join('') } }
 }
 
 /** One transcript row of a model response, as the engine writes one per content block. */
@@ -89,7 +90,7 @@ async function* spawnReply(w: World, argv: readonly string[]): AsyncGenerator<Sp
 }
 
 function world(on: On, store: Record<string, unknown> = {}): World {
-  const w: World = { sid: SID, live: [], psDown: false, psHeld: null, psRuns: 0, ended: null, tailFail: null, stepUsage: null, git: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: CLEAN, stderr: '' }, gitRuns: 0, percent: 12, usageDown: false, settings: {}, files: new Map(), store: { ...store }, kept: [], statuses: [], logs: [], bar: { open: false, lines: [], stream: [], held: null }, clock: mock.clock(on, { now: T0 }) }
+  const w: World = { sid: SID, live: [], killDown: false, killHeld: null, killRuns: 0, ended: null, tailFail: null, stepUsage: null, git: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: CLEAN, stderr: '' }, gitRuns: 0, percent: 12, usageDown: false, settings: {}, files: new Map(), store: { ...store }, kept: [], statuses: [], logs: [], bar: { open: false, lines: [], stream: [], held: null }, clock: mock.clock(on, { now: T0 }) }
   mock.env(on, { HOME: '/Users/u' })
   on('store.get', (_, e) => ({ value: w.store[e.key] }))
   on('store.set', (_, e) => { w.store[e.key] = e.value; w.kept.push(e.value as Record<string, { input: number }>); return { value: undefined } })
@@ -115,11 +116,10 @@ function world(on: On, store: Record<string, unknown> = {}): World {
     if (e.path === w.ended) throw new Error('ENOENT')
     return { value: w.files.get(e.path) ?? '' }
   })
-  // `ps -o pid= -p <pids>`: the pids that still run.
   on('process.run', (_, e) => {
     // `tail -c <n> -- <path>`: the transcript's last n characters, for the effort its last response recorded.
     if (e.argv[0] === 'tail') return { value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: (w.files.get(argvPath(e.argv)) ?? '').slice(-Number(e.argv[2])), stderr: '' } }
-    if (e.argv[0] === 'ps') return psRun(w)
+    if (e.argv[0] === 'kill' && e.argv[1] === '-0') return killRun(w, e.argv)
     if (e.argv.join(' ') !== 'git status --porcelain=v2 --branch') throw new Error(`unexpected ${e.argv.join(' ')}`)
     w.gitRuns += 1
     // A git with a Turkish locale words its message in Turkish unless the run asks for the C locale.
@@ -298,7 +298,7 @@ describe('session-watch', () => {
     expect(lines.at(-2)).toEqual({ text: '  cors-fix', kind: 'dim' })
   })
 
-  withSidebar('a ps that does not finish costs the sessions line alone: the section is still drawn with the last list, and the cause is said once, in the open sidebar', async ($, on) => {
+  withSidebar('a check of their pids that does not finish costs the sessions line alone: the section is still drawn with the last list, and the cause is said once, in the open sidebar', async ($, on) => {
     const w = world(on)
     seatSidebar(on, w)
     w.bar.open = true
@@ -308,7 +308,7 @@ describe('session-watch', () => {
     w.live = [100, 200]
     await started($, w)
     const drawn = w.bar.lines.length
-    w.psDown = true
+    w.killDown = true
     w.percent = 40
     await ended($, w)
     await ended($, w)
@@ -332,35 +332,35 @@ describe('session-watch', () => {
     expect((await $.command.run(run)).text?.split('\n')).toContain('sessions: 1 other · 1 busy')
   })
 
-  test('a ps that hangs holds back no git command and no turn end, and the timer starts no second one beside it', async ($, on) => {
+  test('a check of the other sessions that hangs holds back no git command and no turn end, and the timer starts no second one beside it', async ($, on) => {
     const w = world(on)
     w.files.set('/Users/u/.claude/sessions/200.json', JSON.stringify({ pid: 200, sessionId: 's-2', status: 'busy', name: 'cors-fix', cwd: '/x/sso' }))
     w.live = [200]
     await started($, w, true)
     let answer = (): void => undefined
-    w.psHeld = new Promise(resolve => { answer = resolve })
-    const before = w.psRuns
+    w.killHeld = new Promise(resolve => { answer = resolve })
+    const before = w.killRuns
     await $.tool.call({ tool: 'Bash', command: 'git checkout -b x' } as never)
     await $.turn.complete(turn())
     await w.clock.advance(30_000)
-    expect(w.psRuns).toBe(before + 1)
-    w.psHeld = null
+    expect(w.killRuns).toBe(before + 1)
+    w.killHeld = null
     w.percent = 60
     answer()
     await w.clock.advance(0)
     // What was asked while it hung is read once more, so the last state is the one shown.
-    expect(w.psRuns).toBe(before + 2)
+    expect(w.killRuns).toBe(before + 2)
     expect(w.logs.at(-1)).toContain('ctx 60%')
   })
 
-  test('a ps that hangs now and then, and answers in between, is said once in a conversation', async ($, on) => {
+  test('a check of the other sessions that hangs now and then, and answers in between, is said once in a conversation', async ($, on) => {
     const w = world(on)
     const reg = '/Users/u/.claude/sessions'
     w.files.set(`${reg}/200.json`, JSON.stringify({ pid: 200, sessionId: 's-2', status: 'busy', name: 'cors-fix', cwd: '/x/sso' }))
     w.live = [200]
     await started($, w)
     for (const down of [true, false, true, false, true]) {
-      w.psDown = down
+      w.killDown = down
       await ended($, w)
     }
     expect(failures(w).filter(l => l.startsWith('the other sessions were not read'))).toHaveLength(1)
