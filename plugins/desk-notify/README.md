@@ -55,12 +55,12 @@ Function hooks are early access. Claude Code loads them by default, so there is 
 Validated with `claude plugin validate`:
 
     ❯ ./register.ts hooks: session.start, command.run{command=desk-notify}, tool.call{tool=/"^AskUserQuestion$"/}, tool.call{tool=/"^ExitPlanMode$"/}, session.state, classic.Stop, classic.StopFailure
-    ❯ ./register.ts calls: $.clock.after (via notifyLater), $.command.register, $.env.get (via readDesktop), $.process.run (via gitOut, runNotice, unameOut), $.session.root (via readProject), $.store.get (via readSettings), $.store.set (via runCommand), $.ui.log (via reportOnce, tellOnce)
+    ❯ ./register.ts calls: $.clock.after (via notifyLater), $.command.register, $.env.get (via readDesktop), $.process.run (via gitOut, runNotice, unameOut), $.session.root (via readProject), $.session.surfaces (via isOnScreen), $.store.get (via readSettings), $.store.set (via runCommand), $.ui.log (via reportOnce, tellOnce)
     ❯ ./register.ts env reads: OS
 
 Reach L2: it runs processes.
 
-    1. Reads:    the OS variable, the question and plan calls, what the session waits for, and a failed turn's error text and last assistant message
+    1. Reads:    the OS variable, the question and plan calls, what the session waits for and where it is drawn, and a failed turn's error text and last assistant message
     2. Runs:     uname -s and two git rev-parse calls once per session, and again after one that failed; one osascript, notify-send or powershell.exe per notification
     3. Sends:    a desktop notification with a fixed title, the project name and, for a failed turn, 60 characters of the error; nothing to the model and nothing off the machine
     4. Persists: in $.store, the on/off setting of each event
@@ -72,8 +72,8 @@ Reach L2: it runs processes.
 - Of the prompts that are no tool call, such as an open dialog, a sandbox request or a request from a background worker, none sends a notification.
 - A turn you stop with Escape sends nothing, because it raises no `Stop`.
 - The mod does not see a plugin that runs before it and keeps the turn going, so `Turn finished` can come early there.
-- Only an interactive session sends notifications. A `claude -p` run and a session another program drives over the SDK send none, because nobody sits in front of them.
-- The Linux and Windows commands have not been measured live.
+- A session that is drawn nowhere, such as a `claude -p` run, sends none, because nobody sits in front of it. A session in an app counts as drawn once the app has attached to it.
+- The Linux and Windows commands and a session in an app have not been measured live.
 
 ## Development
 

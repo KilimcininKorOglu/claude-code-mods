@@ -55,12 +55,12 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 `claude plugin validate` ile doğrulandı:
 
     ❯ ./register.ts hooks: session.start, command.run{command=desk-notify}, tool.call{tool=/"^AskUserQuestion$"/}, tool.call{tool=/"^ExitPlanMode$"/}, session.state, classic.Stop, classic.StopFailure
-    ❯ ./register.ts calls: $.clock.after (via notifyLater), $.command.register, $.env.get (via readDesktop), $.process.run (via gitOut, runNotice, unameOut), $.session.root (via readProject), $.store.get (via readSettings), $.store.set (via runCommand), $.ui.log (via reportOnce, tellOnce)
+    ❯ ./register.ts calls: $.clock.after (via notifyLater), $.command.register, $.env.get (via readDesktop), $.process.run (via gitOut, runNotice, unameOut), $.session.root (via readProject), $.session.surfaces (via isOnScreen), $.store.get (via readSettings), $.store.set (via runCommand), $.ui.log (via reportOnce, tellOnce)
     ❯ ./register.ts env reads: OS
 
 Reach L2: mod process çalıştırır.
 
-    1. Okur:         OS değişkenini, soru ve plan çağrılarını, session'ın neyi beklediğini, başarısız bir turn'ün hata metnini ve son asistan mesajını
+    1. Okur:         OS değişkenini, soru ve plan çağrılarını, session'ın neyi beklediğini ve nerede göründüğünü, başarısız bir turn'ün hata metnini ve son asistan mesajını
     2. Çalıştırır:   her session'da bir kez, başarısız olursa yeniden, uname -s ve iki git rev-parse çağrısı; her bildirim için bir osascript, notify-send ya da powershell.exe
     3. Gönderir:     sabit bir başlık, proje adı ve başarısız bir turn için hatanın ilk 60 karakterini içeren bir masaüstü bildirimi; modele hiçbir şey göndermez, makineden dışarı hiçbir şey çıkmaz
     4. Saklar:       her olayın açık/kapalı ayarını $.store içinde
@@ -72,8 +72,8 @@ Reach L2: mod process çalıştırır.
 - Tool çağrısı olmayan bekleyişler bildirim göndermez. Açık bir pencere (dialog), bir sandbox isteği ve bir background worker'ın isteği bunlardandır.
 - Escape ile durdurduğunuz bir turn bildirim göndermez, çünkü `Stop` olayını tetiklemez.
 - Bu moddan önce çalışan başka bir plugin turn'ü sürdürürse mod bunu görmez. Bu durumda `Turn finished` bildirimi erken gelebilir.
-- Bildirimleri sadece etkileşimli bir session gönderir. Bir `claude -p` çalıştırması ve başka bir programın SDK ile yönettiği bir session bildirim göndermez, çünkü başında bekleyen biri yoktur.
-- Linux ve Windows komutları canlı olarak ölçülmedi.
+- Hiçbir ekranda görünmeyen bir session, örneğin bir `claude -p` çalıştırması, bildirim göndermez, çünkü başında bekleyen biri yoktur. Bir uygulamadaki session, uygulama ona bağlandıktan sonra ekranda sayılır.
+- Linux ve Windows komutları ile bir uygulamadaki session canlı olarak ölçülmedi.
 
 ## Geliştirme
 
