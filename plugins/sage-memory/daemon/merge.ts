@@ -1,12 +1,12 @@
 import { homedir } from 'node:os'
 import { cpSync, mkdirSync, rmSync } from 'node:fs'
 import { projectDirOf } from '../hooks/shared/layout.ts'
-import type { Memory } from '../hooks/shared/model.ts'
+import type { Candidate, Memory } from '../hooks/shared/model.ts'
 import type { ProjectRef } from '../hooks/shared/protocol.ts'
 import { syncEdges } from './graph.ts'
 import { log } from './log.ts'
 import { canonical, isAboveProjects, rebase } from './nested.ts'
-import { audit, readMemory, selectMemories, writeMemory } from './rows.ts'
+import { audit, readCandidate, readMemory, selectCandidates, selectMemories, writeCandidate, writeMemory } from './rows.ts'
 import { openDatabase, type Store } from './stores.ts'
 
 /**
@@ -15,8 +15,8 @@ import { openDatabase, type Store } from './stores.ts'
  * and a git repository inside a project folder (`app/client-ios`) got a store of its own. The
  * user's rule: one project folder keeps one store. A session inside a folder that a store above it
  * owns uses that store (`ownerOf`), and the owning store takes in every store of its root or below
- * it: each memory it does not hold yet is copied with its id, dates and links, its path anchors
- * rebased onto the owner's root, and the emptied store's directory is removed. Byte-identical
+ * it: each memory and candidate it does not hold yet is copied with its id, dates and links, its
+ * path anchors rebased onto the owner's root, and the emptied store's directory is removed. Byte-identical
  * copies are left to hygiene, which merges them. The home directory and every folder above it own
  * nothing, because a store there would take in every project. A folder that is no git repository
  * owns the stores below it only while it holds at most `MAX_PLAIN_BELOW` of them (the user's rule:
@@ -74,13 +74,13 @@ function keepCopy(dir: string, key: string, now: string): string {
   return kept
 }
 
-/** A memory as the owner's store keeps it: its path anchors rebased from the store it came from. */
-function rebased(memory: Memory, from: string, to: string): Memory {
-  if (from === to) return memory
-  return { ...memory, anchors: memory.anchors.map(anchor => (anchor.path === undefined ? anchor : { ...anchor, path: rebase(anchor.path, from, to) })) }
+/** A memory or a candidate as the owner's store keeps it: its path anchors rebased from the store it came from. */
+function rebased<T extends Memory | Candidate>(item: T, from: string, to: string): T {
+  if (from === to) return item
+  return { ...item, anchors: item.anchors.map(anchor => (anchor.path === undefined ? anchor : { ...anchor, path: rebase(anchor.path, from, to) })) }
 }
 
-/** Copies every memory of the store file into `target` that `target` does not hold, rebased from `from` to `to`; answers how many. Runs inside the caller's transaction. */
+/** Copies every memory and candidate of the store file into `target` that `target` does not hold, rebased from `from` to `to`; answers how many memories. Runs inside the caller's transaction. */
 export function takeIn(target: Store, file: string, from: string, to: string, now: string): number {
   const source = openDatabase(file)
   try {
@@ -89,6 +89,9 @@ export function takeIn(target: Store, file: string, from: string, to: string, no
     for (const memory of missing) {
       writeMemory(target.db, memory)
       syncEdges(target.db, memory, now)
+    }
+    for (const candidate of selectCandidates(source, 'SELECT id, data FROM candidates ORDER BY created_at, id')) {
+      if (readCandidate(target.db, candidate.id) === undefined) writeCandidate(target.db, rebased(candidate, from, to))
     }
     return missing.length
   } finally {

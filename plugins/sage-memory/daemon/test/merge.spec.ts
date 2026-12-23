@@ -3,9 +3,10 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { dirname, join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import type { ProjectRef } from '../../hooks/shared/protocol.ts'
+import { propose, resolve } from '../candidates.ts'
 import { ownerOf } from '../merge.ts'
 import { canonical, projectRefs } from '../nested.ts'
-import { readMemory, selectMemories } from '../rows.ts'
+import { readCandidate, readMemory, selectMemories } from '../rows.ts'
 import { serial, type Store } from '../stores.ts'
 import { cleanUp } from './support.ts'
 import { world, type World } from './world.ts'
@@ -144,6 +145,23 @@ describe('one project folder in two stores', () => {
     assert.equal(existsSync(oldDir), false)
     const merged = store.db.prepare("SELECT detail FROM audit_log WHERE action = 'store.merged'").all() as Array<{ detail: string }>
     assert.deepEqual(merged.map(row => JSON.parse(row.detail) as unknown), [{ from: 'repo-0000aaaa', root: w.root, copied: 1 }])
+    w.close()
+  })
+
+  test('the open and the decided reviews of the store come along, with the memory they are about', async () => {
+    const w = world()
+    mkdirSync(`${w.root}/client-ios`)
+    const childRef: ProjectRef = { key: 'client-ios-3333dddd', name: 'client-ios', root: `${w.root}/client-ios`, commonDir: `${w.root}/client-ios/.git` }
+    const child = w.stores.project(childRef)
+    const note = (await w.remember({ text: 'The watch screen lives in its own target.' }, child)).memory
+    const open = await w.run(op => propose({ ...op, root: childRef.root }, { text: 'The watch target needs its own scheme', anchors: [{ type: 'file', path: 'src/app.ts' }] }), child)
+    const decided = await w.run(op => propose(op, { text: 'Reminded often and never used', targetMemoryId: note.id, suggestedAction: 'archive' }), child)
+    await w.run(op => resolve(op, { id: decided.id, decision: 'keep' }), child)
+    w.stores.closeAll()
+    const store = w.stores.project({ key: 'repo-0000aaaa', name: 'repo', root: `${w.root}/`, commonDir: `${w.root}/.git` })
+    assert.deepEqual(readCandidate(store.db, open.id)?.anchors.map(anchor => anchor.path), ['client-ios/src/app.ts'])
+    assert.deepEqual([readCandidate(store.db, open.id)?.status, readCandidate(store.db, decided.id)?.targetMemoryId], ['pending', note.id])
+    assert.notEqual(readCandidate(store.db, decided.id)?.status, 'pending')
     w.close()
   })
 
