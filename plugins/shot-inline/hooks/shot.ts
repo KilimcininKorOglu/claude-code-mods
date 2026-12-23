@@ -81,13 +81,6 @@ export function pngSize(base64: string): Size | undefined {
   return size.width > 0 && size.height > 0 ? size : undefined
 }
 
-/** The size in `sips -g pixelWidth -g pixelHeight` output. */
-export function sipsSize(stdout: string): Size | undefined {
-  const width = Number(/pixelWidth:\s*(\d+)/.exec(stdout)?.[1] ?? 0)
-  const height = Number(/pixelHeight:\s*(\d+)/.exec(stdout)?.[1] ?? 0)
-  return width > 0 && height > 0 ? { width, height } : undefined
-}
-
 /** The tallest picture, in rows, so a screenshot does not fill the screen. */
 export const MAX_ROWS = 24
 
@@ -102,21 +95,8 @@ export function cells(size: Size, maxColumns: number): { columns: number; rows: 
   return { columns: Math.max(1, Math.round((MAX_ROWS * 2 * size.width) / size.height)), rows: MAX_ROWS }
 }
 
-/** A name for the PNG copy of a JPG, from its path and modification time, FNV-1a 32. */
-export function copyName(path: string, mtimeMs: number): string {
-  return `${hash(`${path}\0${mtimeMs}`)}.png`
-}
-
-/** A name for the BMP of one picture at one size in pixels. */
-export function bmpName(path: string, mtimeMs: number, width: number, height: number): string {
-  return `${hash(`${path}\0${mtimeMs}\0${width}x${height}`)}.bmp`
-}
-
-function hash(text: string): string {
-  let h = 0x811c9dc5
-  for (const ch of text) h = Math.imul(h ^ (ch.codePointAt(0) ?? 0), 0x01000193) >>> 0
-  return h.toString(16).padStart(8, '0')
-}
+/** The name of a tool row's PNG copy: the call's id, which no other row carries, kept to file name characters. */
+export const copyName = (id: string): string => `${id.replace(/[^\w-]/g, '_').slice(-100)}.png`
 
 /**
  * Whether Claude Code draws pixels here with the kitty graphics protocol. It does so under these two names

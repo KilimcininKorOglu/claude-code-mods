@@ -38,7 +38,7 @@ function bmp24(width: number, height: number): string {
  * Files on a fake disk, the commands run, the lines logged, and the store every window shares, which a
  * test writes as another window.
  */
-type World = { files: Map<string, { base64: string; size: number; mtimeMs?: number }>; argv: string[]; clock: ReturnType<typeof mock.clock>; logs: string[]; failNext: boolean; reads: string[]; cwd: string; store: Map<string, unknown> }
+type World = { files: Map<string, { base64: string; size: number; mtimeMs?: number }>; argv: string[]; clock: ReturnType<typeof mock.clock>; logs: string[]; failNext: boolean; bmpFails?: boolean; reads: string[]; cwd: string; store: Map<string, unknown> }
 
 /** The time in every test world. */
 const NOW = 1_800_000_000_000
@@ -70,18 +70,27 @@ function world(on: On, graphics = true): World {
   on('env.get', (_, e) => ({ value: env[e.name] }))
   on('fs.exists', (_, e) => ({ value: w.files.has(e.path) }))
   on('fs.stat', (_, e) => ({ value: { kind: 'file' as const, size: w.files.get(e.path)?.size ?? 0, mtimeMs: w.files.get(e.path)?.mtimeMs ?? NOW - 60_000, isLink: false } }))
+  on('fs.copy', (_, e) => {
+    w.files.set(e.to, { ...(w.files.get(e.from) ?? { base64: '', size: 0 }) })
+    return { value: undefined }
+  })
+  on('fs.remove', (_, e) => {
+    w.files.delete(e.path)
+    return { value: undefined }
+  })
   on('fs.read', (_, e) => {
     w.reads.push(e.path)
+    if (w.bmpFails === true && e.path.endsWith('.bmp')) return { deny: 'cut' }
     return { value: { base64: w.files.get(e.path)?.base64 ?? '' } } as never
   })
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('process.run', (_, e) => {
     w.argv.push(e.argv.join(' '))
-    if (w.failNext) return { value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 1, stdout: '', stderr: 'sips: not found' } }
+    if (w.failNext && e.argv[0] === 'sips') return { value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 1, stdout: '', stderr: 'sips: not found' } }
     const out = e.argv.includes('--out') ? (e.argv.at(-1) ?? '') : ''
     if (out.endsWith('.bmp')) w.files.set(out, { base64: bmp24(Number(e.argv[3] ?? 1), Number(e.argv[2] ?? 1)), size: 1 })
-    else if (out !== '') w.files.set(out, { base64: '', size: 1 })
-    return { value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: 'pixelWidth: 640\npixelHeight: 480\n', stderr: '' } }
+    else if (out !== '') w.files.set(out, { base64: pngHead(640, 480), size: 1 })
+    return { value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: '', stderr: '' } }
   })
   on('tool.call', { tool: 'Read' }, () => ({ result: 'image' }) as never)
   on('tool.call', { tool: 'Bash' }, () => ({ result: 'ok' }) as never)
@@ -110,18 +119,34 @@ describe('shot-inline', () => {
     await started($)
     await $.tool.call({ tool: 'mcp__plugin_playwright_playwright__browser_take_screenshot', tool_use_id: 't1' } as never)
     const image = await (await row($, 't1')).find({ type: 'Image' })
-    expect(image?.props).toEqual({ source: { file: `${ROOT}/.playwright-mcp/shot.png`, format: 'png' }, columns: 55, rows: 24, alt: `picture: ${ROOT}/.playwright-mcp/shot.png` })
-    expect(w.argv).toEqual([])
+    expect(image?.props).toEqual({ source: { file: '/tmp/t/shot-inline/t1.png', format: 'png' }, columns: 55, rows: 24, alt: `picture: ${ROOT}/.playwright-mcp/shot.png` })
+    expect(w.argv).toEqual(['mkdir -p -m 700 -- /tmp/t/shot-inline'])
   })
 
-  test('a JPG the model reads is copied to a PNG once and drawn from the copy', async ($, on) => {
+  test('a row keeps the picture of its own call when the file is written again or deleted', async ($, on) => {
+    const w = world(on)
+    const path = `${ROOT}/page.png`
+    await started($)
+    for (const [id, width] of [['r1', 800], ['r2', 160]] as const) {
+      w.files.set(path, { base64: pngHead(width, 160), size: 90 })
+      await $.tool.call({ tool: 'Read', file_path: path, tool_use_id: id } as never)
+    }
+    w.files.delete(path)
+    const drawn = async (id: string) => {
+      const image = await (await row($, id)).find({ type: 'Image' })
+      const { file } = image?.props.source as { file: string }
+      return [image?.props.columns, w.files.get(file)?.base64]
+    }
+    expect(await drawn('r1')).toEqual([80, pngHead(800, 160)])
+    expect(await drawn('r2')).toEqual([20, pngHead(160, 160)])
+  })
+
+  test('a JPG the model reads is drawn from a PNG copy, in the terminal only', async ($, on) => {
     const w = world(on)
     await started($)
     await $.tool.call({ tool: 'Read', file_path: `${ROOT}/photo.jpg`, tool_use_id: 't2' } as never)
-    await $.tool.call({ tool: 'Read', file_path: `${ROOT}/photo.jpg`, tool_use_id: 't3' } as never)
-    const src = (await (await row($, 't3')).find({ type: 'Image' }))?.props.source as { file: string }
-    expect(src.file).toMatch(/^\/tmp\/t\/shot-inline\/[0-9a-f]{8}\.png$/)
-    expect(w.argv.filter(a => a.includes('--out'))).toHaveLength(1)
+    expect((await (await row($, 't2')).find({ type: 'Image' }))?.props.source).toEqual({ file: '/tmp/t/shot-inline/t2.png', format: 'png' })
+    expect(w.argv.at(-1)).toBe(`sips -s format png ${ROOT}/photo.jpg --out /tmp/t/shot-inline/t2.png`)
     expect(await (await row($, 't2', 'desktop')).find({ type: 'Image' })).toBe(undefined)
   })
 
@@ -170,13 +195,26 @@ describe('shot-inline', () => {
     expect(raster?.props.columns).toBe(2)
     expect(raster?.props.rows).toBe(1)
     // Two pixels across a cell: the brighter right column is lit, the left one is the background.
-    expect(w.argv.some(a => a.startsWith(`sips -z 2 4 -s format bmp ${ROOT}/tiny.png --out `))).toBe(true)
+    expect(w.argv.some(a => a.startsWith('sips -z 2 4 -s format bmp /tmp/t/shot-inline/t8.png --out '))).toBe(true)
     expect(cellWords(raster?.props.cells)).toEqual([0x2590, 0x140000, 0x0a0000, 0x2590, 0x280000, 0x1e0000])
     const sipsRuns = w.argv.filter(a => a.includes('format bmp')).length
     await ui.unmount()
     await row($, 't8')
     expect(w.argv.filter(a => a.includes('format bmp'))).toHaveLength(sipsRuns)
     expect((await $.command.run(run(''))).text).toBe('on; 1 picture(s) this session; this terminal has no kitty graphics protocol, so a picture is drawn as quadrant block cells')
+  })
+
+  test('the BMP of a drawing is removed, also when the drawing was cut before it was read', async ($, on) => {
+    const w = world(on, false)
+    const bmps = () => [...w.files.keys()].filter(p => p.endsWith('.bmp')).length
+    await started($)
+    await $.tool.call({ tool: 'Read', file_path: `${ROOT}/.playwright-mcp/shot.png`, tool_use_id: 'm1' } as never)
+    await (await row($, 'm1')).unmount()
+    w.bmpFails = true
+    await (await row($, 'm1', 'terminal', 40)).unmount()
+    expect(bmps()).toBe(1)
+    await w.clock.advance(30_000)
+    expect(bmps()).toBe(0)
   })
 
   test('glyphs half keeps each pixel\'s own colour, and a bad family is refused', async ($, on) => {
@@ -233,7 +271,7 @@ describe('shot-inline', () => {
     await started($)
     w.cwd = `${ROOT}/sub`
     await $.tool.call({ tool: 'mcp__plugin_playwright_playwright__browser_take_screenshot', tool_use_id: 't10' } as never)
-    expect((await (await row($, 't10')).find({ type: 'Image' }))?.props.source).toEqual({ file: `${ROOT}/.playwright-mcp/shot.png`, format: 'png' })
+    expect((await (await row($, 't10')).find({ type: 'Image' }))?.props.alt).toBe(`picture: ${ROOT}/.playwright-mcp/shot.png`)
   })
 
   test('a screenshot after a reload that followed a cd is still read against the directory the session started in', async ($, on) => {
@@ -242,6 +280,6 @@ describe('shot-inline', () => {
     // A Bash cd moved the shell, then the module loaded again: the engine starts the session in the shell's directory.
     await $.session.start({ surface: null, isInteractive: true, cwd: `${ROOT}/sub` })
     await $.tool.call({ tool: 'mcp__plugin_playwright_playwright__browser_take_screenshot', tool_use_id: 't11' } as never)
-    expect((await (await row($, 't11')).find({ type: 'Image' }))?.props.source).toEqual({ file: `${ROOT}/.playwright-mcp/shot.png`, format: 'png' })
+    expect((await (await row($, 't11')).find({ type: 'Image' }))?.props.alt).toBe(`picture: ${ROOT}/.playwright-mcp/shot.png`)
   })
 })

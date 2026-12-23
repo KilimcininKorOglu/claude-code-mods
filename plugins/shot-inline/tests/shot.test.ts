@@ -1,6 +1,6 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 
-import { absolute, allBytes, base64, blockCells, bmpName, cells, commandDir, commandImagePaths, copyName, halfBlocks, hasGraphics, headBytes, pngSize, quadrant, readBmp, screenshotPath, sipsSize, splitCell } from '../hooks/shot'
+import { absolute, allBytes, base64, blockCells, cells, commandDir, commandImagePaths, copyName, halfBlocks, hasGraphics, headBytes, pngSize, quadrant, readBmp, screenshotPath, splitCell } from '../hooks/shot'
 
 tier('user')
 
@@ -56,12 +56,10 @@ describe('shot', () => {
     expect(commandDir('shot x.png && cd docs', '/r')).toBe('/r')
   })
 
-  test('reads a PNG size from its IHDR and a size from sips', async () => {
+  test('reads a PNG size from its IHDR', async () => {
     expect(headBytes(btoa('abc'), 3)).toEqual([97, 98, 99])
     expect(pngSize(pngHead(1200, 1047))).toEqual({ width: 1200, height: 1047 })
     expect(pngSize(btoa('GIF89a not a png at all.....'))).toBe(undefined)
-    expect(sipsSize('/x/a.jpg\n  pixelWidth: 640\n  pixelHeight: 480\n')).toEqual({ width: 640, height: 480 })
-    expect(sipsSize('Error: unable to open')).toBe(undefined)
   })
 
   test('keeps the picture shape inside 80 columns and 24 rows', async () => {
@@ -70,13 +68,11 @@ describe('shot', () => {
     expect(cells({ width: 40, height: 40 }, 80)).toEqual({ columns: 5, rows: 3 })
   })
 
-  test('resolves a relative path and names a JPG copy by path and time', async () => {
+  test('resolves a relative path and names a copy by its call, inside its directory', async () => {
     expect(absolute('./a.png', '/r/')).toBe('/r/a.png')
     expect(absolute('/abs/a.png', '/r')).toBe('/abs/a.png')
-    expect(copyName('/a.jpg', 1)).toMatch(/^[0-9a-f]{8}\.png$/)
-    expect(copyName('/a.jpg', 1)).not.toBe(copyName('/a.jpg', 2))
-    expect(bmpName('/a.png', 1, 10, 4)).toMatch(/^[0-9a-f]{8}\.bmp$/)
-    expect(bmpName('/a.png', 1, 10, 4)).not.toBe(bmpName('/a.png', 1, 20, 8))
+    expect(copyName('toolu_01Ab-c')).toBe('toolu_01Ab-c.png')
+    expect(copyName('../../x/y')).not.toContain('/')
   })
 
   test('names the terminals that draw a picture themselves', async () => {

@@ -1,5 +1,5 @@
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
-import { absolute, allBytes, blockCells, bmpName, cells, commandDir, commandImagePaths, copyName, GLYPHS, hasGraphics, isGlyphs, isImagePath, isPng, pngSize, readBmp, screenshotPath, sipsSize, type Glyphs, type Size } from './shot'
+import { absolute, allBytes, blockCells, cells, commandDir, commandImagePaths, copyName, GLYPHS, hasGraphics, isGlyphs, isImagePath, isPng, pngSize, readBmp, screenshotPath, type Bitmap, type Glyphs, type Size } from './shot'
 
 const ENABLED_KEY = 'enabled'
 const GLYPHS_KEY = 'glyphs'
@@ -12,8 +12,14 @@ const USAGE = 'expects nothing (the status), on, off, or glyphs half | quadrant'
 /** The Playwright screenshot tool, as a plugin install and as a plain MCP server name it. */
 const SCREENSHOT_TOOL = /^mcp__(plugin_playwright_)?playwright__browser_take_screenshot$/
 
-/** `$.fs.read` refuses a larger file, so a larger PNG is measured with sips. */
-const MAX_READ_BYTES = 4 * 1024 * 1024
+/** The PNG signature and the IHDR fields up to the height. */
+const PNG_HEAD_BYTES = 24
+
+/** The time limit of one `sips` run. */
+const SIPS_MS = 20_000
+
+/** When a BMP is removed: after the `sips` run that writes it is over in any case. */
+const BMP_KEPT_MS = SIPS_MS + 10_000
 
 /** How far a file's time may lie before the command that wrote it: some file systems keep whole seconds. */
 const MTIME_SLACK_MS = 1000
@@ -21,8 +27,8 @@ const MTIME_SLACK_MS = 1000
 /** The newest pictures kept; an older row draws without its picture. */
 const MAX_SHOTS = 200
 
-/** A picture ready to draw: the PNG the terminal reads, its pixel size, and the path the model named. */
-type Shot = { png: string; size: Size; source: string; stamp: number }
+/** A picture ready to draw: the row's own PNG copy, its pixel size, and the path the model named. */
+type Shot = { png: string; size: Size; source: string }
 
 /** The box of cells a picture is drawn in. */
 type Box = { columns: number; rows: number }
@@ -41,6 +47,8 @@ type State = {
   graphics: boolean
   /** The block characters of a terminal without it. */
   glyphs: Glyphs
+  /** Counts the BMPs, so two drawings of one picture at a time never share a file. */
+  bmps: number
   lastError?: string
 }
 
@@ -55,54 +63,66 @@ function report($: EngineInterface, state: State, err: unknown): void {
   state.lastError = text
 }
 
-async function sips($: EngineInterface, argv: string[]): Promise<string> {
-  const r = await $.process.run(['sips', ...argv], { timeoutMs: 20_000 })
+async function sips($: EngineInterface, argv: string[]): Promise<void> {
+  const r = await $.process.run(['sips', ...argv], { timeoutMs: SIPS_MS })
   if (r.exitCode !== 0) throw new Error(`sips failed: ${(r.stderr || r.stdout).trim().slice(0, 200)}`)
-  return r.stdout
 }
 
-async function measure($: EngineInterface, path: string, bytes: number): Promise<Size> {
-  const size = isPng(path) && bytes <= MAX_READ_BYTES
-    ? pngSize((await $.fs.read(path, { as: 'bytes' })).base64)
-    : sipsSize(await sips($, ['-g', 'pixelWidth', '-g', 'pixelHeight', path]))
+/** The size in a file's PNG header, or undefined when the file is no PNG. */
+async function headSize($: EngineInterface, path: string): Promise<Size | undefined> {
+  return pngSize((await $.fs.read(path, { as: 'bytes', offset: 0, length: PNG_HEAD_BYTES })).base64)
+}
+
+/**
+ * The tool row's own PNG copy of a picture under the temp directory. The row shows what the model looked
+ * at then: the next screenshot is often saved over the same file, and a picture is deleted after use.
+ */
+async function keepCopy($: EngineInterface, id: string, path: string): Promise<{ png: string; size: Size }> {
+  const png = `${await tempDir($)}/${copyName(id)}`
+  if (isPng(path)) await $.fs.copy(path, png)
+  else await sips($, ['-s', 'format', 'png', path, '--out', png])
+  // sips ends well on an empty file and writes nothing.
+  const size = (await $.fs.exists(png)) ? await headSize($, png) : undefined
   if (size === undefined) throw new Error(`${path} has no readable picture size`)
-  return size
-}
-
-/** A PNG copy of a JPG under the temp directory, made once per path and modification time. */
-async function pngCopy($: EngineInterface, path: string, mtimeMs: number): Promise<string> {
-  const out = `${await tempDir($)}/${copyName(path, mtimeMs)}`
-  if (await $.fs.exists(out)) return out
-  await sips($, ['-s', 'format', 'png', path, '--out', out])
-  return out
+  return { png, size }
 }
 
 /** The picture for an image file, or undefined when the path is not a file or was last written before `since`. */
-async function prepare($: EngineInterface, path: string, since: number): Promise<Shot | undefined> {
+async function prepare($: EngineInterface, id: string, path: string, since: number): Promise<Shot | undefined> {
   if (!(await $.fs.exists(path))) return undefined
   const st = await $.fs.stat(path)
   if (st.kind !== 'file' || st.mtimeMs < since) return undefined
-  const size = await measure($, path, st.size ?? 0)
-  const png = isPng(path) ? path : await pngCopy($, path, st.mtimeMs)
-  return { png, size, source: path, stamp: st.mtimeMs }
+  return { ...(await keepCopy($, id, path)), source: path }
 }
 
-/** The temp directory the mod writes its copies into. */
+/** The temp directory the mod writes its copies into, readable by the person alone. */
 async function tempDir($: EngineInterface): Promise<string> {
   const dir = `${((await $.env.get('TMPDIR')) ?? '/tmp').replace(/\/+$/, '')}/shot-inline`
-  const made = await $.process.run(['mkdir', '-p', dir], { timeoutMs: 5_000 })
+  const made = await $.process.run(['mkdir', '-p', '-m', '700', '--', dir], { timeoutMs: 5_000 })
   if (made.exitCode !== 0) throw new Error(`mkdir ${dir} failed: ${made.stderr.trim()}`)
   return dir
 }
 
-/** A BMP of the picture with exactly the pixels the box's cells hold, made once per picture and size. */
-async function bmpCopy($: EngineInterface, shot: Shot, box: Box, glyphs: Glyphs): Promise<string> {
-  const width = box.columns * GLYPHS[glyphs].across
-  const height = box.rows * GLYPHS[glyphs].down
-  const out = `${await tempDir($)}/${bmpName(shot.png, shot.stamp, width, height)}`
-  if (await $.fs.exists(out)) return out
-  await sips($, ['-z', String(height), String(width), '-s', 'format', 'bmp', shot.png, '--out', out])
-  return out
+/** Removes a BMP that was only a step on the way to the cells; a drawing cut before `sips` ran left none. */
+async function dropBmp($: EngineInterface, state: State, path: string): Promise<void> {
+  try {
+    if (await $.fs.exists(path)) await $.fs.remove(path)
+  } catch (err) {
+    report($, state, err)
+  }
+}
+
+/** The picture with exactly the pixels the box's cells hold, read from a BMP. */
+async function pixelsFor($: EngineInterface, state: State, shot: Shot, box: Box): Promise<Bitmap> {
+  const { across, down } = GLYPHS[state.glyphs]
+  const out = `${shot.png}.${++state.bmps}.bmp`
+  // A redraw cuts this dispatch at any step, and the first drawing of a row is often cut; a timer outlives it.
+  $.clock.after(BMP_KEPT_MS, () => { void dropBmp($, state, out) })
+  await sips($, ['-z', String(box.rows * down), String(box.columns * across), '-s', 'format', 'bmp', shot.png, '--out', out])
+  const bmp = readBmp(allBytes((await $.fs.read(out, { as: 'bytes' })).base64))
+  await dropBmp($, state, out)
+  if (bmp === undefined) throw new Error(`${shot.source}: sips wrote a BMP this reader does not take`)
+  return bmp
 }
 
 /** The block cells for one picture at one box, kept while the picture is and until the box or the glyphs change. */
@@ -110,9 +130,7 @@ async function gridFor($: EngineInterface, state: State, id: string, shot: Shot,
   const kept = state.grids.get(id)
   if (kept?.box === key) return kept.grid
   try {
-    const bmp = readBmp(allBytes((await $.fs.read(await bmpCopy($, shot, box, state.glyphs), { as: 'bytes' })).base64))
-    if (bmp === undefined) throw new Error(`${shot.source}: sips wrote a BMP this reader does not take`)
-    const grid = blockCells(bmp, box.columns, box.rows, state.glyphs)
+    const grid = blockCells(await pixelsFor($, state, shot, box), box.columns, box.rows, state.glyphs)
     state.grids.set(id, { box: key, grid })
     return grid
   } catch (err) {
@@ -129,7 +147,7 @@ async function gridFor($: EngineInterface, state: State, id: string, shot: Shot,
 async function remember($: EngineInterface, state: State, id: string, paths: readonly string[], base: string, since = 0): Promise<void> {
   try {
     for (const path of paths) {
-      const shot = await prepare($, absolute(path, base), since)
+      const shot = await prepare($, id, absolute(path, base), since)
       if (shot === undefined) continue
       state.shots.set(id, shot)
       if (state.shots.size > MAX_SHOTS) {
@@ -187,7 +205,7 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
 }
 
 export const register: Register = on => {
-  const state: State = { shots: new Map(), enabled: true, grids: new Map(), root: '', graphics: false, glyphs: DEFAULT_GLYPHS }
+  const state: State = { shots: new Map(), enabled: true, grids: new Map(), root: '', graphics: false, glyphs: DEFAULT_GLYPHS, bmps: 0 }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
