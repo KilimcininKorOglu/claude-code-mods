@@ -939,6 +939,28 @@ describe('config-parse', () => {
     expect(notes.at(-1)).toEqual([])
   })
 
+  // plan-split drops a prompt, and one it dropped never reached the model.
+  test('a prompt dropped beneath the mod leaves the note owed for the next one', async ($, on) => {
+    const w = world(on)
+    let isDropped = true
+    const notes: string[][] = []
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    on('prompt.submit', (_, e) => {
+      if (isDropped) return { drop: 'stopped by another mod' }
+      notes.push([...(e.context ?? [])])
+      return { text: e.text }
+    })
+    await started($)
+    w.file = '{"a": 1,}'
+    await edit($, 'package.json')
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+    await $.prompt.submit({ text: 'dropped', origin: { kind: 'composer' }, wait: false })
+    isDropped = false
+    await $.prompt.submit({ text: 'next', origin: { kind: 'composer' }, wait: false })
+    expect(notes).toHaveLength(1)
+    expect(notes[0]?.[0]).toContain('1 file(s) still do not parse')
+  })
+
   // The gate let the command through, so a failure beneath it is the command's own, not a gate that could not measure.
   test('a command the gate let through that fails beneath the mod reaches the caller as it came, in deny mode with a finding open', async ($, on) => {
     const w = world(on)
