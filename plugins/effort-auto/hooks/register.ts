@@ -223,12 +223,12 @@ export const register: Register = on => {
   // each model request, does not read the store.
   on('prompt.submit', async ($, e, next) => {
     await readSettings($, state)
-    const cacheSafe = keepsCacheAcrossEffort(await $.session.model())
     // A fresh prompt's rating replaces the last one, so a prompt that is not rated (a notification, a
     // prompt on a cache-losing model) clears a rating a dropped prompt left behind. A prompt over a
     // running turn keeps it, because that turn's requests read it.
     if (e.turnId === undefined) {
-      state.rating = state.enabled && isRated(e) && cacheSafe ? await rate($, state, e.text) : undefined
+      const rated = state.enabled && isRated(e) && keepsCacheAcrossEffort(await $.session.model())
+      state.rating = rated ? await rate($, state, e.text) : undefined
     }
     const r = await next(e)
     // A `!` command starts its turn with no prompt.submit, so it would run at a dropped prompt's level.
