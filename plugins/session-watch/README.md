@@ -24,7 +24,7 @@ How full the context is, what the session cost, which effort the last request we
 - `cost`: the session's cost in US dollars, as `/cost` totals it.
 - `model`: the main loop's model, and the effort of the main loop's last model request: `low` to `max`, a budget, `no effort setting` for a model without one, or `effort: not read yet` when nothing names one. Before the first request, the line shows the effort the transcript's last response recorded (a resumed session), else `CLAUDE_CODE_EFFORT_LEVEL`, else the settings' `effortLevel`. When a hook beneath session-watch sent that request at another effort than the session's setting, such as effort-auto, the line shows both, the setting faint: `effort low (session medium)`. The model's name is coloured by family, the dearest the warmest: opus red, fable yellow, sonnet green, haiku faint. The effort level is coloured by how hard it asks: `low` faint, `medium` green, `high` yellow, `xhigh` and `max` red. Colouring one word needs a current sidebar; an older sidebar draws the line in one colour.
 - `Claude Code`: the engine's version.
-- `sessions`: the other live Claude Code sessions of this machine, which spend the same account's usage limits: how many, the busy ones counted in yellow, the idle ones counted, then each busy one by name on its own indented line (at most three, the rest as `+N more`). Read from Claude Code's registry, `<config dir>/sessions/<pid>.json`; a file whose pid no longer runs (a crashed session leaves it) is left out, checked with one `ps`. No other session writes no line.
+- `sessions`: the other live Claude Code sessions of this machine, which spend the same account's usage limits: how many, the busy ones counted in yellow, the idle ones counted, then each busy one by name on its own indented line (at most three, the rest as `+N more`). Read from Claude Code's registry, `<config dir>/sessions/<pid>.json`; a file whose pid no longer runs (a crashed session leaves it) is left out, checked with one `kill -0`, which sends no signal. No other session writes no line.
 - The git line: the branch (or `detached at <sha>`), the staged, modified, untracked and conflicted files, and the commits ahead of and behind the upstream (`↑1 ↓0`, or `no upstream`). Only the state is coloured: `clean` green, each count of changed files yellow and a conflict red, a commit count yellow above zero and faint at zero, and `no upstream` faint. Outside a repository it reads `git: this folder is not a git repository`, also where git itself speaks another language, because git runs in the C locale.
 
 **A transcript line** in place of the section while the sidebar is closed or not installed:
@@ -42,9 +42,9 @@ It holds the context fill, the cost, the cache split of the main loop's last req
 - After a plugin's own model call (`$.model.fork`, `$.model.complete`) or a compaction, so memory-save's fork at a turn's end shows at once.
 - At `/session-watch`, which also prints the section's lines.
 
-Each reading runs `git status --porcelain=v2 --branch` once in the directory the session started in. The section is redrawn from a timer, one reading at a time, so no command, turn end or session start waits for a `git` or a `ps` that hangs. What is asked while a reading runs shares one more reading after it.
+Each reading runs `git status --porcelain=v2 --branch` once in the directory the session started in, with `GIT_OPTIONAL_LOCKS=0`, so it never holds the index lock a `git add` or a commit needs. The section is redrawn from a timer, one reading at a time, so no command, turn end or session start waits for a `git` that hangs. What is asked while a reading runs shares one more reading after it.
 
-A `ps` that does not answer within 10 seconds leaves the last list of the other sessions in place, and the next reading checks them again. A step that fails is said once in a conversation, in the sidebar's stream, or in the transcript while the sidebar is closed or not installed. A step that works again and then fails the same way writes no second line.
+A `kill -0` that fails or does not answer within 10 seconds leaves the last list of the other sessions in place, and the next reading checks them again. A step that fails is said once in a conversation, in the sidebar's stream, or in the transcript while the sidebar is closed or not installed. A step that works again and then fails the same way writes no second line.
 
 ## Command
 
@@ -74,13 +74,13 @@ Validated with `claude plugin validate`:
     ❯ ./register.ts env writes: nothing
     ❯ ./register.ts env reads: CLAUDE_CODE_EFFORT_LEVEL, CLAUDE_CONFIG_DIR, HOME
 
-Reach L2, it runs git, ps, head and tail.
+Reach L2, it runs git, kill (only as `kill -0`), head and tail.
 
     1. Reads:    the session's usage figures (context, cost), model, id, start directory and engine version; the other sessions' registry files under <config dir>/sessions/*.json (pid, session id, status, name, start directory; never the .key files beside them); each turn's token counts, the usage of each plugin model call and compaction, and each request's effort setting; the effort and the token split the main transcript's last response recorded, from its last 256 KiB (1 MB, then 4 MB, when that holds no response), or else CLAUDE_CODE_EFFORT_LEVEL or the settings' effortLevel, once at the session's start; the text of each Bash command, to see whether it names git; once per session with no totals kept, the session's transcripts under <config dir>/projects/, only their model responses' usage
-    2. Runs:     git status --porcelain=v2 --branch in the session's start directory, at each reading; ps -o pid= -p <pids> on the other sessions' pids, at each reading; head -c <size> on each transcript, once; tail -c +<offset> on the main loop's transcript after each of its requests and on every transcript that grew at each turn's end, for the thinking tokens no hook reports; tail -c 262144 on the main loop's transcript at the session's start, for its last recorded effort and split, again with 1048576 and 4000000 when no response is found, and again at each reading until one is; one 10 second timer in an interactive session
+    2. Runs:     git status --porcelain=v2 --branch in the session's start directory, at each reading; kill -0 <pids> on the other sessions' pids, at each reading, which checks that they run and sends no signal; head -c <size> on each transcript, once; tail -c +<offset> on the main loop's transcript after each of its requests and on every transcript that grew at each turn's end, for the thinking tokens no hook reports; tail -c 262144 on the main loop's transcript at the session's start, for its last recorded effort and split, again with 1048576 and 4000000 when no response is found, and again at each reading until one is; one 10 second timer in an interactive session
     3. Sends:    nothing leaves the machine
     4. Persists: the token totals of the last 20 sessions in $.store
-    5. Hostile input: git's output is parsed by line shape and only counted; a transcript row is parsed as JSON and only its five token counts are added, a count of another type adding nothing; a registry file is parsed as JSON and skipped when its pid is not a whole number or its session id is not a string; a stored value of another shape reads as none
+    5. Hostile input: git's output is parsed by line shape and only counted; a transcript row is parsed as JSON and only its five token counts are added, a count of another type adding nothing; a registry file is parsed as JSON and skipped when its pid is not a positive 32-bit whole number or its session id is not a string; a stored value of another shape reads as none
 
 ## Limits
 
@@ -90,6 +90,7 @@ Reach L2, it runs git, ps, head and tail.
 - The session's setting is read before each main-loop request; the effort the request went out with is read after it, from the chain's trace (`next.trace`, the deepest link's input). Measured with the sidebar open: a session set to `medium` whose turn effort-auto sent at `low` read `effort low (session medium)`, and the next turn, not rated, read `effort medium`. When the main loop's turn ends, the line goes back to the setting alone, because a changed effort lasts one turn at most. While a turn's first request runs, the line shows the setting alone, because what that request went out with is known only once it has run. A subagent's own setting is not shown.
 - `git status` reads the directory the session started in; a Bash `cd` into another repository does not move it.
 - A Bash command that runs git through a script without naming `git` refreshes the git line only at the turn's end or the timer.
+- The other sessions are checked with the `kill` program. A minimal Linux image can lack it (`debian:stable-slim` does); there the mod says once that they were not read and shows no `sessions` line.
 
 ## Development
 

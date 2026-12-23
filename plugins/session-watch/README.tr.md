@@ -53,7 +53,7 @@ Context'in ne kadar dolu olduğu, session'ın maliyeti, son isteğin hangi effor
 - `sessions`:
   - Bu bilgisayarda çalışan ve aynı hesabın kullanım limitlerini kullanan diğer Claude Code session'ları.
   - Satır session sayısını, meşgul olanların sayısını sarı renkte ve boşta olanların sayısını gösterir. Ardından her meşgul session, adıyla kendi girintili satırında yazılır (en fazla üçü, geri kalanı `+N more`).
-  - Bu bilgi Claude Code'un kayıtlarından okunur: `<config dizini>/sessions/<pid>.json`. Çöken bir session bu dosyayı geride bırakır. Pid'i artık çalışmayan bir dosya tek bir `ps` ile bulunur ve dışarıda bırakılır.
+  - Bu bilgi Claude Code'un kayıtlarından okunur: `<config dizini>/sessions/<pid>.json`. Çöken bir session bu dosyayı geride bırakır. Pid'i artık çalışmayan bir dosya tek bir `kill -0` ile bulunur ve dışarıda bırakılır. `kill -0` hiçbir sinyal göndermez.
   - Başka bir session yoksa satır yazılmaz.
 - Git satırı:
   - Branch (ya da `detached at <sha>`); staged, modified, untracked ve conflicted dosyalar; upstream'in önünde ve arkasında olan commit'ler (`↑1 ↓0` ya da `no upstream`).
@@ -76,9 +76,9 @@ Satır şunları gösterir: context doluluğu, maliyet, ana loop'un son isteğin
 - Bir plugin'in kendi model çağrısından (`$.model.fork`, `$.model.complete`) ya da bir compaction'dan sonra. Böylece memory-save'in turn sonundaki fork'u hemen görünür.
 - `/session-watch` çağrısında. Bu komut section'ın satırlarını da yazar.
 
-Her okuma, session'ın başladığı dizinde bir kez `git status --porcelain=v2 --branch` çalıştırır. Section bir timer'dan yeniden çizilir ve aynı anda tek bir okuma çalışır. Bu yüzden hiçbir komut, turn sonu ya da session başlangıcı, takılan bir `git` ya da `ps` komutunu beklemez. Bir okuma çalışırken gelen istekler, ondan sonraki tek bir okumayı paylaşır.
+Her okuma, session'ın başladığı dizinde bir kez `git status --porcelain=v2 --branch` çalıştırır. Komut `GIT_OPTIONAL_LOCKS=0` ile çalışır. Böylece bir `git add` ya da commit için gereken index kilidini hiçbir zaman tutmaz. Section bir timer'dan yeniden çizilir ve aynı anda tek bir okuma çalışır. Bu yüzden hiçbir komut, turn sonu ya da session başlangıcı, takılan bir `git` komutunu beklemez. Bir okuma çalışırken gelen istekler, ondan sonraki tek bir okumayı paylaşır.
 
-`ps` 10 saniye içinde cevap vermezse diğer session'ların son listesi yerinde kalır. Sonraki okuma onları yeniden kontrol eder. Başarısız olan bir adım, bir konuşmada bir kez yazılır: sidebar'ın akışına, sidebar kapalıysa ya da yüklü değilse transcript'e. Düzelip aynı şekilde yeniden başarısız olan bir adım ikinci bir satır yazmaz.
+`kill -0` hata verirse ya da 10 saniye içinde cevap vermezse diğer session'ların son listesi yerinde kalır. Sonraki okuma onları yeniden kontrol eder. Başarısız olan bir adım, bir konuşmada bir kez yazılır: sidebar'ın akışına, sidebar kapalıysa ya da yüklü değilse transcript'e. Düzelip aynı şekilde yeniden başarısız olan bir adım ikinci bir satır yazmaz.
 
 ## Komut
 
@@ -108,13 +108,13 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
     ❯ ./register.ts env writes: nothing
     ❯ ./register.ts env reads: CLAUDE_CODE_EFFORT_LEVEL, CLAUDE_CONFIG_DIR, HOME
 
-Reach L2: mod git, ps, head ve tail çalıştırır.
+Reach L2: mod git, kill (sadece `kill -0` olarak), head ve tail çalıştırır.
 
     1. Okur:         session'ın usage değerlerini (context, maliyet), modelini, id'sini, başlangıç dizinini ve engine sürümünü; diğer session'ların <config dizini>/sessions/*.json altındaki kayıt dosyalarını (pid, session id, durum, ad, başlangıç dizini; yanlarındaki .key dosyalarını hiçbir zaman); her turn'ün token sayılarını, her plugin model çağrısının ve compaction'ın usage değerini ve her isteğin effort ayarını; session başında bir kez, ana transcript'in son 256 KiB'ındaki (orada cevap yoksa 1 MB, ardından 4 MB) son cevabın kaydettiği effort'u ve token dağılımını, bunlar yoksa CLAUDE_CODE_EFFORT_LEVEL'ı ya da settings'teki effortLevel'ı; git içerip içermediğini görmek için her Bash komutunun metnini; toplamları saklanmamış her session'da bir kez, <config dizini>/projects/ altındaki transcript'leri, sadece model cevaplarının usage alanını
-    2. Çalıştırır:   her okumada session'ın başlangıç dizininde git status --porcelain=v2 --branch; her okumada diğer session'ların pid'leri için ps -o pid= -p <pid'ler>; her transcript için bir kez head -c <boyut>; hiçbir hook'un vermediği thinking token'ları için ana loop'un her isteğinden sonra onun transcript'inde ve her turn sonunda büyüyen her transcript'te tail -c +<offset>; session başında bir kez, son kaydedilen effort ve dağılım için ana loop'un transcript'inde tail -c 262144, cevap bulunmazsa 1048576 ve 4000000 ile yeniden, bir cevap bulunana kadar her okumada tekrar; interaktif bir session'da 10 saniyelik bir timer
+    2. Çalıştırır:   her okumada session'ın başlangıç dizininde git status --porcelain=v2 --branch; her okumada diğer session'ların pid'leri için kill -0 <pid'ler>, bu komut onların çalıştığını kontrol eder ve sinyal göndermez; her transcript için bir kez head -c <boyut>; hiçbir hook'un vermediği thinking token'ları için ana loop'un her isteğinden sonra onun transcript'inde ve her turn sonunda büyüyen her transcript'te tail -c +<offset>; session başında bir kez, son kaydedilen effort ve dağılım için ana loop'un transcript'inde tail -c 262144, cevap bulunmazsa 1048576 ve 4000000 ile yeniden, bir cevap bulunana kadar her okumada tekrar; interaktif bir session'da 10 saniyelik bir timer
     3. Gönderir:     makineden dışarı hiçbir şey çıkmaz
     4. Saklar:       son 20 session'ın token toplamlarını $.store içinde
-    5. Düşman girdi: git'in çıktısı satır biçimine göre parse edilir ve sadece sayılır; bir transcript satırı JSON olarak parse edilir ve sadece beş token sayısı eklenir, başka tipte bir sayı hiçbir şey eklemez; bir kayıt dosyası JSON olarak parse edilir ve pid'i tam sayı değilse ya da session id'si string değilse atlanır; başka biçimde saklanmış bir değer yok sayılır
+    5. Düşman girdi: git'in çıktısı satır biçimine göre parse edilir ve sadece sayılır; bir transcript satırı JSON olarak parse edilir ve sadece beş token sayısı eklenir, başka tipte bir sayı hiçbir şey eklemez; bir kayıt dosyası JSON olarak parse edilir ve pid'i pozitif, 32 bitlik bir tam sayı değilse ya da session id'si string değilse atlanır; başka biçimde saklanmış bir değer yok sayılır
 
 ## Sınırlar
 
@@ -129,6 +129,7 @@ Reach L2: mod git, ps, head ve tail çalıştırır.
   - Bir subagent'ın kendi ayarı gösterilmez.
 - `git status` session'ın başladığı dizini okur. Bash'te başka bir repository'ye yapılan bir `cd` bu dizini değiştirmez.
 - Git'i adını yazmadan bir script ile çalıştıran bir Bash komutu, git satırını sadece turn sonunda ya da timer'da yeniler.
+- Diğer session'lar `kill` programı ile kontrol edilir. Küçük bir Linux image'ında bu program bulunmayabilir (`debian:stable-slim` içinde yoktur). Mod orada diğer session'ların okunamadığını bir kez yazar ve `sessions` satırını göstermez.
 
 ## Geliştirme
 
