@@ -98,9 +98,11 @@ const RATER_REFUSED: ModelCompleteResult = { isAnswered: false, reason: 'api-err
  * The level a prompt's turn runs at and whether the prompt named it, or undefined when the rater did not
  * answer with a level. The rater rates on the whole scale; a rated level the person does not allow is
  * moved to the nearest allowed one, and so is a level the rater calls named that the prompt does not hold.
+ * An answer that comes after the mod was turned off writes and rates nothing.
  */
-async function rate($: EngineInterface, text: string, allowed: Level[]): Promise<Rating | undefined> {
+async function rate($: EngineInterface, state: State, text: string): Promise<Rating | undefined> {
   const r = await $.model.complete({ model: RATER_MODEL, system: RATER_SYSTEM, prompt: raterPrompt(text), effort: 'low', maxTokens: 16, timeoutMs: RATE_TIMEOUT_MS }).catch(() => RATER_REFUSED)
+  if (!state.enabled) return undefined
   if (!r.isAnswered) {
     $.ui.log(`the rater did not answer (${r.reason}), so this turn keeps the session's effort`)
     return undefined
@@ -110,7 +112,7 @@ async function rate($: EngineInterface, text: string, allowed: Level[]): Promise
     $.ui.log(`the rater answered "${r.text.slice(0, 40)}", so this turn keeps the session's effort`)
     return undefined
   }
-  return { level: levelFor(rating, allowed), named: rating.named }
+  return { level: levelFor(rating, state.allowed), named: rating.named }
 }
 
 async function switchTo($: EngineInterface, state: State, on: boolean): Promise<string> {
@@ -211,7 +213,7 @@ export const register: Register = on => {
     // prompt on a cache-losing model) clears a rating a dropped prompt left behind. A prompt over a
     // running turn keeps it, because that turn's requests read it.
     if (e.turnId === undefined) {
-      state.rating = state.enabled && isRated(e) && cacheSafe ? await rate($, e.text, state.allowed) : undefined
+      state.rating = state.enabled && isRated(e) && cacheSafe ? await rate($, state, e.text) : undefined
     }
     const r = await next(e)
     // A `!` command starts its turn with no prompt.submit, so it would run at a dropped prompt's level.

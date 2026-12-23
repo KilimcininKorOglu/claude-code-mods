@@ -14,9 +14,10 @@ const USAGE = { input_tokens: 90, output_tokens: 2, cache_read_input_tokens: 0, 
 /**
  * `reply` is the rater's answer, or null for a rater that fails; `asked` holds each rating request;
  * `sent` holds the effort each model request went out with; `logs` holds the transcript lines; `store`
- * is the store every window shares, which a test writes as another window; `model` is the session's model.
+ * is the store every window shares, which a test writes as another window; `model` is the session's model;
+ * `whileRating` runs while the rater works.
  */
-type World = { model: string; reply: string | null; refused: boolean; drop?: string; storeFails: boolean; asked: { model: string; effort?: string; system?: string; prompt: string }[]; sent: (string | number | undefined)[]; logs: string[]; store: Map<string, unknown> }
+type World = { model: string; whileRating?: () => Promise<unknown>; reply: string | null; refused: boolean; drop?: string; storeFails: boolean; asked: { model: string; effort?: string; system?: string; prompt: string }[]; sent: (string | number | undefined)[]; logs: string[]; store: Map<string, unknown> }
 
 function world(on: On): World {
   const w: World = { model: 'claude-opus-5-5', reply: 'max', refused: false, storeFails: false, asked: [], sent: [], logs: [], store: new Map() }
@@ -31,8 +32,9 @@ function world(on: On): World {
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('prompt.submit', (_, e) => (w.drop === undefined ? { text: e.text } : { drop: w.drop }))
   on('turn.complete', (_, e) => ({ text: e.answer }))
-  on('model.complete', (_, e) => {
+  on('model.complete', async (_, e) => {
     w.asked.push({ model: e.model, effort: e.effort, system: e.system, prompt: e.prompt })
+    await w.whileRating?.()
     if (w.refused) return { deny: 'the model is blocked' } as never
     return { value: w.reply === null ? { isAnswered: false, reason: 'api-error', status: 529, error: 'overloaded', usage: USAGE } : { isAnswered: true, text: w.reply, usage: USAGE } } as never
   })
@@ -328,6 +330,18 @@ describe('effort-auto', () => {
     await prompt($, 'redesign the cache layer')
     // A `!` command starts its turn with no prompt.submit.
     await step($)
+    expect(w.sent).toEqual(['high'])
+  })
+
+  test('a rating that fails after the mod was turned off writes no line', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.reply = null
+    w.whileRating = () => $.command.run(run('off'))
+    await prompt($, 'hard work')
+    await step($)
+    expect(w.store.get('enabled')).toBe(false)
+    expect(w.logs).toEqual([])
     expect(w.sent).toEqual(['high'])
   })
 })
