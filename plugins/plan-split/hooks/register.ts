@@ -165,18 +165,14 @@ async function enterPlanMode($: EngineInterface): Promise<Entry> {
 /**
  * A prompt that starts with `planla` enters plan mode before the model reads it. The engine's own plan-mode
  * note reaches the model one request late on a plain prompt, so the prompt carries PLAN_NOTE beside it. A
- * failed entry stops the prompt, so the model never answers a planning request outside plan mode.
+ * failed entry stops the prompt, so the model never answers a planning request outside plan mode. The engine
+ * prints the drop text and puts the prompt back into the input, so the mod writes no line of its own.
  */
 async function planTrigger($: EngineInterface, state: State, e: Submit): Promise<'pass' | { drop: string } | 'noted'> {
   if (!startsTrigger(state, e)) return 'pass'
   const entry = await enterPlanMode($)
   if (entry.kind === 'already') return 'pass'
-  if (entry.kind === 'failed') {
-    const text = `plan mode could not be entered: ${entry.reason}`
-    $.ui.log(text)
-    return { drop: text }
-  }
-  return 'noted'
+  return entry.kind === 'failed' ? { drop: `plan mode could not be entered: ${entry.reason}` } : 'noted'
 }
 
 export const register: Register = on => {

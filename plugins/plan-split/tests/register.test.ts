@@ -444,11 +444,11 @@ describe('the planla trigger (a prompt that starts with the word planla enters p
     expect(w.calls).toEqual(ENTER)
   })
 
-  /** A failed entry stops the prompt, writes one line, and leaves the mode. */
+  /** A failed entry stops the prompt and leaves the mode; the engine prints the drop text, so the mod writes no line. */
   async function expectStopped($: Engine, w: World, reason: string): Promise<void> {
     const r = await submit($, 'planla x')
     expect(r).toEqual({ drop: `plan mode could not be entered: ${reason}` })
-    expect(w.logs).toEqual([`plan mode could not be entered: ${reason}`])
+    expect(w.logs).toEqual([])
     expect(w.submits).toEqual([])
     await step($)
     expect(w.sent).toEqual(['claude-opus-5-5[1m]'])
@@ -475,7 +475,7 @@ describe('the planla trigger (a prompt that starts with the word planla enters p
     const pending = submit($, 'planla x')
     await w.clock.advance(10_000)
     expect(await pending).toEqual({ drop: 'plan mode could not be entered: no answer within 10 s' })
-    expect(w.logs).toEqual(['plan mode could not be entered: no answer within 10 s'])
+    expect(w.logs).toEqual([])
     expect(w.submits).toEqual([])
   })
 })
