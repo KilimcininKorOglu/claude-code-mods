@@ -58,11 +58,11 @@ Claude Code task takip tool'larını sadece Claude 3.x, Opus 4.0 ile 4.7, Sonnet
     task-poke: task list
     3 unfinished tasks, poke 2/99
 
-Sadece `poke N/M` kısmı renklidir: son poke'tan önce yeşil, son poke'ta sarı, poke'lar durduktan sonra kırmızı. Poke'lar durduğunda satırın sonuna `, stopped` da eklenir. Bitmemiş task'lar varsayılan renkte kalır. Bitmemiş hiçbir task kalmadığında section kaldırılır.
+Sadece `poke N/M` kısmı renklidir: son poke'tan önce yeşil, son poke'ta sarı, poke'lar durduktan sonra kırmızı. Poke'lar durduğunda satırın sonuna `, stopped` da eklenir. Background'da çalışan bir iş poke'ları bekletirken satır `, waiting for background work` ile biter. Bitmemiş task'lar varsayılan renkte kalır. Bitmemiş hiçbir task kalmadığında section kaldırılır.
 
 Uyarılar ise stream'e yazılır. Baştaki ifade kırmızı, `: ` işaretinden sonraki ayrıntı varsayılan renktedir. Böylece sonraki sayım uyarıları pane'den kaldırmaz. Uyarılar şunlardır: her durma, engine'in düşürdüğü ya da reddettiği bir poke ve modun okuyamadığı bir task listesi.
 
-Sidebar kapalıysa ya da yüklü değilse sayım, sadece rengi değiştiğinde transcript'e yazılır. Böylece uzun bir çalışma transcript'i doldurmaz. Uyarıların her biri bu durumda bir transcript satırıdır.
+Sidebar kapalıysa ya da yüklü değilse sayım, sadece rengi değiştiğinde ya da background'daki bir işi bekleme başladığında veya bittiğinde transcript'e yazılır. Böylece uzun bir çalışma transcript'i doldurmaz. Uyarıların her biri bu durumda bir transcript satırıdır.
 
 ## Bir poke hiçbir şeyi ilerletmediğinde
 

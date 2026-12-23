@@ -711,6 +711,11 @@ describe('task-poke', () => {
     expect(pokes()).toBe(0)
     await turnWith()
     expect(pokes()).toBe(1)
+    // The hold is visible: a dev server left open would otherwise look like a mod that does nothing.
+    expect(w.logs).toEqual([
+      '1 unfinished task, poke 0/99, waiting for background work',
+      '1 unfinished task, poke 1/99',
+    ])
   })
 
   test('a reload keeps the stop: only a prompt starts the pokes again', async ($, on) => {

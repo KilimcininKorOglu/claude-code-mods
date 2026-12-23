@@ -53,11 +53,11 @@ While the [sidebar](../sidebar) is open, the count stands there as a `task list`
     task-poke: task list
     3 unfinished tasks, poke 2/99
 
-Only `poke N/M` is coloured: green below the last poke, yellow at it, and red once the pokes stopped, where the line also ends with `, stopped`. The unfinished tasks stay in the default colour. The section goes down when nothing is unfinished.
+Only `poke N/M` is coloured: green below the last poke, yellow at it, and red once the pokes stopped, where the line also ends with `, stopped`. While background work holds the pokes back, the line ends with `, waiting for background work`. The unfinished tasks stay in the default colour. The section goes down when nothing is unfinished.
 
 Findings go into the stream instead, their head phrase red and the detail after its `: ` in the default colour, so the next count does not take them off the pane: each stop, a poke the engine dropped or refused, and a task list the mod cannot read.
 
-With the sidebar closed, or without that mod installed, the count goes to the transcript only when its colour changes, so a long stretch does not fill it. Every finding is a transcript line then.
+With the sidebar closed, or without that mod installed, the count goes to the transcript only when its colour changes or a wait for background work begins or ends, so a long stretch does not fill it. Every finding is a transcript line then.
 
 ## When a poke moves nothing
 

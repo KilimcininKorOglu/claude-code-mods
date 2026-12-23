@@ -211,11 +211,14 @@ export const counted = (n: number, noun: string): string => `${n} ${noun}${n ===
 
 /**
  * The count: `2 unfinished tasks, poke 1/99`, and `, stopped` once no more go out, because the transcript
- * shows no colour. The sidebar colours the poke part alone.
+ * shows no colour. While background work holds the pokes back, the line says so, because a dev server can
+ * hold them for the whole session. The sidebar colours the poke part alone.
  */
-export function countLine(open: number, count: Count): Line {
+export function countLine(open: number, count: Count, isWaiting = false): Line {
   const poke = `poke ${count.pokes}/${count.max}${count.stopped ? ', stopped' : ''}`
-  return partsLine([part(`${counted(open, 'unfinished task')}, `, undefined), part(poke, countTone(count))])
+  const parts = [part(`${counted(open, 'unfinished task')}, `, undefined), part(poke, countTone(count))]
+  if (isWaiting) parts.push(part(', waiting for background work', undefined))
+  return partsLine(parts)
 }
 
 /**

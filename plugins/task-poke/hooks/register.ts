@@ -40,8 +40,8 @@ type State = Count & {
   enabled: boolean
   /** Whether the person sent a prompt into this conversation; no poke goes out before one. */
   armed: boolean
-  /** The tone of the last count line the transcript got, while the sidebar did not take it. */
-  logged?: ReturnType<typeof countTone>
+  /** The tone and the wait of the last count line the transcript got, while the sidebar did not take it. */
+  logged?: string
   lastError?: string
   /** Why the engine's list could not be read last time, so the same failure is said once. */
   listError?: string
@@ -74,18 +74,19 @@ function limitText(limit: number | undefined): string {
 /**
  * The count the person watches: a section of the shared sidebar, rewritten at each turn. With the sidebar
  * closed, and without that mod installed, the transcript gets the line when its colour changed since the
- * last one there, because a line per poke would fill it.
+ * last one there, or a wait for background work began or ended, because a line per poke would fill it.
  */
 async function toCount($: EngineInterface, state: State, open: number): Promise<void> {
-  const line = countLine(open, state)
+  const isWaiting = state.isWorking && !state.stopped
+  const line = countLine(open, state, isWaiting)
   try {
     if (await $.sidebar.set({ ...SECTION, title: 'task list', lines: [line], until: 'session', order: 20 })) return
   } catch {
     // The sidebar mod is not installed.
   }
-  const tone = countTone(state)
-  if (tone === state.logged) return
-  state.logged = tone
+  const shown = `${countTone(state)} ${isWaiting}`
+  if (shown === state.logged) return
+  state.logged = shown
   $.ui.log(line.text)
 }
 
