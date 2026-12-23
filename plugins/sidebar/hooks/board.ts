@@ -17,8 +17,15 @@ export const MAX_STREAM = 100
 /** Entries one consumer keeps in the stream; its own oldest drops first, never another mod's. */
 export const MAX_STREAM_PER_CONSUMER = 20
 
-/** Rows one consumer draws of the stream at least, while other consumers write too. */
-export const MIN_STREAM_SHARE = 2
+/** Rows one consumer draws of the stream at least, while other consumers write too: a heading, a line and the gap. */
+export const MIN_STREAM_SHARE = 3
+
+/** The blank row between two drawn items. */
+const GAP = 1
+
+/** The part of the rows the standing sections leave to the stream while it holds entries, and its least. */
+const STREAM_PART = 1 / 4
+const MIN_STREAM_ROWS = 5
 
 /** Buttons one section may draw. */
 export const MAX_BUTTONS = 5
@@ -345,12 +352,19 @@ function lineRows(line: SidebarLine, columns: number): Row[] {
 
 /**
  * One section as the pane draws it: its heading, its lines cut to the width, and its buttons. The line
- * between the standing sections and the stream is one too, marked `divider`, its text in `head`.
+ * between the standing sections and the stream is one too, marked `divider`, its text in `head`, and so is
+ * the count of the standing sections left out, marked `note`.
  */
-export type Drawn = { id: string; head: string; rows: Row[]; buttons: SidebarButton[]; divider?: true }
+export type Drawn = { id: string; head: string; rows: Row[]; buttons: SidebarButton[]; divider?: true; note?: true }
 
-/** The divider's id; a section's id always holds a `:`, so the two never meet. */
+/** The rows one item takes, with the gap under it. */
+const heightOf = (one: Drawn): number => 1 + one.rows.length + one.buttons.length + GAP
+
+const heightsOf = (items: readonly Drawn[]): number => items.reduce((sum, one) => sum + heightOf(one), 0)
+
+/** The ids of the divider and of the count; a section's id always holds a `:`, so they never meet one. */
 export const DIVIDER_ID = 'sidebar-divider'
+const NOTE_ID = 'sidebar-note'
 
 /**
  * The line between the standing sections and the stream: dashes across the body, `o` in the middle,
@@ -385,30 +399,52 @@ export function headText(section: Kept): string {
   return section.at === undefined ? head : `${head} (${stamp(section.at)})`
 }
 
-function drawSection(section: Kept, columns: number, left: number): Drawn {
+/** The lines' rows in `room` rows; the lines that find none, and the `more` the section had already lost, are counted in the last one. */
+function fitted(lines: readonly Row[][], more: number, columns: number, room: number): Row[] {
+  if (more === 0 && lines.flat().length <= room) return lines.flat()
   const rows: Row[] = []
-  let drawn = 0
-  for (const line of section.lines) {
-    const wrap = lineRows(line, columns)
-    if (rows.length + wrap.length > Math.max(0, left)) break
-    rows.push(...wrap)
-    drawn += 1
+  let shown = 0
+  for (const line of lines) {
+    if (rows.length + line.length > room - 1) break
+    rows.push(...line)
+    shown += 1
   }
-  const hidden = section.more + (section.lines.length - drawn)
-  if (hidden > 0 && rows.length < left) rows.push({ text: cut(`+${hidden} more line(s)`, columns), tone: 'dim' })
+  return [...rows, { text: cut(`+${more + lines.length - shown} more line(s)`, columns), tone: 'dim' }]
+}
+
+/** One section in at most `left` rows, its buttons and the gap under it among them; undefined when they are too few. */
+function drawSection(section: Kept, columns: number, left: number): Drawn | undefined {
+  const room = left - 1 - section.buttons.length - GAP
+  if (room < Math.min(1, section.lines.length + section.more)) return undefined
+  const rows = fitted(section.lines.map(line => lineRows(line, columns)), section.more, columns, room)
   return { id: section.id, head: cut(headText(section), columns), rows, buttons: section.buttons }
 }
 
-/** Draws one section into `out` with `left` rows to spend; answers the rows it took, 0 for none. */
-function addSection(out: Drawn[], section: Kept, columns: number, left: number): number {
-  if (left <= 1) return 0
-  const one = drawSection(section, columns, left - 1)
-  out.push(one)
-  return 1 + one.rows.length
+/** The sections in their order, up to the first one `left` rows are too few for. */
+function drawEach(sections: readonly Kept[], columns: number, left: number): Drawn[] {
+  const out: Drawn[] = []
+  let room = left
+  for (const section of sections) {
+    const one = drawSection(section, columns, room)
+    if (one === undefined) break
+    out.push(one)
+    room -= heightOf(one)
+  }
+  return out
 }
 
-/** The rows a stream entry asks for: its heading and its lines. */
-const cost = (s: Kept): number => 1 + s.lines.length
+/** The standing sections in `left` rows; the ones that find none are counted in a row of their own. */
+function drawStanding(sections: readonly Kept[], columns: number, left: number): Drawn[] {
+  const all = drawEach(sections, columns, left)
+  if (all.length === sections.length) return all
+  const some = drawEach(sections, columns, left - 1 - GAP)
+  return [...some, { id: NOTE_ID, head: cut(`+${sections.length - some.length} more section(s)`, columns), rows: [], buttons: [], note: true }]
+}
+
+/** The rows a stream entry asks for, near enough to share the rows by: its heading, its wrapped lines and the gap. */
+function cost(entry: Kept, columns: number): number {
+  return entry.lines.reduce((sum, line) => sum + Math.min(MAX_WRAP_ROWS, Math.max(1, Math.ceil(line.text.length / columns))), 1 + GAP)
+}
 
 /**
  * The stream entries the pane draws, in the stream's own order. Each consumer takes at most its share
@@ -416,7 +452,7 @@ const cost = (s: Kept): number => 1 + s.lines.length
  * entry off the pane. A second pass hands the rows the shares left over to the entries they held
  * back, so a consumer writing alone still fills the whole area.
  */
-export function picked(stream: readonly Kept[], rows: number): Kept[] {
+export function picked(stream: readonly Kept[], columns: number, rows: number): Kept[] {
   const names = new Set(stream.map(s => s.consumer))
   if (names.size < 2) return [...stream]
   const share = Math.max(MIN_STREAM_SHARE, Math.floor(rows / names.size))
@@ -426,58 +462,51 @@ export function picked(stream: readonly Kept[], rows: number): Kept[] {
   let left = rows
   for (const entry of stream) {
     const before = used.get(entry.consumer) ?? 0
-    if (before + cost(entry) > share) {
+    const asked = cost(entry, columns)
+    if (before + asked > share) {
       later.push(entry)
       continue
     }
-    used.set(entry.consumer, before + cost(entry))
-    left -= cost(entry)
+    used.set(entry.consumer, before + asked)
+    left -= asked
     keep.add(entry)
   }
   for (const entry of later) {
-    if (left <= 1) break
-    left -= cost(entry)
+    if (left < MIN_STREAM_SHARE) break
+    left -= cost(entry, columns)
     keep.add(entry)
   }
   return stream.filter(e => keep.has(e))
 }
 
-/**
- * The stream entries that fit in `rows`, in the stream's own order. The newest view shares the rows
- * among the consumers; a scrolled view draws every entry from `skip` on, so scrolling reaches each one.
- */
-function drawStream(stream: readonly Kept[], columns: number, rows: number, skip: number): Drawn[] {
-  const out: Drawn[] = []
-  let left = rows
-  for (const entry of skip === 0 ? picked(stream, left) : stream.slice(skip)) {
-    const spent = addSection(out, entry, columns, left)
-    if (spent === 0) break
-    left -= spent
-  }
-  return out
+/** The rows kept for the stream and its divider: what they ask for, up to their part of the room. */
+function streamRows(stream: readonly Kept[], columns: number, room: number): number {
+  if (stream.length === 0) return 0
+  const asked = stream.reduce((sum, entry) => sum + cost(entry, columns), 1 + GAP)
+  return Math.min(asked, Math.max(MIN_STREAM_ROWS, Math.floor(room * STREAM_PART)))
 }
 
 /**
  * The pane's content: the standing sections first, then the stream newest first, cut to `columns` and
- * to `rows`, the pane's own height. The stream's oldest entries are the ones the rows run out on, so
- * a new entry pushes the oldest off the pane. A section the room left over is too small for is left
- * out, and what it left out is counted in its own last row. While both are drawn, a divider row sits
- * between the standing sections and the stream. `skip` scrolls the stream alone: that many of its
- * newest entries are left out, the standing sections stay, and the divider counts what it left out.
+ * to `rows`, the pane's own height, with every row the drawing takes counted: the headings, the buttons and
+ * the gaps between the items. The stream's oldest entries are the ones the rows run out on, so a new entry
+ * pushes the oldest off the pane. The standing sections leave the stream its part of the rows, because a
+ * finding is written there once and would be seen nowhere; what they lose is counted. While both are drawn,
+ * a divider sits between the standing sections and the stream. `skip` scrolls the stream alone: that many
+ * of its newest entries are left out, the standing sections stay, and the divider counts what it left out.
+ * The newest view shares the rows among the consumers; a scrolled view draws every entry in order, so
+ * scrolling reaches each one.
  */
 export function drawn(board: Board, stream: readonly Kept[], columns: number, rows: number, skip = 0): Drawn[] {
-  const out: Drawn[] = []
-  let left = Math.min(Math.max(0, rows), MAX_BOARD_LINES)
-  for (const section of ordered(board)) {
-    const spent = addSection(out, section, columns, left)
-    if (spent === 0) return out
-    left -= spent
-  }
+  // No gap is drawn under the last item, so the items may take one row more than the body has.
+  const room = Math.min(Math.max(0, rows), MAX_BOARD_LINES) + GAP
   const newer = scrolledTo(skip, 0, stream.length)
-  const divided = out.length > 0 || newer > 0
-  const entries = drawStream(stream, columns, divided ? left - 1 : left, newer)
-  if (!divided || entries.length === 0) return [...out, ...entries]
-  return [...out, { id: DIVIDER_ID, head: dividerText(columns, newer), rows: [], buttons: [], divider: true }, ...entries]
+  const standing = drawStanding(ordered(board), columns, room - streamRows(stream, columns, room))
+  const divided = standing.length > 0 || newer > 0
+  const left = room - heightsOf(standing) - (divided ? 1 + GAP : 0)
+  const entries = drawEach(newer === 0 ? picked(stream, columns, left) : stream.slice(newer), columns, left)
+  if (!divided || entries.length === 0) return [...standing, ...entries]
+  return [...standing, { id: DIVIDER_ID, head: dividerText(columns, newer), rows: [], buttons: [], divider: true }, ...entries]
 }
 
 /** The width a snapshot is drawn at: wide enough that a line is seldom wrapped, as no pane is this wide. */

@@ -51,6 +51,36 @@ describe('pane headings', () => {
   })
 })
 
+/** The rows a drawn item takes on the screen: its own, its children's and the gap under it. */
+function rowsOf(node: unknown): number {
+  const one = node as Node
+  if (one.type !== 'Box') return typeof node === 'object' && node !== null ? 1 : 0
+  const own = (one.children ?? []).flat().filter(child => typeof child === 'object' && child !== null)
+  const inside = own.map(rowsOf).reduce((a, b) => a + b, 0)
+  return inside + Number(one.props?.marginBottom ?? 0)
+}
+
+/** The first text of every item of a drawn pane. */
+const headsOf = (tree: unknown): string[] => (tree as Node).children?.flat().filter(child => typeof child === 'object' && child !== null).map(child => String(((child as Node).children?.flat()[0] as Node).children?.[0])) ?? []
+
+describe('the rows of the pane', () => {
+  // The engine draws nothing past the pane's body, and the mod that wrote it was told its line is on the screen.
+  test('everything drawn fits the body, the stream always has a place, and what is left out is counted', async () => {
+    for (let rows = 12; rows <= 60; rows++) {
+      const state: State = { ...emptyState(), open: true }
+      const bar = createSidebar(() => undefined, async () => AT, async () => undefined, state, async () => false)
+      for (let i = 0; i < 12; i++) await bar.set(section({ key: `s${i}`, order: i, title: `standing ${i}`, buttons: i === 0 ? [{ label: 'go', command: 'x' }] : [] }))
+      for (let i = 0; i < 3; i++) await bar.set(section({ consumer: 'env-sync', key: `t${i}`, title: `finding ${i}`, until: 'stream' }))
+      const tree = paneTree({ Box: 'Box', Button: 'Button', Text: 'Text' } as never, state, 60, rows, () => undefined)
+      expect(rowsOf(tree)).toBeLessThanOrEqual(rows)
+      const heads = headsOf(tree)
+      expect(heads.filter(h => h.includes('finding 2'))).toHaveLength(1)
+      const out = 12 - heads.filter(h => h.includes('standing')).length
+      expect(heads.filter(h => h.includes('more section'))).toEqual(out === 0 ? [] : [`+${out} more section(s)`])
+    }
+  })
+})
+
 describe('the answer of a button', () => {
   test("a command's answer that holds an escape sequence is drawn without it", () => {
     for (const failed of [true, false]) {

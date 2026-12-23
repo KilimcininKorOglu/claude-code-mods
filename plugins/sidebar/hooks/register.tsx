@@ -345,10 +345,10 @@ function rowTree(els: Elements, one: Drawn, row: Row, i: number, press: (command
   )
 }
 
-function sectionTree(els: Elements, one: Drawn, press: (command: string, args?: string) => void) {
+function sectionTree(els: Elements, one: Drawn, gap: number, press: (command: string, args?: string) => void) {
   const { Box, Button, Text } = els
   return (
-    <Box key={one.id} flexDirection="column" marginBottom={1}>
+    <Box key={one.id} flexDirection="column" marginBottom={gap}>
       <Text weight="semibold">{one.head}</Text>
       {one.rows.map((row, i) => rowTree(els, one, row, i, press))}
       {one.buttons.map((b, i) => (
@@ -380,15 +380,16 @@ export function paneTree(els: Elements, state: State, columns: number, rows: num
   return (
     <Box flexDirection="column">
       {sections.length === 0 ? <Text dimColor>{EMPTY_TEXT}</Text> : null}
-      {sections.map(one => {
-        if (one.divider === true) {
+      {sections.map((one, i) => {
+        const gap = i === sections.length - 1 ? 0 : 1
+        if (one.divider === true || one.note === true) {
           return (
-            <Box key={one.id} marginBottom={1}>
+            <Box key={one.id} marginBottom={gap}>
               <Text dimColor>{one.head}</Text>
             </Box>
           )
         }
-        return sectionTree(els, one, press)
+        return sectionTree(els, one, gap, press)
       })}
       {state.message === undefined ? null : answerTree(els, state.message)}
     </Box>

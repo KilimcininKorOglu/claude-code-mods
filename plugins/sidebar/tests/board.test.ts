@@ -216,9 +216,9 @@ describe('board', () => {
   })
 
   test('a wrapped line takes its rows from the section, and the rest are counted', () => {
-    const board = boardOf(section({ lines: [{ text: 'a'.repeat(30) }, { text: 'b' }] }))
-    const [one] = drawn(board, [], 20, 3)
-    expect(one?.rows).toEqual([{ text: 'aaaaaaaaaaaaaaaaaaaa' }, { text: '  aaaaaaaaaa' }])
+    const board = boardOf(section({ lines: [{ text: 'a'.repeat(30) }, { text: 'b' }, { text: 'c' }] }))
+    const [one] = drawn(board, [], 20, 4)
+    expect(one?.rows).toEqual([{ text: 'aaaaaaaaaaaaaaaaaaaa' }, { text: '  aaaaaaaaaa' }, { text: '+2 more line(s)', tone: 'dim' }])
   })
 
   test('a line with parts draws each part in its own tone, and a part without one takes the line\'s', () => {
@@ -272,7 +272,7 @@ describe('board', () => {
 
   test('keeps the whole pane under the board limit', () => {
     const many = Array.from({ length: 10 }, (_, i) => section({ key: `k${i}`, lines: Array.from({ length: MAX_SECTION_LINES }, () => ({ text: 'x' })) }))
-    const rows = drawn(boardOf(...many), [], 80, MAX_BOARD_LINES).reduce((n, one) => n + 1 + one.rows.length, 0)
+    const rows = drawn(boardOf(...many), [], 80, MAX_BOARD_LINES).reduce((n, one) => n + 1 + one.rows.length + one.buttons.length + 1, -1)
     expect(rows).toBeLessThanOrEqual(MAX_BOARD_LINES)
   })
 })
@@ -299,9 +299,8 @@ describe('stream', () => {
     const ids = (d: ReturnType<typeof drawn>) => d.map(one => one.id)
     expect(ids(drawn(board, [], 80, MAX_BOARD_LINES))).not.toContain(DIVIDER_ID)
     expect(ids(drawn(new Map(), [entry(1)], 80, MAX_BOARD_LINES))).not.toContain(DIVIDER_ID)
-    // The section takes two rows and the divider one, so a two-row entry fits five rows and not four.
-    expect(ids(drawn(board, [entry(1)], 80, 5))).toEqual(['cache-warm:window', DIVIDER_ID, 'edit-loop:k1'])
-    expect(ids(drawn(board, [entry(1)], 80, 4))).toEqual(['cache-warm:window'])
+    // The section takes two rows, the divider one and the entry two, with a blank row between each.
+    expect(ids(drawn(board, [entry(1)], 80, 7))).toEqual(['cache-warm:window', DIVIDER_ID, 'edit-loop:k1'])
   })
 
   test('a scrolled stream leaves its newest entries out, the standing sections stay, and the divider counts what it left out', () => {
@@ -315,9 +314,9 @@ describe('stream', () => {
   })
 
   test('a scrolled view draws every entry in order, also the ones the shared rows of the newest view held back', () => {
-    // Five rows shared by two mods: edit-loop's share holds t3 alone, so the newest view holds t2 back.
+    // Seven rows shared by two mods: edit-loop's share holds t3 alone, so the newest view holds t2 back.
     const stream = [entry(3), entry(2), entry(1, 'env-sync')]
-    const heads = (skip: number) => drawn(new Map(), stream, 80, 5, skip).filter(d => d.divider !== true).map(d => d.head)
+    const heads = (skip: number) => drawn(new Map(), stream, 80, 7, skip).filter(d => d.divider !== true).map(d => d.head)
     expect(heads(0)).toEqual(['edit-loop: t3', 'env-sync: t1'])
     expect(heads(1)).toEqual(['edit-loop: t2', 'env-sync: t1'])
   })
@@ -336,8 +335,8 @@ describe('stream', () => {
 
   test("the pane's rows cut the oldest entries off the end", () => {
     const stream = [entry(3), entry(2), entry(1)]
-    // Each entry draws a heading and one line, so four rows take two entries.
-    expect(drawn(new Map(), stream, 80, 4).map(d => d.head)).toEqual(['edit-loop: t3', 'edit-loop: t2'])
+    // Each entry draws a heading and one line, with a blank row between two, so five rows take two entries.
+    expect(drawn(new Map(), stream, 80, 5).map(d => d.head)).toEqual(['edit-loop: t3', 'edit-loop: t2'])
   })
 
   test('a consumer over its count drops its own oldest entry, never another mod one', () => {
@@ -357,14 +356,14 @@ describe('stream', () => {
 
   test('two consumers share the rows, so the older mod entry still draws', () => {
     const stream = [entry(6, 'sql-concat-watch'), entry(5, 'sql-concat-watch'), entry(4, 'sql-concat-watch'), entry(3, 'sql-concat-watch'), entry(2, 'sql-concat-watch'), entry(1, 'env-sync')]
-    expect(drawn(new Map(), stream, 80, 8).map(d => d.head)).toEqual([
+    expect(drawn(new Map(), stream, 80, 11).map(d => d.head)).toEqual([
       'sql-concat-watch: t6', 'sql-concat-watch: t5', 'sql-concat-watch: t4', 'env-sync: t1',
     ])
   })
 
   test('one consumer writing alone takes the whole area', () => {
     const stream = [entry(6), entry(5), entry(4), entry(3), entry(2), entry(1)]
-    expect(drawn(new Map(), stream, 80, 8).map(d => d.head)).toEqual(['edit-loop: t6', 'edit-loop: t5', 'edit-loop: t4', 'edit-loop: t3'])
+    expect(drawn(new Map(), stream, 80, 11).map(d => d.head)).toEqual(['edit-loop: t6', 'edit-loop: t5', 'edit-loop: t4', 'edit-loop: t3'])
   })
 })
 
