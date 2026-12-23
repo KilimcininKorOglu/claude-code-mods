@@ -215,6 +215,9 @@ describe('mod-doctor', () => {
     // A plugin of another repository has no version here, so the status does not say it is up to date.
     await $.command.run(run('marketplace claude-plugins-official'))
     expect((await $.command.run(run(''))).text).toBe('on · claude-plugins-official · 1 plugin(s) installed, none behind, 1 without a version to compare')
+    // Two measures at once count apart: the timer's can run beside the one the command asked for.
+    const both = await Promise.all([$.command.run(run('')), $.command.run(run(''))])
+    expect(both.map(r => r.text?.endsWith(', 1 without a version to compare'))).toEqual([true, true])
     expect((await $.command.run(run('marketplace all'))).text).toContain('every marketplace')
     expect((await $.command.run(run(''))).text).toContain('2 of 4 plugin(s) behind')
   })

@@ -20,9 +20,10 @@ const MEASURE_MS = 60_000
 const NEW_TRANSCRIPT_MS = 1000
 
 /**
- * The on/off setting, the scope read, how many plugins are installed in it, how many of them name no version to compare, which are behind, the host's
- * config directory, the directory the session started in, what was last said to the person, whether a
- * measure after the session's start is under way, and whether the last one failed (so it is reported once).
+ * The on/off setting, the scope read, how many plugins are installed in it, how many of them name no
+ * version to compare, which are behind, the host's config directory, the directory the session started in,
+ * what was last said to the person, whether a measure after the session's start is under way, and whether
+ * the last one failed (so it is reported once).
  */
 type State = { enabled: boolean; scope: string; count: number; skipped: number; behind: Mod[]; config: string; cwd: string; said: string; measuring: boolean; failed: boolean }
 
@@ -99,15 +100,17 @@ async function measure($: EngineInterface, state: State): Promise<Mod[] | undefi
   state.count = installed.length
   const sources = new Map<string, Map<string, Source>>()
   const behind: Mod[] = []
-  state.skipped = 0
+  // Counted here and stored at the end: the timer's measure can run beside the one the command asked for.
+  let skipped = 0
   for (const mod of installed) {
     if (!sources.has(mod.marketplace)) sources.set(mod.marketplace, await readSources($, state, mod.marketplace))
     const offered = await readOffered($, state, mod, sources.get(mod.marketplace)?.get(mod.name))
-    if (offered === undefined || !isComparable(offered, mod.version)) state.skipped += 1
+    if (offered === undefined || !isComparable(offered, mod.version)) skipped += 1
     else if (isNewer(offered, mod.version)) behind.push({ ...mod, installed: mod.version, offered })
   }
   behind.sort((a, b) => a.name.localeCompare(b.name))
   state.behind = behind
+  state.skipped = skipped
   return behind
 }
 
