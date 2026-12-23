@@ -372,6 +372,19 @@ describe('dep-sentinel', () => {
     expect(notes[3]).toEqual([])
   })
 
+  // The model runs commands through other plugins, and the gate holds the model.
+  test('only the person turns the mod off or changes its mode; another caller reads the status', async ($, on) => {
+    const w = world(on)
+    const from = async (args: string, origin: unknown) => (await $.command.run({ ...run(args), origin } as never)).text
+    for (const origin of [{ kind: 'plugin', name: 'self-command' }, { kind: 'plugin', name: 'x', asUser: true }, { kind: 'sdk' }, { kind: 'scheduled-trigger' }]) {
+      for (const args of ['off', ' off\n', 'mode note', 'mode\tdeny', 'mode\ndeny']) expect(await from(args, origin), args).toContain('ignored: only an off or a mode you run yourself works')
+      expect(await from('', origin)).toContain('on · mode note · no package is open')
+    }
+    expect([...w.store.keys()]).toEqual([])
+    expect(await from('mode deny', { kind: 'bridge' })).toContain('mode deny:')
+    expect(await from('on', { kind: 'plugin', name: 'x' })).toContain('on:')
+  })
+
   test('a setting another window stored applies here at the next hook that acts on it', async ($, on) => {
     const w = world(on)
     w.down = true

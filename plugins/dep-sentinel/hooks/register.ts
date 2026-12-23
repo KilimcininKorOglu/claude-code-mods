@@ -406,6 +406,16 @@ function statusText(state: State): string {
   return `${state.enabled ? 'on' : 'off'} · mode ${state.mode} · ${open}; npm, PyPI, Go, crates.io and Packagist installs are checked`
 }
 
+const NOT_YOURS_TEXT = 'ignored: only an off or a mode you run yourself works, not one from another plugin or an automated caller'
+
+/**
+ * Whether a run of the command would switch the gate off or change its mode without the person: the model runs
+ * commands through other plugins, and the gate holds the model.
+ */
+function isRefused(args: string, originKind: string): boolean {
+  return /^(?:off|mode(?:\s.*)?)$/s.test(args.trim()) && originKind !== 'composer' && originKind !== 'bridge'
+}
+
 async function runCommand($: EngineInterface, state: State, args: string): Promise<string> {
   // Every word after `mode` is the mode, so `mode deny now` is no mode, and `modedeny` is no command.
   const [head = '', ...rest] = args.trim().split(/\s+/)
@@ -431,7 +441,10 @@ export const register: Register = on => {
   }).catch(($, e, next) => goOn($, state, 'session start', `the session start step failed, ${failureLine(next.error)}`, () => next(e)))
 
   // The engine prints the plugin name in front of command text and log lines, so the texts do not repeat it.
-  on('command.run', { command: 'dep-sentinel' }, async ($, e) => ({ text: await runCommand($, state, String(e.args ?? '')) }))
+  on('command.run', { command: 'dep-sentinel' }, async ($, e) => {
+    const args = String(e.args ?? '')
+    return { text: isRefused(args, e.origin.kind) ? NOT_YOURS_TEXT : await runCommand($, state, args) }
+  })
 
   /*
    * The turn's end runs the owed check again and owes the model a note for the packages that are still
