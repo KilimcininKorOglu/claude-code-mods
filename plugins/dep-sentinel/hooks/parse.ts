@@ -238,11 +238,10 @@ function installsOf(argv: readonly string[]): Install[] {
   return specs.map((s, i) => installer.spec(s, specs[i + 1], verb.at(-1))).filter((p): p is Install => p !== undefined)
 }
 
-/** The packages a command installs, at most `limit`, and whether it carries the skip prefix. */
-export function planOf(command: string, limit = 10): Plan {
+/** The packages a command installs, each name and version once, and whether it carries the skip prefix. */
+export function planOf(command: string): Plan {
   const cmds = commands(command)
-  const skipped = cmds.some(c => c.env.includes('DEP_SENTINEL_SKIP=1'))
   const installs = cmds.flatMap(c => installsOf(c.argv))
-  const unique = installs.filter((p, i) => installs.findIndex(q => q.ecosystem === p.ecosystem && q.name === p.name) === i)
-  return { skipped, installs: unique.slice(0, limit) }
+  const unique = new Map(installs.map(p => [`${p.ecosystem}:${p.name}@${p.version ?? ''}`, p]))
+  return { skipped: cmds.some(c => c.env.includes('DEP_SENTINEL_SKIP=1')), installs: [...unique.values()] }
 }

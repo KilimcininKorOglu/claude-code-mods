@@ -34,7 +34,9 @@ describe('parse', () => {
     expect(planOf('npm i lodash@4.17.15').skipped).toBe(false)
     expect(names('npm i a b a')).toEqual(['npm:a', 'npm:b'])
     expect(names('echo "npm install evil" && git status')).toEqual([])
-    expect(planOf('npm i a b c d e f g h i j k l').installs).toHaveLength(10)
+    // Every package of the command is checked, and so is a second version of one.
+    expect(planOf('npm i a b c d e f g h i j k l').installs).toHaveLength(12)
+    expect(names('npm i a && npm i a@1.0.0')).toEqual(['npm:a', 'npm:a@1.0.0!'])
   })
 
   test('a redirection and its target are not packages', async () => {

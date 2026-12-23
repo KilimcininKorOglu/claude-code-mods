@@ -189,6 +189,18 @@ async function checkOne($: EngineInterface, p: Install, now: number): Promise<Ou
   }
 }
 
+/** How many packages are asked for at once: a registry document can hold several MiB. */
+const CHECKS_AT_ONCE = 10
+
+/** Checks every package, a few at once, in the packages' own order. */
+async function checkAll($: EngineInterface, installs: readonly Install[], now: number): Promise<Outcome[]> {
+  const out: Outcome[] = []
+  for (let i = 0; i < installs.length; i += CHECKS_AT_ONCE) {
+    out.push(...await Promise.all(installs.slice(i, i + CHECKS_AT_ONCE).map(p => checkOne($, p, now))))
+  }
+  return out
+}
+
 /**
  * The finding the person reads: an entry in the shared sidebar's stream while it is open, else the
  * transcript line, as before. The model's note is another channel and does not change here.
@@ -313,8 +325,7 @@ async function checkInstall($: EngineInterface, state: State, plan: Plan, run: (
     await toPerson($, 'skipped', 'installs skipped on request', skippedLines(names), `skipped on request: ${names.join(', ')}`)
     return run()
   }
-  const now = await $.clock.now()
-  const outcomes = await Promise.all(plan.installs.map(p => checkOne($, p, now)))
+  const outcomes = await checkAll($, plan.installs, await $.clock.now())
   await closeChecked($, state, checkedOf(plan.installs, outcomes))
   const reasons = outcomes.flatMap(o => o.reasons)
   if (reasons.length > 0) return { deny: denyText(reasons.map(textOf)) }

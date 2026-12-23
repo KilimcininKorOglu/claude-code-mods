@@ -126,6 +126,16 @@ describe('dep-sentinel', () => {
     expect(r.deny).toMatch(/^dep-sentinel stopped this install: lodash-utilz-x \(npm\) does not exist on the registry; check the name\./)
   })
 
+  // The mod's purpose: every package is checked before the install runs, however many the command names.
+  test('checks the twelfth package of a command too', async ($, on) => {
+    const w = world(on)
+    const many = Array.from({ length: 11 }, (_, i) => `good-package-${i}`)
+    for (const name of many) w.answers.set(`https://registry.npmjs.org/${name}`, { status: 200, body: LEFT_PAD })
+    const r = await $.tool.call({ tool: 'Bash', command: `npm i ${many.join(' ')} no-such-package-x` })
+    expect(r.deny).toContain('no-such-package-x (npm) does not exist on the registry')
+    expect(w.ran).toEqual([])
+  })
+
   // Measured: the engine's fetch cuts rollup's 6 MB document at 4,194,304 bytes and still answers 200.
   test('an npm document cut at the fetch limit is read through npm view, and a failing npm view leaves the package unchecked', async ($, on) => {
     const w = world(on)
