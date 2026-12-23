@@ -32,6 +32,8 @@ Modeli çalışır hâlde bırakırsınız. Döndüğünüzde session `API Error
 
    Kullanım limiti yalnızca turn'ü durduran hata o olduğunda beklenir. Limit doluyken, örneğin kullanım kredisiyle çalışırken bağlantı koparsa olağan bekleme süresi geçerlidir.
 
+   Bir gateway'in arkasındaki başka bir sağlayıcının limitini session bilmez. Hata metninde `Usage limit reached for 5 hour` geçiyorsa (saat sayısı farklı olabilir) mod 30 dakikada bir yeniden dener. Böylece iş, limit açıldıktan en geç yarım saat sonra sürer.
+
    Her prompt ayrıca transcript'e tek bir satır yazar. Böylece session'ın neden otomatik olarak devam ettiğini bilirsiniz:
 
        error-poke: the turn died on an API error, continuing in 5 s (1/99)
@@ -85,7 +87,7 @@ Reach L2: mod Claude'a prompt gönderir.
 - Hiç çıktı üretmeden başarısız olan bir turn de aynı şekilde devam ettirilir. Model ne kadar ilerlediğini bilmediğini söyleyebilir. Prompt da zaten bunu ister.
 - Sayaç ve bekleyen prompt bellekte tutulur. Bu yüzden sayaç yeniden başlatmadan sonra 0'dan başlar ve limit beklemesi session ile birlikte biter.
 - Sıfırlanmasına bir günden fazla olan bir limitten sonra ve `autoContinueAtUsageLimit` kapalıyken her limitten sonra Claude Code `What do you want to do?` sorusunu sorar. Soru açıkken hiçbir turn başlamaz ve devam prompt'u onun arkasında bekler. Bu yüzden bilgisayarın başından ayrılmadan önce soruyu cevaplayın (`Stop and wait for limit to reset`).
-- Bir gateway'in arkasındaki başka bir sağlayıcının limitini session bilmez. Bu yüzden o limitin sıfırlanma saati beklenmez. API yeniden cevap verene kadar her 5 dakikada bir prompt gönderilir.
+- Gateway'in hata metnine yazdığı sıfırlanma saati beklenmez, çünkü metinde saat dilimi yazmaz. Limiti başka sözlerle bildiren bir gateway için olağan bekleme süreleri geçerlidir. Bu süreler en fazla 5 dakikadır.
 - API seviyesinde hiçbir şey yeniden denenmez. Mod yeni bir turn başlatır. Başarısız turn'ün harcadığı token'lar geri gelmez.
 
 ## Geliştirme

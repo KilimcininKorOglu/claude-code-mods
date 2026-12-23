@@ -27,6 +27,8 @@ You leave the model working, and when you come back the session sits idle with `
 
    A usage limit counts only when it is what stopped the turn. A lost connection while a limit is full, as with usage credits, takes the usual wait.
 
+   A limit of another provider behind a gateway is not known to the session. When the error text says `Usage limit reached for 5 hour` (any number of hours), the mod tries again every 30 minutes, so the work goes on at most half an hour after that limit opens.
+
    Every prompt also writes one line to the transcript, so you know why the session will move by itself:
 
        error-poke: the turn died on an API error, continuing in 5 s (1/99)
@@ -80,7 +82,7 @@ Reach L2: it drives Claude.
 - A turn that failed before any output is continued the same way. The model may answer that it cannot tell how far it got, which is what the prompt asks for.
 - The count and the waiting prompt live in memory, so a restart starts at 0 and a wait for a limit ends with the session.
 - After a limit whose reset is more than a day away, or after any limit while `autoContinueAtUsageLimit` is off, Claude Code asks `What do you want to do?` and starts no turn while the question is open. The continue prompt waits behind it, so answer it (`Stop and wait for limit to reset`) before you leave.
-- A limit of another provider behind a gateway is not known to the session, so its own reset time is not waited for: the prompts go out every 5 minutes until it answers again.
+- The reset time a gateway writes into its error text is not waited for, because the text names no time zone. A gateway that words its limit in another way gets the usual waits, up to 5 minutes each.
 - Nothing is retried at the API level. The mod starts a new turn, so the failed turn's tokens stay spent.
 
 ## Development
