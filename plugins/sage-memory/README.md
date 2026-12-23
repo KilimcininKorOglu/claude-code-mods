@@ -54,24 +54,24 @@ Triage compares the pairs the embeddings find close (a floor of 0.72 over whole 
 
 The `remember` tool, the consolidator and `--kind` offer the same 16 kinds, each with its meaning:
 
-| Kind | Meaning |
-|---|---|
-| `fact` | a verified fact about the project or its environment that lasts |
-| `decision` | a choice that was made, with its reason |
-| `convention` | a standard every change in this project follows |
-| `preference` | how the user wants something done |
-| `warning` | what causes damage or a failure when done wrong |
-| `anti_pattern` | an approach that failed and must not be repeated, with why |
-| `workflow` | the ordered steps of a task that recurs |
-| `bug_root_cause` | the verified cause of a bug, with its symptom |
-| `file_note` | the job or contract of one file or directory; needs a file or directory anchor |
-| `symbol_note` | the contract of one function, class or other symbol; needs a symbol anchor |
-| `command_note` | what a command does or verifies; needs a command anchor |
-| `tool_outcome` | what the successful output of a command showed |
-| `error_pattern` | an error message and what it means in this project |
-| `role_operational` | knowledge only one subagent type needs; needs `audience.roles` |
-| `security_signal` | a security finding: an exposed secret, an unsafe pattern or an open risk |
-| `fleet_convention` | a rule every agent of a multi-agent team follows |
+| Kind               | Meaning                                                                        |
+|--------------------|--------------------------------------------------------------------------------|
+| `fact`             | a verified fact about the project or its environment that lasts                |
+| `decision`         | a choice that was made, with its reason                                        |
+| `convention`       | a standard every change in this project follows                                |
+| `preference`       | how the user wants something done                                              |
+| `warning`          | what causes damage or a failure when done wrong                                |
+| `anti_pattern`     | an approach that failed and must not be repeated, with why                     |
+| `workflow`         | the ordered steps of a task that recurs                                        |
+| `bug_root_cause`   | the verified cause of a bug, with its symptom                                  |
+| `file_note`        | the job or contract of one file or directory; needs a file or directory anchor |
+| `symbol_note`      | the contract of one function, class or other symbol; needs a symbol anchor     |
+| `command_note`     | what a command does or verifies; needs a command anchor                        |
+| `tool_outcome`     | what the successful output of a command showed                                 |
+| `error_pattern`    | an error message and what it means in this project                             |
+| `role_operational` | knowledge only one subagent type needs; needs `audience.roles`                 |
+| `security_signal`  | a security finding: an exposed secret, an unsafe pattern or an open risk       |
+| `fleet_convention` | a rule every agent of a multi-agent team follows                               |
 
 The kinds `session_digest`, `summary` and `task_outcome` are gone, because nothing wrote them; a store that still holds one turns it into a `fact` when the daemon opens it.
 
@@ -192,7 +192,7 @@ Validated with `claude plugin validate`:
 Reach L3, starts a long-lived local process, sends turns to a model, and downloads packages and a model on `/sage-memory setup`.
 
     1. Reads:    the answers, prompts, subagent tasks and file tool calls of the session; the files a memory is anchored to; the files a turn edited, to name the functions its edits landed in; the markdown file you import; the transcripts directory, to find ended sessions; when you run the memory-optimize skill, the instruction files and the hooks of the settings files
-    2. Runs:     node (the version check, the launcher, the daemon), git rev-parse and git hash-object, npm install on setup; all by argv, no shell
+    2. Runs:     node (the version check, the launcher, the daemon), git rev-parse, git hash-object and git cat-file, npm install on setup, open, xdg-open or cmd to open the browser memory manager; all by argv, no shell
     3. Sends:    each consolidated turn, curated file set, triage and compact request to the model you set (haiku by default); on setup, requests to the npm registry and Hugging Face; the daemon listens on a Unix socket in ~/.claude/sage-memory, and, while the browser memory manager is open, on a 127.0.0.1 port the OS picks
     4. Persists: the memories, their graph, audit log and reminder ledger in SQLite under ~/.claude/sage-memory; the settings in the mod's $.store
     5. Hostile input: a memory is text a model or a tool wrote, handed back inside an escaped <memory> fence; a text that looks like a secret (a provider's key, a password or a token in an assignment, an option, a header or an address) is refused at write; a memory changes only through the daemon, which checks the token of each socket request, and of each browser memory manager request that its Host and Origin are the listener's own (that listener carries no token)

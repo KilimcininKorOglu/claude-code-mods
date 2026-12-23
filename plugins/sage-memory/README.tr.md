@@ -193,24 +193,24 @@ Hygiene sadece birebir aynı kopyaları birleştirir. Kelime kuralıyla (terimle
 
 `remember` tool'u, consolidator ve `--kind` aynı 16 kind'ı, anlamlarıyla birlikte sunar:
 
-| Kind | Anlamı |
-|---|---|
-| `fact` | proje ya da ortamı hakkında kalıcı ve doğrulanmış bir bilgi |
-| `decision` | verilmiş bir karar ve gerekçesi |
-| `convention` | bu projedeki her değişikliğin uyduğu bir standart |
-| `preference` | kullanıcının bir işin nasıl yapılmasını istediği |
-| `warning` | yanlış yapıldığında zarara ya da hataya neden olan bir şey |
-| `anti_pattern` | başarısız olmuş ve tekrarlanmaması gereken bir yaklaşım, nedeniyle |
-| `workflow` | tekrarlanan bir işin sıralı adımları |
-| `bug_root_cause` | bir hatanın doğrulanmış nedeni ve belirtisi |
-| `file_note` | bir dosyanın ya da dizinin görevi veya sözleşmesi; file ya da directory anchor'ı gerektirir |
-| `symbol_note` | bir fonksiyonun, class'ın ya da başka bir symbol'ün sözleşmesi; symbol anchor'ı gerektirir |
-| `command_note` | bir komutun ne yaptığı ya da neyi doğruladığı; command anchor'ı gerektirir |
-| `tool_outcome` | bir komutun başarılı çıktısının gösterdiği |
-| `error_pattern` | bir hata mesajı ve bu projede ne anlama geldiği |
-| `role_operational` | sadece bir subagent tipinin bilmesi gereken bilgi; `audience.roles` gerektirir |
-| `security_signal` | bir güvenlik sorunu: açığa çıkmış bir secret, güvensiz bir kalıp ya da açık bir risk |
-| `fleet_convention` | çok agent'lı bir ekipteki her agent'ın uyduğu bir kural |
+| Kind               | Anlamı                                                                                      |
+|--------------------|---------------------------------------------------------------------------------------------|
+| `fact`             | proje ya da ortamı hakkında kalıcı ve doğrulanmış bir bilgi                                 |
+| `decision`         | verilmiş bir karar ve gerekçesi                                                             |
+| `convention`       | bu projedeki her değişikliğin uyduğu bir standart                                           |
+| `preference`       | kullanıcının bir işin nasıl yapılmasını istediği                                            |
+| `warning`          | yanlış yapıldığında zarara ya da hataya neden olan bir şey                                  |
+| `anti_pattern`     | başarısız olmuş ve tekrarlanmaması gereken bir yaklaşım, nedeniyle                          |
+| `workflow`         | tekrarlanan bir işin sıralı adımları                                                        |
+| `bug_root_cause`   | bir hatanın doğrulanmış nedeni ve belirtisi                                                 |
+| `file_note`        | bir dosyanın ya da dizinin görevi veya sözleşmesi; file ya da directory anchor'ı gerektirir |
+| `symbol_note`      | bir fonksiyonun, class'ın ya da başka bir symbol'ün sözleşmesi; symbol anchor'ı gerektirir  |
+| `command_note`     | bir komutun ne yaptığı ya da neyi doğruladığı; command anchor'ı gerektirir                  |
+| `tool_outcome`     | bir komutun başarılı çıktısının gösterdiği                                                  |
+| `error_pattern`    | bir hata mesajı ve bu projede ne anlama geldiği                                             |
+| `role_operational` | sadece bir subagent tipinin bilmesi gereken bilgi; `audience.roles` gerektirir              |
+| `security_signal`  | bir güvenlik sorunu: açığa çıkmış bir secret, güvensiz bir kalıp ya da açık bir risk        |
+| `fleet_convention` | çok agent'lı bir ekipteki her agent'ın uyduğu bir kural                                     |
 
 `session_digest`, `summary` ve `task_outcome` kind'ları kaldırıldı, çünkü bunları hiçbir şey yazmıyordu. Hâlâ böyle bir kayıt içeren bir store'u daemon açarken bu kaydı `fact` olarak değiştirir.
 
@@ -383,7 +383,7 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 Reach L3: mod uzun süre çalışan yerel bir process başlatır, turn'leri bir modele gönderir ve `/sage-memory setup` sırasında paketleri ve bir modeli indirir.
 
     1. Okur:         session'ın cevaplarını, prompt'larını, subagent görevlerini ve dosya tool çağrılarını; bir kaydın bağlı olduğu dosyaları; düzenlemelerin hangi fonksiyonlarda yapıldığını bulmak için bir turn'ün düzenlediği dosyaları; içe aktardığınız markdown dosyasını; biten session'ları bulmak için transcript dizinini; memory-optimize skill'ini çalıştırdığınızda talimat dosyalarını ve ayar dosyalarındaki hook'ları
-    2. Çalıştırır:   node (sürüm kontrolü, launcher, daemon), git rev-parse ve git hash-object, setup sırasında npm install; hepsi argv ile, shell kullanılmadan
+    2. Çalıştırır:   node (sürüm kontrolü, launcher, daemon), git rev-parse, git hash-object ve git cat-file, setup sırasında npm install, tarayıcıdaki memory yöneticisini açmak için open, xdg-open ya da cmd; hepsi argv ile, shell kullanılmadan
     3. Gönderir:     consolidate edilen her turn'ü, curate edilen her dosya grubunu, triage ve compact isteklerini seçtiğiniz modele (varsayılan haiku); setup sırasında npm registry'ye ve Hugging Face'e istekler; daemon ~/.claude/sage-memory içindeki bir Unix socket'i dinler ve browser memory yöneticisi açıkken OS'un seçtiği bir 127.0.0.1 port'unu dinler
     4. Saklar:       kayıtları, kayıtların grafiğini, audit log'u ve reminder kaydını ~/.claude/sage-memory altında SQLite'ta; ayarları modun $.store dosyasında
     5. Düşman girdi: bir kayıt, bir modelin ya da bir tool'un yazdığı bir metindir ve escape edilmiş bir <memory> bloğu içinde geri verilir; secret'a benzeyen bir metin (bir sağlayıcının anahtarı; bir atamadaki, option'daki, header'daki ya da adresteki parola veya token) yazılırken reddedilir; bir kayıt sadece daemon üzerinden değişir; daemon her socket isteğinin token'ını, tarayıcıdaki memory yöneticisinin her isteğinde ise `Host` ve `Origin`'in listener'ın kendisi olduğunu kontrol eder (o listener token taşımaz)
