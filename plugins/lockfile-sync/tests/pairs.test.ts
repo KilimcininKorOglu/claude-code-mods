@@ -110,6 +110,14 @@ describe('commits', () => {
     expect(commitDirs('bash -c "cd a && git commit -m x"; bash -c "cd b && git commit -m y"', '/r')).toEqual(expect.arrayContaining(['/r/a', '/r/b']))
   })
 
+  // The hook's own code has 40 s, and a command text has no length limit.
+  test('a long command with many directory changes and quotes is read in one pass', () => {
+    const long = `${'cd - "x"; '.repeat(4000)}git commit -m x`
+    const start = performance.now()
+    expect(commitDirs(long, '/r')).toEqual(['/r'])
+    expect(performance.now() - start).toBeLessThan(2000)
+  })
+
   test('a directory the shell expands first, or a bare cd home, leaves the commit unchecked', () => {
     expect(() => commitDirs('cd $D && git commit -m x', '/r')).toThrow("the commit's directory is not known: cd $D")
     expect(() => commitDirs('cd `mktemp -d` && git commit -m x', '/r')).toThrow("the commit's directory is not known: cd `mktemp")
