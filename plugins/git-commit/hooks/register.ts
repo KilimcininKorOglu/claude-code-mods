@@ -441,6 +441,16 @@ async function repoBlock($: EngineInterface, options: ReadonlySet<string>): Prom
   return stateBlock(parseStatus(status), subjects, styleOf(subjects), options, warnings)
 }
 
+const NOT_YOURS_TEXT = 'ignored: only an off or a mode you run yourself works, not one from another plugin or an automated caller'
+
+/**
+ * Whether a run of the command would switch the gate off or change its mode without the person: the model runs
+ * commands through other plugins, and the gate holds the model.
+ */
+function isRefused(args: string, originKind: string): boolean {
+  return /^(?:off$|mode)/.test(args.trim()) && originKind !== 'composer' && originKind !== 'bridge'
+}
+
 async function setMode($: EngineInterface, state: State, word: string): Promise<string> {
   if (word !== 'note' && word !== 'deny') return 'mode expects note or deny'
   await $.store.set(MODE_KEY, word)
@@ -472,7 +482,10 @@ export const register: Register = on => {
   })
 
   // The engine prints the plugin name in front of command text and log lines, so the texts do not repeat it.
-  on('command.run', { command: 'git-commit' }, async ($, e) => ({ text: await runCommand($, state, String(e.args ?? '')) }))
+  on('command.run', { command: 'git-commit' }, async ($, e) => {
+    const args = String(e.args ?? '')
+    return { text: isRefused(args, e.origin.kind) ? NOT_YOURS_TEXT : await runCommand($, state, args) }
+  })
 
   on('turn.start', async ($, e, next) => {
     if (e.agentId === undefined && state.typed !== undefined) {

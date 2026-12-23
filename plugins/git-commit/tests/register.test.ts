@@ -613,6 +613,19 @@ describe('mode, settings and the other channels', () => {
     expect((await $.command.run(run(''))).text).toBe('off · mode deny')
   })
 
+  test('only the person turns the gate off or changes its mode; another caller reads the status', async ($, on) => {
+    const w = world(on)
+    await started($)
+    const from = (args: string, origin: unknown) => $.command.run({ ...run(args), origin } as never)
+    for (const origin of [{ kind: 'plugin', name: 'self-command' }, { kind: 'plugin', name: 'x', asUser: true }, { kind: 'sdk' }, { kind: 'scheduled-trigger' }]) {
+      for (const args of ['off', ' off ', 'mode note', 'mode deny']) expect((await from(args, origin)).text, args).toContain('ignored: only an off or a mode you run yourself works')
+      expect((await from('', origin)).text).toBe('on · mode deny')
+    }
+    expect([...w.store.keys()]).toEqual([])
+    expect((await bash($, COMMIT)).deny).toContain('skill was opened in this turn')
+    expect((await from('mode note', { kind: 'bridge' })).text).toContain('mode note:')
+  })
+
   test('the skill\'s text carries the repository state and the options it was opened with', async ($, on) => {
     const w = world(on)
     w.status = ['## main...origin/main [ahead 1]', 'M  src/a.ts', '?? new.ts', ''].join('\0')
