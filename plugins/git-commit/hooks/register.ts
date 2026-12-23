@@ -28,6 +28,9 @@ const PERSON = new Set(['composer', 'bridge', 'sdk'])
 const PUSH_WORD = /push/i
 const BRANCH_WORD = /branch|checkout|switch/i
 
+/** The `classic.SessionStart` sources that put another conversation in the window. */
+const NEW_CONVERSATION = new Set(['clear', 'resume', 'fork'])
+
 /** The git subcommands the mod rules on; any other git call runs unread. */
 const RULED = new Set(['add', 'rm', 'commit', 'push', 'config', 'rebase', 'merge', 'switch', 'branch', 'checkout'])
 
@@ -511,6 +514,16 @@ export const register: Register = on => {
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => onBash($, state, e.command, e.agentId ?? MAIN, () => next(e)))
     // A failure after the command ran keeps its result.
     .catch(($, e, next) => (next.called ? next(e) : gateFailed($, state, e.command, next.error, () => next(e))))
+
+  // What the person asked for and the skill opened belong to the conversation they left; a compaction keeps them.
+  on('classic.SessionStart', async (_, e, next) => {
+    if (NEW_CONVERSATION.has(e.source)) {
+      state.loops.clear()
+      state.typed = undefined
+      state.lastPrompt = ''
+    }
+    return next(e)
+  })
 
   on('turn.complete', async (_, e, next) => {
     const r = await next(e)

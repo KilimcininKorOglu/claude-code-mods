@@ -201,6 +201,7 @@ function world(on: On): World {
   })
   on('tool.call', { tool: 'Skill' }, (_, e) => ({ result: { success: true, commandName: e.skill }, text: `Launching skill: ${e.skill}` }) as never)
   on('prompt.submit', (_, e) => ({ text: e.text }))
+  on('classic.SessionStart', () => ({}) as never)
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
   on('skill.prompt', (_, e) => ({ text: e.text }))
@@ -274,6 +275,21 @@ describe('the skill gate', () => {
     await endTurn($)
     await $.turn.start({ text: 'x', turnId: 't3' })
     expect((await bash($, COMMIT)).deny).toContain('skill was opened in this turn')
+  })
+
+  test('a new conversation asks for the skill and the push again, and a compaction does not', async ($, on) => {
+    world(on)
+    await started($)
+    const change = (source: string) => $.classic.SessionStart({ hook_event_name: 'SessionStart', source, session_id: 's2', transcript_path: '/Users/u/s2.jsonl', cwd: ROOT } as never)
+    for (const source of ['clear', 'resume', 'fork']) {
+      await say($, 'commit and push')
+      await openSkill($)
+      await change('compact')
+      expect((await bash($, `${COMMIT} && git push`)).result, source).toBe('ok')
+      await change(source)
+      expect((await bash($, COMMIT)).deny, source).toContain('skill was opened in this turn')
+      expect((await bash($, 'git push')).deny, source).toContain('push')
+    }
   })
 
   test('a flag the skill gates needs the option that opens it', async ($, on) => {
