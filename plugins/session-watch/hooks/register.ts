@@ -154,6 +154,8 @@ async function seedTotals($: EngineInterface, state: State, files: readonly Tran
   } catch (err) {
     if (state.gen !== gen) return
     await toPerson($, `the token totals count from the module's load, because the transcripts were not read: ${errorText(err)}`)
+    // Writing the line took time a new conversation can have begun in.
+    if (state.gen !== gen) return
   }
   state.seeding = false
   await keepTotals($, state)

@@ -48,13 +48,13 @@ const SUB = `${DIR}/${SID}/subagents/agent-a1.jsonl`
 type Line = { text: string; kind?: string; parts?: { text: string; kind?: string }[] }
 
 /** The world: what git prints, what the usage says, the files, the store, and what the person saw. */
-type World = { sid: string; live: number[]; psDown: boolean; psHeld: Promise<void> | null; psRuns: number; ended: string | null; tailFail: string | null; stepUsage: TurnUsage | null; git: { exitCode: number; stdout: string; stderr: string; isStdoutTruncated: false; isStderrTruncated: false }; gitRuns: number; percent?: number; usageDown: boolean; settings: Record<string, unknown>; files: Map<string, string>; store: Record<string, unknown>; statuses: (string | undefined)[]; logs: string[]; bar: { open: boolean; lines: Line[][]; stream: string[] }; clock: MockClock }
+type World = { sid: string; live: number[]; psDown: boolean; psHeld: Promise<void> | null; psRuns: number; ended: string | null; tailFail: string | null; stepUsage: TurnUsage | null; git: { exitCode: number; stdout: string; stderr: string; isStdoutTruncated: false; isStderrTruncated: false }; gitRuns: number; percent?: number; usageDown: boolean; settings: Record<string, unknown>; files: Map<string, string>; store: Record<string, unknown>; kept: Record<string, { input: number }>[]; statuses: (string | undefined)[]; logs: string[]; bar: { open: boolean; lines: Line[][]; stream: string[]; held: Promise<void> | null }; clock: MockClock }
 
 /** `ps -o pid= -p <pids>`: the pids that still run, or a run that did not finish in time. */
 async function psRun(w: World) {
   w.psRuns += 1
   await w.psHeld
-  if (w.psDown) throw new Error('$.process.run(ps) aborted: still running after 10000ms')
+  if (w.psDown) return { deny: 'still running after 10000ms' }
   return { value: { isStdoutTruncated: false as const, isStderrTruncated: false as const, exitCode: 0, stdout: w.live.map(p => `  ${p}\n`).join(''), stderr: '' } }
 }
 
@@ -89,10 +89,10 @@ async function* spawnReply(w: World, argv: readonly string[]): AsyncGenerator<Sp
 }
 
 function world(on: On, store: Record<string, unknown> = {}): World {
-  const w: World = { sid: SID, live: [], psDown: false, psHeld: null, psRuns: 0, ended: null, tailFail: null, stepUsage: null, git: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: CLEAN, stderr: '' }, gitRuns: 0, percent: 12, usageDown: false, settings: {}, files: new Map(), store: { ...store }, statuses: [], logs: [], bar: { open: false, lines: [], stream: [] }, clock: mock.clock(on, { now: T0 }) }
+  const w: World = { sid: SID, live: [], psDown: false, psHeld: null, psRuns: 0, ended: null, tailFail: null, stepUsage: null, git: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: CLEAN, stderr: '' }, gitRuns: 0, percent: 12, usageDown: false, settings: {}, files: new Map(), store: { ...store }, kept: [], statuses: [], logs: [], bar: { open: false, lines: [], stream: [], held: null }, clock: mock.clock(on, { now: T0 }) }
   mock.env(on, { HOME: '/Users/u' })
   on('store.get', (_, e) => ({ value: w.store[e.key] }))
-  on('store.set', (_, e) => { w.store[e.key] = e.value; return { value: undefined } })
+  on('store.set', (_, e) => { w.store[e.key] = e.value; w.kept.push(e.value as Record<string, { input: number }>); return { value: undefined } })
   on('store.delete', (_, e) => { delete w.store[e.key]; return { value: undefined } })
   on('fs.exists', (_, e) => ({ value: (w.files.has(e.path) && e.path !== w.ended) || [...w.files.keys()].some(k => k.startsWith(`${e.path}/`)) }))
   on('fs.list', (_, e) => ({ value: [...w.files.keys()].filter(k => k.startsWith(`${e.path}/`)).map(k => ({ name: k.slice(e.path.length + 1), kind: 'file' as const, size: 0, mtimeMs: 1, isLink: false })) }))
@@ -147,8 +147,9 @@ const failures = (w: World): string[] => w.logs.filter(l => !l.startsWith('ctx '
 
 /** Answers `$.sidebar.set`; only a test that loads the sidebar plugin may seat it. */
 function seatSidebar(on: On, w: World): void {
-  on('sidebar.set', (_, e) => {
+  on('sidebar.set', async (_, e) => {
     const s = e as unknown as { lines: Line[]; until: string }
+    if (s.until === 'stream') await w.bar.held
     if (w.bar.open && s.until === 'stream') w.bar.stream.push(...s.lines.map(l => l.text))
     else if (w.bar.open) w.bar.lines.push(s.lines)
     return { value: w.bar.open }
@@ -315,10 +316,8 @@ describe('session-watch', () => {
     expect(w.bar.lines.length).toBeGreaterThan(drawn)
     expect(lines[0]?.text).toContain('ctx 40%')
     expect(lines.at(-2)).toEqual({ text: '  cors-fix', kind: 'dim' })
-    // A throwing world hook reaches the mod as `no implementation for <event>`, so only the line's start is fixed.
-    expect(w.bar.stream).toHaveLength(1)
+    expect(w.bar.stream).toEqual(['the other sessions were not read, the last list stays: $.process.run: still running after 10000ms'])
     expect(w.logs).toEqual([])
-    expect(w.bar.stream[0]).toMatch(/^the other sessions were not read, the last list stays: /)
   })
 
   test('a session that ends while the registry is read is left out, and the rest is still shown', async ($, on) => {
@@ -537,6 +536,24 @@ describe('session-watch', () => {
     expect(w.logs).toHaveLength(before)
     await w.clock.advance(1000)
     expect(w.logs.slice(before)).toEqual(['ctx 12% · 120k / 1.0M · $0.50 · CR 100 · CW 10 · CH 47% · main'])
+  })
+
+  withSidebar('a /clear while a failed reading says so stores no totals for the new conversation before they are read', async ($, on) => {
+    const w = world(on)
+    seatSidebar(on, w)
+    w.bar.open = true
+    w.files.set(MAIN, `${response('msg_1', 3, 40)}\n`)
+    await $.session.start({ surface: null, isInteractive: false, cwd: '/work' })
+    w.files.delete(MAIN)
+    let release = (): void => undefined
+    w.bar.held = new Promise(resolve => { release = resolve })
+    await w.clock.advance(0)
+    w.files.set(`${DIR}/s-new.jsonl`, `${response('msg_1', 100, 200)}\n`)
+    await $.classic.SessionStart({ source: 'clear', session_id: 's-new' } as never)
+    w.bar.held = null
+    release()
+    await w.clock.advance(0)
+    expect(w.kept.map(t => t['s-new']?.input).filter(n => n !== undefined)).toEqual([100])
   })
 
   test('the startup classic event does not seed before session.start has set the root', async ($, on) => {
