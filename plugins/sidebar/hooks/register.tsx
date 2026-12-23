@@ -1,7 +1,7 @@
 import type {} from '../types/index'
 import type { EngineInterface, Register } from 'claude-code'
 import type { Sidebar, SidebarSection } from '../types/index.d'
-import { buttonPrefix, clean, clearLineOf, cut, drawn, snapshotText, SNAPSHOT_COLUMNS, dropConsumers, dropTurn, offConsumers, appendLog, isLiveInLog, isLogOf, logFileAt, logLineOf, ordered, plainLine, projectOf, pushed, readLive, readLog, readSection, scrolledTo, shared, sectionId, tailText, type Board, type Drawn, type Kept, type LiveCache, type Row, EMPTY_TEXT, LOG_RESTORE, MAX_BOARD_LINES, RESTORE_DAYS } from './board'
+import { buttonPrefix, clean, clearLineOf, cut, drawn, snapshotText, SNAPSHOT_COLUMNS, dropConsumers, dropTurn, offConsumers, appendLog, isLiveInLog, isLogOf, logFileAt, logLineOf, ordered, plainLine, projectOf, pushed, readLive, readLog, readSection, scrolledTo, shared, sectionId, tailText, type Board, type Drawn, type Kept, type LiveCache, type Row, EMPTY_TEXT, LOG_RESTORE, MAX_BOARD_LINES, RESTORE_DAYS, TURN_WAIT_MS } from './board'
 
 type Elements = ReturnType<EngineInterface['ui']['resolve']>
 
@@ -553,9 +553,13 @@ export const register: Register = on => {
         if (file === '') return
         // Each call is spelled at its own site, because the engine refuses a noun of $ passed as a value.
         const disk = {
-          version: async (path: string) => ((await below.fs.exists(path)) ? ((await below.fs.stat(path)).version ?? 0) : 0),
+          exists: (path: string) => below.fs.exists(path),
           read: async (path: string) => String(await below.fs.read(path)),
-          write: async (path: string, text: string, version: number) => (await below.fs.write(path, text, { ifVersion: version })).isSet,
+          claim: async (path: string) => (await below.fs.write(path, '', { ifVersion: 0 })).isSet,
+          write: (path: string, text: string) => below.fs.write(path, text),
+          rename: (from: string, to: string) => below.fs.rename(from, to),
+          remove: (path: string) => below.fs.remove(path),
+          wait: () => below.clock.sleep(TURN_WAIT_MS),
         }
         await appendLog(disk, file, line)
       } catch (err) {

@@ -712,30 +712,49 @@ export async function isLiveInLog(q: LogQuestion, id: string): Promise<boolean> 
 
 /** The part of the engine's file system a log write needs. */
 export type LogFs = {
-  /** The version a file stands at, 0 for one that is not there. */
-  version(path: string): Promise<number>
+  exists(path: string): Promise<boolean>
   read(path: string): Promise<string>
-  /** Writes only while the file stands at `version`, and answers whether it did. */
-  write(path: string, text: string, version: number): Promise<boolean>
+  /** Creates the file and answers whether it did; false while it is there. */
+  claim(path: string): Promise<boolean>
+  write(path: string, text: string): Promise<void>
+  rename(from: string, to: string): Promise<void>
+  remove(path: string): Promise<void>
+  /** Waits `TURN_WAIT_MS`. */
+  wait(): Promise<void>
 }
 
-/** Times a write starts again because another window wrote in between; each time one of them gets through. */
-const WRITE_TRIES = 50
+/** How long a window waits before it asks for its turn again, and how often it asks. */
+export const TURN_WAIT_MS = 10
+const TURN_TRIES = 200
+
+/** Creates the file that holds a window's turn to write. One that stays through every try belongs to a window that died in its turn. */
+async function takeTurn(fs: LogFs, turn: string): Promise<void> {
+  for (let i = 0; i < TURN_TRIES; i++) {
+    if (await fs.claim(turn)) return
+    await fs.wait()
+  }
+  await fs.remove(turn)
+  if (!(await fs.claim(turn))) throw new Error(`${turn} is held by another window`)
+}
 
 /**
  * Adds one line to a log file and keeps its newest `LOG_MAX`. The file is read again right before the
  * write, because another session of the same project writes the same file, and a copy read earlier would
- * write its lines away. A file that is there and cannot be read throws, and is not written over. The write
- * holds only for the version the read began at: a file another session wrote in between, or was still
- * writing, is read again.
+ * write its lines away. A file that is there and cannot be read throws, and is not written over. The new
+ * text goes into a file beside the log that is renamed over it, so no window ever reads a part of it; one
+ * window at a time holds that file, so two that write at once both keep their lines.
  */
 export async function appendLog(fs: LogFs, file: string, line: string): Promise<void> {
-  for (let i = 0; i < WRITE_TRIES; i++) {
-    const version = await fs.version(file)
-    const text = version === 0 ? '' : await fs.read(file)
-    if (await fs.write(file, `${logKept(logLines(text), line).join('\n')}\n`, version)) return
+  const turn = `${file}.tmp`
+  await takeTurn(fs, turn)
+  try {
+    const text = (await fs.exists(file)) ? await fs.read(file) : ''
+    await fs.write(turn, `${logKept(logLines(text), line).join('\n')}\n`)
+    await fs.rename(turn, file)
+  } catch (err) {
+    await fs.remove(turn).catch((left: unknown) => { throw new AggregateError([err, left], `${file} was not written, and ${turn} stayed`) })
+    throw err
   }
-  throw new Error(`${file} changed at each of ${WRITE_TRIES} tries`)
 }
 
 /** The lines of a log file's text, without the empty ones. */

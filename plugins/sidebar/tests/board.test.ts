@@ -33,27 +33,27 @@ function boardOf(...sections: SidebarSection[]): Board {
   return board
 }
 
-/** The version of a file in memory, told from its size as the engine tells it from size and times. */
-const versionIn = (files: Map<string, string>, path: string): number => {
-  const text = files.get(path)
-  return text === undefined ? 0 : 1 + text.length
-}
-
-/**
- * A log directory in memory. A write takes its turn by the version, and puts half of the text there first, as
- * a real file may be seen half written.
- */
+/** A log directory in memory. A write puts half of the text there first, as a real file may be seen half written. */
 function memoryFs(files: Map<string, string>): LogFs {
   return {
-    version: async path => versionIn(files, path),
+    exists: async path => files.has(path),
     read: async path => files.get(path) ?? '',
-    write: async (path, text, version) => {
-      if (versionIn(files, path) !== version) return false
+    claim: async path => {
+      if (files.has(path)) return false
+      files.set(path, '')
+      return true
+    },
+    write: async (path, text) => {
       files.set(path, text.slice(0, text.length / 2))
       await Promise.resolve()
       files.set(path, text)
-      return true
     },
+    rename: async (from, to) => {
+      files.set(to, files.get(from) ?? '')
+      files.delete(from)
+    },
+    remove: async path => { files.delete(path) },
+    wait: () => Promise.resolve(),
   }
 }
 
@@ -466,16 +466,36 @@ describe('the log', () => {
     expect(files.get('/l.log')).toBe('first session\nsecond session\nfirst session again\n')
   })
 
-  test('two windows that write at once both keep every line, and a file that never holds still is not written over', async () => {
+  test('two windows that write at once both keep every line', async () => {
     const files = new Map([['/l.log', 'before\n']])
     const disk = memoryFs(files)
     const window = async (name: string) => { for (let i = 0; i < 20; i++) await appendLog(disk, '/l.log', `${name} ${i}`) }
     await Promise.all([window('a'), window('b')])
     const all = ['a', 'b'].flatMap(name => Array.from({ length: 20 }, (_, i) => `${name} ${i}`))
     expect(new Set(files.get('/l.log')?.trimEnd().split('\n'))).toEqual(new Set(['before', ...all]))
-    const text = files.get('/l.log')
-    await expect(appendLog({ ...disk, write: async () => false }, '/l.log', 'lost')).rejects.toThrow('/l.log changed')
-    expect(files.get('/l.log')).toBe(text)
+  })
+
+  test('a window that reads during a write finds the whole log, and a write that fails leaves it as it was', async () => {
+    const files = new Map([['/l.log', 'one\ntwo\n']])
+    const disk = memoryFs(files)
+    const seen = new Set<string>()
+    let done = false
+    const writing = appendLog(disk, '/l.log', 'three').finally(() => { done = true })
+    while (!done) {
+      seen.add(files.get('/l.log') ?? 'gone')
+      await Promise.resolve()
+    }
+    await writing
+    seen.add(files.get('/l.log') ?? 'gone')
+    expect([...seen]).toEqual(['one\ntwo\n', 'one\ntwo\nthree\n'])
+    await expect(appendLog({ ...disk, rename: async () => { throw new Error('EPERM') } }, '/l.log', 'four')).rejects.toThrow('EPERM')
+    expect([...files]).toEqual([['/l.log', 'one\ntwo\nthree\n']])
+  })
+
+  test('a turn left behind by a window that died in it does not stop the writes for good', async () => {
+    const files = new Map([['/l.log', 'one\n'], ['/l.log.tmp', 'on']])
+    await appendLog(memoryFs(files), '/l.log', 'two')
+    expect([...files]).toEqual([['/l.log', 'one\ntwo\n']])
   })
 })
 
@@ -679,8 +699,11 @@ describe('the question to the log', () => {
         if (text === undefined) throw new Error('ENOENT')
         return text
       },
-      version: async path => versionIn(files, path),
-      write: async (path, text) => { files.set(path, text); return true },
+      claim: async () => true,
+      write: async (path, text) => { files.set(path, text) },
+      rename: async (from, to) => { files.set(to, files.get(from) ?? ''); files.delete(from) },
+      remove: async path => { files.delete(path) },
+      wait: () => Promise.resolve(),
     }
     return disk
   }
