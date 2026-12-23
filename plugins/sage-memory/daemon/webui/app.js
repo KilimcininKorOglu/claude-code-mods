@@ -2,10 +2,10 @@
 
 // Every note field is treated as data: text reaches the page only through textContent, never innerHTML.
 
+// The form takes no anchor, so the kinds that need one (file_note, symbol_note, command_note) are left out.
 const KINDS = [
   'fact', 'decision', 'convention', 'preference', 'warning', 'anti_pattern', 'workflow',
-  'bug_root_cause', 'file_note', 'symbol_note', 'command_note', 'tool_outcome', 'error_pattern',
-  'security_signal', 'fleet_convention',
+  'bug_root_cause', 'tool_outcome', 'error_pattern', 'security_signal', 'fleet_convention',
 ]
 
 // `view` numbers each load of the list, so an answer that comes after a newer load began is dropped.
