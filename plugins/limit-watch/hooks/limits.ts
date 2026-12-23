@@ -376,11 +376,17 @@ export function durationText(ms: number): string {
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
-/** A local clock time as `15:00`, with the weekday in front when it is not today. */
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+/**
+ * A local clock time as `15:00`, with the weekday in front when it is not today, and with the date from six
+ * days on, where a weekday can name today's or another week's.
+ */
 export function clockText(at: number, now: number): string {
   const date = new Date(at)
   const time = `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
-  return date.toDateString() === new Date(now).toDateString() ? time : `${WEEKDAYS[date.getDay()]} ${time}`
+  if (date.toDateString() === new Date(now).toDateString()) return time
+  return `${Math.abs(at - now) < 6 * DAY ? WEEKDAYS[date.getDay()] : `${date.getDate()} ${MONTHS[date.getMonth()]}`} ${time}`
 }
 
 /** How the sidebar colours a line or a part of one. */

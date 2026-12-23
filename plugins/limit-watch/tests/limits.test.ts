@@ -2,6 +2,7 @@ import { describe, expect, test, tier } from 'claude-code/testing'
 import type { SessionRateLimit } from 'claude-code'
 import {
   barCells,
+  clockText,
   durationText,
   forecast,
   isNewReading,
@@ -273,6 +274,12 @@ describe('text', () => {
     expect(durationText(125 * MINUTE)).toBe('2h 5m')
     expect(durationText(180 * MINUTE)).toBe('3h')
     expect(durationText(5 * 24 * HOUR + 11 * HOUR + 59 * MINUTE)).toBe('5d 11h')
+  })
+
+  test('a time a week away or more carries its date, because its weekday names a nearer day', async () => {
+    expect(clockText(T0 + 2 * DAY, T0)).toMatch(/^Sun \d\d:\d\d$/)
+    expect(clockText(T0 + 7 * DAY, T0)).toMatch(/^25 Sep \d\d:\d\d$/)
+    expect(clockText(T0 + 26 * DAY, T0)).toMatch(/^14 Oct \d\d:\d\d$/)
   })
 
   test('the sidebar names the limit that fills first with a countdown, the transcript line with a clock time', async () => {
