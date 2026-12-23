@@ -260,12 +260,14 @@ async function readChoice($: EngineInterface): Promise<boolean> {
 
 /**
  * Opens or closes the pane when another window changed the stored choice. A pane the person closed by its
- * own mark stays closed, because that left the choice as it was.
+ * own mark stays closed, because that left the choice as it was. The switch of the layout starts the session
+ * again, so it is left to a window where the person asked for the pane.
  */
 async function followChoice($: EngineInterface, state: State): Promise<void> {
   const choice = await readChoice($)
   if (choice === state.choice) return
   state.choice = choice
+  state.asked = true
   if (choice) await openPane($, state)
   else await closePane($, state)
 }

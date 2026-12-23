@@ -351,6 +351,18 @@ describe('sidebar', () => {
     expect(w.panes).toEqual([])
   })
 
+  test('a window on the main screen that follows the choice is not started again in another layout', async ($, on) => {
+    const w = world(on)
+    on('ui.render', ($, e) => { const { Box } = $.ui.resolve(e); return <Box /> })
+    await started($)
+    w.store.open = true
+    await turn($)
+    await $.ui.mount({ plugin: 'sidebar', surface: 'terminal', component: 'Pane', requestId: PANE_ID, viewport: { columns: 160, rows: 40, isFullscreen: false }, props: { ...PANE, placement: 'inline' } })
+    await w.clock.settle()
+    expect(w.commands).toEqual([])
+    expect(w.panes).toEqual([])
+  })
+
   test('a choice that cannot be read is told once and leaves the turn and the pane alone', async ($, on) => {
     const w = world(on, { open: true })
     await started($)
