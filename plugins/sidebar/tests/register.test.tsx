@@ -102,6 +102,7 @@ describe('sidebar', () => {
     const w = world(on, { open: true })
     await started($)
     expect(w.panes.map(p => p.id)).toEqual([PANE_ID])
+    expect(w.tools).toEqual(['read'])
     expect((await $.command.run(run('status'))).text).toBe('on, 0 section(s), 0 in the stream')
   })
 
@@ -239,7 +240,14 @@ describe('sidebar', () => {
   test('the model reads the pane through a listed tool, and the person copies it with /sidebar snapshot', async ($, on) => {
     const w = world(on, {}, new Map([[`${LOG_DIR}/app-2026-09-20.log`, `${LINE('env-sync', 'today', NOW)}\n`]]))
     await started($)
+    await turn($)
+    // A sidebar that is off lists no tool; one turned on lists it from the next turn on.
+    expect(w.tools).toEqual([])
+    await $.command.run(run('on'))
+    await turn($)
+    await turn($)
     expect(w.tools).toEqual(['read'])
+    await $.command.run(run('off'))
     expect((await $.tool.call({ tool: 'mcp__sidebar__read' })).result).toBe('the sidebar is closed, so it holds nothing; /sidebar on opens it')
     await $.command.run(run('on'))
     const text = 'env-sync: today (20.09 13:00)\n  a finding'

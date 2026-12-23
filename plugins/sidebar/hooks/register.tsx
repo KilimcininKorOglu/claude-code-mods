@@ -16,7 +16,7 @@ const DOCK_COLUMNS = 110
 
 const USAGE = 'expects nothing (open or close), on, off, status, log or snapshot'
 
-/** The tool the model reads the pane through, listed from the session's start. */
+/** The tool the model reads the pane through, listed while the sidebar is on. */
 const READ_TOOL = 'read'
 
 const READ_DESCRIPTION = [
@@ -52,6 +52,8 @@ export type State = {
   open: boolean
   /** Whether this session wants the pane; one wanted and not `open` waits, undrawn, for a wider terminal. */
   wanted: boolean
+  /** Whether the read tool is declared; a tool once declared stays. */
+  hasTool: boolean
   /** Whether the engine was asked for the fullscreen layout. */
   asked: boolean
   /** The ids written since the pane was last drawn. */
@@ -68,7 +70,7 @@ export type State = {
 }
 
 export function emptyState(): State {
-  return { board: new Map(), stream: [], skip: 0, written: 0, open: false, wanted: false, asked: false, undrawn: new Set(), told: new Set(), choice: false, dir: '', root: '', project: '' }
+  return { board: new Map(), stream: [], skip: 0, written: 0, open: false, wanted: false, hasTool: false, asked: false, undrawn: new Set(), told: new Set(), choice: false, dir: '', root: '', project: '' }
 }
 
 /** Takes down every section and stream entry, because a closed sidebar keeps nothing. */
@@ -329,6 +331,16 @@ async function dropOff($: EngineInterface, state: State): Promise<void> {
   if (dropConsumers(state.board, offConsumers(state.board, enabledPlugins, plugins))) $.ui.invalidate('ui.render')
 }
 
+/**
+ * Declares the read tool once the sidebar is on: at the session's start, or at the next turn's start for one
+ * turned on later, so the tool list the prompt cache holds changes at most once.
+ */
+async function declareTool($: EngineInterface, state: State): Promise<void> {
+  if (state.hasTool || !state.wanted) return
+  await $.tool.register({ name: READ_TOOL, description: READ_DESCRIPTION, inputSchema: READ_SCHEMA })
+  state.hasTool = true
+}
+
 /** What the pane holds now, as plain text; a closed sidebar holds nothing. */
 function snapshotOf(state: State): string {
   if (!state.open && state.wanted) return 'the terminal is too narrow for the sidebar, so nothing is on it now'
@@ -568,12 +580,11 @@ export const register: Register = on => {
     if (open && e.surface !== null) await takeSections($, state)
     const r = await next(e)
     await $.command.register({ name: 'sidebar', description: 'The shared sidebar pane every mod writes into: open or close it, on, off, status, log, snapshot (sidebar)', argumentHint: '[on | off | status | log | snapshot]' })
-    // Declared once at the start, so the tool list the prompt cache holds does not change mid-session.
-    await $.tool.register({ name: READ_TOOL, description: READ_DESCRIPTION, inputSchema: READ_SCHEMA })
     if (open) {
       if (state.open && !(await startsFullscreen($))) await switchToFullscreen($, state)
       await openPane($, state)
     }
+    await declareTool($, state)
     return r
   })
 
@@ -614,6 +625,7 @@ export const register: Register = on => {
   on('turn.start', async ($, e, next) => {
     try {
       await followChoice($, state)
+      await declareTool($, state)
       await dropOff($, state)
     } catch (err) {
       report($, state, "the pane was not brought up to date at the turn's start", err)
