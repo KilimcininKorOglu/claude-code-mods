@@ -94,7 +94,9 @@ function windowsScript(n: Notice): string {
  * Linux, which has no subtitle and takes it into the body, and a PowerShell toast on Windows, which never
  * waits on a click.
  */
-export function argvFor(platform: Platform, n: Notice): string[] {
+export function argvFor(platform: Platform, notice: Notice): string[] {
+  // An argv entry holds no NUL, and an error text can carry one or a terminal's colour codes.
+  const n = { ...notice, message: notice.message.replace(/\p{Cc}+/gu, ' ') }
   if (platform === 'darwin') {
     return ['osascript', '-e', `display notification "${escapeApplescript(n.message)}" with title "${escapeApplescript(n.title)}" subtitle "${escapeApplescript(n.subtitle)}"`]
   }

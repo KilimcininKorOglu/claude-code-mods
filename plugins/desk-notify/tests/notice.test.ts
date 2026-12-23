@@ -29,6 +29,12 @@ describe('notice', () => {
     expect(argv[2]).toBe('display notification "x\\" & do shell script \\"rm" with title "t" subtitle "s"')
   })
 
+  test('no control character reaches the command, because an argv entry with a NUL never runs', async () => {
+    const n = failNotice('app', 'read \u0000failed\u001b[31m', undefined)
+    expect(argvFor('darwin', n)[2]).toBe('display notification "app: read  failed [31m" with title "Turn failed" subtitle "Claude Code"')
+    expect(argvFor('linux', n)[2]).toBe('Claude Code\napp: read  failed [31m')
+  })
+
   test('base64 of UTF-16LE matches the standard encoding, padding and non-ASCII text included', async () => {
     expect(utf16Base64('')).toBe('')
     expect(utf16Base64('a')).toBe('YQA=')
