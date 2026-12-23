@@ -113,21 +113,25 @@ function topOf(w: World, dir: string): string | undefined {
 /** Whether a directory is on disk, as git needs it to start there: only the directories the world lists are. */
 const dirExists = (w: World, dir: string): boolean => w.dirs.has(dir)
 
-/** What the world's git answers for one command; `git show` is the only one `showFails` breaks. */
-function gitShow(w: World, r: RepoState, cmd: string): Ran {
-  if (w.showFails || r.showFails === true) return failed('bad')
-  if (cmd.endsWith('Cargo.toml')) return ok(cmd.includes('HEAD:') ? CARGO : CARGO_DIFF)
-  if (cmd.includes('HEAD:')) return ok(MANIFEST)
-  if (!cmd.includes('--name-status')) return ok(DEP_DIFF)
-  // git quotes a path with a byte over 127 unless core.quotepath=false; `quoted` is that form when the test sets it.
-  return ok(cmd.includes('core.quotepath=false') ? r.names : (r.quoted ?? r.names))
+/** What the world's `git show` answers, the only call `showFails` breaks; undefined for one it does not know. */
+function gitShow(w: World, r: RepoState, cmd: string): Ran | undefined {
+  const isCargo = cmd.endsWith('Cargo.toml')
+  const answers: [string, string][] = [
+    // git quotes a path with a byte over 127 unless core.quotepath=false; `quoted` is that form when the test sets it.
+    ['git -c core.quotepath=false show --format= --name-status ', r.names],
+    ['git show --format= --name-status ', r.quoted ?? r.names],
+    ['git show --format= --unified=20 ', isCargo ? CARGO_DIFF : DEP_DIFF],
+    ['git show HEAD:', isCargo ? CARGO : MANIFEST],
+  ]
+  const answer = answers.find(([start]) => cmd.startsWith(start))
+  if (answer === undefined) return undefined
+  return w.showFails || r.showFails === true ? failed('bad') : ok(answer[1])
 }
 
-/** The index, whether the pair's files are off HEAD, or the manifest's diff since the lockfile's commit. */
-function gitDiff(w: World, cmd: string): Ran {
-  if (cmd.startsWith('git diff --cached')) return ok(w.staged.join('\0'))
-  if (cmd.startsWith('git diff --quiet')) return { isStdoutTruncated: false, isStderrTruncated: false, exitCode: w.treeMoved ? 1 : 0, stdout: '', stderr: '' }
-  return ok(w.sinceLock)
+/** Whether the pair's files are off HEAD, or the manifest's diff since the lockfile's commit. */
+function gitDiff(w: World, cmd: string): Ran | undefined {
+  if (cmd.startsWith('git diff --quiet HEAD -- ')) return { ...ok(''), exitCode: w.treeMoved ? 1 : 0 }
+  return cmd.startsWith('git diff --unified=20 ') ? ok(w.sinceLock) : undefined
 }
 
 /**
@@ -146,22 +150,24 @@ function repoAnswer(w: World, dir: string): Ran {
 /** A git call that names its repository with `-C`, the reflog, or any other one run in its directory. */
 function gitAnswer(w: World, argv: readonly string[], cwd: string): Ran {
   if (argv[1] === '-C') return repoAnswer(w, argv[2] ?? '')
-  if (argv[1] === 'reflog') return ok(`${w.reflog}\n`)
-  return gitIn(w, argv.join(' '), cwd)
+  const cmd = argv.join(' ')
+  // A call the world does not know fails, so no wrong answer hides which call the code made.
+  return gitIn(w, cmd, cwd) ?? failed(`the test world knows no answer for: ${cmd}`)
 }
 
-function gitIn(w: World, cmd: string, cwd: string): Ran {
+/** `git rev-parse --show-toplevel` in a directory. */
+function topAnswer(w: World, r: RepoState, cwd: string): Ran {
+  const top = r.topFails === true ? undefined : topOf(w, cwd)
+  return top === undefined ? failed('not a git repository') : ok(`${top}\n`)
+}
+
+function gitIn(w: World, cmd: string, cwd: string): Ran | undefined {
   const r = repoIn(w, cwd)
-  if (cmd === 'git rev-parse --show-toplevel') {
-    if (r.topFails === true) return failed('bad')
-    const top = topOf(w, cwd)
-    return top === undefined ? failed('not a git repository') : ok(`${top}\n`)
-  }
-  if (cmd === 'git rev-parse HEAD') return ok(`${r.head}\n`)
-  if (cmd.startsWith('git status')) return ok(r.lockDirty ? ' M package-lock.json\n' : '')
-  if (cmd.startsWith('git log')) return ok(w.lockCommit === '' ? '' : `${w.lockCommit}\n`)
-  if (cmd.startsWith('git diff')) return gitDiff(w, cmd)
-  return gitShow(w, r, cmd)
+  if (cmd === 'git rev-parse --show-toplevel') return topAnswer(w, r, cwd)
+  if (cmd === 'git reflog -1 --format=%gs') return ok(`${w.reflog}\n`)
+  if (cmd.startsWith('git status --porcelain -- ')) return ok(r.lockDirty ? ' M package-lock.json\n' : '')
+  if (cmd.startsWith('git log -1 --format=%H -- ')) return ok(w.lockCommit === '' ? '' : `${w.lockCommit}\n`)
+  return gitDiff(w, cmd) ?? gitShow(w, r, cmd)
 }
 
 function world(on: On): World {
