@@ -415,9 +415,15 @@ async function redraw($: EngineInterface, state: State): Promise<void> {
   }
 }
 
+/** Git's words for a folder outside any repository, or one of a repository without a work tree. */
+const NO_REPOSITORY = /not a git repository|must be run in a work tree/
+
+/** Git's answer, or '' where no repository is. Any other failure throws, because the folder's own store would be the wrong one. */
 async function git($: EngineInterface, cwd: string, args: string[]): Promise<string> {
   const r = await $.process.run(['git', ...args], { cwd, timeoutMs: 5000, env: { LC_ALL: 'C' } })
-  return r.exitCode === 0 ? r.stdout.trim() : ''
+  if (r.exitCode === 0) return r.stdout.trim()
+  if (NO_REPOSITORY.test(r.stderr)) return ''
+  throw new Error(`git did not name the project: ${r.stderr.trim() || `exit code ${r.exitCode}`}`)
 }
 
 /**

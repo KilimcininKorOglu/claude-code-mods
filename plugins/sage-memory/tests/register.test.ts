@@ -35,6 +35,8 @@ type World = {
   node: string
   /** Whether git does not finish, as when the engine cuts it at its time limit. */
   gitDown?: true
+  /** The error git ends with, when it runs but gives no answer. */
+  gitFails?: string
   /** The session's id, `sess-1` when unset. */
   sid?: string
   /** While set, every run of node waits for it, so a test can turn the mod off while a connection is under way. */
@@ -158,7 +160,7 @@ function answerFor(w: World, system: string, prompt: string): string | undefined
   return system.startsWith('You rewrite one stored memory note') ? w.shorten?.(prompt) : modelAnswer(w, system)
 }
 
-const gitValue = (exitCode: number, stdout: string) => ({ value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
+const gitValue = (exitCode: number, stdout: string, stderr = '') => ({ value: { exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false } })
 
 /** What git answers where it runs: the directory it is given, else the shell's, which a Bash `cd` moves. */
 function gitAnswer(w: World, e: { argv: readonly string[] }) {
@@ -168,10 +170,11 @@ function gitAnswer(w: World, e: { argv: readonly string[] }) {
 
 /** What git answers in `dir`: the world's fixed repository, or the deepest of `tops` that holds `dir`. */
 function gitAnswerIn(w: World, argv: readonly string[], dir: string) {
+  if (w.gitFails !== undefined) return gitValue(128, '', w.gitFails)
   const common = argv.includes('--git-common-dir')
   if (w.tops === undefined) return gitValue(0, common ? '/src/my app/.git\n' : '/src/my app\n')
   const top = w.tops.filter(t => `${dir}/`.startsWith(`${t}/`)).sort((a, b) => b.length - a.length)[0]
-  if (top === undefined) return gitValue(128, '')
+  if (top === undefined) return gitValue(128, '', 'fatal: not a git repository (or any of the parent directories): .git\n')
   return gitValue(0, `${common ? `${top}/.git` : top}\n`)
 }
 
@@ -3163,4 +3166,12 @@ describe('another conversation in the same window', () => {
     expect(bodiesOf(w, '/memory/remember')[0]?.input).toMatchObject({ sources: [{ sessionId: 'sess-1' }] })
     expect(w.lines.filter(line => line.startsWith('daemon ready')).at(-1)).toContain('added 0')
   })
+})
+
+withSidebar('a git that fails for another reason than a missing repository chooses no store, and says why', async ($, on) => {
+  const w = readyWorld(on)
+  w.gitFails = "fatal: detected dubious ownership in repository at '/src/my app'"
+  await $.session.start(START)
+  expect((await $.command.run(run(''))).text).toContain('dubious ownership')
+  expect(w.fetches).toEqual([])
 })
