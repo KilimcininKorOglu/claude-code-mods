@@ -49,6 +49,11 @@ describe('gitCalls', () => {
     expect(calls.map(c => c.where)).toEqual(['plugins/x', 'plugins/y', '/abs'])
   })
 
+  test('comes back to the directory a subshell started in', async () => {
+    const calls = gitCalls('cd a && (cd b && git status) && git add x; v=$(cd $D; git log); git commit')
+    expect(calls.map(c => c.where)).toEqual(['a/b', 'a', null, 'a'])
+  })
+
   test('marks the directory unknown when a cd or -C depends on the shell', async () => {
     expect(gitCalls('cd $D && git commit')[0]?.where).toBe(null)
     expect(gitCalls('cd ~/repo && git commit')[0]?.where).toBe(null)

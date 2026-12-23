@@ -84,8 +84,10 @@ function isRedirectAmp(text: string, i: number): boolean {
 /** One character outside quotes; returns how many characters it used. */
 function unquoted(s: Scan, text: string, i: number): number {
   const c = text[i] ?? ''
-  if (SEPARATORS.has(c) && !isRedirectAmp(text, i)) endSegment(s)
-  else if (c === ' ' || c === '\t') endToken(s)
+  if (SEPARATORS.has(c) && !isRedirectAmp(text, i)) {
+    endSegment(s)
+    if (c === '(' || c === ')') s.segments.push([c])
+  } else if (c === ' ' || c === '\t') endToken(s)
   else if (c === '"' || c === "'") {
     s.quote = c
     s.started = true
@@ -123,8 +125,16 @@ function withoutRedirections(words: readonly string[]): string[] {
   return kept
 }
 
+/** Whether a segment is a parenthesis on its own: the start or the end of a subshell. */
+const isParen = (words: readonly string[]): boolean => words.length === 1 && (words[0] === '(' || words[0] === ')')
+
 /** The simple commands of a command line, each as its words with the quotes and redirections removed. */
 export function splitCommand(text: string): string[][] {
+  return segmentsOf(text).filter(words => !isParen(words))
+}
+
+/** The simple commands and, each as a segment of its own, the parentheses between them. */
+function segmentsOf(text: string): string[][] {
   const s: Scan = { segments: [], tokens: [], token: '', started: false, quote: undefined }
   const source = stripHeredocs(text)
   for (let i = 0; i < source.length; ) i += step(s, source, i)
@@ -206,12 +216,25 @@ function cdTarget(words: readonly string[], cwd: string | null): string | null {
   return joinPath(cwd, target)
 }
 
+/** The directory after a segment: a `cd` moves it, and a subshell's end brings back the one it started in. */
+function cwdAfter(words: readonly string[], cwd: string | null, outer: (string | null)[]): string | null {
+  if (words[0] === 'cd') return cdTarget(words, cwd)
+  if (!isParen(words)) return cwd
+  if (words[0] === '(') {
+    outer.push(cwd)
+    return cwd
+  }
+  const back = outer.pop()
+  return back === undefined ? cwd : back
+}
+
 /** The git calls of a command in the order they run, each with the directory it runs in. */
 export function gitCalls(command: string): GitCall[] {
   const calls: GitCall[] = []
+  const outer: (string | null)[] = []
   let cwd: string | null = ''
-  for (const words of splitCommand(command)) {
-    if (words[0] === 'cd') cwd = cdTarget(words, cwd)
+  for (const words of segmentsOf(command)) {
+    cwd = cwdAfter(words, cwd, outer)
     const call = gitCall(words, cwd)
     if (call !== undefined) calls.push(call)
   }
