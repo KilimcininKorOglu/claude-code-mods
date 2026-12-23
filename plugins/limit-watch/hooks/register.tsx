@@ -258,7 +258,7 @@ async function refreshScoped($: EngineInterface, state: State, now: number, read
  * `$.session.usage()` reports stay.
  */
 async function scopedFailed($: EngineInterface, state: State, now: number, err: unknown): Promise<void> {
-  const text = err instanceof Error ? err.message : String(err)
+  const text = errorText(err)
   if (err instanceof EndpointError && err.status === 429) {
     const until = now + retryAfterMs(err.retryAfter, now)
     await $.store.set(SCOPED_KEY, { at: now, readAt: state.scopedReadAt, limits: state.scoped, until })
@@ -310,17 +310,20 @@ async function sample($: EngineInterface, state: State, read: ScopedRead): Promi
   $.ui.invalidate('ui.render')
 }
 
+const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+const failedText = (err: unknown): string => `cannot read the usage limits: ${errorText(err)}`
+
 /**
  * Samples and logs a failed read instead of throwing: a timer sample has no hook to fail, and a failed
- * first read must not stop the hook that arms the timer. The same error is logged once.
+ * read must not stop the hook or the command that took it. The same error is logged once.
  */
 async function sampleOrLog($: EngineInterface, state: State, read: ScopedRead): Promise<void> {
   try {
     await sample($, state, read)
     state.lastError = undefined
   } catch (err) {
-    const text = err instanceof Error ? err.message : String(err)
-    if (text !== state.lastError) $.ui.log(`cannot read the usage limits: ${text}`)
+    const text = failedText(err)
+    if (state.enabled && text !== state.lastError) $.ui.log(text)
     state.lastError = text
   }
 }
@@ -334,7 +337,7 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
   if (word === 'on') {
     await $.store.set(ENABLED_KEY, true)
     state.enabled = true
-    await sample($, state, 'due')
+    await sampleOrLog($, state, 'due')
     if (!state.enabled) return OFF_TEXT
     return 'on. /limit-watch opens the pane.'
   }
@@ -351,7 +354,7 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
     await $.ui.close({ id: PANE_ID })
     return 'pane closed'
   }
-  await sample($, state, 'due')
+  await sampleOrLog($, state, 'due')
   if (!state.enabled) return OFF_TEXT
   await $.ui.open({ id: PANE_ID, title: 'Usage limits', rows: Math.max(2, state.limits.length * ROWS_PER_LIMIT) })
   return 'pane open. /limit-watch closes it.'
@@ -415,7 +418,7 @@ export const register: Register = on => {
 
   on('turn.complete', async ($, e, next) => {
     const r = await next(e)
-    if (e.agentId === undefined) await sample($, state, 'due')
+    if (e.agentId === undefined) await sampleOrLog($, state, 'due')
     return r
   })
 
@@ -440,7 +443,13 @@ export const register: Register = on => {
   // A plugin's tool waits behind ToolSearch by default; this one is listed, and it reads only, so it asks no approval.
   on('tool.describe', { tool: /^mcp__limit-watch__limits$/ }, async (_, e, next) => ({ ...(await next(e)), isDeferred: false }))
   on('tool.check', { tool: /^mcp__limit-watch__limits$/ }, async () => ({ decision: 'allow' as const }))
-  on('tool.call', { tool: /^mcp__limit-watch__limits$/ }, async $ => ({ result: await serveTool($, state) }))
+  on('tool.call', { tool: /^mcp__limit-watch__limits$/ }, async $ => {
+    try {
+      return { result: await serveTool($, state) }
+    } catch (err) {
+      return { result: failedText(err), isError: true as const }
+    }
+  })
 
   // A passed level reaches the main loop's model at its next tool result, in the middle of its work, or
   // with the next prompt when no tool runs first. A subagent's result does not take it: the main loop

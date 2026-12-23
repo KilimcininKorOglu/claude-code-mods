@@ -391,6 +391,22 @@ describe('limit-watch', () => {
     expect(w.logs.at(-1)).toContain('5h 23%')
   })
 
+  // Rule 8.
+  test('a failed read fails no turn, command or tool call: the person gets one line, the model an error result', async ($, on) => {
+    const w = world(on)
+    w.setLimits([fiveHour(23)])
+    await $.session.start(session)
+    const before = w.logs.length
+    w.failUsage = 4
+    const failure = 'cannot read the usage limits: no implementation for session.usage'
+    expect((await $.turn.complete(turn())).text).toBe('done')
+    expect(await $.tool.call({ tool: 'mcp__limit-watch__limits' } as never)).toMatchObject({ result: failure, isError: true })
+    expect((await $.command.run(run)).text).toContain('pane open')
+    expect((await $.command.run({ ...run, args: 'on' })).text).toContain('on.')
+    expect(w.failUsage).toBe(0)
+    expect(w.logs.slice(before)).toEqual([failure])
+  })
+
   test('/limit-watch opens the pane and closes it on the second run', async ($, on) => {
     const w = world(on)
     w.setLimits([fiveHour(23)])
