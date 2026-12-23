@@ -373,6 +373,14 @@ describe('lockfile-sync', () => {
     expect(r.context).toEqual([NOTE])
   })
 
+  test('a mod another window turns off while the command runs checks nothing', async ($, on) => {
+    const w = world(on)
+    w.duringBash = () => { w.store.set('enabled', false) }
+    expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m bump' })).context).toBe(undefined)
+    expect(w.logs).toEqual([])
+    expect((await $.command.run(run(''))).text).toBe('off · mode note · no lockfile is open')
+  })
+
   test('a workspace manifest pairs with the root lockfile', async ($, on) => {
     const w = world(on)
     w.names = 'M\tpackages/web/package.json\n'

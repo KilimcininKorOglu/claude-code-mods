@@ -438,10 +438,13 @@ async function noteIn($: EngineInterface, state: State, root: string): Promise<{
 
 /**
  * The command's result with the notes of its commits. A command that failed may have committed first (`git commit
- * && npm test`), so HEAD says it and not the exit code.
+ * && npm test`), so HEAD says it and not the exit code. A mod turned off while the command ran, here or in
+ * another window, checks nothing.
  */
 async function afterCommit($: EngineInterface, state: State, before: Before, r: ToolCallResult): Promise<ToolCallResult> {
   if (r.deny !== undefined) return r
+  await readSettings($, state)
+  if (!state.enabled) return r
   const notes: string[] = []
   const committed = await committedRoots($, state, before)
   let ok = committed.ok
