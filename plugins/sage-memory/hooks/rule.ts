@@ -84,11 +84,24 @@ export function settledText(settled: Settled): string {
   return 'Not saved: the job model gave no verdict on the related memories, so nothing was written. Try again later.'
 }
 
-/** The verdict of a reply, or undefined for a reply that is none of the four or names an id that was not asked about. */
+/** A line that begins with one of the four verdicts, bare or in markdown. */
+const VERDICT_LINE = /^[^A-Za-z]*(?:SAME|ADD|NEWPART|NEW)\b/
+
+/**
+ * The verdict of a reply, or undefined for a reply that is none of the four or names an id that was not
+ * asked about. A model that reasons first gives it on a later line, so the last line that begins with one
+ * is read when the reply does not begin with one itself.
+ */
 export function ruleVerdictOf(reply: string, ids: readonly string[]): RuleVerdict | undefined {
-  const line = reply.trim().replace(/^[^A-Za-z]+/, '')
-  // A memory id is letters and digits; markdown a model wraps around it (**SAME M2**) is not part of it.
-  const same = /^SAME\W*([A-Za-z0-9]+)\W*$/.exec(line)
+  const lines = reply.trim().split('\n')
+  const at = lines.findLastIndex(line => VERDICT_LINE.test(line))
+  return at === -1 ? undefined : (verdictFrom(lines.join('\n'), ids) ?? verdictFrom(lines.slice(at).join('\n'), ids))
+}
+
+function verdictFrom(reply: string, ids: readonly string[]): RuleVerdict | undefined {
+  const line = reply.replace(/^[^A-Za-z]+/, '')
+  // A memory id is letters and digits; markdown a model wraps around it (**SAME M2**) and a reason after it are not part of it.
+  const same = /^SAME\W*([A-Za-z0-9]+)\b/.exec(line)
   if (same) return ids.includes(same[1]!) ? { kind: 'same', id: same[1]! } : undefined
   const add = /^ADD\W*([A-Za-z0-9]+)\W*?:\s*(.+)$/s.exec(line)
   if (add) return ids.includes(add[1]!) && carried(add[2]!) !== '' ? { kind: 'add', id: add[1]!, text: carried(add[2]!) } : undefined

@@ -338,10 +338,10 @@ export function containsPrompt(a: string, b: string): string {
   return `A: "${cut(a, CONTAINS_TEXT)}"\nB: "${cut(b, CONTAINS_TEXT)}"`
 }
 
-/** Whether a reply says YES, or undefined for an empty one. */
+/** Whether a reply says YES or NO, or undefined for one that says neither. */
 export function containsVerdictOf(raw: string): boolean | undefined {
-  const text = verdictText(raw)
-  return text === '' ? undefined : text.startsWith('YES')
+  const verdict = verdictIn(raw, ['YES', 'NO'])
+  return verdict === undefined ? undefined : verdict === 'YES'
 }
 
 export type MergeVerdict = 'YES' | 'NO' | 'OVERLAP'
@@ -351,12 +351,17 @@ function verdictText(raw: string): string {
   return raw.replace(/^[^\p{L}]+/u, '').toUpperCase()
 }
 
-/** The verdict in a reply, or undefined for an empty one: an empty reply is no verdict, not a NO. */
+/** The verdict in a reply, or undefined for one that gives none: no verdict is not a NO, which would mark the pair as judged. */
 export function mergeVerdictOf(raw: string): MergeVerdict | undefined {
-  const text = verdictText(raw)
-  if (text === '') return undefined
-  if (text.startsWith('YES')) return 'YES'
-  return text.startsWith('OVERLAP') ? 'OVERLAP' : 'NO'
+  return verdictIn(raw, ['YES', 'NO', 'OVERLAP'])
+}
+
+/** The verdict word that stands alone on the last or the first line, else the one the first or the last line begins with. */
+function verdictIn<T extends string>(raw: string, words: readonly T[]): T | undefined {
+  const lines = verdictLines(raw).map(verdictText)
+  const alone = lines.map(line => words.find(word => line.replace(/[^\p{L}]+$/u, '') === word))
+  const opening = lines.toReversed().map(line => words.find(word => line.startsWith(word) && !/^[\p{L}\p{N}]/u.test(line.slice(word.length))))
+  return [...alone, ...opening].find(word => word !== undefined)
 }
 
 function keeperScore(m: Memory): number {

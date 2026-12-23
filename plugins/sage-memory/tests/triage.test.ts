@@ -1,5 +1,5 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
-import { actionOf, containedMerge, judgedOf, judgedTimes, mergeOf, mergePatch, mergesOf, mergeVerdictOf, oldestFirst, pairKey, pairsOf, patchOf, preFilter, proposalsToFile, ratingOf, valueScore } from '../hooks/triage'
+import { actionOf, containedMerge, containsVerdictOf, judgedOf, judgedTimes, mergeOf, mergePatch, mergesOf, mergeVerdictOf, oldestFirst, pairKey, pairsOf, patchOf, preFilter, proposalsToFile, ratingOf, valueScore } from '../hooks/triage'
 import type { Candidate, Memory } from '../hooks/shared/model'
 
 tier('user')
@@ -131,6 +131,13 @@ describe('triage', () => {
     expect(mergeVerdictOf('overlap, related')).toBe('OVERLAP')
     expect(mergeVerdictOf('**YES**')).toBe('YES')
     expect(mergeVerdictOf('**')).toBe(undefined)
+    expect(mergeVerdictOf('Both name the same port, but B adds the host.\n\nOVERLAP')).toBe('OVERLAP')
+    expect(mergeVerdictOf('Not sure: the texts are cut.')).toBe(undefined)
+    expect(mergeVerdictOf('I cannot tell.')).toBe(undefined)
+    expect(containsVerdictOf('A names the port and B does not.\n**NO**')).toBe(false)
+    expect(containsVerdictOf('YES\nNo fact of A is missing.')).toBe(true)
+    expect(containsVerdictOf('NO, B gives another number.')).toBe(false)
+    expect(containsVerdictOf('Both texts name the port.')).toBe(undefined)
     const older = memory('old', { createdAt: '2026-01-01T00:00:00Z' })
     const newer = memory('new', { createdAt: '2026-06-01T00:00:00Z', text: older.text })
     expect(mergeOf({ a: newer, b: older })).toMatchObject({ keeper: { id: 'old' }, loser: { id: 'new' } })

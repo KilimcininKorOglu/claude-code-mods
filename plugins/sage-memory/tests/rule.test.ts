@@ -23,6 +23,12 @@ describe('the rule question verdict', () => {
     expect(ruleVerdictOf('NEW: A is about a subject no stored memory covers.', IDS)).toEqual({ kind: 'new' })
   })
 
+  test('a verdict after the reasoning, and one with a reason after it, are read', () => {
+    expect(ruleVerdictOf(`A says the same as the first memory.\n\nSAME ${IDS[0]}`, IDS)).toEqual({ kind: 'same', id: IDS[0] })
+    expect(ruleVerdictOf(`SAME ${IDS[0]}: the rule already covers tokens.`, IDS)).toEqual({ kind: 'same', id: IDS[0] })
+    expect(ruleVerdictOf('Neither memory names the port.\n**NEW**', IDS)).toEqual({ kind: 'new' })
+  })
+
   test('a reply that names a memory it was not asked about, or no verdict, is no verdict', () => {
     expect(ruleVerdictOf('SAME 01NOTASKED000000000000000', IDS)).toBe(undefined)
     expect(ruleVerdictOf(`I think SAME ${IDS[0]}`, IDS)).toBe(undefined)
