@@ -450,6 +450,15 @@ export function gonePids(stderr: string): Set<number> {
   return new Set(lines.flatMap(l => l.match(/\d+/g) ?? []).map(Number))
 }
 
+/** The longest name another session is shown by. */
+const MAX_PLACE = 60
+
+/** A name on one line of the section: no control character, and no longer than fits. */
+function placeText(name: string): string {
+  const clean = name.replace(/\p{Cc}+/gu, ' ').trim()
+  return clean.length > MAX_PLACE ? `${clean.slice(0, MAX_PLACE - 1)}…` : clean
+}
+
 /**
  * A registry file of another session, or undefined for this session's own, a file of another shape, or
  * one without a pid. `place` is the session's name, else its start directory's last part.
@@ -464,7 +473,7 @@ export function otherSessionOf(text: string, ownId: string): OtherSession | unde
   const pid = intPid(j.pid)
   if (pid === undefined || typeof j.sessionId !== 'string' || j.sessionId === ownId) return undefined
   const dir = typeof j.cwd === 'string' ? (j.cwd.split('/').filter(Boolean).at(-1) ?? j.cwd) : '?'
-  return { pid, sessionId: j.sessionId, busy: j.status === 'busy', place: typeof j.name === 'string' && j.name !== '' ? j.name : dir }
+  return { pid, sessionId: j.sessionId, busy: j.status === 'busy', place: placeText(typeof j.name === 'string' && j.name !== '' ? j.name : dir) }
 }
 
 /** At most this many busy sessions are named on the line; the rest are counted. */

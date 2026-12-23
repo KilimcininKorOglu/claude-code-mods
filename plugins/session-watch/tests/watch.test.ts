@@ -155,6 +155,12 @@ describe('other sessions', () => {
     expect(otherSessionOf(JSON.stringify({ pid: 99_999_999_999, sessionId: 'b', status: 'busy', cwd: '/x/app' }), 'a')).toBe(undefined)
   })
 
+  test('another session\'s name stays on one line, without control characters', () => {
+    const place = (name: string) => otherSessionOf(JSON.stringify({ pid: 7, sessionId: 'b', status: 'busy', name, cwd: '/x/app' }), 'a')?.place
+    expect(place('fix\n\u001b[31mred')).toBe('fix [31mred')
+    expect(place('x'.repeat(500))).toBe(`${'x'.repeat(59)}…`)
+  })
+
   test('kill -0 names a pid that is gone on macOS and on Linux; one it may not signal still runs', () => {
     expect([...gonePids('kill: 999999: No such process\nkill: 1: Operation not permitted\n')]).toEqual([999_999])
     // Captured on Ubuntu 24.04 and on Alpine 3.22.
