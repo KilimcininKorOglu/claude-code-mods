@@ -24,7 +24,7 @@ const turn = (answer: string): TurnCompleteInput => ({ answer, durationMs: 10, i
  * meets: `slow` is one the engine cut at its time limit; `store` is the store every window shares, which a
  * test writes as another window.
  */
-type World = { argv: string[]; cwds: (string | undefined)[]; written: Map<string, string>; logs: string[]; mmdc: 'found' | keyof typeof NOT_RUN; browser?: 'none'; onRun?: (argv: readonly string[]) => Promise<void>; clock: MockClock; store: Map<string, unknown> }
+type World = { argv: string[]; cwds: (string | undefined)[]; written: Map<string, string>; logs: string[]; mmdc: 'found' | keyof typeof NOT_RUN; browser?: 'none'; isHuge?: boolean; onRun?: (argv: readonly string[]) => Promise<void>; clock: MockClock; store: Map<string, unknown> }
 
 /** The engine's words for a run that did not happen. */
 const NOT_RUN = {
@@ -51,7 +51,8 @@ function world(on: On): World {
   on('turn.complete', (_, e) => ({ text: e.answer }))
   on('env.get', () => ({ value: '/tmp/t' }))
   on('fs.write', (_, e) => { w.written.set(e.path, e.text); return { value: undefined } })
-  on('fs.read', () => ({ value: { base64: pngHead(800, 400) } }) as never)
+  // The engine reads at most 4 MiB at once and refuses a larger file that is read without a length.
+  on('fs.read', (_, e) => (w.isHuge === true && e.length === undefined ? { deny: 'the file is over 4 MiB' } : { value: { base64: pngHead(800, 400) } }) as never)
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('process.run', async (_, e) => {
     w.argv.push(e.argv.join(' '))
@@ -201,6 +202,16 @@ describe('diagram-render', () => {
     await $.turn.complete(turn('no diagram here'))
     await w.clock.settle()
     expect((await $.command.run(run(''))).text).toBe('on; mmdc found; 0 rendered, 0 failed this session')
+  })
+
+  test('a picture file over the size the engine reads at once is still drawn', async ($, on) => {
+    const w = world(on)
+    w.isHuge = true
+    await started($)
+    await $.turn.complete(turn(GOOD))
+    await w.clock.settle()
+    expect(w.logs).toEqual([])
+    expect(await (await reply($, 'm7', GOOD)).find({ type: 'Image' })).not.toBe(undefined)
   })
 
   test('a mod directory that is gone is not called a missing mmdc', async ($, on) => {
