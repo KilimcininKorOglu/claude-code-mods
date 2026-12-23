@@ -41,9 +41,7 @@ const run = (args: string): CommandRunInput => ({
   command: 'lockfile-sync', args, origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 },
 })
 
-const DEP_DIFF = '@@ -1,5 +1,5 @@\n {\n   "dependencies": {\n-    "left-pad": "^1.0.0"\n+    "left-pad": "^1.3.0"\n   }\n }\n'
-
-/** The manifest as it stands after that diff; the section of a changed line is read from it. */
+/** The manifest as the commit leaves it; before it, left-pad was at 1.0.0. */
 const MANIFEST = '{\n  "dependencies": {\n    "left-pad": "^1.3.0"\n  }\n}\n'
 
 /**
@@ -51,7 +49,7 @@ const MANIFEST = '{\n  "dependencies": {\n    "left-pad": "^1.3.0"\n  }\n}\n'
  * `lockDirty` says the working tree changed its lockfile. `blobs` are the files HEAD holds in another form than at
  * the start, each by the commit that wrote it, and an empty one is a file HEAD does not hold.
  */
-type RepoState = { head: string; next: string; names: string; lockDirty: boolean; blobs: Map<string, string>; showFails?: boolean; topFails?: boolean; quoted?: string }
+type RepoState = { head: string; next: string; names: string; lockDirty: boolean; blobs: Map<string, string>; showFails?: boolean; topFails?: boolean }
 
 /**
  * The repository at ROOT is the world itself, and `lib` the one at LIB. `files` are the files on disk and `dirs`
@@ -61,9 +59,9 @@ type RepoState = { head: string; next: string; names: string; lockDirty: boolean
  */
 type World = RepoState & {
   lib: RepoState; cwd: string; start: string; dirs: Set<string>; files: Set<string>; argv: string[]; logs: string[]
-  commitFails: boolean; showFails: boolean; notRepo: boolean; staged: string[]
-  /** The commit that last wrote the lockfile, and the manifest's diff against it. */
-  lockCommit: string; sinceLock: string
+  commitFails: boolean; showFails: boolean; notRepo: boolean
+  /** The commit that last wrote the lockfile, and whether the manifest asks for no more than it did there. */
+  lockCommit: string; takenBack: boolean
   /**
    * What every package manager answers, or `throws` for one that cannot start; `treeMoved` puts the manifest off HEAD,
    * and `onDisk` is its text there when it does not read as HEAD's.
@@ -108,8 +106,6 @@ type Ran = { exitCode: number; stdout: string; stderr: string; isStdoutTruncated
 const ok = (stdout: string): Ran => ({ exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false })
 const failed = (stderr: string): Ran => ({ exitCode: 128, stdout: '', stderr, isStdoutTruncated: false, isStderrTruncated: false })
 
-const CARGO_DIFF = '@@ -1,3 +1,3 @@\n [dependencies]\n-serde = "1.0.100"\n+serde = "1.0.200"\n'
-
 const CARGO = '[dependencies]\nserde = "1.0.200"\n'
 
 /**
@@ -121,7 +117,7 @@ function gitBlob(w: World, r: RepoState, cmd: string): Ran | undefined {
   if (commit === undefined) return undefined
   if (w.showFails || r.showFails === true) return failed('bad')
   const now = path.endsWith('Cargo.toml') ? CARGO : MANIFEST
-  const isNow = commit === 'HEAD' || (commit === w.lockCommit && w.sinceLock === '')
+  const isNow = commit === 'HEAD' || (commit === w.lockCommit && w.takenBack)
   return ok(isNow ? now : now.replace('1.3.0', '1.0.0').replace('1.0.200', '1.0.100'))
 }
 
@@ -143,26 +139,10 @@ const namesOf = (names: string): string => names.split('\n').filter(l => l !== '
 /** The names of the commit a call ends with: an earlier one of the command, else the last. */
 const namesIn = (w: World, r: RepoState, cmd: string): string => namesOf(w.earlier.get(cmd.slice(cmd.lastIndexOf(' ') + 1)) ?? r.names)
 
-/** What the world's `git show` answers, the only call `showFails` breaks; undefined for one it does not know. */
+/** The names of one commit's files, the call `showFails` breaks. */
 function gitShow(w: World, r: RepoState, cmd: string): Ran | undefined {
-  const isCargo = cmd.endsWith('Cargo.toml')
-  const answers: [string, string][] = [
-    // git quotes a path with a byte over 127 unless core.quotepath=false; `quoted` is that form when the test sets it.
-    ['git -c core.quotepath=false show --format= --name-status ', r.names.includes('"') ? (r.quoted ?? '') : r.names],
-    ['git show --format= --name-status ', r.quoted ?? r.names],
-    ['git show --root --no-renames --diff-filter=d --format= --name-only -z ', namesIn(w, r, cmd)],
-    ['git show --format= --unified=20 ', isCargo ? CARGO_DIFF : DEP_DIFF],
-    ['git show HEAD:', isCargo ? CARGO : MANIFEST],
-  ]
-  const answer = answers.find(([start]) => cmd.startsWith(start))
-  if (answer === undefined) return undefined
-  return w.showFails || r.showFails === true ? failed('bad') : ok(answer[1])
-}
-
-/** Whether the pair's files are off HEAD, or the manifest's diff since the lockfile's commit. */
-function gitDiff(w: World, r: RepoState, cmd: string): Ran | undefined {
-  if (cmd.startsWith('git diff --quiet HEAD -- ')) return { ...ok(''), exitCode: w.treeMoved || r.lockDirty ? 1 : 0 }
-  return cmd.startsWith('git diff --unified=20 ') ? ok(w.sinceLock) : undefined
+  if (!cmd.startsWith('git show --root --no-renames --diff-filter=d --format= --name-only -z ')) return undefined
+  return w.showFails || r.showFails === true ? failed('bad') : ok(namesIn(w, r, cmd))
 }
 
 /** One file of the pair as `git status --porcelain -z` lists it: nothing for a file that reads as HEAD's, or an ignored one. */
@@ -210,7 +190,6 @@ function topAnswer(w: World, r: RepoState, cwd: string): Ran {
 
 /** The reflog, and whether HEAD holds a commit: a checkout as the last move left every earlier one. */
 function gitLog(w: World, r: RepoState, cmd: string): Ran | undefined {
-  if (cmd === 'git reflog -1 --format=%gs') return ok(`${w.reflog}\n`)
   if (cmd === 'git reflog -n 100 --format=%H %gs') return ok(`${r.head} ${w.reflog}\n${w.moves ?? ''}`)
   return cmd.startsWith('git merge-base --is-ancestor ') ? { ...ok(''), exitCode: w.reflog.startsWith('checkout') ? 1 : 0 } : undefined
 }
@@ -218,18 +197,16 @@ function gitLog(w: World, r: RepoState, cmd: string): Ran | undefined {
 function gitIn(w: World, cmd: string, cwd: string): Ran | undefined {
   const r = repoIn(w, cwd)
   if (cmd === 'git rev-parse --show-toplevel') return topAnswer(w, r, cwd)
-  if (cmd.startsWith('git status --porcelain -- ')) return ok(r.lockDirty ? ' M package-lock.json\n' : '')
-  if (cmd.startsWith('git log -1 --format=%H -- ')) return ok(w.lockCommit === '' ? '' : `${w.lockCommit}\n`)
-  return gitLog(w, r, cmd) ?? gitPair(w, r, cmd) ?? gitDiff(w, r, cmd) ?? gitBlob(w, r, cmd) ?? gitShow(w, r, cmd)
+  return gitLog(w, r, cmd) ?? gitPair(w, r, cmd) ?? gitBlob(w, r, cmd) ?? gitShow(w, r, cmd)
 }
 
 function world(on: On): World {
   const w: World = {
     head: 'aaa', next: 'bbb', names: 'M\tpackage.json\n', lib: { head: 'lll', next: 'mmm', names: 'M\tpackage.json\n', lockDirty: false, blobs: new Map() },
     blobs: new Map(), cwd: ROOT, start: ROOT, dirs: new Set([ROOT, `${ROOT}/.git`, `${ROOT}/src`, LIB, `${LIB}/.git`]), files: new Set([`${ROOT}/package-lock.json`]),
-    argv: [], logs: [], commitFails: false, showFails: false, notRepo: false, lockDirty: false, staged: ['package.json'],
-    lockCommit: 'a1b2c3', sinceLock: DEP_DIFF,
-    // A failure no check reads, so the manifest's diff decides unless a test says otherwise.
+    argv: [], logs: [], commitFails: false, showFails: false, notRepo: false, lockDirty: false,
+    lockCommit: 'a1b2c3', takenBack: false,
+    // A failure no check reads, so the manifest's dependencies decide unless a test says otherwise.
     tool: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 2, stdout: '', stderr: 'unrelated' }, treeMoved: false, store: new Map(), reflog: 'commit: bump',
     gitFailsBefore: new Set(), gitFailsAfter: new Set(), committed: false, earlier: new Map(),
   }
@@ -329,7 +306,6 @@ describe('lockfile-sync', () => {
   test('a manifest in a non-ASCII directory is read, not left git-quoted', async ($, on) => {
     const w = world(on)
     w.names = 'M\tdüzen/package.json\n'
-    w.quoted = 'M\t"d\\303\\274zen/package.json"\n'
     const r = await $.tool.call({ tool: 'Bash', command: 'git commit -m bump' })
     expect(r.context?.[0]).toContain('changes düzen/package.json but not package-lock.json')
   })
@@ -338,7 +314,6 @@ describe('lockfile-sync', () => {
   test('a manifest in a directory whose name holds a quote is read', async ($, on) => {
     const w = world(on)
     w.names = 'M\ta"b/package.json\n'
-    w.quoted = 'M\t"a\\"b/package.json"\n'
     const r = await $.tool.call({ tool: 'Bash', command: 'git commit -m bump' })
     expect(r.context?.[0]).toContain('changes a"b/package.json but not package-lock.json')
   })
@@ -439,7 +414,7 @@ describe('lockfile-sync', () => {
     await $.command.run(run('mode deny'))
     expect((await $.tool.call({ tool: 'Bash', command: 'git push' })).deny).toContain('package-lock.json behind package.json')
     // The manifest reads as it did at the commit that last wrote the lockfile: nothing asks for one now.
-    w.sinceLock = ''
+    w.takenBack = true
     expect((await $.tool.call({ tool: 'Bash', command: 'git push' })).result).toBe('ok')
     expect(w.logs.at(-1)).toBe('the dependencies match the lockfile again: package.json')
     expect((await $.command.run(run(''))).text).toBe('on · mode deny · no lockfile is open')
@@ -789,12 +764,10 @@ describe('lockfile-sync', () => {
 
   // README item 10: there is no bypass. Which files a commit holds is read from a command the shell runs
   // (`git add x && git commit`), so the gate does not read the index and every commit stops alike.
-  test('every commit stops while a lockfile is behind, whatever the index holds before the command', async ($, on) => {
+  test('every commit stops while a lockfile is behind, whatever files the command names', async ($, on) => {
     const w = world(on)
     await $.tool.call({ tool: 'Bash', command: 'git commit -m bump' })
     await $.command.run(run('mode deny'))
-    // The index holds another file before each command runs.
-    w.staged = ['README.md']
     w.next = 'ccc'
     for (const command of ['git commit -m docs', 'git add package.json && git commit -m bump', 'git commit -am wip', 'git push']) {
       expect((await $.tool.call({ tool: 'Bash', command })).deny, command).toContain('package-lock.json behind package.json')
@@ -1202,7 +1175,7 @@ describe('lockfile-sync', () => {
     const w = world(on)
     on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
     await $.tool.call({ tool: 'Bash', command: 'git commit -m bump' })
-    w.sinceLock = ''
+    w.takenBack = true
     w.tool = { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 1, stdout: '', stderr: 'npm error `npm ci` can only install packages when your package.json and package-lock.json are in sync.' }
     await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
     expect((await $.command.run(run(''))).text).toBe('on · mode note · package-lock.json still behind')
@@ -1232,7 +1205,7 @@ describe('lockfile-sync', () => {
   // The lockfile at HEAD already fits the manifest the commit goes back to, so CI installs from it.
   test('a commit that takes a dependency back to what the lockfile was written for opens nothing', async ($, on) => {
     const w = world(on)
-    w.sinceLock = ''
+    w.takenBack = true
     expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m revert' })).context).toBe(undefined)
     expect(w.logs).toEqual([])
   })
