@@ -75,30 +75,12 @@ function gitRun(w: World, env: Readonly<Record<string, string | undefined>> | un
 const response = (id: string | undefined, input: number, output: number, thinking?: number): string =>
   JSON.stringify({ type: 'assistant', message: { ...(id === undefined ? {} : { id }), role: 'assistant', usage: { input_tokens: input, output_tokens: output, cache_read_input_tokens: 100, cache_creation_input_tokens: 10, ...(thinking === undefined ? {} : { output_tokens_details: { thinking_tokens: thinking } }) } } })
 
-/** The path a host read targets: the argv word after `--`, or '' when none is passed, so an old call reads nothing. */
-const argvPath = (argv: readonly string[]): string => (argv[3] === '--' ? argv[4] ?? '' : '')
-
-type SpawnChunk = { stream: 'stdout' | 'stderr'; text: string }
-type SpawnEnd = { value: { code: number; signal: null } }
-
-/** Answers `head -c <n> -- <path>` and `tail -c +<n> -- <path>` on a transcript the world holds; a tail of tailFail fails. */
-async function* spawnReply(w: World, argv: readonly string[]): AsyncGenerator<SpawnChunk, SpawnEnd> {
-  const path = argvPath(argv)
+/** A file's text, or the range of it that was asked for; a file that is gone, or what `tailFail` gained, cannot be read. */
+function readOf(w: World, e: { path: string; offset?: number; length?: number }) {
+  const { path, offset = 0, length = Infinity } = e
   const text = w.files.get(path)
-  if (argv[0] === 'tail' && path === w.tailFail) {
-    yield { stream: 'stderr', text: `tail: cannot open '${path}' for reading: Permission denied\n` }
-    return { value: { code: 1, signal: null } }
-  }
-  if (argv[0] === 'tail' && text !== undefined) {
-    yield { stream: 'stdout', text: text.slice(Number(argv[2]?.slice(1)) - 1) }
-    return { value: { code: 0, signal: null } }
-  }
-  if (argv[0] !== 'head' || text === undefined) {
-    yield { stream: 'stderr', text: `head: ${path}: No such file or directory\n` }
-    return { value: { code: 1, signal: null } }
-  }
-  yield { stream: 'stdout', text: text.slice(0, Number(argv[2])) }
-  return { value: { code: 0, signal: null } }
+  if (text === undefined || path === w.ended || (path === w.tailFail && offset > 0)) throw new Error('ENOENT')
+  return { value: text.slice(offset, offset + length) }
 }
 
 function world(on: On, store: Record<string, unknown> = {}): World {
@@ -110,8 +92,6 @@ function world(on: On, store: Record<string, unknown> = {}): World {
   on('fs.exists', (_, e) => ({ value: (w.files.has(e.path) && e.path !== w.ended) || [...w.files.keys()].some(k => k.startsWith(`${e.path}/`)) }))
   on('fs.list', (_, e) => ({ value: [...w.files.keys()].filter(k => k.startsWith(`${e.path}/`)).map(k => ({ name: k.slice(e.path.length + 1), kind: 'file' as const, size: 0, mtimeMs: 1, isLink: false })) }))
   on('fs.stat', (_, e) => ({ value: { kind: 'file', size: w.files.get(e.path)?.length ?? 0, mtimeMs: 1, isLink: false } }))
-  // `head -c <n> -- <path>` and `tail -c +<n> -- <path>`: the transcript, with the path read after `--`.
-  on('process.spawn', async function* (_, e) { return yield* spawnReply(w, e.argv) })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.root', () => ({ value: '/work' }))
   on('session.id', () => ({ value: w.sid }))
@@ -124,14 +104,8 @@ function world(on: On, store: Record<string, unknown> = {}): World {
     if (w.usageDown) throw new Error('usage down')
     return { value: { startedAt: 0, context: { window: 1_000_000, tokens: w.percent === undefined ? undefined : w.percent * 10_000, percent: w.percent }, rateLimits: [], cost: { usd: 0.5 } } }
   })
-  on('fs.read', (_, e) => {
-    // A session that ended after the registry was listed took its file with it.
-    if (e.path === w.ended) throw new Error('ENOENT')
-    return { value: w.files.get(e.path) ?? '' }
-  })
+  on('fs.read', (_, e) => readOf(w, e))
   on('process.run', (_, e) => {
-    // `tail -c <n> -- <path>`: the transcript's last n characters, for the effort its last response recorded.
-    if (e.argv[0] === 'tail') return { value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: (w.files.get(argvPath(e.argv)) ?? '').slice(-Number(e.argv[2])), stderr: '' } }
     if (e.argv[0] === 'kill' && e.argv[1] === '-0') return killRun(w, e.argv)
     if (e.argv.join(' ') !== 'git status --porcelain=v2 --branch') throw new Error(`unexpected ${e.argv.join(' ')}`)
     return gitRun(w, e.init?.env)
@@ -404,7 +378,7 @@ describe('session-watch', () => {
     await $.session.start({ surface: null, isInteractive: false, cwd: '/work' })
     w.files.delete(MAIN)
     await w.clock.advance(0)
-    expect(failures(w)).toEqual([`the token totals count from the module's load, because the transcripts were not read: ${MAIN}: head: ${MAIN}: No such file or directory`])
+    expect(failures(w)).toEqual([`the token totals count from the module's load, because the transcripts were not read: no implementation for fs.read`])
     expect(w.store.totals).toEqual({ [SID]: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, thinking: 0 } })
   })
 

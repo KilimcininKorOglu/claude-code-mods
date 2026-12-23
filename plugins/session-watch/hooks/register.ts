@@ -9,6 +9,8 @@ import {
 const TOTALS_KEY = 'totals'
 const TICK_MS = 10_000
 const GIT_MS = 10_000
+/** The most bytes one `$.fs.read` answers. */
+const PIECE_BYTES = 4 * 1024 * 1024
 /** An in-process resume or /branch puts its transcript on the screen after the hook; a line written before that is lost. */
 const NEW_TRANSCRIPT_MS = 1000
 /** A Bash command that may move the branch or the working tree. */
@@ -29,8 +31,6 @@ type Transcript = { path: string; size: number }
  * are read from what the transcripts gained since.
  */
 type Follow = { offset: number; scan: UsageScanner }
-
-const utf8 = new TextEncoder()
 
 function errorText(err: unknown): string {
   return bareError(err instanceof Error ? err.message : String(err))
@@ -69,11 +69,10 @@ function startFollow(state: State, files: readonly Transcript[]): void {
 async function followOne($: EngineInterface, state: State, f: Transcript): Promise<void> {
   const cur = state.follow.get(f.path) ?? { offset: 0, scan: usageScannerOf() }
   state.follow.set(f.path, cur)
-  if (f.size <= cur.offset) return
-  for await (const chunk of $.process.spawn({ argv: ['tail', '-c', `+${cur.offset + 1}`, '--', f.path] })) {
-    if (chunk.stream !== 'stdout') throw new Error(`${f.path}: ${chunk.text.trim()}`)
-    scanUsage(cur.scan, chunk.text)
-    cur.offset += utf8.encode(chunk.text).length
+  while (cur.offset < f.size) {
+    const length = Math.min(PIECE_BYTES, f.size - cur.offset)
+    scanUsage(cur.scan, await $.fs.read(f.path, { offset: cur.offset, length }))
+    cur.offset += length
   }
 }
 
@@ -125,18 +124,15 @@ async function transcriptsOf($: EngineInterface, state: State): Promise<Transcri
 }
 
 /**
- * The transcripts' totals, streamed up to the sizes they had when the reading began, because a
- * transcript can pass the file read limit, and what was written after it is counted turn by turn.
+ * The transcripts' totals up to the sizes they had when the reading began; what is written after that is
+ * counted turn by turn.
  */
 async function readTotals($: EngineInterface, files: readonly Transcript[]): Promise<Split> {
   const s = usageScannerOf()
   for (const f of files) {
-    let err = ''
-    for await (const chunk of $.process.spawn({ argv: ['head', '-c', String(f.size), '--', f.path] })) {
-      if (chunk.stream === 'stdout') scanUsage(s, chunk.text)
-      else err += chunk.text
+    for (let offset = 0; offset < f.size; offset += PIECE_BYTES) {
+      scanUsage(s, await $.fs.read(f.path, { offset, length: Math.min(PIECE_BYTES, f.size - offset) }))
     }
-    if (err !== '') throw new Error(`${f.path}: ${err.trim()}`)
     endFile(s)
   }
   return usageTotal(s)
@@ -215,7 +211,7 @@ async function beginConversation($: EngineInterface, state: State, sid: string, 
 /**
  * How much of the transcript's end is read for the last recorded effort and split, each size tried after
  * the one before found no response. A resumed session writes large attachment lines after the last
- * response (measured: 294 KiB), and `$.process.run` cuts its output at 4 MiB.
+ * response (measured: 294 KiB), and one `$.fs.read` answers at most 4 MiB.
  */
 const TAIL_BYTES = [262_144, 1_048_576, 4_000_000]
 
@@ -240,9 +236,7 @@ async function tailWithResponse($: EngineInterface, path: string): Promise<strin
   const size = (await $.fs.stat(path)).size
   let tail = ''
   for (const bytes of TAIL_BYTES) {
-    const r = await $.process.run(['tail', '-c', String(bytes), '--', path], { timeoutMs: GIT_MS })
-    if (r.exitCode !== 0) throw new Error(`${path}: ${r.stderr.trim()}`)
-    tail = r.stdout
+    tail = await $.fs.read(path, { offset: Math.max(0, size - bytes), length: bytes })
     if (lastSplitOf(tail) !== undefined || bytes >= size) break
   }
   return tail
