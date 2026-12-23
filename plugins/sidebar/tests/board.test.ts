@@ -1,7 +1,7 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 import type { SidebarSection } from '../types/index.d'
 
-import { appendLog, isLiveInLog, liveIdsOf, type LiveCache, type LogDir, type LogFs, clearLineOf, cut, dayOf, DIVIDER_ID, dividerText, drawn, dropConsumers, dropTurn, headText, offConsumers, wrapped, MAX_WRAP_ROWS, isLogOf, logFileAt, logKept, logLineOf, logName, projectOf, readLive, readLog, tailText, MAX_BOARD_LINES, MAX_BUTTONS, MAX_SECTION_LINES, MAX_STREAM, MAX_STREAM_PER_CONSUMER, ordered, pushed, readSection, scrolledTo, snapshotText, SNAPSHOT_COLUMNS, EMPTY_TEXT, stamp, type Board, type Kept } from '../hooks/board'
+import { appendLog, plainLine, isLiveInLog, liveIdsOf, type LiveCache, type LogDir, type LogFs, clearLineOf, cut, dayOf, DIVIDER_ID, dividerText, drawn, dropConsumers, dropTurn, headText, offConsumers, wrapped, MAX_WRAP_ROWS, isLogOf, logFileAt, logKept, logLineOf, logName, projectOf, readLive, readLog, tailText, MAX_BOARD_LINES, MAX_BUTTONS, MAX_SECTION_LINES, MAX_STREAM, MAX_STREAM_PER_CONSUMER, ordered, pushed, readSection, scrolledTo, snapshotText, SNAPSHOT_COLUMNS, EMPTY_TEXT, stamp, type Board, type Kept } from '../hooks/board'
 import { createSidebar, emptyState, leaveScreen, type State } from '../hooks/register'
 
 tier('user')
@@ -550,6 +550,7 @@ describe('$.sidebar', () => {
     leaveScreen({ ui: { log: (text: string) => { told.push(text) } } } as never, state)
     expect(told).toEqual(['bg-tasks: tasks · one running', 'env-sync: missing variable · PORT · HOST'])
     expect(await bar.isOpen()).toBe(false)
+    expect(plainLine(kept(section({ lines: Array.from({ length: 50 }, () => ({ text: 'x'.repeat(5000) })) }))).length).toBeLessThan(1000)
     logged.length = 0
   })
 

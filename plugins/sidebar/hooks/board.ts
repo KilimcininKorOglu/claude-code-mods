@@ -540,9 +540,12 @@ export function pushed(stream: readonly Kept[], entry: Kept): Kept[] {
   return [entry, ...kept].slice(0, MAX_STREAM)
 }
 
+/** Columns of the transcript line that stands for a section. */
+const MAX_PLAIN = 500
+
 /** A section as one line of the transcript, for a pane that never drew it. */
 export function plainLine(section: Kept): string {
-  return [`${section.consumer}: ${section.title}`, ...section.lines.map(line => line.text.trim())].join(' · ')
+  return cut([`${section.consumer}: ${section.title}`, ...section.lines.map(line => line.text.trim())].join(' · '), MAX_PLAIN)
 }
 
 /** The line a pane with no section draws. */
