@@ -56,6 +56,15 @@ export function resetTime(limit: SessionRateLimit): number | undefined {
   return Number.isFinite(at) ? at : undefined
 }
 
+/**
+ * Whether the limit's reset has passed with no newer reading, which is what a window that waits idle holds: its
+ * percentage is of a cycle that is over, so nothing is measured, warned about or forecast from it.
+ */
+export function isEnded(limit: SessionRateLimit, now: number): boolean {
+  const reset = resetTime(limit)
+  return reset !== undefined && reset <= now
+}
+
 /** Whether a reading starts a new cycle of the limit the track holds: its percentage fell, or its reset moved. */
 export function isNewCycle(track: Track, limit: SessionRateLimit): boolean {
   const last = track.samples.at(-1)
@@ -330,8 +339,12 @@ function limitTone(percent: number): Tone {
   return percent >= (THRESHOLDS[0] ?? 80) ? 'warn' : 'ok'
 }
 
+/** What stands for an ended limit in place of its percentage. */
+export const endedText = (limit: SessionRateLimit, now: number): string => `reset at ${clockText(resetTime(limit) ?? now, now)}, not read since`
+
 /** One limit as `5h 23%, reset in 46m`: only the percentage coloured, the reset faint. */
 function limitLine(limit: SessionRateLimit, now: number): Line {
+  if (isEnded(limit, now)) return { text: `${profile(limit.kind).short} ${endedText(limit, now)}`, kind: 'dim' }
   const reset = resetTime(limit)
   const head = [part(`${profile(limit.kind).short} `, undefined), part(percentText(limit.percentUsed), limitTone(limit.percentUsed))]
   return partsLine(reset === undefined ? head : [...head, part(`, reset in ${durationText(reset - now)}`, 'dim')])
@@ -344,8 +357,10 @@ type Tail =
   | { kind: 'measuring' }
   | { kind: 'none' }
 
-function tailOf(limits: readonly SessionRateLimit[], tracks: Tracks, now: number): Tail {
-  const forecasts = limits.map(l => ({ limit: l, f: forecast(l, limitPace(l, tracks[l.kind], now), now) }))
+/** The tail of the limits that still run, or undefined when every one has ended. */
+function tailOf(limits: readonly SessionRateLimit[], tracks: Tracks, now: number): Tail | undefined {
+  const forecasts = limits.filter(l => !isEnded(l, now)).map(l => ({ limit: l, f: forecast(l, limitPace(l, tracks[l.kind], now), now) }))
+  if (forecasts.length === 0) return undefined
   const reached = forecasts.find(x => x.f.kind === 'reached')
   if (reached !== undefined) return { kind: 'reached', limit: reached.limit }
   const filling = forecasts
@@ -360,8 +375,7 @@ function tailOf(limits: readonly SessionRateLimit[], tracks: Tracks, now: number
  * The tail names the limit that fills first, or says why none does: a reached limit red, the time
  * to fill yellow, a pace still being measured faint, and no limit filling green.
  */
-function tailLine(limits: readonly SessionRateLimit[], tracks: Tracks, now: number): Line {
-  const tail = tailOf(limits, tracks, now)
+function tailLine(tail: Tail, now: number): Line {
   if (tail.kind === 'reached') return partsLine([part(`${profile(tail.limit.kind).short} `, undefined), part('limit reached', 'error')])
   if (tail.kind === 'full-at') {
     return partsLine([part(`${profile(tail.limit.kind).short} hits 100% in `, undefined), part(`~${durationText(tail.at - now)}`, 'warn')])
@@ -379,6 +393,7 @@ function tailLogText(tail: Tail, now: number): string {
 
 /** One limit as `5h 23%, resets 15:00`: the reset as a clock time, never a countdown. */
 function limitLogText(limit: SessionRateLimit, now: number): string {
+  if (isEnded(limit, now)) return `${profile(limit.kind).short} ${endedText(limit, now)}`
   const reset = resetTime(limit)
   const head = `${profile(limit.kind).short} ${percentText(limit.percentUsed)}`
   return reset === undefined ? head : `${head}, resets ${clockText(reset, now)}`
@@ -387,22 +402,24 @@ function limitLogText(limit: SessionRateLimit, now: number): string {
 /** The transcript line while the sidebar does not take the section. */
 export function logLine(limits: readonly SessionRateLimit[], tracks: Tracks, now: number): string {
   if (limits.length === 0) return 'no usage limits reported yet'
-  return [...limits.map(l => limitLogText(l, now)), tailLogText(tailOf(limits, tracks, now), now)].join(' · ')
+  const tail = tailOf(limits, tracks, now)
+  return [...limits.map(l => limitLogText(l, now)), ...(tail === undefined ? [] : [tailLogText(tail, now)])].join(' · ')
 }
 
 /**
- * What a transcript line stands for: each limit's colour and what the forecasts come to. A percentage,
- * a reset time or a time to fill that drifts writes no new line; the caller tells a new cycle apart.
+ * What a transcript line stands for: each limit's colour, or that it ended, and what the forecasts come to. A
+ * percentage, a reset time or a time to fill that drifts writes no new line; the caller tells a new cycle apart.
  */
 export function logKey(limits: readonly SessionRateLimit[], tracks: Tracks, now: number): string {
   if (limits.length === 0) return 'none'
-  return [...limits.map(l => `${l.kind} ${limitTone(l.percentUsed)}`), tailOf(limits, tracks, now).kind].join(' · ')
+  return [...limits.map(l => `${l.kind} ${isEnded(l, now) ? 'ended' : limitTone(l.percentUsed)}`), tailOf(limits, tracks, now)?.kind].join(' · ')
 }
 
 /** The reading, one line per limit, for the shared sidebar. */
 export function sidebarLines(limits: readonly SessionRateLimit[], tracks: Tracks, now: number): Line[] {
   if (limits.length === 0) return [{ text: 'no usage limits reported yet', kind: 'dim' }]
-  return [...limits.map(l => limitLine(l, now)), tailLine(limits, tracks, now)]
+  const tail = tailOf(limits, tracks, now)
+  return [...limits.map(l => limitLine(l, now)), ...(tail === undefined ? [] : [tailLine(tail, now)])]
 }
 
 /** A bar of `width` cells, filled up to the percentage. A percentage above 100 fills the whole bar. */
@@ -432,6 +449,7 @@ function forecastText(f: Forecast, now: number): string {
 
 /** One limit for the model: used, reset, pace and forecast on one line. */
 function limitReading(limit: SessionRateLimit, tracks: Tracks, now: number): string {
+  if (isEnded(limit, now)) return `${profile(limit.kind).name}: ${endedText(limit, now)}`
   const p = limitPace(limit, tracks[limit.kind], now)
   const reset = resetTime(limit)
   const when = reset === undefined ? 'no reset time reported' : `resets ${clockText(reset, now)} (in ${durationText(reset - now)})`

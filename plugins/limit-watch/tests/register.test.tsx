@@ -348,6 +348,31 @@ describe('limit-watch', () => {
     expect(w.logs.filter(l => l.startsWith('5h '))).toEqual([])
   })
 
+  // An idle window holds the last reading it got, and a limit whose reset passed is no longer at that percentage.
+  withSidebar('a limit whose reset passed with no new reading shows no percentage, warns nobody and tells no model', async ($, on) => {
+    const bar: Bar = { open: true, sections: [] }
+    seatSidebar(on, bar)
+    const w = world(on)
+    on('tool.call', { tool: 'Bash' }, () => ({ result: 'ok' }) as never)
+    w.setLimits([fiveHour(70)])
+    await $.session.start({ ...session, isInteractive: true })
+    // The level is passed in the last minute of the cycle, and the note still waits when the cycle ends.
+    await w.clock.advance(3 * 3_600_000 - 30_000)
+    w.setLimits([fiveHour(90)])
+    await $.turn.complete(turn())
+    const samples = (): number => (w.store.tracks as Record<string, { samples: unknown[] }>).five_hour?.samples.length ?? 0
+    const before = samples()
+    await w.clock.advance(10 * 60_000)
+    const lines = bar.sections.at(-1)?.lines ?? []
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toMatchObject({ kind: 'dim' })
+    expect(lines[0]?.text).toMatch(new RegExp(`^5h reset at ${CLOCK}, not read since$`))
+    expect(samples()).toBe(before)
+    expect((await $.tool.call({ tool: 'Bash', command: 'ls' } as never)).context).toBe(undefined)
+    const text = String((await $.tool.call({ tool: 'mcp__limit-watch__limits' } as never)).result)
+    expect(text).toMatch(new RegExp(`- 5-hour limit: reset at ${CLOCK}, not read since$`))
+  })
+
   withSidebar('a limit over the top threshold is drawn red, and so is a limit already reached', async ($, on) => {
     const bar: Bar = { open: true, sections: [] }
     seatSidebar(on, bar)

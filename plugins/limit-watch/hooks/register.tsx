@@ -5,6 +5,8 @@ import {
   barColor,
   clockText,
   durationText,
+  endedText,
+  isEnded,
   isNewCycle,
   isScopedDue,
   logKey,
@@ -104,8 +106,8 @@ type State = {
 }
 
 /** Logs each threshold the last sample passed for the first time in its cycle, and marks it. */
-function warn($: EngineInterface, state: State, now: number): void {
-  for (const limit of state.limits) {
+function warn($: EngineInterface, state: State, running: readonly SessionRateLimit[], now: number): void {
+  for (const limit of running) {
     const track = state.tracks[limit.kind]
     const levels = track === undefined ? [] : newThresholds(track, limit.percentUsed)
     const top = levels.at(0)
@@ -119,8 +121,8 @@ function warn($: EngineInterface, state: State, now: number): void {
  * Queues a note for the model about each level a limit passed for the first time in this session's
  * cycle. Only the highest new level is told; the next tool result or prompt of the main loop carries it.
  */
-function queueNotes(state: State): void {
-  for (const limit of state.limits) {
+function queueNotes(state: State, running: readonly SessionRateLimit[]): void {
+  for (const limit of running) {
     const { noted, levels } = noteLevels(state.noted[limit.kind], limit)
     state.noted[limit.kind] = noted
     const top = levels.at(0)
@@ -146,7 +148,7 @@ async function takeNotes($: EngineInterface, state: State): Promise<string[]> {
   if (!state.enabled) return []
   return state.limits.flatMap(limit => {
     const level = pending[limit.kind]
-    return level === undefined || limit.percentUsed < level ? [] : [modelNoteText(limit, level, now)]
+    return level === undefined || isEnded(limit, now) || limit.percentUsed < level ? [] : [modelNoteText(limit, level, now)]
   })
 }
 
@@ -300,11 +302,12 @@ async function sample($: EngineInterface, state: State, read: ScopedRead): Promi
   if (!state.enabled) return
   state.scoped = scoped
   state.limits = [...usage.rateLimits, ...(scoped?.limits ?? [])]
+  const running = state.limits.filter(l => !isEnded(l, now))
   // A reset is a new state even when the colour stays, so the next transcript line is due.
-  if (state.limits.some(l => isCycleStart(state.tracks[l.kind], l))) state.logged = undefined
-  state.tracks = mergeWarned(record(state.tracks, state.limits, now), stored)
-  warn($, state, now)
-  queueNotes(state)
+  if (running.some(l => isCycleStart(state.tracks[l.kind], l))) state.logged = undefined
+  state.tracks = mergeWarned(record(state.tracks, running, now), stored)
+  warn($, state, running, now)
+  queueNotes(state, running)
   state.drawn = true
   // Both go out in one step, so an `off` clears what they wrote and never comes between them.
   const [isTaken] = await Promise.all([toSidebar($, state, now), $.store.set(TRACKS_KEY, state.tracks)])
@@ -514,6 +517,14 @@ export const register: Register = on => {
 
 function limitBlock(els: Elements, limit: SessionRateLimit, tracks: Tracks, now: number, width: number) {
   const { Box, Text } = els
+  if (isEnded(limit, now)) {
+    return (
+      <Box key={limit.kind} flexDirection="column" marginBottom={1}>
+        <Text bold>{profile(limit.kind).name}</Text>
+        <Text dimColor>{endedText(limit, now)}</Text>
+      </Box>
+    )
+  }
   const p = limitPace(limit, tracks[limit.kind], now)
   const bar = barCells(limit.percentUsed, width)
   const reset = resetTime(limit)

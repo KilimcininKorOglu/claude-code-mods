@@ -274,6 +274,15 @@ describe('text', () => {
     expect(logLine([], {}, T0)).toBe('no usage limits reported yet')
   })
 
+  test('an ended limit takes no part in the forecast of the others', async () => {
+    const now = T0 + 4 * HOUR
+    const weekly: SessionRateLimit = { kind: 'seven_day', percentUsed: 8, resetsAt: '2026-09-20T00:00:00Z' }
+    expect(logLine([fiveHour(100), weekly], {}, now)).toMatch(
+      new RegExp(`^5h reset at ${CLOCK}, not read since · 7d 8%, resets ${CLOCK} · no limit fills before its reset$`),
+    )
+    expect(logLine([fiveHour(100)], {}, now)).toMatch(new RegExp(`^5h reset at ${CLOCK}, not read since$`))
+  })
+
   test('a bar over 100% fills every cell and never overflows', async () => {
     expect(barCells(130, 10)).toEqual({ filled: '██████████', empty: '' })
     expect(barCells(25, 8)).toEqual({ filled: '██', empty: '░░░░░░' })
