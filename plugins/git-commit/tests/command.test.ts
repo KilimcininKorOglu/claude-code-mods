@@ -70,6 +70,14 @@ describe('gitCalls', () => {
     expect(calls.map(c => [c.sub, c.where])).toEqual([['commit', null], ['add', null], ['commit', null], ['commit', '']])
   })
 
+  // The engine skips a gate that computes for about 40 seconds, so a long command must not take that long.
+  test('reads a command of 20,000 directory changes in seconds', async () => {
+    const start = performance.now()
+    expect(gitCalls(`${'cd a;'.repeat(20_000)}git push`)[0]?.where).toBe(null)
+    expect(gitCalls(`${'cd ..;'.repeat(20_000)}cd /r && git push`)[0]?.where).toBe('/r')
+    expect(performance.now() - start).toBeLessThan(5000)
+  })
+
   test('keeps the environment, the -c settings and a wrapper out of the subcommand', async () => {
     const [call] = gitCalls('HUSKY=0 env A=1 git -c core.hooksPath=/dev/null -c user.name=x commit -m y')
     expect(call?.sub).toBe('commit')

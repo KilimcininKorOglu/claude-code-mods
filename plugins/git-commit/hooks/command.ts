@@ -210,15 +210,23 @@ const GIT_VALUES = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace
 const OTHER_REPO = /^--(?:git-dir|work-tree)(?:=|$)/
 const REPO_ENV = /^GIT_(?:DIR|WORK_TREE|INDEX_FILE)=/
 
+/** The longest directory followed: no system opens a longer path, and a chain of `cd`s would read it again at each step. */
+const MAX_DIR = 4096
+
+function follow(base: string, rel: string): string | null {
+  const dir = joinPath(base, rel)
+  return dir.length > MAX_DIR ? null : dir
+}
+
 /**
  * The directory a `cd` or `-C` word leads to from `base`, or null when the command text does not say.
  * `home` is what the shell puts in place of `~`.
  */
 function dirAfter(base: string | null, word: string, home: string | undefined): string | null {
-  if (/^~(?:\/|$)/.test(word)) return home ? joinPath(home, word.slice(2)) : null
+  if (/^~(?:\/|$)/.test(word)) return home ? follow(home, word.slice(2)) : null
   if (word === '-' || word.startsWith('~') || isBuilt(word)) return null
-  if (word.startsWith('/')) return joinPath('', plain(word))
-  return base === null ? null : joinPath(base, plain(word))
+  if (word.startsWith('/')) return follow('', plain(word))
+  return base === null ? null : follow(base, plain(word))
 }
 
 type GitHead = { where: string | null; configs: string[]; at: number }

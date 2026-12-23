@@ -26,7 +26,9 @@ function spec(given: Partial<Spec>): Spec {
 
 function put(p: Parsed, name: string, value: string): void {
   p.flags.add(name)
-  p.values.set(name, [...(p.values.get(name) ?? []), value])
+  const held = p.values.get(name)
+  if (held === undefined) p.values.set(name, [value])
+  else held.push(value)
 }
 
 /** One letter of a short cluster; returns the words the cluster used when this letter ends it, else 0. */

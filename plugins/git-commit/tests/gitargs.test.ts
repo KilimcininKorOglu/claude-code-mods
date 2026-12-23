@@ -22,6 +22,13 @@ describe('commitArgs', () => {
     expect(commitArgs(['--trailer', 'Signed-off-by: A']).values.get('trailer')).toEqual(['Signed-off-by: A'])
   })
 
+  test('keeps every one of 25,000 -m values, in order and in seconds', async () => {
+    const start = performance.now()
+    const values = gitargs.commitArgs(Array.from({ length: 25_000 }, (_, i) => ['-m', `a${i}`]).flat()).values.get('message')
+    expect([values?.length, values?.[0], values?.at(-1)]).toEqual([25_000, 'a0', 'a24999'])
+    expect(performance.now() - start).toBeLessThan(5000)
+  })
+
   test('keeps the pathspec and knows a commit that records nothing', async () => {
     expect(commitArgs(['-m', 'x', 'a.ts', '--', 'b.ts']).operands).toEqual(['a.ts', 'b.ts'])
     expect(isDryCommit(commitArgs(['--dry-run']))).toBe(true)
