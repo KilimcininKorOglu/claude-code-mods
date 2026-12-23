@@ -1,9 +1,11 @@
 import type { EngineInterface, Register } from 'claude-code'
-import { INPUT_SCHEMA, isOwnSwitch, queuedText, reportText, requestOf, shown, TOOL_DESCRIPTION, TOOL_NAME, type Request } from './commands'
+import { INPUT_SCHEMA, isOwnSwitch, queuedText, reportText, requestOf, shown, TOOL_DESCRIPTION, TOOL_NAME, unrunText, type Request } from './commands'
 
 type State = {
   /** The commands the model asked for that have not started. */
   queue: Request[]
+  /** The commands a stopped turn left unrun, until a prompt told the model. */
+  unrun: string
   /** The command the mod is running now, so the PreModelSwitch hook knows a switch is its own. */
   running?: Request
   /** Whether a timer works through the queue, so two turns' commands never run at once. */
@@ -60,11 +62,12 @@ function runQueued($: EngineInterface, state: State): void {
 /** Drops what the model queued in a turn the person stopped, and says so: the stop holds for the commands too. */
 function dropQueued($: EngineInterface, state: State): void {
   if (state.queue.length === 0) return
-  $.ui.log(`not run, because the turn was stopped: ${state.queue.splice(0).map(shown).join(', ')}`)
+  state.unrun = state.queue.splice(0).map(shown).join(', ')
+  $.ui.log(`not run, because the turn was stopped: ${state.unrun}`)
 }
 
 export const register: Register = on => {
-  const state: State = { queue: [], isWorking: false, conversation: 0 }
+  const state: State = { queue: [], unrun: '', isWorking: false, conversation: 0 }
 
   on('turn.complete', async ($, e, next) => {
     const r = await next(e)
@@ -74,11 +77,19 @@ export const register: Register = on => {
     return r
   })
 
+  on('prompt.submit', async (_, e, next) => {
+    if (state.unrun === '') return next(e)
+    const r = await next({ ...e, context: [...(e.context ?? []), unrunText(state.unrun)] })
+    if (r.drop === undefined) state.unrun = ''
+    return r
+  })
+
   // What the model of one conversation asked for is not run in the next one. A compaction keeps the conversation.
   on('classic.SessionStart', async (_, e, next) => {
     if (e.source !== 'startup' && e.source !== 'compact') {
       state.conversation++
       state.queue.length = 0
+      state.unrun = ''
     }
     return next(e)
   })

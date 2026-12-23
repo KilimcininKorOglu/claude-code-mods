@@ -13,10 +13,10 @@ const KNOWN = ['reload-plugins', 'sage-memory', 'clear', 'model', 'branch', 'tel
  * `failing` names a command the engine refuses; `drop` makes the engine drop every prompt with that reason;
  * `held` keeps every command from ending until it settles.
  */
-type World = { clock: MockClock; ran: string[]; tools: string[]; logs: string[]; failing?: string; drop?: string; held?: Promise<void> }
+type World = { clock: MockClock; ran: string[]; tools: string[]; logs: string[]; notes: string[]; failing?: string; drop?: string; held?: Promise<void> }
 
 function world(on: On): World {
-  const w: World = { clock: mock.clock(on), ran: [], tools: [], logs: [] }
+  const w: World = { clock: mock.clock(on), ran: [], tools: [], logs: [], notes: [] }
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('tool.register', (_, e) => {
     w.tools.push(e.name)
@@ -31,6 +31,7 @@ function world(on: On): World {
   })
   on('prompt.submit', (_, e) => {
     if (w.drop !== undefined) return { drop: w.drop }
+    w.notes.push(...(e.context ?? []))
     const origin = e.origin as { kind?: string; name?: string; asUser?: boolean } | undefined
     const asUser = origin?.kind === 'plugin' && origin.name === 'self-command' && origin.asUser === true
     w.ran.push(`${asUser ? 'prompt' : 'plain'} ${e.text}`)
@@ -219,9 +220,17 @@ describe('self-command', () => {
     await $.turn.complete({ ...mainEnd, isAborted: true, reason: 'aborted' })
     await settled(w)
     expect(w.logs).toEqual(['not run, because the turn was stopped: /reload-plugins, /sage-memory stats'])
+    // The model reads it once, with the first prompt that reaches it.
+    const type = () => $.prompt.submit({ text: 'devam et', origin: { kind: 'composer' }, wait: false } as never)
+    w.drop = 'refused'
+    await type()
+    w.drop = undefined
+    await type()
+    await type()
+    expect(w.notes).toEqual(['[self-command] The person stopped the turn, so the commands it queued did not run and no output of them comes: /reload-plugins, /sage-memory stats'])
     await $.turn.complete({ ...mainEnd, turnId: 't2' })
     await settled(w)
-    expect(w.ran).toEqual([])
+    expect(w.ran).toEqual(['plain devam et', 'plain devam et'])
   })
 
   test('a command queued while another still runs waits for it, so their runs never overlap', async ($, on) => {

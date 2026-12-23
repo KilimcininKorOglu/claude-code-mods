@@ -54,6 +54,10 @@ export const shown = (r: Request): string => (r.args === '' ? `/${r.command}` : 
 export const queuedText = (r: Request): string =>
   `queued: ${shown(r)} runs once this turn ends, and its output comes back as the next prompt. It has not run yet, so do not report its outcome before that output arrives.`
 
+/** What the model reads with the next prompt after a stopped turn, or it would wait for an output that never comes. */
+export const unrunText = (commands: string): string =>
+  `[self-command] The person stopped the turn, so the commands it queued did not run and no output of them comes: ${commands}`
+
 /**
  * What the model reads once the command ran: its output, or why it did not run. Most of Claude Code's own
  * commands hand a plugin no text and print into the conversation, where the model reads it. The report never
