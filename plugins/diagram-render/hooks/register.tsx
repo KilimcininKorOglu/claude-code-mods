@@ -190,7 +190,11 @@ export const register: Register = on => {
     const blocks = state.enabled && e.surface === 'terminal' ? mermaidBlocks(e.props.text) : []
     if (blocks.length === 0 || e.surface !== 'terminal') return next(e)
     want(state, blocks)
-    const pictures = blocks.map(blockHash).map(h => state.ready.get(h)).filter(p => p !== undefined)
+    // Numbered by the block's place in the reply, so a block that did not render leaves its number out.
+    const pictures = blocks.flatMap((source, i) => {
+      const picture = state.ready.get(blockHash(source))
+      return picture === undefined ? [] : [{ ...picture, number: i + 1 }]
+    })
     const drawn = await next(e)
     if (pictures.length === 0) return drawn
     const sources = sourcesOf(pictures)
@@ -201,7 +205,7 @@ export const register: Register = on => {
         {drawn}
         {pictures.map((p, i) => {
           const box = cells(p.size, maxColumns)
-          return <Image key={`diagram:${i}`} source={sources[i] ?? { file: p.file, format: 'png' }} columns={box.columns} rows={box.rows} alt={`mermaid diagram ${i + 1}`} />
+          return <Image key={`diagram:${i}`} source={sources[i] ?? { file: p.file, format: 'png' }} columns={box.columns} rows={box.rows} alt={`mermaid diagram ${p.number}`} />
         })}
       </Box>
     )

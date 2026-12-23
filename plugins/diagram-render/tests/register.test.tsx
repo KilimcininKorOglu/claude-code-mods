@@ -109,6 +109,15 @@ describe('diagram-render', () => {
     expect((await $.command.run(run(''))).text).toBe('on; mmdc found; 0 rendered, 1 failed this session')
   })
 
+  test('a picture is numbered by its block, also after a block that did not render', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await $.turn.complete(turn(`${BAD}\n\n${GOOD}`))
+    await w.clock.settle()
+    const image = await (await reply($, 'm6', `${BAD}\n\n${GOOD}`)).find({ type: 'Image' })
+    expect(image?.props.alt).toBe('mermaid diagram 2')
+  })
+
   test('a setting another window stored applies here at the next hook that acts on it', async ($, on) => {
     const w = world(on)
     await started($)
