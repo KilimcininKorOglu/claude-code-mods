@@ -35,6 +35,8 @@ type World = {
   node: string
   /** Whether git does not finish, as when the engine cuts it at its time limit. */
   gitDown?: true
+  /** The session's id, `sess-1` when unset. */
+  sid?: string
   /** While set, every run of node waits for it, so a test can turn the mod off while a connection is under way. */
   nodeGate?: Promise<void>
   /** The directory the session started in, `START.cwd` when unset. */
@@ -215,7 +217,7 @@ function world(on: On): World {
     if (cut !== undefined) return cut as never
     return { value: { exitCode: 0, stdout: nodeStdout(w, e.argv), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
-  on('session.id', () => ({ value: 'sess-1' }))
+  on('session.id', () => ({ value: w.sid ?? 'sess-1' }))
   on('model.complete', async (_, e) => {
     w.asked.push({ system: e.system ?? '', prompt: e.prompt, model: e.model, maxTokens: e.maxTokens, timeoutMs: e.timeoutMs })
     if (w.gate !== undefined) await w.gate
@@ -328,7 +330,16 @@ describe('sage-memory', () => {
     const w = world(on)
     w.paneClosed = true
     await $.session.start(START)
-    for (const source of ['compact', 'clear', 'resume', 'fork']) await $.classic.SessionStart({ source } as never)
+    w.routes.set('/context/new', {})
+    for (const source of ['compact', 'clear', 'resume', 'fork']) {
+      const before = w.logs.length
+      await $.classic.SessionStart({ source } as never)
+      // The timed redraw and another session's start draw too while the new transcript is not on the screen yet.
+      await w.clock.advance(500)
+      expect(w.logs).toHaveLength(before)
+      await w.clock.advance(500)
+      await settled(w)
+    }
     expect(w.logs.filter(line => STATE_LINE.test(line))).toHaveLength(4)
   })
 
@@ -3098,5 +3109,58 @@ describe('a mod turned off while its work runs', () => {
     expect((await $.command.run(run(''))).text).toBe('off · off · /sage-memory on turns it on')
     expect(w.argvs.filter(argv => argv.includes('--dir'))).toEqual([])
     expect(w.fetches).toEqual([])
+  })
+})
+
+describe('another conversation in the same window', () => {
+  withSidebar('a resumed conversation gets a memory the left one was shown, asked for under its own id', async ($, on) => {
+    const w = readyWorld(on)
+    w.routes.set('/remind/tools', { candidates: [ranked(DAEMON, ['anchor:file'])], rejected: [] })
+    await $.session.start(START)
+    const read = async () => JSON.stringify(await $.tool.call({ tool: 'Read', file_path: '/src/my app/daemon/server.ts' } as never))
+    expect(await read()).toContain('five minutes after its last request')
+    expect(await read()).not.toContain('five minutes after its last request')
+    await $.classic.SessionStart({ source: 'resume', session_id: 'sess-2' } as never)
+    w.sid = 'sess-2'
+    expect(await read()).toContain('five minutes after its last request')
+    expect(bodiesOf(w, '/remind/tools').at(-1)).toMatchObject({ sessionId: 'sess-2' })
+  })
+
+  for (const source of ['clear', 'resume'] as const) {
+    withSidebar(`after a ${source} the counts start at zero, and the left conversation's prompts are not consolidated`, async ($, on) => {
+      const w = readyWorld(on)
+      w.modelText = '{"candidates":[]}'
+      w.routes.set('/remind/prompt', { candidates: [ranked(PNPM)], rejected: [] })
+      await $.session.start(START)
+      await $.prompt.submit(typed('which package manager do we use here?'))
+      w.routes.set('/remind/prompt', { candidates: [], rejected: [] })
+      await $.classic.SessionStart({ source, session_id: 'sess-2' } as never)
+      await w.clock.advance(1000)
+      expect(w.lines.at(-1)).toContain('reminded 0')
+      await $.prompt.submit(typed('what closes the daemon?'))
+      await $.turn.complete(answered('The daemon closes itself five minutes after its last request.'))
+      await settled(w)
+      expect(w.asked).toHaveLength(1)
+      expect(w.asked[0]?.prompt).toContain('what closes the daemon?')
+      expect(w.asked[0]?.prompt).not.toContain('which package manager')
+    })
+  }
+
+  withSidebar('a consolidation that ends after a /clear saves its memory and leaves the new counts at zero', async ($, on) => {
+    const w = readyWorld(on)
+    w.routes.set('/memory/remember', { memory: DAEMON, outcome: 'added' })
+    w.modelText = NEW_FACT
+    await $.session.start(START)
+    const open = gated(w)
+    await $.prompt.submit(typed('why does the daemon close?'))
+    await $.turn.complete(answered('The daemon closes itself five minutes after its last request.'))
+    await settled(w)
+    await $.classic.SessionStart({ source: 'clear', session_id: 'sess-2' } as never)
+    w.sid = 'sess-2'
+    open()
+    await settled(w)
+    await w.clock.advance(1000)
+    expect(bodiesOf(w, '/memory/remember')[0]?.input).toMatchObject({ sources: [{ sessionId: 'sess-1' }] })
+    expect(w.lines.filter(line => line.startsWith('daemon ready')).at(-1)).toContain('added 0')
   })
 })

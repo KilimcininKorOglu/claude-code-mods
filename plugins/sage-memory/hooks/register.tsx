@@ -249,6 +249,8 @@ type State = {
   redating: boolean
   /** This session's reminded, used and added memories, shown under the daemon line. */
   counts: SessionCounts
+  /** How many timers still wait to write the state into a new conversation's transcript. */
+  screensDue: number
   /** Whether a timed redraw is under way, so a slow daemon answer does not stack a second one. */
   redrawing: boolean
   /** The job under way after the main-loop turn (consolidating, saving, curating), shown as the section's last line. */
@@ -266,6 +268,8 @@ type Loop = { visible: string; reminded: Memory[]; claimed: Set<string>; global:
 
 /** The role and mode a subagent was spawned with, held on its loop until the daemon has recorded them. */
 type LoopRole = { role: string; mode?: string }
+
+const noCounts = (): SessionCounts => ({ reminded: 0, rules: 0, used: 0, added: 0 })
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
@@ -348,6 +352,8 @@ async function toPerson($: EngineInterface, state: State, lines: Line[]): Promis
     state.logged = ''
     return
   }
+  // The new conversation's own timer writes this line: one written before it is drawn over.
+  if (state.screensDue > 0) return
   const key = stateKey(state.link)
   if (key === state.logged) return
   state.logged = key
@@ -969,7 +975,16 @@ async function toStream($: EngineInterface, state: State, key: string, line: Lin
   } catch {
     // The sidebar mod is not installed; the log line carries the entry.
   }
-  if (state.enabled) $.ui.log(line.text)
+  toTranscript($, state, line.text)
+}
+
+/** One transcript line while the mod is on; one that comes while a new conversation is being drawn waits until it stands. */
+function toTranscript($: EngineInterface, state: State, text: string): void {
+  if (!state.enabled) return
+  if (state.screensDue === 0) return $.ui.log(text)
+  $.clock.after(NEW_TRANSCRIPT_MS, () => {
+    if (state.enabled) $.ui.log(text)
+  })
 }
 
 /** Whether a reminder may go out now: the mod on, and the daemon ready once a connection under way settles. */
@@ -1632,16 +1647,16 @@ async function writtenAlone($: EngineInterface, state: State, input: RememberInp
 }
 
 /** What the consolidator did with a write the daemon answered with related memories. */
-async function settleSimilar($: EngineInterface, state: State, input: RememberInput, related: readonly SimilarMemory[]): Promise<void> {
+async function settleSimilar($: EngineInterface, state: State, input: RememberInput, related: readonly SimilarMemory[], counts: SessionCounts): Promise<void> {
   const settled = await settleRule($, state, input, related, 'job')
   if (settled.outcome === 'unjudged') return toStream($, state, 'error', { text: `the consolidator's memory was not written: the job model gave no verdict on ${related.map(memory => memory.id).join(', ')}`, kind: 'error' })
-  if (settled.outcome === 'added') return countAdded($, state, settled.memory)
+  if (settled.outcome === 'added') return countAdded($, state, settled.memory, counts)
   const line = settledLine(settled)
   if (line !== undefined) await toStream($, state, 'consolidator', line)
 }
 
-async function countAdded($: EngineInterface, state: State, memory: Memory): Promise<void> {
-  state.counts.added += 1
+async function countAdded($: EngineInterface, state: State, memory: Memory, counts: SessionCounts): Promise<void> {
+  counts.added += 1
   await show($, state)
   await toStream($, state, 'consolidator', addedLine(memory))
 }
@@ -1663,9 +1678,9 @@ async function shortened($: EngineInterface, state: State, text: string): Promis
 }
 
 /** Writes the parts of a consolidator text longer than a memory holds; a failed rewrite is a red line. */
-async function writeParts($: EngineInterface, state: State, input: RememberInput): Promise<boolean> {
+async function writeParts($: EngineInterface, state: State, input: RememberInput, counts: SessionCounts): Promise<boolean> {
   try {
-    for (const text of await shortened($, state, input.text)) await writeOne($, state, { ...input, text })
+    for (const text of await shortened($, state, input.text)) await writeOne($, state, { ...input, text }, counts)
     return true
   } catch (err) {
     await failureLine($, state, "the consolidator's memory was not written", err)
@@ -1690,13 +1705,13 @@ async function withLiveLinks($: EngineInterface, state: State, input: RememberIn
   return { ...input, supersedes: kept(input.supersedes), related: kept(input.related) }
 }
 
-async function writeOne($: EngineInterface, state: State, given: RememberInput): Promise<boolean> {
-  if (given.text.length > MAX_NOTE_CHARS) return writeParts($, state, given)
+async function writeOne($: EngineInterface, state: State, given: RememberInput, counts: SessionCounts): Promise<boolean> {
+  if (given.text.length > MAX_NOTE_CHARS) return writeParts($, state, given, counts)
   try {
     const input = await withLiveLinks($, state, given)
     const result = await ask<RememberResult>($, state, '/memory/remember', { input })
-    if (result.outcome === 'added') await countAdded($, state, result.memory)
-    if (result.outcome === 'similar') await settleSimilar($, state, input, result.similar)
+    if (result.outcome === 'added') await countAdded($, state, result.memory, counts)
+    if (result.outcome === 'similar') await settleSimilar($, state, input, result.similar, counts)
     return true
   } catch (err) {
     await failureLine($, state, "the consolidator's memory was not written", err)
@@ -1704,8 +1719,11 @@ async function writeOne($: EngineInterface, state: State, given: RememberInput):
   }
 }
 
-/** What a consolidation reads besides the answer: the person's prompts, the turn's evidence, and the memories relevance reminded. */
-type Since = { asked: readonly string[]; turn: TurnEvidence; relevant: readonly Memory[] }
+/**
+ * What a consolidation reads besides the answer: the person's prompts, the turn's evidence, and the memories
+ * relevance reminded; `counts` are those of the conversation it comes from.
+ */
+type Since = { asked: readonly string[]; turn: TurnEvidence; relevant: readonly Memory[]; counts: SessionCounts }
 
 /**
  * Calls the job model; one failed call is retried once. An empty reply means the thinking job model
@@ -1835,17 +1853,18 @@ async function consolidate($: EngineInterface, state: State, answer: string, sin
   if (!(await isReady(state))) return handBack(state, since)
   if ((await $.store.get('consolidate')) === false) return
   await working($, state, 'consolidating…')
+  // Read before the model call: the window may hold another conversation once it answers.
+  const sessionId = await $.session.id()
   const root = state.project?.root ?? ''
   const existing = await existingFor($, state, since, answer)
   const now = await $.clock.now()
   const prompt = consolidatorPrompt(since.asked, answer, evidenceText(root, since.turn, await completedOf($)), existing, since.relevant, now)
   const text = await consolidatorAnswer($, state, prompt, since)
   if (text === undefined) return
-  const sessionId = await $.session.id()
   if (since.relevant.length > 0) await ask($, state, '/memory/judged', { sessionId, judged: since.relevant.map(memory => memory.id), followed: followedOf(text, since.relevant), evidence: followedEvidence(text, since.relevant) })
   const additions = additionsOf(text, { sessionId, root, existing, now })
   if (additions.length > 0) await working($, state, jobText('saving', additions.length))
-  for (const input of additions) await writeOne($, state, input)
+  for (const input of additions) await writeOne($, state, input, since.counts)
 }
 
 /** The memories the curator audits: those anchored to the turn's written files, then the targets of pending candidates. */
@@ -1963,6 +1982,7 @@ async function curate($: EngineInterface, state: State, answer: string, written:
 /** Joins a turn's material that could not be consolidated yet with the next turn's, each list once. */
 function joinedSince(pending: Since, since: Since): Since {
   return {
+    counts: since.counts,
     asked: [...new Set([...pending.asked, ...since.asked])].slice(-MAX_ASKED),
     relevant: [...pending.relevant.filter(memory => !since.relevant.some(other => other.id === memory.id)), ...since.relevant].slice(-MAX_JUDGED),
     turn: {
@@ -1980,9 +2000,9 @@ function noteAsked(state: State, text: string): void {
   state.asked = noted(state.asked, text, MAX_ASKED)
 }
 
-/** Keeps a turn's material for the next consolidation: the daemon was not ready, or the model gave no answer. */
+/** Keeps a turn's material for the next consolidation: the daemon was not ready, or the model gave no answer. A conversation the window left hands nothing to the next one. */
 function handBack(state: State, since: Since): void {
-  if (!state.enabled) return
+  if (!state.enabled || since.counts !== state.counts) return
   state.pending = state.pending === undefined ? since : joinedSince(state.pending, since)
 }
 
@@ -1990,7 +2010,7 @@ function handBack(state: State, since: Since): void {
 function afterAnswer($: EngineInterface, state: State, answer: string): void {
   if (!state.enabled || !state.worth || answer.trim().length < MIN_ANSWER) return
   state.worth = false
-  const current: Since = { asked: state.asked, turn: state.turn, relevant: state.relevant }
+  const current: Since = { asked: state.asked, turn: state.turn, relevant: state.relevant, counts: state.counts }
   const since: Since = state.pending === undefined ? current : joinedSince(state.pending, current)
   state.asked = []
   state.relevant = []
@@ -2020,7 +2040,7 @@ function noteBatch($: EngineInterface, state: State, calls: readonly ToolCall[])
   }
   if (state.turnMid || state.turn.read.length + state.turn.written.length < MID_TURN_PATHS) return
   state.turnMid = true
-  const since: Since = { asked: state.asked, turn: state.turn, relevant: state.relevant }
+  const since: Since = { asked: state.asked, turn: state.turn, relevant: state.relevant, counts: state.counts }
   state.asked = []
   state.relevant = []
   // The evidence stays in state.turn, so the turn's end still audits its written files and
@@ -2272,7 +2292,7 @@ async function triageJob($: EngineInterface, state: State, apply: boolean): Prom
   try {
     const done = await guarded($, state, 'the triage', () => triageRun($, state, TRIAGE_LIMITS, apply))
     if (done === undefined || !state.enabled) return
-    $.ui.log(reportText(done.report, done.applied))
+    toTranscript($, state, reportText(done.report, done.applied))
     await toStream($, state, 'triage', { text: `triage of ${done.report.total} memories ended; the report is in the transcript`, kind: 'ok' })
   } finally {
     state.triaging = undefined
@@ -2551,21 +2571,45 @@ function withToolContext<R extends { context?: readonly string[] }>(r: R, texts:
   return texts.length === 0 ? r : { ...r, context: [...(r.context ?? []), ...texts] }
 }
 
-/** /clear fixes the system prompt note again and forgets every loop; a compaction starts the main loop over. */
+/** Drops what belongs to the conversation the window left: what its loops hold, its counts and the material no job read yet. */
+function newConversation(state: State): void {
+  dropWaiting(state)
+  state.loops.clear()
+  state.counts = noCounts()
+  state.turnMid = false
+  state.tasks = undefined
+  state.compactPlan = undefined
+}
+
+/**
+ * A /clear and a resume begin another conversation, and /clear fixes the system prompt note again; a
+ * fork goes on with the one it left; a compaction starts the main loop over.
+ */
 async function atSessionStart($: EngineInterface, state: State, source: string): Promise<void> {
   if (source === 'clear') {
-    state.guidance = await readEnabled($, state)
-    state.loops.clear()
+    await follow($, state)
+    state.guidance = state.enabled
   }
+  if (source === 'clear' || source === 'resume') newConversation(state)
   if (source === 'compact') await guarded($, state, 'starting the context over', () => newContext($, state, MAIN_LOOP))
   // A new transcript holds none of the old one's lines, so it gets the daemon's state again.
-  if (NEW_TRANSCRIPT.includes(source)) {
-    state.logged = ''
-    await show($, state)
-  }
+  if (NEW_TRANSCRIPT.includes(source)) showLater($, state)
 }
 
 const NEW_TRANSCRIPT: readonly string[] = ['clear', 'resume', 'fork']
+
+/** The engine draws a resumed or branched transcript after this event, over any line written before; one written this much later stays. */
+const NEW_TRANSCRIPT_MS = 1000
+
+/** Draws the state once the new conversation stands on the screen. */
+function showLater($: EngineInterface, state: State): void {
+  state.screensDue += 1
+  state.logged = ''
+  $.clock.after(NEW_TRANSCRIPT_MS, () => {
+    state.screensDue -= 1
+    void guarded($, state, 'drawing the state', () => show($, state))
+  })
+}
 
 /** A prompt the person typed, not a command: the prompts a reminder goes with. */
 function isTyped(e: { text: string; origin: { kind: string } }): boolean {
@@ -2573,7 +2617,7 @@ function isTyped(e: { text: string; origin: { kind: string } }): boolean {
 }
 
 export const register: Register = on => {
-  const state: State = { enabled: true, ownTaskReads: 0, link: { state: 'off' }, polling: false, guidance: false, loops: new Map(), declared: false, turn: emptyEvidence(), worth: false, turnMid: false, asked: [], relevant: [], skippedSaid: new Set(), captured: new Map(), shortening: false, redating: false, counts: { reminded: 0, rules: 0, used: 0, added: 0 }, redrawing: false, logged: '' }
+  const state: State = { enabled: true, ownTaskReads: 0, link: { state: 'off' }, polling: false, guidance: false, loops: new Map(), declared: false, turn: emptyEvidence(), worth: false, turnMid: false, asked: [], relevant: [], skippedSaid: new Set(), captured: new Map(), shortening: false, redating: false, counts: noCounts(), screensDue: 0, redrawing: false, logged: '' }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
