@@ -54,6 +54,9 @@ type State = {
   logged: string
 }
 
+/** The state a conversation begins with; what the last save skipped or refused is about the file and stays. */
+const NEW_CONVERSATION = { pending: false, personSpoke: false, queued: 0, toolRan: false, logged: '' }
+
 /** The transcript begins again at every start but a compaction. */
 const SAME_TRANSCRIPT = 'compact'
 
@@ -349,14 +352,15 @@ async function drain($: EngineInterface, state: State): Promise<void> {
 }
 
 export const register: Register = on => {
-  const state: State = { running: false, pending: false, skipped: [], refused: [], personSpoke: false, queued: 0, toolRan: false, logged: '' }
+  const state: State = { running: false, skipped: [], refused: [], ...NEW_CONVERSATION }
 
   // The memory enters the context at startup, resume, /clear and compaction.
   on('classic.SessionStart', async ($, e, next) => {
     const r = await next(e)
     if (e.agent_id !== undefined) return r
-    // A new transcript has none of the states the old one got.
-    if (e.source !== SAME_TRANSCRIPT) state.logged = ''
+    // A new transcript has none of the states the old one got, and none of the turns the old one still
+    // had to save.
+    if (e.source !== SAME_TRANSCRIPT) Object.assign(state, NEW_CONVERSATION)
     return withMemory($, state, r)
   })
 

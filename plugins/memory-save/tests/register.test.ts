@@ -560,6 +560,24 @@ describe('memory-save', () => {
     expect(w.prompts).toHaveLength(2)
   })
 
+  test('a cleared conversation leaves nothing to save to the next one', async ($, on) => {
+    const w = world(on, { [FILE]: OLD })
+    w.replies.push('{"ops":[]}')
+    await $.session.start(session)
+    // One save runs, a second turn waits for it, and a third was cut before it ended.
+    await spoken($)
+    await w.clock.settle()
+    await spoken($)
+    await w.clock.settle()
+    await $.prompt.submit({ text: 'go on', origin: { kind: 'composer' }, wait: false })
+    await $.tool.call({ tool: 'Read', file_path: '/src/app/a.ts' })
+    await started($, 'clear')
+    await settled(w, 2)
+    await turnOf($, 'plugin')
+    await w.clock.settle()
+    expect(w.prompts).toHaveLength(1)
+  })
+
   test('a prompt another plugin stopped starts no turn, so it does not make the next turn worth a save', async ($, on) => {
     const w = world(on, { [FILE]: OLD })
     await $.session.start(session)
