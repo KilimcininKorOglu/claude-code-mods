@@ -51,7 +51,7 @@ type Line = { text: string; kind?: string; parts?: { text: string; kind?: string
 const begins = (source: string, sid: string) => ({ source, session_id: sid, transcript_path: `${DIR}/${sid}.jsonl` }) as never
 
 /** The world: what git prints, what the usage says, the files, the store, and what the person saw. */
-type World = { sid: string; dir: string; live: number[]; killDown: boolean; killHeld: Promise<void> | null; killRuns: number; ended: string | null; storeDown: boolean; onGet: (() => Promise<void>) | null; onExists: ((path: string) => Promise<void>) | null; tailFail: string | null; stepUsage: TurnUsage | null; onStep: (() => Promise<void>) | null; git: { exitCode: number; stdout: string; stderr: string; isStdoutTruncated: false; isStderrTruncated: false }; gitRuns: number; locks: (string | undefined)[]; percent?: number; usageDown: boolean; settings: Record<string, unknown>; files: Map<string, string>; store: Record<string, unknown>; kept: Record<string, { input: number }>[]; statuses: (string | undefined)[]; logs: string[]; bar: { open: boolean; lines: Line[][]; stream: string[]; held: Promise<void> | null }; clock: MockClock }
+type World = { sid: string; dir: string; live: number[]; killDown: boolean; killHeld: Promise<void> | null; killRuns: number; ended: string | null; storeDown: boolean; version: number; onGet: (() => Promise<void>) | null; onExists: ((path: string) => Promise<void>) | null; tailFail: string | null; stepUsage: TurnUsage | null; onStep: (() => Promise<void>) | null; git: { exitCode: number; stdout: string; stderr: string; isStdoutTruncated: false; isStderrTruncated: false }; gitRuns: number; locks: (string | undefined)[]; percent?: number; usageDown: boolean; settings: Record<string, unknown>; files: Map<string, string>; store: Record<string, unknown>; kept: Record<string, { input: number }>[]; statuses: (string | undefined)[]; logs: string[]; bar: { open: boolean; lines: Line[][]; stream: string[]; held: Promise<void> | null }; clock: MockClock }
 
 /** `kill -0 <pids>`: names the pids that are gone, or a run that did not finish in time. */
 async function killRun(w: World, argv: readonly string[]) {
@@ -82,6 +82,16 @@ function listOf(w: World, dir: string) {
   return [...kinds].map(([name, kind]) => ({ name, kind, size: 0, mtimeMs: 1, isLink: false }))
 }
 
+/** Writes a stored value, under a condition only while the store stands at the version it names. */
+function keep(w: World, e: { key: string; value: unknown; ifVersion?: number }) {
+  if (w.storeDown) throw new Error('store down')
+  if (e.ifVersion !== undefined && e.ifVersion !== w.version) return { value: { isSet: false, version: w.version } }
+  w.version += 1
+  w.store[e.key] = e.value
+  w.kept.push(e.value as Record<string, { input: number }>)
+  return { value: e.ifVersion === undefined ? undefined : { isSet: true, version: w.version } }
+}
+
 /** A transcript row with the time it was written. */
 const written = (row: string, ms: number): string => `${JSON.stringify({ ...(JSON.parse(row) as object), timestamp: new Date(ms).toISOString() })}\n`
 
@@ -94,14 +104,15 @@ function readOf(w: World, e: { path: string; offset?: number; length?: number })
 }
 
 function world(on: On, store: Record<string, unknown> = {}): World {
-  const w: World = { sid: SID, dir: DIR, live: [], killDown: false, killHeld: null, killRuns: 0, ended: null, storeDown: false, onGet: null, onExists: null, tailFail: null, stepUsage: null, onStep: null, git: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: CLEAN, stderr: '' }, gitRuns: 0, locks: [], percent: 12, usageDown: false, settings: {}, files: new Map(), store: { ...store }, kept: [], statuses: [], logs: [], bar: { open: false, lines: [], stream: [], held: null }, clock: mock.clock(on, { now: T0 }) }
+  const w: World = { sid: SID, dir: DIR, live: [], killDown: false, killHeld: null, killRuns: 0, ended: null, storeDown: false, version: 0, onGet: null, onExists: null, tailFail: null, stepUsage: null, onStep: null, git: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: CLEAN, stderr: '' }, gitRuns: 0, locks: [], percent: 12, usageDown: false, settings: {}, files: new Map(), store: { ...store }, kept: [], statuses: [], logs: [], bar: { open: false, lines: [], stream: [], held: null }, clock: mock.clock(on, { now: T0 }) }
   mock.env(on, { HOME: '/Users/u' })
   on('store.get', async (_, e) => {
     const value = w.store[e.key]
+    const { version } = w
     await w.onGet?.()
-    return { value }
+    return e.isVersioned === true ? { value, version } : { value }
   })
-  on('store.set', (_, e) => { if (w.storeDown) throw new Error('store down'); w.store[e.key] = e.value; w.kept.push(e.value as Record<string, { input: number }>); return { value: undefined } })
+  on('store.set', (_, e) => keep(w, e))
   on('store.delete', (_, e) => { delete w.store[e.key]; return { value: undefined } })
   on('fs.exists', async (_, e) => {
     await w.onExists?.(e.path)
@@ -589,6 +600,19 @@ describe('session-watch', () => {
     w.onStep = async () => { await $.classic.SessionStart(begins('clear', 's-new')) }
     for await (const chunk of stream) void chunk
     expect((await $.command.run(run)).text?.split('\n')[0]).toBe('ctx 12% · 120k / 1.0M')
+  })
+
+  test('totals another window keeps at the same moment stay in the store', async ($, on) => {
+    const w = world(on)
+    await started($, w)
+    const other = { input: 7, output: 7, cacheRead: 7, cacheWrite: 7, thinking: 7 }
+    w.onGet = async () => {
+      w.onGet = null
+      keep(w, { key: 'totals', value: { ...(w.store.totals as object), other } })
+      return Promise.resolve()
+    }
+    await asked($, w)
+    expect(w.store.totals).toMatchObject({ other, [SID]: { input: 1000 } })
   })
 
   test('a store that fails is said once, and the request keeps its answer', async ($, on) => {

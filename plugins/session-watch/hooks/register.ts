@@ -154,11 +154,25 @@ async function readTotals($: EngineInterface, files: readonly Transcript[]): Pro
   return usageTotal(s)
 }
 
-/** Keeps the totals in the store; a store that fails is said once and costs no request its answer. */
+/** How often the totals are written again when another write of the store came first. */
+const KEEP_TRIES = 10
+
+/**
+ * Keeps the totals in the store, which every window writes: a write lands only on the value it read, so none
+ * drops what another one kept. A store that fails is said once and costs no request its answer.
+ */
 async function keepTotals($: EngineInterface, state: State): Promise<void> {
-  const { sid, split } = state
+  const { sid } = state
+  let { split } = state
   try {
-    await $.store.set(TOTALS_KEY, withSplit(storedSplits(await $.store.get(TOTALS_KEY)), sid, split))
+    for (let i = 0; i < KEEP_TRIES; i++) {
+      const held = await $.store.get(TOTALS_KEY, { isVersioned: true })
+      // A request that ended meanwhile is in the totals now, and its own write may have landed first.
+      if (state.sid === sid) split = state.split
+      const wrote = await $.store.set(TOTALS_KEY, withSplit(storedSplits(held.value), sid, split), { ifVersion: held.version })
+      if (wrote.isSet) return
+    }
+    throw new Error(`another write came first ${KEEP_TRIES} times`)
   } catch (err) {
     await logOnce($, state, 'keep', `the token totals were not kept: ${errorText(err)}`)
   }
