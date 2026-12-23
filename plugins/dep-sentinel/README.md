@@ -22,13 +22,17 @@ When the model installs a package, it types a name from memory. That name can be
    - the package was first published less than 7 days ago; a new version of an older package is not stopped;
    - an exact pin (`lodash@4.17.15`, `requests==2.25.0`, `tokio@=1.38.0`, `go get x@v1.9.0`, `vendor/pkg:2.0.0`) is not the latest version; the reason names the latest, and also the latest in the same major version when that differs;
    - OSV.dev lists a known vulnerability for that version; the reason names the ids and the versions that fix them.
-5. The model reads the reasons as the command's error, with the instruction to install the latest version or the right name. When you need exactly that package, the model tells you why and runs the command again with the `DEP_SENTINEL_SKIP=1` prefix. The mod logs such a skip.
+5. The model reads the reasons as the command's error, with the instruction to install the latest version or the right name. When you need exactly that package, the model tells you why and runs the command again with the `DEP_SENTINEL_SKIP=1` prefix. That install runs whatever the check says. The check runs beside it, and you read one line that names each package. A known vulnerability stands in that line, and the model reads it as a note too:
+
+       dep-sentinel: skipped on request: lodash@4.17.15 has 1 known vulnerability(ies) on OSV.dev: GHSA-29mw-wpgm-hmr9; fixed in 4.17.21
+
+   No other reason is said, because the prefix answers it. A package whose check could not finish is named with the reason (`lodash (not checked: api.osv.dev answered HTTP 503)`) and does not count as an unchecked package below.
 6. When a registry or OSV.dev cannot be reached, the install runs, and the model reads which package ran unchecked and why. At the same moment you get one line in the transcript:
 
        dep-sentinel: the install ran unchecked for: lodash (api.osv.dev answered HTTP 503)
 
    The note and the line are separate channels: the model never reads the line, and you never read the note.
-7. With the [sidebar](../sidebar) open, the unchecked and the skipped packages go into its stream instead, one line per package, and the transcript stays clean. An unchecked package shows its name red and the reason faint. A package skipped on request is yellow, because you asked for it. An entry stays until newer ones push it off the pane. With the sidebar closed, or not installed, the lines land in the transcript as above.
+7. With the [sidebar](../sidebar) open, the unchecked and the skipped packages go into its stream instead, one line per package, and the transcript stays clean. An unchecked package shows its name red and the reason faint. A package skipped on request is yellow, because you asked for it, and a known vulnerability of it is red. An entry stays until newer ones push it off the pane. With the sidebar closed, or not installed, the lines land in the transcript as above.
 
 8. An unchecked finding is never a remembered answer. The check it is owed runs again, so it closes in two ways. A later install of the same package in the same ecosystem checks it (an npm `lodash` does not close a PyPI `lodash`), and a guarded git command runs the check itself, in both modes. The entry is cleared and a new one takes its place:
 
@@ -60,6 +64,8 @@ In the live check `npm install --dry-run lodash@4.17.15` was stopped with the la
     /dep-sentinel mode note       an unchecked package is only reported; the default
     /dep-sentinel mode deny       a commit, a push and a merge also stop while a package stayed unchecked
 
+`off` and `mode` work only when you run them, in the terminal or over Remote Control. A run from another plugin or an automated caller is refused, because the model can start one and the gate holds the model. The status and `on` answer every caller.
+
 ## Install
 
     claude plugin marketplace add KilimcininKorOglu/claude-code-mods
@@ -76,13 +82,13 @@ Function hooks are early access. Claude Code loads them by default, so there is 
 Validated with `claude plugin validate`:
 
     ❯ ./register.ts hooks: session.start, command.run{command=dep-sentinel}, turn.complete, prompt.submit, tool.call{tool=Bash}
-    ❯ ./register.ts calls: $.clock.now (via checkInstall, gate, recheckNow), $.command.register (via startSteps), $.http.fetch (via fetchText, osvCheck), $.process.run (via npmView), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via logOnce, toPerson)
+    ❯ ./register.ts calls: $.clock.now (via checkInstall, gate, recheckNow, runSkipped), $.command.register (via startSteps), $.http.fetch (via fetchText, osvCheck), $.process.run (via npmView), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via logOnce, toPerson)
 
 Reach L3: it reaches the network.
 
     1. Reads:    the Bash command text
     2. Runs:     npm view, only for an npm package whose registry document passes the 4 MiB a fetch reads
-    3. Sends:    each package name, and its version, to its public registry and to api.osv.dev, at an install and again at a guarded git command and at each turn's end while a finding is open; a note to the model and one line to the transcript when a check failed, and one more note with the next prompt while a finding stands or when a late check found something; nothing else leaves the machine
+    3. Sends:    each package name, and its version, to its public registry and to api.osv.dev, at an install and again at a guarded git command and at each turn's end while a finding is open; a note to the model and one line to the transcript when a check failed or a skipped install brought a known vulnerability, and one more note with the next prompt while a finding stands or when a late check found something; nothing else leaves the machine
     4. Persists: in $.store, the on/off setting and the mode
     5. Hostile input: a package name comes from the model's command; it reaches a registry only inside a URL path or a JSON body, and a registry answer is read as data
 
@@ -90,7 +96,7 @@ Reach L3: it reaches the network.
 
 - The popular-name list is fixed in `hooks/popular.ts` (about 150 npm and PyPI names, fewer for the other registries). A look-alike of a package not on the list goes unseen.
 - A version range (`^18`, `>=4`, `cargo add serde@1.0`) is not stopped as old, because the installer resolves it. Its latest version is checked on OSV.dev.
-- npm package documents are large (16 MB for typescript, measured), so a check can take a few seconds.
+- npm package documents are large (16 MB for typescript, measured), so a check can take a few seconds. The result of a skipped install waits for its check too. A registry that does not answer holds it for 30 seconds at each request, and `npm view` for at most 60.
 - An install that a script, an alias or a lockfile runs (`npm ci`, `pip install -r`) is not checked. Neither is one inside another command's text (`bash -c "npm i x"`, `docker exec`, `ssh`), nor a package a command runs without installing it (`npx`, `pnpm dlx`, `uvx`).
 - A registry that a file or a setting names (`.npmrc`, `pip.conf`, `GOPRIVATE`) is not read, so a private package from there is stopped as unknown. The model runs that install with the `DEP_SENTINEL_SKIP=1` prefix, or names the registry in the command.
 - `cargo install x --version 1.2.3` is checked at the latest version; `cargo install x@1.2.3` at the pinned one.

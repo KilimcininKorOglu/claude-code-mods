@@ -22,13 +22,17 @@ Model bir paket yüklerken paketin adını hafızasından yazar. Bu ad yanlış 
    - Paket ilk kez 7 günden kısa süre önce yayımlandıysa. Eski bir paketin yeni bir sürümü durdurulmaz.
    - Tam olarak sabitlenmiş bir sürüm (`lodash@4.17.15`, `requests==2.25.0`, `tokio@=1.38.0`, `go get x@v1.9.0`, `vendor/pkg:2.0.0`) en güncel sürüm değilse. Durdurma nedeni en güncel sürümü verir. Aynı major sürümdeki en güncel sürüm farklıysa onu da verir.
    - OSV.dev o sürüm için bilinen bir güvenlik açığı listeliyorsa. Durdurma nedeni açıkların id'lerini ve onları kapatan sürümleri verir.
-5. Model nedenleri komutun hatası olarak okur. Hatanın yanında bir talimat vardır. Talimat modelden en güncel sürümü ya da doğru adı yüklemesini ister. Tam olarak o paketi istiyorsanız model size nedeni açıklar. Ardından komutu `DEP_SENTINEL_SKIP=1` önekiyle yeniden çalıştırır. Mod bu atlamayı log'a yazar.
+5. Model nedenleri komutun hatası olarak okur. Hatanın yanında bir talimat vardır. Talimat modelden en güncel sürümü ya da doğru adı yüklemesini ister. Tam olarak o paketi istiyorsanız model size nedeni açıklar. Ardından komutu `DEP_SENTINEL_SKIP=1` önekiyle yeniden çalıştırır. Bu yükleme, kontrolün sonucu ne olursa olsun çalışır. Kontrol yüklemeyle aynı anda yapılır. Siz her paketin adını veren tek bir satır görürsünüz. Bilinen bir güvenlik açığı bu satırda yazar. Model de onu bir not olarak okur:
+
+       dep-sentinel: skipped on request: lodash@4.17.15 has 1 known vulnerability(ies) on OSV.dev: GHSA-29mw-wpgm-hmr9; fixed in 4.17.21
+
+   Diğer nedenler yazılmaz, çünkü önek onların cevabıdır. Kontrolü bitmeyen bir paket nedeniyle birlikte yazılır (`lodash (not checked: api.osv.dev answered HTTP 503)`). Bu paket aşağıda anlatılan kontrol edilmemiş paketlerden sayılmaz.
 6. Registry'ye ya da OSV.dev'e ulaşılamazsa yükleme çalışır. Model hangi paketin neden kontrol edilmeden yüklendiğini okur. Aynı anda transcript'e size bir satır yazılır:
 
        dep-sentinel: the install ran unchecked for: lodash (api.osv.dev answered HTTP 503)
 
    Not ve satır ayrı kanallardan gider. Model satırı görmez, siz de notu görmezsiniz.
-7. [sidebar](../sidebar) açıksa kontrol edilmeyen ve atlanan paketler transcript yerine sidebar'ın stream'ine yazılır. Her paket için bir satır yazılır. Böylece transcript temiz kalır. Kontrol edilmeyen bir paketin adı kırmızı, nedeni gri renktedir. İsteğinizle atlanan bir paket sarı renktedir, çünkü atlamayı siz istemişsinizdir. Bir kayıt, yeni kayıtlar onu pane'den çıkarana kadar görünür. Sidebar kapalıysa ya da yüklü değilse satırlar yukarıdaki gibi transcript'e yazılır.
+7. [sidebar](../sidebar) açıksa kontrol edilmeyen ve atlanan paketler transcript yerine sidebar'ın stream'ine yazılır. Her paket için bir satır yazılır. Böylece transcript temiz kalır. Kontrol edilmeyen bir paketin adı kırmızı, nedeni gri renktedir. İsteğinizle atlanan bir paket sarı renktedir, çünkü atlamayı siz istemişsinizdir. Paketin bilinen güvenlik açığı kırmızıdır. Bir kayıt, yeni kayıtlar onu pane'den çıkarana kadar görünür. Sidebar kapalıysa ya da yüklü değilse satırlar yukarıdaki gibi transcript'e yazılır.
 
 8. Kontrol edilmeyen bir paket için mod bellekteki eski bir cevaba güvenmez. Eksik kalan kontrol yeniden çalıştırılır. Sorun iki yoldan kapanır. Birincisi, aynı paketin aynı ekosistemde sonradan yüklenmesidir. Bu yükleme paketi kontrol eder. npm'deki `lodash`, PyPI'deki `lodash` sorununu kapatmaz. İkincisi, korunan bir git komutudur. Bu komut kontrolü kendisi çalıştırır. Bu iki modda da geçerlidir. Mevcut kayıt silinir ve yerine yenisi yazılır:
 
@@ -60,6 +64,8 @@ Canlı testte `npm install --dry-run lodash@4.17.15` komutu durduruldu. Durdurma
     /dep-sentinel mode note       kontrol edilmemiş paket sadece gösterilir; varsayılan
     /dep-sentinel mode deny       kontrol edilmemiş bir paket varken commit, push ve merge de durdurulur
 
+`off` ve `mode` sadece siz çalıştırdığınızda işler: terminalde ya da Remote Control üzerinden. Başka bir plugin'den ya da otomatik bir kaynaktan gelen çağrı reddedilir. Çünkü böyle bir çağrıyı model de başlatabilir ve bu gate modeli denetler. Durum ve `on` her çağrıya yanıt verir.
+
 ## Kurulum
 
     claude plugin marketplace add KilimcininKorOglu/claude-code-mods
@@ -76,13 +82,13 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 `claude plugin validate` ile doğrulandı:
 
     ❯ ./register.ts hooks: session.start, command.run{command=dep-sentinel}, turn.complete, prompt.submit, tool.call{tool=Bash}
-    ❯ ./register.ts calls: $.clock.now (via checkInstall, gate, recheckNow), $.command.register (via startSteps), $.http.fetch (via fetchText, osvCheck), $.process.run (via npmView), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via logOnce, toPerson)
+    ❯ ./register.ts calls: $.clock.now (via checkInstall, gate, recheckNow, runSkipped), $.command.register (via startSteps), $.http.fetch (via fetchText, osvCheck), $.process.run (via npmView), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via logOnce, toPerson)
 
 Reach L3: mod network'e erişir.
 
     1. Okur:         Bash komutunun metnini
     2. Çalıştırır:   npm view; sadece registry dokümanı bir fetch'in okuyabildiği 4 MiB'ı aşan npm paketleri için
-    3. Gönderir:     her paketin adını ve sürümünü kendi public registry'sine ve api.osv.dev'e; yüklemede ve sorun açık kaldığı sürece korunan git komutunda ve her turn'ün sonunda yeniden; bir kontrol başarısız olduğunda modele bir not ve transcript'e bir satır; sorun açık kaldığı sürece ya da geç gelen bir kontrol sorun bulduğunda bir sonraki prompt'la bir not daha; makineden dışarı başka hiçbir şey çıkmaz
+    3. Gönderir:     her paketin adını ve sürümünü kendi public registry'sine ve api.osv.dev'e; yüklemede ve sorun açık kaldığı sürece korunan git komutunda ve her turn'ün sonunda yeniden; bir kontrol başarısız olduğunda ya da atlanan bir yükleme bilinen bir güvenlik açığı getirdiğinde modele bir not ve transcript'e bir satır; sorun açık kaldığı sürece ya da geç gelen bir kontrol sorun bulduğunda bir sonraki prompt'la bir not daha; makineden dışarı başka hiçbir şey çıkmaz
     4. Saklar:       açık/kapalı ayarını ve modu $.store içinde
     5. Düşman girdi: paket adı modelin komutundan gelir; registry'ye sadece bir URL path'i ya da bir JSON body içinde gönderilir; registry cevabı veri olarak okunur
 
@@ -90,7 +96,7 @@ Reach L3: mod network'e erişir.
 
 - Popüler paket adları listesi `hooks/popular.ts` içinde sabittir. Liste npm ve PyPI için yaklaşık 150 ad, diğer registry'ler için daha az ad içerir. Listede olmayan bir paketin taklidi fark edilmez.
 - Bir sürüm aralığı (`^18`, `>=4`, `cargo add serde@1.0`) eski olduğu için durdurulmaz, çünkü aralığı yükleme aracı çözer. Aralığın en güncel sürümü OSV.dev'de kontrol edilir.
-- npm paket dokümanları büyüktür (typescript için 16 MB, ölçüldü). Bu yüzden bir kontrol birkaç saniye sürebilir.
+- npm paket dokümanları büyüktür (typescript için 16 MB, ölçüldü). Bu yüzden bir kontrol birkaç saniye sürebilir. Atlanan bir yüklemenin sonucu da kendi kontrolünü bekler. Cevap vermeyen bir registry sonucu her istekte 30 saniye, `npm view` en fazla 60 saniye bekletir.
 - Bir script'in, alias'ın ya da lockfile'ın çalıştırdığı yükleme (`npm ci`, `pip install -r`) kontrol edilmez. Başka bir komutun metni içindeki yükleme (`bash -c "npm i x"`, `docker exec`, `ssh`) ve yüklenmeden çalıştırılan paket (`npx`, `pnpm dlx`, `uvx`) de kontrol edilmez.
 - Bir dosyanın ya da ayarın belirttiği registry (`.npmrc`, `pip.conf`, `GOPRIVATE`) okunmaz. Bu yüzden oradaki private bir paket, tanınmadığı için durdurulur. Model bu yüklemeyi `DEP_SENTINEL_SKIP=1` önekiyle çalıştırır ya da registry'yi komutta belirtir.
 - `cargo install x --version 1.2.3` komutunda en güncel sürüm kontrol edilir. `cargo install x@1.2.3` komutunda sabitlenen sürüm kontrol edilir.
