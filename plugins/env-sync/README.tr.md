@@ -75,6 +75,8 @@ Canlı testte `.env.example` dosyası sadece `DB_URL` değişkenini listeleyen b
     /env-sync mode note       sadece not verir; varsayılan
     /env-sync mode deny       bir değişken eksik kaldığı sürece commit, push ve merge de durdurulur
 
+`off` ve `mode` sadece siz çalıştırdığınızda işler: terminalde ya da Remote Control üzerinden. Başka bir plugin'den ya da otomatik bir kaynaktan gelen çağrı reddedilir. Çünkü böyle bir çağrıyı model de başlatabilir ve bu gate modeli denetler. Durum ve `on` her çağrıya yanıt verir.
+
 ## Kurulum
 
     claude plugin marketplace add KilimcininKorOglu/claude-code-mods

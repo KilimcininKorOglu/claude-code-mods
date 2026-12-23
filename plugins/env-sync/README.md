@@ -75,6 +75,8 @@ In the live check the model added `process.env.STRIPE_KEY` to a file in a reposi
     /env-sync mode note       note only; the default
     /env-sync mode deny       a commit, a push and a merge also stop while a variable is missing
 
+`off` and `mode` work only when you run them, in the terminal or over Remote Control. A run from another plugin or an automated caller is refused, because the model can start one and the gate holds the model. The status and `on` answer every caller.
+
 ## Install
 
     claude plugin marketplace add KilimcininKorOglu/claude-code-mods
