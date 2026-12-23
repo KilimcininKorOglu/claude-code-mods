@@ -273,6 +273,23 @@ describe('the transcript', () => {
     expect(await timeUnder(ui)).toBe(label(at))
   })
 
+  test('a forked session, whose file comes with the first message, shows the old times from the first reply on', async ($, on) => {
+    const at = START - 30 * MINUTE
+    const { w, clock } = world(on)
+    await start($, 'fork')
+    await clock.settle()
+    const ui = await draw($, 'u1', 'do it')
+    expect(await timeUnder(ui)).toBe(undefined)
+    w.file = `${row('user', 'u1', at)}\n${row('user', 'u2', START)}\n`
+    w.size = w.file.length
+    await store($, 'response', 'a2', 'done')
+    await clock.settle()
+    expect(await timeUnder(ui)).toBe(label(at))
+    await store($, 'response', 'a3', 'and more')
+    await clock.settle()
+    expect(w.reads.length).toBe(1)
+  })
+
   test('a transcript that cannot be read is reported once the new transcript is on the screen', async ($, on) => {
     const { w, clock } = world(on, { file: 'x', isBroken: true })
     await start($, 'resume')

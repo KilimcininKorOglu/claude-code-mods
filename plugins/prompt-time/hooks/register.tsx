@@ -12,7 +12,7 @@ interface State {
    * preview), and stores a queued one only when it delivers it.
    */
   prompts: Map<string, number>
-  /** The transcript file read last. */
+  /** The transcript file read last; empty until there is one, and a reply then looks for it again. */
   path: string
   /** The clock at the last look; 0 before the first one. */
   day: number
@@ -34,8 +34,6 @@ function errorText(err: unknown): string {
 /** Reads a transcript from its end back to the oldest row a resume shows. */
 async function readTranscript($: EngineInterface, path: string): Promise<TranscriptIndex> {
   const index = emptyIndex()
-  // A new session has no file before its first message.
-  if (!(await $.fs.exists(path))) return index
   let { size: end } = await $.fs.stat(path)
   const stop = Math.max(0, end - MAX_BYTES)
   let rest = ''
@@ -54,6 +52,11 @@ async function loadTranscript($: EngineInterface, state: State, given?: string):
     // A session that keeps no transcript has the empty path.
     if (path === state.path) return
     state.path = path
+    // The file of a new session, and of a `--fork-session` start with its earlier messages, is written at the first prompt.
+    if (!(await $.fs.exists(path))) {
+      state.path = ''
+      return
+    }
     const index = await readTranscript($, path)
     for (const [id, at] of index.times) state.times.set(id, at)
     // The messages can be drawn before the read ended.
@@ -129,6 +132,7 @@ export const register: Register = on => {
   // Raised before the row is drawn, with the id it is drawn under.
   on('session.append', { door: ['prompt', 'delivery', 'response'] }, async ($, e, next) => {
     state.stored.set(e.uuid, await look($, state))
+    if (state.path === '' && e.door === 'response') $.clock.after(0, () => loadTranscript($, state))
     return next(e)
   })
 
