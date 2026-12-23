@@ -107,6 +107,19 @@ const CARGO_DIFF = '@@ -1,3 +1,3 @@\n [dependencies]\n-serde = "1.0.100"\n+serde
 
 const CARGO = '[dependencies]\nserde = "1.0.200"\n'
 
+/**
+ * `git cat-file blob <commit>:<path>`: HEAD holds the changed manifest and the commit before it the older one. The
+ * commit that last wrote the lockfile holds the older one too, unless the test took the change back.
+ */
+function gitBlob(w: World, r: RepoState, cmd: string): Ran | undefined {
+  const [, commit, path = ''] = /^git cat-file blob ([^:]+):(.+)$/.exec(cmd) ?? []
+  if (commit === undefined) return undefined
+  if (w.showFails || r.showFails === true) return failed('bad')
+  const now = path.endsWith('Cargo.toml') ? CARGO : MANIFEST
+  const isNow = commit === 'HEAD' || (commit === w.lockCommit && w.sinceLock === '')
+  return ok(isNow ? now : now.replace('1.3.0', '1.0.0').replace('1.0.200', '1.0.100'))
+}
+
 /** The repository a directory lies in: LIB's for a path under it, ROOT's for any other. */
 const repoIn = (w: World, dir: string): RepoState => (dir === LIB || dir.startsWith(`${LIB}/`) ? w.lib : w)
 
@@ -178,7 +191,7 @@ function gitIn(w: World, cmd: string, cwd: string): Ran | undefined {
   if (cmd === 'git reflog -1 --format=%gs') return ok(`${w.reflog}\n`)
   if (cmd.startsWith('git status --porcelain -- ')) return ok(r.lockDirty ? ' M package-lock.json\n' : '')
   if (cmd.startsWith('git log -1 --format=%H -- ')) return ok(w.lockCommit === '' ? '' : `${w.lockCommit}\n`)
-  return gitDiff(w, cmd) ?? gitShow(w, r, cmd)
+  return gitDiff(w, cmd) ?? gitBlob(w, r, cmd) ?? gitShow(w, r, cmd)
 }
 
 function world(on: On): World {
@@ -212,7 +225,7 @@ function world(on: On): World {
   on('session.cwd', () => ({ value: w.cwd }))
   on('session.root', () => ({ value: w.start }))
   on('fs.exists', (_, e) => ({ value: w.files.has(e.path) || w.dirs.has(e.path) }))
-  on('fs.read', () => ({ value: MANIFEST }))
+  on('fs.read', (_, e) => ({ value: e.path.endsWith('Cargo.toml') ? CARGO : MANIFEST }))
   on('process.run', async (_, e) => {
     const cmd = e.argv.join(' ')
     const cwd = e.init?.cwd ?? w.cwd
@@ -263,8 +276,8 @@ describe('lockfile-sync', () => {
       'git --literal-pathspecs show --root --no-renames --diff-filter=d --format= --name-only -z HEAD',
       'git --literal-pathspecs diff --quiet HEAD -- package.json package-lock.json',
       'npm ci --dry-run --ignore-scripts',
-      'git --literal-pathspecs show --format= --unified=20 --no-color --no-ext-diff HEAD -- package.json',
-      'git --literal-pathspecs show HEAD:package.json',
+      'git --literal-pathspecs cat-file blob HEAD:package.json',
+      'git --literal-pathspecs cat-file blob HEAD^:package.json',
     ])
     expect(w.logs).toEqual(['this commit changes package.json but not package-lock.json'])
   })
@@ -1072,7 +1085,7 @@ describe('lockfile-sync', () => {
     w.tool = ok('{}')
     expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m features' })).context).toBe(undefined)
     expect(w.argv).toContain(`cargo metadata --locked --format-version 1 --manifest-path ${ROOT}/Cargo.toml`)
-    expect(w.argv.some(a => a.startsWith('git show HEAD:'))).toBe(false)
+    expect(w.argv.some(a => a.includes(' cat-file '))).toBe(false)
     w.tool = { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 101, stdout: '', stderr: 'error: cannot update the lock file /x/Cargo.lock because --locked was passed to prevent this' }
     w.next = 'ccc'
     expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m derive' })).context?.[0]).toContain('Cargo.toml but not Cargo.lock')

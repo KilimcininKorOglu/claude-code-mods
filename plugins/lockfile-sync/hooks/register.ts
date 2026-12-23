@@ -1,7 +1,8 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
 import { checkFor, lockDir, type Verdict } from './checks'
-import { bareError, commitDirs, denyText, doneLines, doneLog, doneTitle, errorText, failsClosed, goneLines, goneLog, isCommit, isGuarded, isHomeRoot, isManifest, labeled, lockCandidates, logText, modeOf, noteText, openNote, repoOf, sectionKey, sidebarLines, touchesDependencies, type Line, type Mode, type Repo, type Settled, type Stale } from './pairs'
+import { bareError, commitDirs, denyText, doneLines, doneLog, doneTitle, errorText, failsClosed, goneLines, goneLog, isCommit, isGuarded, isHomeRoot, isManifest, labeled, lockCandidates, logText, modeOf, noteText, openNote, repoOf, sectionKey, sidebarLines, type Line, type Mode, type Repo, type Settled, type Stale } from './pairs'
+import { touchesDependencies } from './manifest'
 
 const ENABLED_KEY = 'enabled'
 const MODE_KEY = 'mode'
@@ -233,11 +234,15 @@ async function staleLock($: EngineInterface, state: State, root: string, manifes
   if (lock === undefined || changed.has(lock)) return undefined
   const { verdict } = await lockVerdict($, state, root, { manifest, lock })
   if (verdict !== 'unknown') return verdict === 'behind' ? { manifest, lock } : undefined
-  const diff = await git($, root, ['show', '--format=', '--unified=20', '--no-color', '--no-ext-diff', 'HEAD', '--', manifest])
-  if (!diff.ok) throw new Error(`git show HEAD -- ${manifest} failed`)
-  // The section of a changed line is read from the whole manifest, not from the diff's own context.
-  const text = await git($, root, ['show', `HEAD:${manifest}`])
-  return touchesDependencies(manifest, diff.out, text.ok ? text.out : '') ? { manifest, lock } : undefined
+  const after = await git($, root, ['cat-file', 'blob', `HEAD:${manifest}`])
+  if (!after.ok) throw new Error(`git cat-file HEAD:${manifest} failed`)
+  return touchesDependencies(manifest, await textAt($, root, 'HEAD^', manifest), after.out) ? { manifest, lock } : undefined
+}
+
+/** A file's text at a commit; empty when the commit does not hold the file or is not there, as before the first one. */
+async function textAt($: EngineInterface, root: string, commit: string, path: string): Promise<string> {
+  const text = await git($, root, ['cat-file', 'blob', `${commit}:${path}`])
+  return text.ok ? text.out : ''
 }
 
 /**
@@ -271,10 +276,7 @@ async function reverted($: EngineInterface, root: string, s: Stale): Promise<boo
   const at = await git($, root, ['log', '-1', '--format=%H', '--', s.lock])
   const base = at.ok ? at.out.trim() : ''
   if (base === '') return false
-  const diff = await git($, root, ['diff', '--unified=20', '--no-color', '--no-ext-diff', base, '--', s.manifest])
-  // `git diff <base>` compares against the working tree, so that is the file the sections are read from.
-  const text = await treeText($, root, s.manifest)
-  return diff.ok && !touchesDependencies(s.manifest, diff.out, text)
+  return !touchesDependencies(s.manifest, await textAt($, root, base, s.manifest), await treeText($, root, s.manifest))
 }
 
 /**

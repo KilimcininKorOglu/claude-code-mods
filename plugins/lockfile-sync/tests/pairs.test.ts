@@ -1,18 +1,15 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 
-import { commitDirs, denyText, isCommit, isGuarded, isManifest, lockCandidates, modeOf, noteText, repoOf, sectionKey, type Stale, touchesDependencies } from '../hooks/pairs'
+import { commitDirs, denyText, isCommit, isGuarded, isManifest, lockCandidates, modeOf, noteText, repoOf, sectionKey, type Stale } from '../hooks/pairs'
+import { touchesDependencies } from '../hooks/manifest'
 
 tier('user')
 
-/** A one-hunk diff whose lines are given as they appear after `@@`, from the file's first line. */
-const diffOf = (...lines: string[]): string => `diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,9 +1,9 @@\n${lines.join('\n')}\n`
+/** One side of a change whose lines are given as a diff shows them: the lines without the other side's marker. */
+const sideOf = (other: '+' | '-', lines: string[]): string => `${lines.filter(l => !l.startsWith(other)).map(l => l.slice(1)).join('\n')}\n`
 
-/** The file as it stands after that diff: its context and added lines, without the diff's own marker. */
-const fileOf = (...lines: string[]): string => lines.filter(l => !l.startsWith('-')).map(l => l.slice(1)).join('\n')
-
-/** The whole file is the diff's own post-image, which is the case a hunk that starts at line 1 covers. */
-const touches = (manifest: string, ...lines: string[]): boolean =>
-  touchesDependencies(manifest, diffOf(...lines), fileOf(...lines))
+/** Whether a manifest changed the way these diff lines show touches its dependencies. */
+const touches = (manifest: string, ...lines: string[]): boolean => touchesDependencies(manifest, sideOf('+', lines), sideOf('-', lines))
 
 describe('commits', () => {
   test('knows a commit\'s directory', () => {
@@ -194,21 +191,42 @@ describe('pairs', () => {
 
   test('a package.json dependency counts, a script or the version does not', () => {
     expect(touches('package.json', ' {', '   "dependencies": {', '-    "left-pad": "^1.0.0"', '+    "left-pad": "^1.3.0"', '   }', ' }')).toBe(true)
-    expect(touches('package.json', ' {', '   "scripts": {', '+    "lint": "eslint ."', '   },', '-  "version": "1.0.0",', '+  "version": "1.1.0",')).toBe(false)
+    expect(touches('package.json', ' {', '   "scripts": {', '-    "a": "a"', '+    "a": "b"', '   },', '-  "version": "1.0.0"', '+  "version": "1.1.0"', ' }')).toBe(false)
   })
 
-  test('a root key the hunk cannot reach is read from the file, not from the hunk', () => {
-    // The hunk starts 40 lines in, so nothing in it reaches the root `{`; only the file says where the key sits.
-    const diff = 'diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -40,2 +40,3 @@\n   "engines": { "node": ">=22" },\n+  "allowScripts": { "esbuild": true },\n   "private": true\n'
-    const file = [...Array.from({ length: 38 }, (_, i) => `  "pad${i}": ${i},`)]
-    const text = ['{', ...file, '  "engines": { "node": ">=22" },', '  "allowScripts": { "esbuild": true },', '  "private": true', '}'].join('\n')
-    expect(touchesDependencies('package.json', diff, text)).toBe(false)
-    // A manifest that cannot be read leaves the change counted.
-    expect(touchesDependencies('package.json', diff, '')).toBe(true)
+  // Each of these changes what the package manager resolves, whatever the layout of the file.
+  test('a dependency change counts on one line, nested, in a list, in a table of its own or on a continued line', () => {
+    expect(touches('package.json', '-{ "dependencies": { "a": "1" } }', '+{ "dependencies": { "a": "2" } }')).toBe(true)
+    expect(touches('package.json', ' { "overrides": {', '   "a": {', '-    "b": "1"', '+    "b": "2"', ' } } }')).toBe(true)
+    expect(touches('package.json', ' { "pnpm": { "overrides": {', '-    "b": "1"', '+    "b": "2"', ' } } }')).toBe(true)
+    expect(touches('package.json', ' { "bundledDependencies": [', '-  "a"', '+  "b"', ' ] }')).toBe(true)
+    expect(touches('Cargo.toml', ' [dependencies.serde]', '-version = "1.0.1"', '+version = "1.0.2"')).toBe(true)
+    expect(touches('Cargo.toml', ' [dependencies] # runtime', '+serde = "1"')).toBe(true)
+    expect(touches('pyproject.toml', ' [tool.uv.sources]', '-a = { path = "../a" }', '+a = { path = "../b" }')).toBe(true)
+    expect(touches('Gemfile', " gem 'rails',", "-  '~> 7.1'", "+  '~> 7.2'")).toBe(true)
+    expect(touches('pubspec.yaml', ' dependencies:', '   a:', '     git:', '-      ref: v1', '+      ref: v2')).toBe(true)
   })
 
+  test('a manifest the commit adds counts when it asks for a dependency, and one that does not parse always', () => {
+    expect(touchesDependencies('package.json', '', '{ "dependencies": { "a": "1" } }')).toBe(true)
+    expect(touchesDependencies('package.json', '', '{ "name": "a" }')).toBe(false)
+    expect(touchesDependencies('package.json', '{ "name": "a" }', '{ "name": "b", }')).toBe(true)
+    expect(touchesDependencies('package.json', '[]', 'null')).toBe(true)
+  })
+
+  // The hook's own code has 40 s, and a manifest may hold any number of changed lines.
+  test('a manifest with many changed lines is read in one pass', () => {
+    const many = (n: number): string => JSON.stringify({ scripts: Object.fromEntries(Array.from({ length: 20_000 }, (_, i) => [`s${i}`, `${n}`])) }, null, 2)
+    const start = performance.now()
+    expect(touchesDependencies('package.json', many(1), many(2))).toBe(false)
+    expect(touchesDependencies('Cargo.toml', '[package]\n', `[package]\n${'[ '.repeat(20_000)}\n${'[x\n'.repeat(20_000)}`)).toBe(false)
+    expect(performance.now() - start).toBeLessThan(2000)
+  })
+
+  // cargo --locked fails after a version bump alone, because Cargo.lock repeats the package's version.
   test('reads TOML tables, go.mod blocks, a Gemfile and pubspec.yaml', () => {
-    expect(touches('Cargo.toml', ' [package]', '-version = "0.1.0"', '+version = "0.2.0"')).toBe(false)
+    expect(touches('Cargo.toml', ' [package]', '-version = "0.1.0"', '+version = "0.2.0"')).toBe(true)
+    expect(touches('Cargo.toml', ' [package]', '-description = "a"', '+description = "b"')).toBe(false)
     expect(touches('Cargo.toml', ' [dependencies]', '+serde = "1"')).toBe(true)
     expect(touches('Cargo.toml', ' [target.x86_64-unknown-linux-gnu.dependencies]', '+libc = "0.2"')).toBe(true)
     expect(touches('pyproject.toml', ' [tool.ruff]', '+line-length = 100')).toBe(false)
@@ -219,6 +237,7 @@ describe('pairs', () => {
     expect(touches('Gemfile', '+# a comment')).toBe(false)
     expect(touches('pubspec.yaml', ' dependencies:', '+  http: ^1.2.0')).toBe(true)
     expect(touches('pubspec.yaml', ' flutter:', '+  uses-material-design: true')).toBe(false)
+    expect(touches('pubspec.yaml', '-version: 1.0.0', '+version: 1.0.1', ' dependencies:', '   http: ^1.2.0')).toBe(false)
   })
 
   test('the note names each manifest and its lockfile', () => {

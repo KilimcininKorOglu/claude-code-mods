@@ -1,4 +1,4 @@
-/** Which commands commit, which manifests pair with which lockfiles, and whether a manifest diff touches dependencies. */
+/** Which commands commit, which manifests pair with which lockfiles, and the texts a finding is told in. */
 
 /** One shell word, a quoted run counted with it, so `user.name="A B"` is one word. */
 const WORD = String.raw`(?:"[^"]*"|'[^']*'|[^\s"'])+`
@@ -301,7 +301,7 @@ export const LOCKS: Record<string, string[]> = {
   'mix.exs': ['mix.lock'],
 }
 
-const baseName = (path: string): string => path.split('/').at(-1) ?? path
+export const baseName = (path: string): string => path.split('/').at(-1) ?? path
 
 /** Whether the file is a manifest: a name of the table's own, not one every object holds (`constructor`). */
 export function isManifest(path: string): boolean {
@@ -322,124 +322,6 @@ export function lockCandidates(manifest: string): string[] {
     for (const lock of locks) out.push(prefix === '' ? lock : `${prefix}/${lock}`)
   }
   return out
-}
-
-const JSON_DEPS = /^(dependencies|devDependencies|peerDependencies|optionalDependencies|bundledDependencies|overrides|resolutions|require|require-dev|replace|conflict|provide)$/
-const TOML_DEPS = /(^|\.)(dependencies|dev-dependencies|build-dependencies|dev-packages|packages|dependency-groups|optional-dependencies|patch(\..+)?|project|group\.[^.]+\.dependencies)$/
-const YAML_DEPS = /^(dependencies|dev_dependencies|dependency_overrides)$/
-
-const indentOf = (line: string): number => (/^\s*/.exec(line)?.[0] ?? '').length
-
-/** A JSON object's first line: `"key": {`, or a bare `{` for the root object. */
-const JSON_OPEN = /^\s*(?:"([^"]+)"\s*:\s*)?\{\s*$/
-const YAML_OPEN = /^\s*([\w-]+):\s*$/
-
-/** The key of the nearest object that encloses `lines[i]` by indent; `''` for the root object. */
-function enclosingKey(lines: string[], i: number, opener: RegExp): string | undefined {
-  const indent = indentOf(lines[i] ?? '')
-  for (let j = i - 1; j >= 0; j--) {
-    const m = opener.exec(lines[j] ?? '')
-    if (m !== null && indentOf(lines[j] ?? '') < indent) return m[1] ?? ''
-  }
-  return undefined
-}
-
-/** The TOML table `lines[i]` sits in. */
-function tomlTable(lines: string[], i: number): string | undefined {
-  for (let j = i - 1; j >= 0; j--) {
-    const m = /^\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*$/.exec(lines[j] ?? '')
-    if (m !== null) return m[1]
-  }
-  return undefined
-}
-
-/** Whether a go.mod line is a `require`, `replace` or `exclude` line or sits in such a block. */
-function goDependency(lines: string[], i: number): boolean {
-  if (/^\s*(require|replace|exclude|retract)\b/.test(lines[i] ?? '')) return true
-  for (let j = i - 1; j >= 0; j--) {
-    if (/^\s*\)/.test(lines[j] ?? '')) return false
-    if (/^\s*(require|replace|exclude)\s*\(/.test(lines[j] ?? '')) return true
-  }
-  return false
-}
-
-// A key or table the FILE does not show counts as a dependency, so a manifest that cannot be read
-// still gets the note. The lookup reads the whole file, not the diff's own context: a hunk 20 lines
-// deep in package.json never reaches the root `{`, and every root-level key then read as a dependency.
-
-function jsonDependency(lines: string[], i: number): boolean {
-  const key = enclosingKey(lines, i, JSON_OPEN)
-  return key === undefined || JSON_DEPS.test(key)
-}
-
-function yamlDependency(lines: string[], i: number): boolean {
-  const key = enclosingKey(lines, i, YAML_OPEN)
-  return key === undefined || YAML_DEPS.test(key)
-}
-
-function tomlDependency(lines: string[], i: number): boolean {
-  const table = tomlTable(lines, i)
-  return table === undefined || TOML_DEPS.test(table)
-}
-
-const gemDependency = (lines: string[], i: number): boolean => /^\s*(gem|source|gemspec|git|path|group|platforms?)\b/.test(lines[i] ?? '')
-
-/** Per manifest, whether its changed line `lines[i]` can change the lockfile; a manifest without an entry always can. */
-const DEPENDENCY_LINE: Record<string, (lines: string[], i: number) => boolean> = {
-  'package.json': jsonDependency,
-  'composer.json': jsonDependency,
-  'Cargo.toml': tomlDependency,
-  'pyproject.toml': tomlDependency,
-  Pipfile: tomlDependency,
-  'go.mod': goDependency,
-  Gemfile: gemDependency,
-  'pubspec.yaml': yamlDependency,
-}
-
-function isDependencyLine(manifest: string, lines: string[], i: number): boolean {
-  const check = DEPENDENCY_LINE[baseName(manifest)]
-  return check === undefined || check(lines, i)
-}
-
-/** A hunk header; the capture is the 1-based first line of its new side. */
-const HUNK = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/
-
-/**
- * Where each changed line of the diff sits in the file as it stands after the change, as an index into
- * its lines. A removed line takes the index of the line that now stands in its place, which is the
- * position its own section is read from.
- */
-function changedAt(diff: string): number[] {
-  const out: number[] = []
-  // Below zero until the first hunk header, so the `--- a/x` and `+++ b/x` of the file header count as nothing.
-  let at = -1
-  for (const raw of diff.split('\n')) {
-    const header = HUNK.exec(raw)
-    if (header !== null) {
-      at = Number(header[1]) - 1
-      continue
-    }
-    if (at < 0) continue
-    const body = raw.slice(1)
-    if (raw.startsWith('-')) {
-      if (body.trim() !== '') out.push(at)
-      continue
-    }
-    if (!raw.startsWith('+') && !raw.startsWith(' ')) continue
-    if (raw.startsWith('+') && body.trim() !== '') out.push(at)
-    at += 1
-  }
-  return out
-}
-
-/**
- * Whether a diff of one manifest changes a line that can change its lockfile. `fileText` is the manifest
- * as it stands on the diff's new side; an empty one leaves every changed line counted, because a file
- * that cannot be read proves nothing.
- */
-export function touchesDependencies(manifest: string, diff: string, fileText: string): boolean {
-  const file = fileText.split('\n')
-  return changedAt(diff).some(i => isDependencyLine(manifest, file, i))
 }
 
 /** A manifest the commit changed and the lockfile it left unchanged. */
