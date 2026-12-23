@@ -51,6 +51,7 @@ function world(on: On): World {
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
   on('classic.SessionStart', () => ({}) as never)
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('prompt.submit', (_, e) => {
     if (w.submitFails === true) throw new Error('the engine refused the prompt')
     w.sent.push(e.text)
@@ -170,6 +171,23 @@ describe('error-poke', () => {
     await change('compact')
     await w.clock.advance(MAX_DELAY_MS)
     expect(w.sent).toEqual([POKE_TEXT])
+  })
+
+  test('a prompt the person queued behind the turn that died replaces the continue prompt', async ($, on) => {
+    const w = world(on)
+    await started($)
+    const queue = (text: string) => $.prompt.submit({ text, wait: false, origin: { kind: 'composer' }, turnId: 't1' })
+    await queue('do the other thing')
+    await fails($)
+    await $.turn.start({ text: 'do the other thing', turnId: 't2' })
+    await w.clock.advance(MAX_DELAY_MS)
+    expect(w.sent).toEqual(['do the other thing'])
+    // The model read this one inside the turn that died, so no turn of its own starts, and the work is still cut off.
+    await queue('use the blue one')
+    await fails($)
+    await $.turn.start({ text: 'a background task ended', turnId: 't3' })
+    await w.clock.advance(MAX_DELAY_MS)
+    expect(w.sent).toEqual(['do the other thing', 'use the blue one', POKE_TEXT])
   })
 
   test('an answered or interrupted turn sends nothing', async ($, on) => {

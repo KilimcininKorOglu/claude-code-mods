@@ -11,8 +11,18 @@ const USAGE = 'expects nothing (the status), on, off or limit <n>'
  * The on/off setting, the limit, the prompts sent since the last prompt of the person, how the last turn
  * ended, and the continue prompt waiting on its timer, so a prompt of the person or `off` can cancel it.
  * `epoch` counts what ended a stretch: work still in flight then belongs to a stretch that is over.
+ * `queued` holds what the person sent while the running turn was still at work.
  */
-type State = { enabled: boolean; max: number; pokes: number; limitLogged: boolean; lastReason?: string; pending?: Timer; epoch: number }
+type State = {
+  enabled: boolean
+  max: number
+  pokes: number
+  limitLogged: boolean
+  lastReason?: string
+  pending?: Timer
+  epoch: number
+  queued: string[]
+}
 
 /**
  * The finding the person reads: an entry in the shared sidebar's stream while it is open, else the
@@ -132,7 +142,7 @@ async function readSettings($: EngineInterface, state: State): Promise<void> {
 }
 
 export const register: Register = on => {
-  const state: State = { enabled: true, max: DEFAULT_MAX_POKES, pokes: 0, limitLogged: false, epoch: 0 }
+  const state: State = { enabled: true, max: DEFAULT_MAX_POKES, pokes: 0, limitLogged: false, epoch: 0, queued: [] }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
@@ -167,10 +177,24 @@ export const register: Register = on => {
 
   // Only the origin is read. The prompt text passes through untouched. A prompt whose origin the engine
   // does not name is left alone, so a missing origin cannot fail this hook and swallow the submit's answer.
+  // The count starts again before the prompt goes on, so a waiting continue prompt cannot overtake it.
   on('prompt.submit', async (_, e, next) => {
-    const r = await next(e)
-    if (isPersonOrigin(e.origin as { kind?: string; name?: string } | undefined)) resetCount(state)
-    return r
+    if (isPersonOrigin(e.origin as { kind?: string; name?: string } | undefined)) {
+      resetCount(state)
+      if (e.turnId !== undefined) state.queued.push(e.text)
+    }
+    return next(e)
+  })
+
+  // A prompt the person sent into a turn that then died starts its own turn at once (measured: 11 ms after
+  // the end), and the person has said what comes next. One the model read before the turn died starts none,
+  // and another turn, such as a background task's, continues nothing: both leave the continue prompt waiting.
+  on('turn.start', async (_, e, next) => {
+    if (e.agentId === undefined) {
+      if (state.pending !== undefined && state.queued.some(q => e.text === q || (q !== '' && e.text.includes(q)))) resetCount(state)
+      state.queued = []
+    }
+    return next(e)
   })
 
   // A /clear, a resume or a branch puts another conversation under the running process, and the turn that
