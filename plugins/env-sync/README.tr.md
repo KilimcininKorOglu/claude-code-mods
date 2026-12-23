@@ -7,21 +7,28 @@ Model koda `process.env.STRIPE_KEY` ekler ve commit eder. Ancak `.env.example` d
 ## Ne yapar
 
 1. Mod Bash tool'unu izler. `git commit` çalıştıran komutlar kontrol edilir. `git -C <dizin> commit`, önünde git'in global seçenekleri olan biçimler ve tırnak, backquote ya da bash'in kurduğu bir kelime içindeki commit'ler de kontrol edilir (`bash -c "git commit"`, `g"i"t commit`). Kontrol git'i gate ile aynı üç şekilde okur. `--dry-run`, `--help` ya da commit'in yalnızca adını geçiren bir metin de okunur, ama bir şey söylemez, çünkü `HEAD` ilerlemez.
-2. Komut çalışmadan önce mod, commit'in çalışabileceği bütün dizinleri listeler. Liste session'ın diziniyle başlar. Metindeki her `cd`, `pushd` ve commit'in `git -C` değeri, listedeki her dizinden yeni bir dizine götürür ve bu dizin de listeye eklenir. Mod bunları metindeki sırayla uygular. Tırnak, backquote ve `eval` içindekiler de okunur. Bir `cd` yalnızca bash'in komut adı okuduğu yerde sayılır: `git add ci/cd` ve `echo cd` dizin değiştirmez. Her dizin kelimesi bash'in okuduğu gibi okunur (`"my dir"/sub`, `my\ dir`). Shell'in hangi `cd` komutunu nerede çalıştıracağı metinden anlaşılmaz (subshell, `$(...)`, heredoc, bir `if` dalı). Bu yüzden mod her `cd` komutunu izler ve shell'in commit yaptığı dizin her zaman listede olur. Mod listedeki her dizinin repository'sini ve `HEAD` değerini kaydeder. Henüz olmayan bir dizin, üstündeki ilk mevcut dizinden okunur. Böylece komutun bir repository içinde oluşturduğu dizin o repository'ye ait sayılır. Dizin henüz bir repository değilse bu bir hata sayılmaz, çünkü komut onu oluşturabilir.
-3. Başarılı bir komuttan sonra mod listedeki her dizini git'e tekrar sorar. `HEAD` değeri ilerleyen her repository'de commit yapılmış sayılır. Komutun oluşturduğu ya da clone ettiği bir repository'de ise `HEAD`'in son hareketi bir commit olmalıdır. İki repository'deki commit'lerin ikisi de kontrol edilir. Sonra mod, kök dizindeki ilk referans dosyasını okur: `.env.example`, bu dosya yoksa `.env.sample`, o da yoksa `.env.dist`. Böyle bir dosyası olmayan bir repository'de hiçbir şey yapılmaz.
-4. Mod eklenen satırları `git show --format= --unified=0 HEAD` ile okur ve şu env okumalarını arar:
+2. Komut çalışmadan önce mod, commit'in çalışabileceği bütün dizinleri listeler. Liste session'ın diziniyle başlar. Metindeki her `cd`, `pushd` ve commit'in `git -C` değeri, listedeki her dizinden yeni bir dizine götürür ve bu dizin de listeye eklenir. Mod bunları metindeki sırayla uygular. Tırnak, backquote ve `eval` içindekiler de okunur. Bir `cd` yalnızca bash'in komut adı okuduğu yerde sayılır: `git add ci/cd` ve `echo cd` dizin değiştirmez. Her dizin kelimesi bash'in okuduğu gibi okunur (`"my dir"/sub`, `my\ dir`, `~/app`). Yalın bir `cd` home dizinine gider. Shell'in hangi `cd` komutunu nerede çalıştıracağı metinden anlaşılmaz (subshell, `$(...)`, heredoc, bir `if` dalı). Bu yüzden mod her `cd` komutunu izler ve shell'in commit yaptığı dizin her zaman listede olur. Mod listedeki her dizinin repository'sini ve `HEAD` değerini kaydeder. Henüz olmayan bir dizin, üstündeki ilk mevcut dizinden okunur. Böylece komutun bir repository içinde oluşturduğu dizin o repository'ye ait sayılır. Dizin henüz bir repository değilse bu bir hata sayılmaz, çünkü komut onu oluşturabilir.
+3. Komuttan sonra mod listedeki her dizini git'e tekrar sorar. Başarısız olan bir komuttan sonra da sorar, çünkü commit'ten sonraki bir adım başarısız olmuş olabilir (`git commit -m x && npm test`). `HEAD` değeri değişen her repository'de komutun yaptığı commit'leri git'in reflog'u gösterir. Bunların hepsi kontrol edilir: bir komuttaki iki commit, iki repository'deki commit'ler ve komutun ardından checkout ile ayrıldığı bir commit. Tek başına bir checkout, pull ya da clone commit sayılmaz. Reflog tutmayan bir repository'de `HEAD`'in geldiği commit kontrol edilir. Sonra mod, kök dizindeki ilk referans dosyasını okur: `.env.example`, bu dosya yoksa `.env.sample`, o da yoksa `.env.dist`. Böyle bir dosyası olmayan bir repository'de hiçbir şey yapılmaz.
+4. Mod eklenen satırları `git show` ile okur. Sizin diff ve log ayarlarınız bunu değiştirmez. Satırlarda şu env okumalarını arar:
 
-   | Dil | Okumalar |
-   |---|---|
-   | JavaScript, TypeScript | `process.env.X`, `process.env['X']`, `import.meta.env.X` |
-   | Python | `os.getenv('X')`, `os.environ['X']`, `os.environ.get('X')`, `getenv('X')` |
-   | Go | `os.Getenv("X")`, `os.LookupEnv("X")` |
-   | PHP, Laravel | `env('X')`, `getenv('X')`, `$_ENV['X']`, `$_SERVER['X']` |
-   | Rust | `std::env::var("X")`, `env::var("X")`, `env::var_os("X")` |
-   | Ruby | `ENV['X']`, `ENV.fetch('X')` |
-   | Java, Kotlin | `System.getenv("X")` |
+   | Dil                    | Okumalar                                                                                                                                |
+   |------------------------|-----------------------------------------------------------------------------------------------------------------------------------------|
+   | JavaScript, TypeScript | `process.env.X`, `process.env['X']`, `const { X } = process.env`, aynı üç biçim `Bun.env` ve `import.meta.env` ile, `Deno.env.get('X')` |
+   | Python                 | `os.getenv('X')`, `os.environ['X']`, `os.environ.get('X')`, `getenv('X')`, `environ['X']`, `environ.get('X')`                           |
+   | Go                     | `os.Getenv("X")`, `os.LookupEnv("X")`                                                                                                   |
+   | PHP, Laravel           | `env('X')`, `getenv('X')`, `$_ENV['X']`, `$_SERVER['X']`                                                                                |
+   | Rust                   | `std::env::var("X")`, `env::var("X")`, `env::var_os("X")`                                                                               |
+   | Ruby                   | `ENV['X']`, `ENV.fetch('X')`                                                                                                            |
+   | Java, Kotlin           | `System.getenv("X")`, `System.getenv().get("X")`                                                                                        |
 
-   Değişken adı büyük harflerden oluşur (`[A-Z][A-Z0-9_]*`). `NODE_ENV`, `HOME`, `PATH`, `USER`, `PWD`, `SHELL`, `TMPDIR`, `TERM`, `LANG` ve `CI` atlanır. Web sunucusunun `$_SERVER` içine koyduğu request değerleri de atlanır: `HTTP_*`, `REQUEST_*`, `SERVER_*` ve benzerleri, ayrıca ön eki olmayan `HTTPS`, `AUTH_TYPE` ve `UNIQUE_ID`. Düz metin dosyalarının (`.md`, `.txt`, `.rst` ve benzerleri) satırları okunmaz.
+   Değişken adı büyük harflerden oluşur (`[A-Z][A-Z0-9_]*`). Şu adlar atlanır, çünkü hiçbir proje onları belgelemez:
+
+   - `NODE_ENV`, `CI` ve sistemin koyduğu değişkenler: `HOME`, `PATH`, `USER`, `LOGNAME`, `PWD`, `SHELL`, `TMPDIR`, `TERM`, `COLUMNS`, `EDITOR`, `PAGER`, `LANG`, `LC_*`, Windows'ta `COMPUTERNAME`, `USERPROFILE`, `APPDATA`, `TEMP` ve benzerleri;
+   - GitHub Actions'ın varsayılan değişkenleri (`GITHUB_SHA`, `RUNNER_TEMP` ve listesindeki diğerleri), ancak `GITHUB_TOKEN` atlanmaz;
+   - `import.meta.env` üzerindeki `MODE`, `BASE_URL`, `PROD`, `DEV`, `SSR` ve `SITE`, çünkü bunları Vite ve Astro kendisi koyar;
+   - web sunucusunun `$_SERVER` ve WSGI `environ` içine koyduğu request değerleri: `HTTP_*`, `REQUEST_*`, `SERVER_*` ve benzerleri, ayrıca ön eki olmayan `HTTPS`, `AUTH_TYPE` ve `UNIQUE_ID`.
+
+   Değişkene değer veren ya da onu silen bir satır (`process.env.X = '1'`, `delete process.env.X`) okuma sayılmaz. Tamamı yorum olan bir satır da hiçbir şey okumaz. Düz metin dosyalarının (`.md`, `.txt`, `.rst` ve benzerleri) ve `.github/` altındaki dosyaların satırları okunmaz, çünkü bir workflow kendi adımlarının değişkenlerini kendisi verir.
 5. Referans dosyasında `X=`, `export X=` ya da yorum satırı olarak `# X=` varsa değişken listelenmiş sayılır. Diğer değişkenler için model, commit'in sonucunun hemen ardından şu notu okur:
 
        env-sync: this commit reads env variables .env.example lacks: STRIPE_KEY (src/pay.ts:12) · REDIS_URL (app/cache.py:4). Add them to .env.example with a placeholder value, never a real secret.
@@ -36,7 +43,7 @@ Model koda `process.env.STRIPE_KEY` ekler ve commit eder. Ancak `.env.example` d
 8. Mod sorunu bellekteki eski bir cevaba göre tutmaz. Her ölçüm iki kaynağı da yeniden okur. Ölçüm, sonraki her commit'ten sonra ve korunan bir git komutundan önce yapılır. Bu yüzden sorun iki yoldan kapanır:
 
    - Referans dosyası artık değişkeni listeler.
-   - Eklenen satırlarında değişkeni okuyan dosya artık değişkeni okumaz. Bunun nedeni kodun değişmesi ya da geri alınmasıdır. Silinen bir dosya da hiçbir şey okumaz.
+   - Eklenen satırlarında değişkeni okuyan dosya artık değişkeni okumaz. Bunun nedeni kodun değişmesi ya da geri alınmasıdır. Silinen bir dosya da hiçbir şey okumaz. Commit okumayı başka bir dosyaya taşıdıysa (örneğin dosyanın adı değiştiyse) sorun açık kalır ve o dosyayı gösterir.
 
    Çözülen bir değişken sorundan hemen çıkarılır. Hiçbir değişken kalmayınca kayıt silinir. Yeşil bir kayıt nedeni söyler:
 
@@ -84,29 +91,30 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 `claude plugin validate` ile doğrulandı:
 
     ❯ ./register.ts hooks: session.start, command.run{command=env-sync}, turn.complete, prompt.submit, tool.call{tool=Bash}
-    ❯ ./register.ts calls: $.command.register (via startSteps), $.fs.exists (via referenceFile, standingDir, stillRead), $.fs.read (via commitNote, listedNow, stillRead), $.process.run (via git, homeRootOf, repoAt), $.session.cwd (via beforeCommit), $.session.root (via labelOf, repoAt, startSteps), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via logOnce, toPerson)
+    ❯ ./register.ts calls: $.command.register (via startSteps), $.env.get (via beforeCommit), $.fs.exists (via referenceFile, standingDir, stillRead), $.fs.read (via commitNote, listedNow, stillRead), $.process.run (via git, homeRootOf, repoAt), $.session.cwd (via beforeCommit), $.session.root (via labelOf, repoAt, startSteps), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via logOnce, toPerson)
 
 Reach L2: mod process çalıştırır.
 
-    1. Okur:         Bash komutunun metnini; repository kökündeki referans dosyasını; açık bir sorunun geldiği her dosyayı yeniden, kendi repository'sinde, turn sonunda da; git ile commit'in eklediği satırları
-    2. Çalıştırır:   argv ile salt okunur git rev-parse, git reflog ve git show, `git commit` geçen her komut için en fazla dört kez; session başında bir kez git rev-parse; turn sonunda ve gate'te hiçbir şey çalıştırmaz
+    1. Okur:         Bash komutunun metnini; içindeki bir `~` için HOME değişkenini; repository kökündeki referans dosyasını; açık bir sorunun geldiği her dosyayı yeniden, kendi repository'sinde, turn sonunda da; git ile commit'in eklediği satırları
+    2. Çalıştırır:   argv ile salt okunur git rev-parse, git reflog ve git show: `git commit` geçen bir komutta listedeki her dizin için komuttan önce ve sonra birer rev-parse, sonra commit yapılan her repository'de birer reflog ve show; session başında bir kez git rev-parse; turn sonunda ve gate'te hiçbir şey çalıştırmaz
     3. Gönderir:     commit'in sonucundan sonra modele bir not; sorunu açık kalan her repository için bir sonraki prompt'la bir not daha; transcript'e bir satır; makineden dışarı hiçbir şey çıkmaz
     4. Saklar:       açık/kapalı ayarını ve modu $.store içinde
     5. Düşman girdi: dizin komutun metninden gelir ve git'e hiçbir zaman bir shell üzerinden değil, sadece çalışma dizini olarak verilir; not sadece değişken adlarını yazar, .env.example içindeki hiçbir değeri yazmaz
 
 ## Sınırlar
 
-- Bir config katmanı ile okunan bir değişken (Laravel `config('x')`, bir settings sınıfı, `dotenv` şema dosyaları) fark edilmez. Çalışma anında oluşturulan bir ad (`process.env[name]`) da fark edilmez.
+- Bir config katmanı ile okunan bir değişken (Laravel `config('x')`, bir settings sınıfı, `dotenv` şema dosyaları) fark edilmez. Çalışma anında oluşturulan bir ad (`process.env[name]`) ve birkaç satıra yazılmış bir `const { ... } = process.env` da fark edilmez.
 - Sadece repository kökündeki referans dosyası okunur. Kendi `.env.example` dosyası olan bir monorepo paketi, kök dizindeki dosyaya göre kontrol edilir.
 - Mod komutu metin olarak okur. Gate metni üç şekilde okur: yazıldığı gibi, tırnaklar ve ters eğik çizgiler çıkarılmış olarak ve her tırnak içindeki parçayı ayrı bir komut olarak. Ancak shell'in çalışma anında oluşturduğu bir ad (`$g commit`, `$(...)`), bir script ve bir git alias'ı (`git ci`) fark edilmez ve gate'ten geçer. Commit'ten sonraki kontrol de bunları görmez.
-- Dizinini shell'in önce değiştirdiği bir `cd` ya da `git -C` (`cd $D`, `cd ~/x`, `cd pkg-*`, `cd {a,b}`, bir backquote) moda gerçek dizini vermez. Home dizinine giden yalın bir `cd` de aynıdır. Bu commit kontrol edilmez ve sarı satır bu kelimeyi gösterir, örneğin `the commit's directory is not known: cd $D`. Tek tırnak içindeki bir kelime olduğu gibi okunur. Böyle bir `cd`'den sonra commit'in yalnızca adını geçiren bir metin (`cd $D && echo "git commit"`) de aynı sarı satırı yazar, çünkü bu metin bir commit'ten ayırt edilemez. Commit çalıştırmayan tırnaklı bir metindeki (commit mesajı, `echo`) böyle bir kelime dizin olarak okunmaz.
+- Dizinini shell'in önce değiştirdiği bir `cd` ya da `git -C` (`cd $D`, `cd ~other/x`, `cd pkg-*`, `cd {a,b}`, bir backquote) moda gerçek dizini vermez. Bu commit kontrol edilmez ve sarı satır bu kelimeyi gösterir, örneğin `the commit's directory is not known: cd $D`. Tek tırnak içindeki bir kelime olduğu gibi okunur. Böyle bir `cd`'den sonra commit'in yalnızca adını geçiren bir metin (`cd $D && echo "git commit"`) de aynı sarı satırı yazar, çünkü bu metin bir commit'ten ayırt edilemez. Commit çalıştırmayan tırnaklı bir metindeki (commit mesajı, `echo`) böyle bir kelime dizin olarak okunmaz.
 - 16'dan fazla dizin adı geçen bir komut kontrol edilmez ve sarı satır `the command names more than 16 directories` der.
 - `--git-dir`, `--work-tree`, `GIT_DIR=` ya da `GIT_WORK_TREE=` ile başka bir repository'ye gönderilen commit kontrol edilmez. Sarı satır `git --git-dir or --work-tree` ya da `GIT_DIR` der. Yalnızca tırnakları çıkarılmış metinde görünen bir `-C` (`g"i"t -C sub commit`) da kontrol edilmez. Sarı satır `git -C in quoted words` der.
 - Metinde olmayan bir `cd` görülmez. Örneğin `source`, bir script, bir shell fonksiyonu, bir alias ya da bir değişkenin `eval` ile çalıştırılması. Böyle bir `cd`'den sonra başka bir repository'de yapılan commit kontrol edilmez. Shell'in birden çok kez çalıştırdığı bir `cd` (bir döngüde ya da iki kez çağrılan bir fonksiyonda) bir kez izlenir.
 - Bir merge commit'inin birleşik diff'i okunmaz.
+- Bir commit'in gösterilen dosyaları 4 MiB'ı aşarsa commit kontrol edilmez. Sarı satır `git's answer is too long to read whole` der. Yalnızca değişen satırları bir değişken okuyabilecek dosyalar gösterilir. Bu yüzden büyük bir lockfile bu sınıra sayılmaz.
 - `deny` modunu atlamanın bir yolu yoktur. Bir sorun düzeltilemiyorsa gate'i `/env-sync mode note` ile siz kapatırsınız.
-- Sorunlar session'ın belleğinde durur. Yeniden başlatma ya da hook'ların yeniden yüklenmesi onları siler. Değişkenleri okuyan bir sonraki commit onları yeniden gösterir.
-- Sorun, commit'in değişkeni okuduğu dosyaya göre ölçülür. Başka bir dosyaya taşınan bir okuma, eski dosyada kaldırılmış sayılır. Okumayı başka bir dosyaya ekleyen commit de onu yeniden gösterir.
+- Sorunlar pencerenin belleğinde durur. `/clear`, resume ve `/branch` sonrasında da kalırlar, çünkü değişken hâlâ eksiktir. Yeniden başlatma ya da hook'ların yeniden yüklenmesi onları siler. Değişkenleri okuyan bir sonraki commit onları yeniden gösterir.
+- Sorun, commit'in değişkeni okuduğu dosyaya göre ölçülür. Başka bir dosyaya taşınan bir okuma, bu taşıma commit edilene kadar kaldırılmış sayılır. Okumayı başka bir dosyaya ekleyen commit de onu yeniden gösterir.
 
 ## Geliştirme
 

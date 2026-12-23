@@ -7,21 +7,28 @@ The model adds `process.env.STRIPE_KEY` to the code, commits, and `.env.example`
 ## What it does
 
 1. It watches the Bash tool. A command that runs `git commit` is checked, also `git -C <dir> commit`, with git's global options in front, or inside quotes, a backquote or a word bash builds (`bash -c "git commit"`, `g"i"t commit`): the check reads git the three ways the gate does. A `--dry-run`, a `--help` or a text that only names a commit is read too and says nothing, because `HEAD` does not move.
-2. Before the command runs, it lists every directory the commit may run in: the session's directory, and each directory a `cd`, `pushd` or the commit's `git -C` in the text leads to from one already listed, taken in the order the text gives them, also inside quotes, backquotes and an `eval`. A `cd` counts only where bash reads a command name (`git add ci/cd` and `echo cd` move nothing), and each directory word is read as bash reads it (`"my dir"/sub`, `my\ dir`). Text alone cannot tell which `cd` the shell runs or where (a subshell, `$(...)`, a heredoc, an `if` branch), so every one is followed, and the directory the shell commits in is always on the list. It records the repository and `HEAD` of each listed directory; a directory that is not there yet is read through the nearest one above it that is, so a directory the command makes inside a repository belongs to that repository. A directory that is no repository yet is no failure: the command may make it.
-3. After a successful command it asks git about each listed directory again. A commit counts in each repository whose `HEAD` moved, or, in a repository the command made or cloned, whose last move of `HEAD` was a commit; commits in two repositories are both checked. It then reads the first reference file at the root: `.env.example`, else `.env.sample`, else `.env.dist`. A repository without one gets nothing.
-4. It reads the added lines with `git show --format= --unified=0 HEAD` and looks for these env reads:
+2. Before the command runs, it lists every directory the commit may run in: the session's directory, and each directory a `cd`, `pushd` or the commit's `git -C` in the text leads to from one already listed, taken in the order the text gives them, also inside quotes, backquotes and an `eval`. A `cd` counts only where bash reads a command name (`git add ci/cd` and `echo cd` move nothing), and each directory word is read as bash reads it (`"my dir"/sub`, `my\ dir`, `~/app`); a bare `cd` goes home. Text alone cannot tell which `cd` the shell runs or where (a subshell, `$(...)`, a heredoc, an `if` branch), so every one is followed, and the directory the shell commits in is always on the list. It records the repository and `HEAD` of each listed directory; a directory that is not there yet is read through the nearest one above it that is, so a directory the command makes inside a repository belongs to that repository. A directory that is no repository yet is no failure: the command may make it.
+3. After the command it asks git about each listed directory again, also when the command failed, because a step after the commit may have failed (`git commit -m x && npm test`). In each repository whose `HEAD` moved, git's reflog names the commits the command made, and every one of them is checked: two commits of one command, commits in two repositories, and a commit the command left again with a checkout. A checkout, a pull or a clone alone makes no commit. In a repository that keeps no reflog, the commit `HEAD` moved to is checked. It then reads the first reference file at the root: `.env.example`, else `.env.sample`, else `.env.dist`. A repository without one gets nothing.
+4. It reads the added lines with `git show`, whatever your diff and log settings are, and looks for these env reads:
 
-   | Language | Reads |
-   |---|---|
-   | JavaScript, TypeScript | `process.env.X`, `process.env['X']`, `import.meta.env.X` |
-   | Python | `os.getenv('X')`, `os.environ['X']`, `os.environ.get('X')`, `getenv('X')` |
-   | Go | `os.Getenv("X")`, `os.LookupEnv("X")` |
-   | PHP, Laravel | `env('X')`, `getenv('X')`, `$_ENV['X']`, `$_SERVER['X']` |
-   | Rust | `std::env::var("X")`, `env::var("X")`, `env::var_os("X")` |
-   | Ruby | `ENV['X']`, `ENV.fetch('X')` |
-   | Java, Kotlin | `System.getenv("X")` |
+   | Language               | Reads                                                                                                                                    |
+   |------------------------|------------------------------------------------------------------------------------------------------------------------------------------|
+   | JavaScript, TypeScript | `process.env.X`, `process.env['X']`, `const { X } = process.env`, the same three on `Bun.env` and `import.meta.env`, `Deno.env.get('X')` |
+   | Python                 | `os.getenv('X')`, `os.environ['X']`, `os.environ.get('X')`, `getenv('X')`, `environ['X']`, `environ.get('X')`                            |
+   | Go                     | `os.Getenv("X")`, `os.LookupEnv("X")`                                                                                                    |
+   | PHP, Laravel           | `env('X')`, `getenv('X')`, `$_ENV['X']`, `$_SERVER['X']`                                                                                 |
+   | Rust                   | `std::env::var("X")`, `env::var("X")`, `env::var_os("X")`                                                                                |
+   | Ruby                   | `ENV['X']`, `ENV.fetch('X')`                                                                                                             |
+   | Java, Kotlin           | `System.getenv("X")`, `System.getenv().get("X")`                                                                                         |
 
-   A name is upper case (`[A-Z][A-Z0-9_]*`). `NODE_ENV`, `HOME`, `PATH`, `USER`, `PWD`, `SHELL`, `TMPDIR`, `TERM`, `LANG` and `CI` are skipped, and so are the request values a web server sets in `$_SERVER` (`HTTP_*`, `REQUEST_*`, `SERVER_*` and the like, plus `HTTPS`, `AUTH_TYPE` and `UNIQUE_ID`, which carry no prefix). Lines of prose files (`.md`, `.txt`, `.rst` and the like) are not read.
+   A name is upper case (`[A-Z][A-Z0-9_]*`). These are skipped, because no project documents them:
+
+   - `NODE_ENV`, `CI` and what the system sets: `HOME`, `PATH`, `USER`, `LOGNAME`, `PWD`, `SHELL`, `TMPDIR`, `TERM`, `COLUMNS`, `EDITOR`, `PAGER`, `LANG`, `LC_*`, and on Windows `COMPUTERNAME`, `USERPROFILE`, `APPDATA`, `TEMP` and the like;
+   - the default variables of GitHub Actions (`GITHUB_SHA`, `RUNNER_TEMP` and the rest of its list), but not `GITHUB_TOKEN`;
+   - `MODE`, `BASE_URL`, `PROD`, `DEV`, `SSR` and `SITE` on `import.meta.env`, which Vite and Astro set themselves;
+   - the request values a web server sets in `$_SERVER` and in a WSGI `environ` (`HTTP_*`, `REQUEST_*`, `SERVER_*` and the like, plus `HTTPS`, `AUTH_TYPE` and `UNIQUE_ID`, which carry no prefix).
+
+   A line that sets or deletes a variable (`process.env.X = '1'`, `delete process.env.X`) does not read it, and a line that is a comment as a whole reads nothing. Lines of prose files (`.md`, `.txt`, `.rst` and the like) and of files under `.github/` are not read: a workflow sets the variables of its own steps.
 5. A variable counts as listed when the reference file has an `X=`, `export X=` or commented `# X=` line. For the rest, the model reads this note right after the commit's result:
 
        env-sync: this commit reads env variables .env.example lacks: STRIPE_KEY (src/pay.ts:12) · REDIS_URL (app/cache.py:4). Add them to .env.example with a placeholder value, never a real secret.
@@ -36,7 +43,7 @@ The model adds `process.env.STRIPE_KEY` to the code, commits, and `.env.example`
 8. A finding is never a remembered answer. Each measure, after every later commit and before a guarded git command, reads both sources again, so a finding closes in two ways:
 
    - the reference file now lists the variable;
-   - the file whose added lines read it no longer reads it, because the code was changed or reverted. A file that is gone reads nothing either.
+   - the file whose added lines read it no longer reads it, because the code was changed or reverted. A file that is gone reads nothing either. When the commit moved the read to another file, a renamed one for example, the finding stays open and names that file.
 
    A variable that settled leaves the finding at once, and the entry is cleared when nothing is left. A green entry says why:
 
@@ -84,29 +91,30 @@ Function hooks are early access. Claude Code loads them by default, so there is 
 Validated with `claude plugin validate`:
 
     ❯ ./register.ts hooks: session.start, command.run{command=env-sync}, turn.complete, prompt.submit, tool.call{tool=Bash}
-    ❯ ./register.ts calls: $.command.register (via startSteps), $.fs.exists (via referenceFile, standingDir, stillRead), $.fs.read (via commitNote, listedNow, stillRead), $.process.run (via git, homeRootOf, repoAt), $.session.cwd (via beforeCommit), $.session.root (via labelOf, repoAt, startSteps), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via logOnce, toPerson)
+    ❯ ./register.ts calls: $.command.register (via startSteps), $.env.get (via beforeCommit), $.fs.exists (via referenceFile, standingDir, stillRead), $.fs.read (via commitNote, listedNow, stillRead), $.process.run (via git, homeRootOf, repoAt), $.session.cwd (via beforeCommit), $.session.root (via labelOf, repoAt, startSteps), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via logOnce, toPerson)
 
 Reach L2: it runs processes.
 
-    1. Reads:    the Bash command text; the reference file at the repository root; each file an open finding came from, again, in its own repository, also at the turn's end; through git, the commit's added lines
-    2. Runs:     git rev-parse, git reflog and git show, read-only, by argv, at most four times per command that names `git commit`, and git rev-parse once at the session start; nothing at the turn's end or at the gate
+    1. Reads:    the Bash command text; HOME, for a `~` in it; the reference file at the repository root; each file an open finding came from, again, in its own repository, also at the turn's end; through git, the commit's added lines
+    2. Runs:     git rev-parse, git reflog and git show, read-only, by argv: for a command that names `git commit`, rev-parse before and after it in each listed directory, then one reflog and one show in each repository it committed in; git rev-parse once at the session start; nothing at the turn's end or at the gate
     3. Sends:    a note to the model after the commit's result, one more per repository with the next prompt while a finding stands there, and one line to the transcript; nothing leaves the machine
     4. Persists: in $.store, the on/off setting and the mode
     5. Hostile input: the directory comes from the command text and reaches git only as the working directory, never through a shell; the note names variables, never a value from .env.example
 
 ## Limits
 
-- A variable read through a config layer (Laravel `config('x')`, a settings class, `dotenv` schema files) is not seen, and neither is a name built at run time (`process.env[name]`).
+- A variable read through a config layer (Laravel `config('x')`, a settings class, `dotenv` schema files) is not seen, and neither is a name built at run time (`process.env[name]`) or a `const { ... } = process.env` written over several lines.
 - Only the reference file at the repository root is read. A monorepo package with its own `.env.example` is checked against the root file.
 - The mod reads the command as text. The gate reads it three ways (as written, with quotes and backslashes removed, and each quoted run as a command of its own), but a name the shell builds at run time (`$g commit`, `$(...)`), a script and a git alias (`git ci`) are not seen and pass the gate. The check after a commit does not see them either.
-- A `cd` or `git -C` whose directory the shell rewrites first (`cd $D`, `cd ~/x`, `cd pkg-*`, `cd {a,b}`, a backquote), and a bare `cd` that goes home, name no directory the mod can tell. That commit is not checked, and the yellow line names the word, for example `the commit's directory is not known: cd $D`. A single-quoted word stays literal. A text that only names a commit after such a `cd` (`cd $D && echo "git commit"`) writes the same yellow line, because the text cannot be told from a commit. Such a word inside a quoted text that runs no commit (a commit message, an `echo`) is not read as a directory.
+- A `cd` or `git -C` whose directory the shell rewrites first (`cd $D`, `cd ~other/x`, `cd pkg-*`, `cd {a,b}`, a backquote) names no directory the mod can tell. That commit is not checked, and the yellow line names the word, for example `the commit's directory is not known: cd $D`. A single-quoted word stays literal. A text that only names a commit after such a `cd` (`cd $D && echo "git commit"`) writes the same yellow line, because the text cannot be told from a commit. Such a word inside a quoted text that runs no commit (a commit message, an `echo`) is not read as a directory.
 - A command that names more than 16 directories is not checked, and the yellow line says `the command names more than 16 directories`.
 - A commit that `--git-dir`, `--work-tree`, `GIT_DIR=` or `GIT_WORK_TREE=` sends to another repository is not checked, and the yellow line says `git --git-dir or --work-tree` or `GIT_DIR`. A `-C` that only the text with its quotes removed shows (`g"i"t -C sub commit`) is not checked either, and the yellow line says `git -C in quoted words`.
 - A `cd` the text does not hold (one run by `source`, a script, a shell function, an alias or an `eval` of a variable) is not seen, so a commit made after it in another repository is not checked. A `cd` the shell runs more than once (in a loop, or a function called twice) is followed once.
 - A merge commit's combined diff is not read.
+- When the shown files of a commit fill more than 4 MiB, the commit is not checked, and the yellow line says `git's answer is too long to read whole`. Only files whose changed lines may read a variable are shown, so a large lockfile does not count.
 - The `deny` mode has no bypass. When a finding cannot be fixed, you turn the gate off with `/env-sync mode note`.
-- The findings live in the session's memory. A restart or a hooks reload drops them, and the next commit that reads the variables reports them again.
-- A finding is measured against the file the commit read the variable in. A read moved to another file counts as gone there, and the commit that adds it elsewhere reports it again.
+- The findings live in the window's memory. They outlive `/clear`, a resume and `/branch`, because the variable is still missing. A restart or a hooks reload drops them, and the next commit that reads the variables reports them again.
+- A finding is measured against the file the commit read the variable in. A read moved to another file counts as gone while that move is not committed, and the commit that adds it elsewhere reports it again.
 
 ## Development
 
