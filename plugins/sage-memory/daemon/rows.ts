@@ -147,6 +147,16 @@ export function writeCandidate(db: DatabaseSync, candidate: Candidate): void {
 const AUDIT_KEEP = 1000
 const AUDIT_CUT_EVERY = 256
 
+/**
+ * Drops all but the newest rows. A rewrite job's verdict on a memory that still exists stays however
+ * old it is: without it the job would take the memory up again and pay for the same answer.
+ */
+const CUT = `
+  DELETE FROM audit_log
+  WHERE id NOT IN (SELECT id FROM audit_log ORDER BY id DESC LIMIT ?)
+    AND NOT (action IN ('memory.redate_failed', 'memory.shorten_failed', 'memory.attribution_kept')
+      AND memory_id IN (SELECT id FROM memories WHERE status != 'deleted'))`
+
 export type AuditFields = { memoryId?: string; sessionId?: string; detail?: unknown }
 
 export function audit(store: Store, at: string, action: string, fields: AuditFields = {}): void {
@@ -159,7 +169,7 @@ export function audit(store: Store, at: string, action: string, fields: AuditFie
     detail,
   )
   if (Number(lastInsertRowid) % AUDIT_CUT_EVERY !== 0) return
-  sql(store.db, 'DELETE FROM audit_log WHERE id NOT IN (SELECT id FROM audit_log ORDER BY id DESC LIMIT ?)').run(AUDIT_KEEP)
+  sql(store.db, CUT).run(AUDIT_KEEP)
 }
 
 type AuditRow = { at: string; action: string; memory_id: string | null; session_id: string | null; detail: string | null }

@@ -332,6 +332,20 @@ describe('the audit log', () => {
     w.close()
   })
 
+  test("a rewrite job's verdict on a memory that still exists outlives the cut, one on a deleted memory does not", async () => {
+    const w = world()
+    const [kept, gone] = await three(w)
+    const verdicts = ['memory.attribution_kept', 'memory.redate_failed', 'memory.shorten_failed']
+    await w.run(op => verdicts.forEach(action => [kept, gone].forEach(memoryId => audit(op.store, op.now, action, { memoryId, detail: { version: '1.0.0' } }))))
+    await w.run(op => deleteMemory(op, { id: gone, reason: 'wrong', force: true }))
+    await w.run(op => {
+      for (let i = 0; i < 1300; i++) audit(op.store, op.now, 'test.row', { detail: { i } })
+    })
+    const rows = readAudit(w.project.db, 5000).filter(row => verdicts.includes(row.action))
+    assert.deepEqual(rows.map(row => [row.action, row.memoryId]).sort(), verdicts.map(action => [action, kept]))
+    w.close()
+  })
+
   test('it keeps its newest thousand rows also when the store closes and opens again between fewer than 256 writes', () => {
     const w = world()
     const ref = { key: 'repo-0000aaaa', name: 'repo', root: w.root, commonDir: join(w.root, '.git') }
