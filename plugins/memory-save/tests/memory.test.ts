@@ -475,6 +475,20 @@ describe('fit', () => {
     expect(r.changes.refused[0]).toContain('1 add(s) dropped, the rest was written')
   })
 
+  test('a bullet moved to another section is not lost when the adds of a save over a cap are dropped', async () => {
+    const r = fit('demo', big, reply({
+      ops: [
+        { op: 'add', section: 'Active Warnings', text: `- New ${'n'.repeat(200)}` },
+        { op: 'remove', line: '- The API lives in `api/`.' },
+        { op: 'add', section: 'CRITICAL RULES', text: 'The API lives in `api/`.' },
+        { op: 'remove', line: '- x' },
+      ],
+    }))
+    if (!r.ok || !r.changed) throw new Error(JSON.stringify(r))
+    expect(r.text).not.toContain('- New ')
+    expect(r.text).toContain('- Run `make test` before a commit.\n- The API lives in `api/`.\n')
+  })
+
   test('reports the errors when even the shrinking pass stays over a cap', async () => {
     const r = fit('demo', big, reply({ ops: [{ op: 'add', section: 'Active Warnings', text: '- New.' }] }))
     expect(r.ok).toBe(false)
