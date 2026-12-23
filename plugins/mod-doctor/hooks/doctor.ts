@@ -151,26 +151,37 @@ export function versionOf(text: string): string | undefined {
   return safeVersion((JSON.parse(text) as { version?: unknown }).version)
 }
 
-/** The numbers of a version, so `0.10.0` sorts after `0.9.0` and a suffix does not decide. */
-function parts(version: string): number[] {
-  return version.split(/[.\-+]/).map(p => (/^\d+$/.test(p) ? Number(p) : -1))
+/** The numbers and words of a version, so `0.10.0` sorts after `0.9.0`; what stands after a `+` does not decide. */
+function parts(version: string): (number | string)[] {
+  return version.replace(/\+.*$/, '').split(/[.-]/).map(p => (/^\d+$/.test(p) ? Number(p) : p))
+}
+
+/** Whether part `one` is above part `two`: a word is a pre-release, so it is below every number. */
+function isAbove(one: number | string, two: number | string): boolean {
+  if (typeof one === 'number') return typeof two === 'string' || one > two
+  return typeof two === 'string' && one > two
+}
+
+/** The first part in which two versions differ, and whether the offered one is the higher there. */
+function firstDifference(offered: string, installed: string): { at: number; isUp: boolean } | undefined {
+  const a = parts(offered)
+  const b = parts(installed)
+  for (let at = 0; at < Math.max(a.length, b.length); at += 1) {
+    const one = a[at] ?? 0
+    const two = b[at] ?? 0
+    if (one !== two) return { at, isUp: isAbove(one, two) }
+  }
+  return undefined
 }
 
 /**
- * Whether `offered` is newer than `installed`, by the numbers of each part. A comparable version carries at
- * least one dot; a dotless tag (a commit sha, a bare number) is opaque and never newer, so a marketplace
- * that versions its plugins by commit sha reports nothing.
+ * Whether `offered` is newer than `installed`, by the numbers and words of each part. A comparable version
+ * carries at least one dot; a dotless tag (a commit sha, a bare number) is opaque and never newer, so a
+ * marketplace that versions its plugins by commit sha reports nothing.
  */
 export function isNewer(offered: string, installed: string): boolean {
   if (!offered.includes('.') || !installed.includes('.')) return false
-  const a = parts(offered)
-  const b = parts(installed)
-  for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
-    const one = a[i] ?? 0
-    const two = b[i] ?? 0
-    if (one !== two) return one > two
-  }
-  return false
+  return firstDifference(offered, installed)?.isUp === true
 }
 
 /** The scope a `/mod-doctor marketplace <word>` argument names, or undefined when it is not one. */
@@ -211,9 +222,7 @@ const partsLine = (parts: Part[]): Line => ({ text: parts.map(p => p.text).join(
 
 /** The colour of a jump by the first part that differs: a major red, a minor yellow, a patch or later green. */
 export function jumpTone(installed: string, offered: string): Tone {
-  const a = parts(offered)
-  const b = parts(installed)
-  const at = Array.from({ length: Math.max(a.length, b.length) }, (_, i) => i).find(i => (a[i] ?? 0) !== (b[i] ?? 0))
+  const at = firstDifference(offered, installed)?.at
   if (at === 0) return 'error'
   return at === 1 ? 'warn' : 'ok'
 }

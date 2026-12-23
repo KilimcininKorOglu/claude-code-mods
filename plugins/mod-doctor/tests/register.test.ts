@@ -130,6 +130,11 @@ describe('mod-doctor', () => {
     expect(isNewer('0.10.0', '0.9.0')).toBe(true)
     expect(isNewer('0.5.0', '0.5.0')).toBe(false)
     expect(isNewer('1.0.0', '0.99.9')).toBe(true)
+    // Semantic Versioning's own order of pre-releases, each one newer than the one before it.
+    const order = ['1.0.0-alpha', '1.0.0-alpha.1', '1.0.0-beta', '1.0.0-beta.2', '1.0.0-beta.11', '1.0.0-rc.1', '1.0.0']
+    for (const [i, older] of order.slice(0, -1).entries()) expect([isNewer(order[i + 1] ?? '', older), isNewer(older, order[i + 1] ?? '')], older).toEqual([true, false])
+    // Build metadata does not decide.
+    expect([isNewer('1.0.0+b2', '1.0.0+b1'), isNewer('1.0.0', '1.0.0+b1')]).toEqual([false, false])
     // A marketplace that versions by commit sha never asks for an update: a dotless tag is opaque, never newer.
     expect(isNewer('d51a9f10', 'c447c320')).toBe(false)
     expect(isNewer('12345678', 'c447c320')).toBe(false)
