@@ -32,7 +32,7 @@ export const MAX_ITEMS = 128
 const MAX_VALUE_CHARS = 256
 
 /** Where no such value starts: a path, a variable, a placeholder, a call, or a dotted or underscored name. */
-const NO_NAME = '(?![/.~$<{*])(?![\\w.]+\\()(?!(?:[A-Za-z]+[._])+[A-Za-z]+(?![\\w.-]))'
+const NO_NAME = '(?![/.~<{*]|\\$[A-Za-z_{(])(?![\\w.]+\\()(?!(?:[A-Za-z]+[._])+[A-Za-z]+(?![\\w.-]))'
 
 /** A credential's value: eight characters or more that are no such name. */
 const VALUE = `${NO_NAME}[^\\s'"\`,;]{8,}`
@@ -44,7 +44,7 @@ const VALUE = `${NO_NAME}[^\\s'"\`,;]{8,}`
 const SECRET = new RegExp(
   [
     '-----BEGIN [A-Z ]*PRIVATE KEY-----',
-    '\\b(?:api[_-]?key|secret|token|password)\\b\\s*[:=]\\s*[\'"]?' + NO_NAME + '[A-Za-z0-9_\\-./+=]{8,}',
+    '\\b(?:api[_-]?key|secret|token|password)\\b\\s*[:=]\\s*[\'"]?[A-Za-z0-9_\\-./+=]{8,}',
     '\\b[A-Za-z0-9_]{20,}\\.[A-Za-z0-9_-]{20,}\\.[A-Za-z0-9_-]{20,}\\b',
     '\\b(?:sk-(?:ant-)?|gh[pousr]_|github_pat_|xox[baprs]-)[A-Za-z0-9_-]{16,}\\b',
     '\\bAKIA[0-9A-Z]{16}\\b',

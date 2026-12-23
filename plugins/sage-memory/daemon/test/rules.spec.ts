@@ -29,7 +29,7 @@ describe('what remember refuses', () => {
   })
 
   test('a key-value secret of 8 characters or more is refused, a shorter value or a plain sentence is not', () => {
-    for (const text of ['password: abcd1234', "secret = 'hunter22'", 'api_key="Zx9.k-2/"', 'token: q1w2e3r4t5y6']) {
+    for (const text of ['api_key: /Xy9+abcd1234efgh', 'password = correct_horse_battery', 'password: correct.horse.battery', 'password: abcd1234', "secret = 'hunter22'", 'api_key="Zx9.k-2/"', 'token: q1w2e3r4t5y6']) {
       assert.throws(() => rejectSecrets({ text }), /looks like it holds a secret/, text)
     }
     for (const text of ['password: abc1234', "secret = 'hunter2'", 'password: the panel stores only a hash']) {
@@ -39,12 +39,12 @@ describe('what remember refuses', () => {
 
   test('a credential in an assignment, an option, a header or an address is refused, and the name of one is not', () => {
     const secrets = [
-      'export DB_PASSWORD=correcthorsebattery', "PGPASSWORD='s3cr3t-pg-value' psql", 'set ACME_API_KEY=Zx91kq0277ab', 'AWS_SECRET_ACCESS_KEY=abcd/efgh+ijkl1234',
+      'export DB_PASSWORD=correcthorsebattery', "PGPASSWORD='s3cr3t-pg-value' psql", 'set ACME_API_KEY=Zx91kq0277ab', 'AWS_SECRET_ACCESS_KEY=abcd/efgh+ijkl1234', 'ADMIN_TOKEN=$2b$12$abcdefghijklmnop',
       'deploy --token q1w2e3r4t5y6', 'curl -H "Authorization: Bearer abcdef0123456789abcd"', 'postgres://app:hunter2222@db.example.com/app',
     ]
     for (const text of secrets) assert.throws(() => rejectSecrets({ text }), /looks like it holds a secret/, text)
     const names = [
-      'DB_PASSWORD=$PG_PASSWORD comes from the environment', 'API_KEY=<your key> goes in .env', 'TOKEN=/run/secrets/token names a file', 'ACCESS_TOKEN=config.access_token in code', 'cache_token=sha256(user_id) names the row',
+      'DB_PASSWORD=$PG_PASSWORD comes from the environment', 'API_KEY=<your key> goes in .env', 'DB_TOKEN=/run/secrets/db names a file', 'ACCESS_TOKEN=config.access_token in code', 'cache_token=sha256(user_id) names the row',
       'deploy --token takes the value of DEPLOY_TOKEN', 'send Authorization: Bearer followed by the session token', 'postgres://user:password@localhost/app is the default', 'http://127.0.0.1:8080/a@b is the panel',
     ]
     for (const text of names) assert.doesNotThrow(() => rejectSecrets({ text }), text)
