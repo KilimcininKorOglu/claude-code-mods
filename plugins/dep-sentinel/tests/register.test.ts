@@ -53,6 +53,8 @@ type World = {
   logs: string[]
   down: boolean
   downFor?: string
+  /** What happens while a registry is asked, as when the person types a command. */
+  whileAsked?: () => Promise<unknown>
   store: Map<string, unknown>
   /** The store cannot be read, as when another window holds its file. */
   storeFails?: true
@@ -100,8 +102,9 @@ function world(on: On): World {
     return { value: { command: e.name } }
   })
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
-  on('http.fetch', (_, e) => {
+  on('http.fetch', async (_, e) => {
     w.asked.push(e.url)
+    await w.whileAsked?.()
     if (e.url === 'https://api.osv.dev/v1/query') w.osvAsked.push((JSON.parse(String(e.init?.body)) as { package: { name: string } }).package.name)
     if (w.down || (w.downFor !== undefined && e.url.includes(w.downFor))) throw new Error('network unreachable')
     const hit = e.url === 'https://api.osv.dev/v1/query' ? { status: 200, body: w.osv } : w.answers.get(e.url) ?? { status: 404, body: {} }
@@ -452,6 +455,33 @@ describe('dep-sentinel', () => {
     expect((await $.tool.call({ tool: 'Bash', command: 'git push' })).result).toBe('ok')
     // An off mod checks nothing, so an install it cannot read the settings for runs with no note.
     expect((await $.tool.call({ tool: 'Bash', command: 'npm i left-pad' })).context).toBe(undefined)
+  })
+
+  // AGENTS.md rules 1 and 3: an off mod denies and writes nothing, also for a check that started while it was on.
+  test('a mod turned off while a check runs stops nothing, opens nothing and says nothing', async ($, on) => {
+    const w = world(on)
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    const end = (turnId: string) => $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId, reason: 'answer' })
+    w.down = true
+    await $.tool.call({ tool: 'Bash', command: 'npm i left-pad' })
+    await $.command.run(run('mode deny'))
+    const said = w.logs.length
+    w.whileAsked = () => $.command.run(run('off'))
+    // The gate, an install a reason would stop and one that could not be checked, each with the off in between.
+    expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m x' })).deny).toBe(undefined)
+    await $.command.run(run('on'))
+    expect((await $.tool.call({ tool: 'Bash', command: 'npm i lodash' })).context).toBe(undefined)
+    await $.command.run(run('on'))
+    w.down = false
+    expect((await $.tool.call({ tool: 'Bash', command: 'npm i no-such-package-x' })).deny).toBe(undefined)
+    await $.command.run(run('on'))
+    // The registry answers at the turn's end, after the off: the package stays open for the next check.
+    await end('t1')
+    expect((await $.command.run(run(''))).text).toBe('off · mode deny · 1 package(s) still unchecked; npm, PyPI, Go, crates.io and Packagist installs are checked')
+    // A step that fails while the mod is off is not reported either.
+    w.storeFails = true
+    await end('t2')
+    expect(w.logs).toHaveLength(said)
   })
 
   // A step of the mod's own that failed lets the event go on as it would without the mod, with one line per

@@ -68,9 +68,10 @@ async function readSettings($: EngineInterface, state: State): Promise<void> {
 
 /**
  * Writes a failure line only when it differs from the last one of the same step, so a failure that repeats
- * at every turn's end is said once, and a new one is said at once.
+ * at every turn's end is said once, and a new one is said at once. An off mod says nothing.
  */
 function logOnce($: EngineInterface, state: State, step: string, text: string): void {
+  if (!state.enabled) return
   if (text !== state.lastErrors.get(step)) $.ui.log(text)
   state.lastErrors.set(step, text)
 }
@@ -271,11 +272,13 @@ async function reportLate($: EngineInterface, reasons: readonly Reason[]): Promi
 /**
  * Runs the owed check again for every package still open. A package the registry and OSV.dev answer for
  * closes at once, with what the answer has to say, so neither a package still open nor a hook cut later
- * keeps it unsaid. The finding closes once none is left; one they still do not answer for stays open.
+ * keeps it unsaid. The finding closes once none is left; one they still do not answer for stays open. An
+ * answer that comes once the person turned the mod off is dropped, and its package stays open.
  */
 async function recheckOpen($: EngineInterface, state: State, now: number): Promise<void> {
   for (const install of [...state.open.values()]) {
     const outcome = await checkOne($, install, now)
+    if (!state.enabled) return
     if (outcome.failure !== undefined) continue
     closePackage(state, install)
     await reportLate($, outcome.reasons)
@@ -307,17 +310,16 @@ async function gate($: EngineInterface, state: State, command: string): Promise<
   await readSettings($, state)
   if (!state.enabled) return undefined
   await recheckOpen($, state, await $.clock.now())
-  if (state.mode !== 'deny' || state.open.size === 0) return undefined
-  return gateText(openNames(state))
+  return failsClosed(state.enabled, state.mode, state.open.size) ? gateText(openNames(state)) : undefined
 }
 
 /**
  * Opens the packages an install ran without a check, and tells the person and the model which and why. An
  * install stopped beneath the mod brought no package. A failed command may have: `npm i x && npm test` fails
- * after the install.
+ * after the install. A mod turned off by then says nothing.
  */
 async function ranUnchecked($: EngineInterface, state: State, installs: readonly Install[], failures: readonly Failure[], r: ToolCallResult): Promise<ToolCallResult> {
-  if (r.deny !== undefined) return r
+  if (r.deny !== undefined || !state.enabled) return r
   for (const p of installs) state.open.set(openKey(p), p)
   // The note goes to the model, the finding to the person: neither reads the other's channel.
   const texts = failures.map(failureText)
@@ -326,20 +328,22 @@ async function ranUnchecked($: EngineInterface, state: State, installs: readonly
 }
 
 /** Runs an install the DEP_SENTINEL_SKIP=1 prefix leaves unchecked, and tells the person which packages it brought. */
-async function runSkipped($: EngineInterface, plan: Plan, run: () => Promise<ToolCallResult>): Promise<ToolCallResult> {
+async function runSkipped($: EngineInterface, state: State, plan: Plan, run: () => Promise<ToolCallResult>): Promise<ToolCallResult> {
   const r = await run()
   const names = plan.installs.map(p => p.name)
-  if (r.deny === undefined) await toPerson($, 'skipped', 'installs skipped on request', skippedLines(names), `skipped on request: ${names.join(', ')}`)
+  if (r.deny === undefined && state.enabled) await toPerson($, 'skipped', 'installs skipped on request', skippedLines(names), `skipped on request: ${names.join(', ')}`)
   return r
 }
 
 /**
  * Checks an install before it runs: a reason stops it, and a package the registry or OSV.dev did not answer
- * for runs unchecked and stays open. A skip on request is logged and runs.
+ * for runs unchecked and stays open. A skip on request is logged and runs. A mod turned off while the check
+ * ran stops nothing.
  */
 async function checkInstall($: EngineInterface, state: State, plan: Plan, run: () => Promise<ToolCallResult>): Promise<ToolCallResult> {
-  if (plan.skipped) return runSkipped($, plan, run)
+  if (plan.skipped) return runSkipped($, state, plan, run)
   const outcomes = await checkAll($, plan.installs, await $.clock.now())
+  if (!state.enabled) return run()
   await closeChecked($, state, checkedOf(plan.installs, outcomes))
   const reasons = outcomes.flatMap(o => o.reasons)
   if (reasons.length > 0) return { deny: denyText(reasons.map(textOf)) }
@@ -360,7 +364,7 @@ async function bashFailed($: EngineInterface, state: State, command: string, why
   }
   const r = await run()
   const plan = planOf(command)
-  if (plan.skipped || !state.enabled || plan.installs.length === 0) return r
+  if (plan.skipped || plan.installs.length === 0) return r
   return ranUnchecked($, state, plan.installs, plan.installs.map(p => ({ name: p.name, why })), r)
 }
 
