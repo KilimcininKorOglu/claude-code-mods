@@ -55,9 +55,13 @@ describe('checks', () => {
     expect(judge('pnpm-lock.yaml', ran(1, pnpm))).toBe('behind')
   })
 
-  test('go.sum is behind only when tidy would change it, not for an untidy go.mod alone', () => {
+  // go build passes with a go.sum that holds lines no module needs, and fails with one that lacks a line.
+  test('go.sum is behind only when it lacks a line, not for an extra line or an untidy go.mod alone', () => {
     expect(judge('go.sum', ran(0, ''))).toBe('in-sync')
-    expect(judge('go.sum', ran(1, 'diff current/go.sum tidy/go.sum\n--- current/go.sum\n+++ tidy/go.sum\n'))).toBe('behind')
+    const sum = (line: string): string => `diff current/go.sum tidy/go.sum\n--- current/go.sum\n+++ tidy/go.sum\n@@ -1,2 +1,2 @@\n example.com/a v1.0.0 h1:x=\n${line}\n`
+    expect(judge('go.sum', ran(1, sum('+example.com/b v1.0.0 h1:y=')))).toBe('behind')
+    expect(judge('go.sum', ran(1, sum('-example.com/b v1.0.0 h1:y=')))).toBe('in-sync')
+    expect(judge('go.sum', ran(1, `diff current/go.mod tidy/go.mod\n--- current/go.mod\n+++ tidy/go.mod\n@@ -1 +1,2 @@\n+require example.com/b v1.0.0\n${sum('-example.com/b v1.0.0 h1:y=')}`))).toBe('in-sync')
     expect(judge('go.sum', ran(1, '--- current/go.mod\n+++ tidy/go.mod\n'))).toBe('in-sync')
     expect(judge('go.sum', ran(1, '', 'go: updates to go.mod needed'))).toBe('unknown')
   })

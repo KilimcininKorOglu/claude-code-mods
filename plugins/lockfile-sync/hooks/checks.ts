@@ -38,10 +38,14 @@ function judgeCargo(ran: Ran): Verdict {
   return failsWith(/cannot update the lock file|the lock file .+ needs to be updated/)(ran)
 }
 
-/** `go mod tidy -diff` fails for an untidy go.mod too; only a go.sum hunk means the lockfile is behind. */
+/**
+ * `go mod tidy -diff` fails for an untidy go.mod too, and for a go.sum that holds more lines than it needs, with
+ * which every build passes. Only a line go.sum lacks means the lockfile is behind.
+ */
 function judgeGo(ran: Ran): Verdict {
   if (ran.exitCode === 0) return 'in-sync'
-  if (ran.stdout.includes('--- current/go.sum')) return 'behind'
+  const [, sum] = ran.stdout.split('+++ tidy/go.sum')
+  if (sum !== undefined) return /^\+/m.test(sum) ? 'behind' : 'in-sync'
   return ran.stdout.includes('--- current/go.mod') ? 'in-sync' : 'unknown'
 }
 
