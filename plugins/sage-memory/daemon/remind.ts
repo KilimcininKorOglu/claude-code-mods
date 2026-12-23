@@ -10,6 +10,7 @@ import { MEANING_FLOOR_COSINE, MIN_IMPORTANCE, MIN_SCORE, RELATION_FLOOR, TURN_M
 import { namedMemories, type Named } from './named.ts'
 import { memoriesAmong, memoriesForAudience, memoriesForPaths, relativePaths } from './retrieve.ts'
 import { selectMemories, sql } from './rows.ts'
+import { toolPattern } from './rules.ts'
 import { isAbsolute, join, matchesGlob } from 'node:path'
 import { rebase } from './nested.ts'
 import { REMINDED_POLICY, type Visibility } from './search.ts'
@@ -299,13 +300,13 @@ function toolMatches(tools: string | undefined, tool: string | undefined): boole
   if (tools === undefined) return true
   if (tool === undefined) return false
   try {
-    return new RegExp(`^(?:${tools})$`).test(tool)
+    return toolPattern(tools).test(tool)
   } catch (err) {
-    // The daemon refuses an invalid regex on write, so only a row changed outside it reaches here; that
-    // anchor fires on nothing, and every other trigger still runs.
+    // The daemon refuses such a pattern on write, so only a row an older release or another program wrote
+    // reaches here; that anchor fires on nothing, and every other trigger still runs.
     if (!reportedTools.has(tools)) {
       reportedTools.add(tools)
-      log(`trigger tools pattern ${JSON.stringify(tools)} is not a valid regular expression, so it fires on no tool: ${messageOf(err)}`)
+      log(`trigger tools pattern ${JSON.stringify(tools)} cannot be used, so it fires on no tool: ${messageOf(err)}`)
     }
     return false
   }

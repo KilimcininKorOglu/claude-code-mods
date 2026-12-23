@@ -22,7 +22,9 @@ describe('a trigger whose tools pattern is not a regular expression', () => {
     assert.equal(triggerFires(anchor, request, []), false)
     const lines = written.filter(line => line.includes('(Edit|Write'))
     assert.equal(lines.length, 1, `one line for the pattern, got ${JSON.stringify(written)}`)
-    assert.match(lines[0] ?? '', /not a valid regular expression/)
+    assert.match(lines[0] ?? '', /cannot be used, so it fires on no tool: Invalid regular expression/)
+    assert.equal(triggerFires({ ...anchor, tools: '(\\w+)+' }, request, []), false, 'a pattern that can take minutes on one name is not run')
+    assert.equal(triggerFires({ ...anchor, tools: 'mcp__.*(screenshot|computer).*|Edit' }, request, []), true)
   })
 })
 

@@ -19,6 +19,7 @@ import {
 } from '../hooks/shared/model.ts'
 import { collapseSpace, tokenize } from '../hooks/shared/text.ts'
 import { refused } from './errors.ts'
+import { messageOf } from './log.ts'
 
 /**
  * The rules a memory is written under: what is refused, what is capped, and when two texts are
@@ -156,13 +157,29 @@ const MAX_TOOLS = 200
 const IDENTIFIER = /^[\p{L}_$][\p{L}\p{N}_$.:]{0,127}$/u
 
 /** A tool trigger's tool name regex: short, and one the engine can compile. */
+/** The most repeats (`*`, `+`, `{`) a tools pattern holds: each open one multiplies the time a name that fails to match takes. */
+const MAX_REPEATS = 4
+
+/**
+ * A trigger's tools pattern as the regular expression a whole tool name is held against. It runs in
+ * the daemon every session shares, so a pattern that can take minutes on one name is refused: one
+ * that repeats a group (`(a+)+`), or that holds many repeats.
+ */
+export function toolPattern(tools: string): RegExp {
+  const bare = tools.replace(/\\.|\[(?:\\.|[^\]\\])*\]/gs, 'x')
+  if (/\)[*+{]/.test(bare) || (bare.match(/[*+{]/g)?.length ?? 0) > MAX_REPEATS) {
+    throw new Error(`it repeats a group or holds more than ${MAX_REPEATS} repeats, which can take minutes on one tool name`)
+  }
+  return new RegExp(`^(?:${tools})$`)
+}
+
 function checkTools(tools: unknown): void {
   if (typeof tools !== 'string' || tools.trim() === '') throw refused('a trigger tools field is a non-empty regular expression')
   if (tools.length > MAX_TOOLS) throw refused(`a trigger tools field is at most ${MAX_TOOLS} characters`)
   try {
-    new RegExp(`^(?:${tools})$`)
-  } catch {
-    throw refused('a trigger tools field must be a valid regular expression')
+    toolPattern(tools)
+  } catch (err) {
+    throw refused(`a trigger tools field must be a valid regular expression: ${messageOf(err)}`)
   }
 }
 
