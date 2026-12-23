@@ -234,6 +234,15 @@ describe('dep-sentinel', () => {
     expect(await $.tool.call({ tool: 'Bash', command: 'go install example.com/tool/v2/cmd/tool@latest' })).toEqual({ result: 'ok' })
   })
 
+  // Measured: gvisor.dev/gvisor and golang.org/x/exp have an empty version list, and the Time of @latest is the last commit's.
+  test('a Go module without a tagged version is not read as published at its last commit', async ($, on) => {
+    const w = world(on)
+    const base = 'https://proxy.golang.org/example.com/untagged'
+    w.answers.set(`${base}/@latest`, { status: 200, body: { Version: 'v0.0.0-20260918000000-abcdefabcdef', Time: '2026-09-18T00:00:00Z' } })
+    w.answers.set(`${base}/@v/list`, { status: 200, body: '' })
+    expect(await $.tool.call({ tool: 'Bash', command: 'go get example.com/untagged' })).toEqual({ result: 'ok' })
+  })
+
   test('a network failure lets the install run with a note; the skip prefix and off check nothing', async ($, on) => {
     const w = world(on)
     w.down = true

@@ -129,15 +129,15 @@ const GO_INFO_TRIES = 5
 /**
  * The `.info` of the oldest version the proxy can describe. The proxy lists versions it answers 404 for
  * (a v2.1.0 whose go.mod lacks the `/v2` suffix answers `not found: ... invalid version`), so such a
- * version is skipped. None found leaves the time unknown (`{}`) rather than the latest's, which would read
- * an old module as a new one.
+ * version is skipped. None found leaves the time unknown rather than the latest's, which would read an old
+ * module as a new one.
  */
 async function goFirstInfo($: EngineInterface, base: string, list: string): Promise<unknown> {
   for (const version of goOldestFirst(list).slice(0, GO_INFO_TRIES)) {
     const r = await fetchText($, `${base}@v/${version}.info`)
     if (r.status === 200) return JSON.parse(r.text) as unknown
   }
-  return goOldestFirst(list).length === 0 ? undefined : {}
+  return undefined
 }
 
 /** How long `npm view` may take; it answers in about a second for next's 24 MiB document (measured). */

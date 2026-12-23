@@ -104,12 +104,15 @@ export function pypiInfo(json: unknown): Info | undefined {
   return { latest, versions: releases.map(([v]) => v), ...(created === undefined ? {} : { created }) }
 }
 
-/** A Go module from the proxy's `@latest`, `@v/list` and the `.info` of its oldest version. */
+/**
+ * A Go module from the proxy's `@latest`, `@v/list` and the `.info` of its oldest version. A module without
+ * one (golang.org/x/exp has no tag) has an unknown first publish time: the time of `@latest` is its last commit's.
+ */
 export function goInfo(latestJson: unknown, list: string, oldestJson?: unknown): Info | undefined {
   const latest = str(obj(latestJson)['Version'])
   if (latest === undefined) return undefined
   const versions = list.split('\n').map(v => v.trim()).filter(v => v !== '')
-  const created = time(obj(oldestJson ?? latestJson)['Time'])
+  const created = time(obj(oldestJson)['Time'])
   return { latest, versions: versions.length === 0 ? [latest] : versions, ...(created === undefined ? {} : { created }) }
 }
 
