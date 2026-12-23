@@ -1,6 +1,6 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 
-import { absolute, allBytes, base64, blockCells, cells, CLEAR, commandDir, commandImagePaths, copyName, halfBlocks, hasGraphics, headBytes, isCut, pngSize, quadrant, readBmp, screenshotPath, splitCell } from '../hooks/shot'
+import { absolute, allBytes, base64, blockCells, cells, CLEAR, commandDir, commandImagePaths, copyName, halfBlocks, headBytes, isCut, pixelsOf, pngSize, quadrant, readBmp, screenshotPath, splitCell } from '../hooks/shot'
 
 tier('user')
 
@@ -76,9 +76,13 @@ describe('shot', () => {
   })
 
   test('names the terminals that draw a picture themselves', async () => {
-    expect(hasGraphics('xterm-kitty')).toBe(true)
-    expect(hasGraphics('xterm-ghostty')).toBe(true)
-    for (const term of ['xterm-256color', 'tmux-256color', 'screen', '']) expect(hasGraphics(term), term).toBe(false)
+    const other = { term: 'xterm-256color', program: '', version: '', ssh: '' }
+    expect(pixelsOf({ ...other, term: 'xterm-kitty' })).toBe('file')
+    expect(pixelsOf({ ...other, term: 'xterm-ghostty' })).toBe('file')
+    expect(pixelsOf({ ...other, term: 'xterm-kitty', ssh: '192.0.2.1 5000 192.0.2.2 22' })).toBe('bytes')
+    for (const version of ['3.5.0', '3.7.10', '4.0']) expect(pixelsOf({ ...other, program: 'iTerm.app', version }), version).toBe('fullscreen')
+    for (const version of ['3.4.20', '2.9', '', 'x']) expect(pixelsOf({ ...other, program: 'iTerm.app', version }), version).toBe('none')
+    for (const term of ['xterm-256color', 'tmux-256color', 'screen', '']) expect(pixelsOf({ ...other, term, program: 'vscode', version: '1.107.0' }), term).toBe('none')
   })
 
   test('tells a cut dispatch from a time limit', async () => {

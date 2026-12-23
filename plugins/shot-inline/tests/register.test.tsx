@@ -5,9 +5,9 @@ tier('user')
 
 const u32 = (n: number): number[] => [(n >>> 24) & 0xff, (n >>> 16) & 0xff, (n >>> 8) & 0xff, n & 0xff]
 
-/** The head of a PNG: signature, IHDR length and type, width, height. */
+/** The head of a PNG: signature and the whole IHDR chunk, its checksum left empty. */
 const pngHead = (width: number, height: number): string =>
-  btoa(String.fromCharCode(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...u32(13), ...[...'IHDR'].map(c => c.charCodeAt(0)), ...u32(width), ...u32(height), 8, 6, 0, 0, 0))
+  btoa(String.fromCharCode(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...u32(13), ...[...'IHDR'].map(c => c.charCodeAt(0)), ...u32(width), ...u32(height), 8, 6, 0, 0, 0, ...u32(0)))
 
 const ROOT = '/Users/u/app'
 
@@ -44,7 +44,7 @@ type World = { files: Map<string, { base64: string; size: number; mtimeMs?: numb
 const NOW = 1_800_000_000_000
 
 /** The picture is drawn as pixels when the terminal takes the kitty graphics protocol. */
-function world(on: On, graphics = true): World {
+function world(on: On, graphics = true, terminal: Record<string, string> = {}): World {
   const w: World = {
     files: new Map([[`${ROOT}/.playwright-mcp/shot.png`, { base64: pngHead(1200, 1047), size: 19541 }], [`${ROOT}/photo.jpg`, { base64: '', size: 5000 }]]),
     argv: [],
@@ -66,7 +66,7 @@ function world(on: On, graphics = true): World {
   on('session.root', () => ({ value: ROOT }))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   // KITTY_WINDOW_ID is set in both: it leaks into tmux and into an editor started from kitty.
-  const env: Record<string, string> = { TMPDIR: '/tmp/t/', KITTY_WINDOW_ID: '3', TERM: graphics ? 'xterm-kitty' : 'xterm-256color' }
+  const env: Record<string, string> = { TMPDIR: '/tmp/t/', KITTY_WINDOW_ID: '3', TERM: graphics ? 'xterm-kitty' : 'xterm-256color', ...terminal }
   on('env.get', (_, e) => ({ value: env[e.name] }))
   on('fs.exists', (_, e) => ({ value: w.files.has(e.path) }))
   on('fs.stat', (_, e) => ({ value: { kind: 'file' as const, size: w.files.get(e.path)?.size ?? 0, mtimeMs: w.files.get(e.path)?.mtimeMs ?? NOW - 60_000, isLink: false } }))
@@ -88,9 +88,7 @@ function world(on: On, graphics = true): World {
     w.argv.push(e.argv.join(' '))
     if (w.deny !== undefined) return { deny: w.deny }
     if (w.failNext && e.argv[0] === 'sips') return { value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 1, stdout: '', stderr: 'sips: not found' } }
-    const out = e.argv.includes('--out') ? (e.argv.at(-1) ?? '') : ''
-    if (out.endsWith('.bmp')) w.files.set(out, { base64: bmp24(Number(e.argv[3] ?? 1), Number(e.argv[2] ?? 1)), size: 1 })
-    else if (out !== '') w.files.set(out, { base64: pngHead(640, 480), size: 1 })
+    if (e.argv[0] === 'sips') sipsWrites(w, e.argv)
     return { value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: '', stderr: '' } }
   })
   on('tool.call', { tool: 'Read' }, () => ({ result: 'image' }) as never)
@@ -104,6 +102,14 @@ function world(on: On, graphics = true): World {
   return w
 }
 
+/** Writes what a sips command writes: `-Z` changes its file in place, the others name one with `--out`. */
+function sipsWrites(w: World, argv: readonly string[]): void {
+  const out = argv.at(-1) ?? ''
+  if (argv[1] === '-Z') w.files.set(out, { base64: pngHead(1280, 1280), size: 900_000 })
+  else if (out.endsWith('.bmp')) w.files.set(out, { base64: bmp24(Number(argv[3]), Number(argv[2])), size: 1 })
+  else w.files.set(out, { base64: pngHead(640, 480), size: 1 })
+}
+
 /** A Raster's packed cells as words: glyph, foreground, background per cell. */
 const cellWords = (cells: unknown): number[] => [...new Uint32Array(Uint8Array.from(atob(String(cells ?? '')), c => c.charCodeAt(0)).buffer)]
 
@@ -111,8 +117,8 @@ async function started($: Engine): Promise<void> {
   await $.session.start({ surface: null, isInteractive: true, cwd: ROOT })
 }
 
-const row = ($: Engine, id: string, surface: 'terminal' | 'desktop' = 'terminal', columns?: number) =>
-  $.ui.mount({ plugin: 'shot-inline', surface, component: 'ToolUse', requestId: id, ...(columns === undefined ? {} : { viewport: { columns, rows: 40 } }), props: { tool_use_id: id, tool: 'Read', input: {}, isRunning: false, isErrored: false, isInterrupted: false } as RenderPropsOf['ToolUse'] })
+const row = ($: Engine, id: string, surface: 'terminal' | 'desktop' = 'terminal', columns?: number, isFullscreen = false) =>
+  $.ui.mount({ plugin: 'shot-inline', surface, component: 'ToolUse', requestId: id, ...(columns === undefined ? {} : { viewport: { columns, rows: 40, isFullscreen } }), props: { tool_use_id: id, tool: 'Read', input: {}, isRunning: false, isErrored: false, isInterrupted: false } as RenderPropsOf['ToolUse'] })
 
 describe('shot-inline', () => {
   test('a screenshot draws under its row at its own shape, read from the PNG header', async ($, on) => {
@@ -215,7 +221,7 @@ describe('shot-inline', () => {
     await ui.unmount()
     await row($, 't8')
     expect(w.argv.filter(a => a.includes('format bmp'))).toHaveLength(sipsRuns)
-    expect((await $.command.run(run(''))).text).toBe('on; 1 picture(s) this session; this terminal has no kitty graphics protocol, so a picture is drawn as quadrant block cells')
+    expect((await $.command.run(run(''))).text).toBe('on; 1 picture(s) this session; this terminal draws no picture itself, so a picture is drawn as quadrant block cells')
   })
 
   test('the BMP of a drawing is removed, also when the drawing was cut before it was read', async ($, on) => {
@@ -248,10 +254,27 @@ describe('shot-inline', () => {
     w.files.set(`${ROOT}/tiny.png`, { base64: pngHead(16, 16), size: 90 })
     await started($)
     await $.tool.call({ tool: 'Read', file_path: `${ROOT}/tiny.png`, tool_use_id: 't8' } as never)
-    expect((await $.command.run(run('glyphs half'))).text).toBe('glyphs half: 1x2 pixels a cell on a terminal without the kitty graphics protocol')
+    expect((await $.command.run(run('glyphs half'))).text).toBe('glyphs half: 1x2 pixels a cell where the terminal draws no picture itself')
     expect((await $.command.run(run('glyphs octant'))).text).toBe('glyphs expects half or quadrant; now half')
     expect(cellWords((await (await row($, 't8')).find({ type: 'Raster' }))?.props.cells)).toEqual([0x2580, 0x0a0000, 0x0a0000, 0x2580, 0x140000, 0x140000])
     expect(w.argv.at(-1)).toMatch(/^sips -z 2 2 -s format bmp /)
+  })
+
+  test('iTerm2 gets the bytes in fullscreen rendering, and block cells outside it', async ($, on) => {
+    const w = world(on, false, { TERM_PROGRAM: 'iTerm.app', TERM_PROGRAM_VERSION: '3.7.10' })
+    w.files.set(`${ROOT}/tiny.png`, { base64: pngHead(16, 16), size: 90 })
+    w.files.set(`${ROOT}/large.png`, { base64: pngHead(4000, 4000), size: 9_000_000 })
+    await started($)
+    await $.tool.call({ tool: 'Read', file_path: `${ROOT}/tiny.png`, tool_use_id: 'i1' } as never)
+    await $.tool.call({ tool: 'Read', file_path: `${ROOT}/large.png`, tool_use_id: 'i2' } as never)
+    const full = await row($, 'i1', 'terminal', 84, true)
+    expect((await full.find({ type: 'Image' }))?.props.source).toEqual({ png: pngHead(16, 16) })
+    await full.unmount()
+    expect((await (await row($, 'i1', 'terminal', 84)).find({ type: 'Raster' }))?.props.columns).toBe(2)
+    // `Image` takes at most 2 MiB, so a larger picture is made smaller, in its own shape.
+    const large = await (await row($, 'i2', 'terminal', 84, true)).find({ type: 'Image' })
+    expect([large?.props.source, large?.props.columns, large?.props.rows]).toEqual([{ png: pngHead(1280, 1280) }, 48, 24])
+    expect((await $.command.run(run(''))).text).toBe('on; 2 picture(s) this session; this terminal draws the picture itself under /tui fullscreen only, so a picture is drawn as quadrant block cells')
   })
 
   test('a setting another window stored applies here at the next hook that acts on it', async ($, on) => {
@@ -272,7 +295,7 @@ describe('shot-inline', () => {
     w.store.set('enabled', false)
     await $.tool.call({ tool: 'Read', file_path: `${ROOT}/tiny.png`, tool_use_id: 't13' } as never)
     expect(await shown.find({ type: 'Raster' })).toBe(undefined)
-    expect((await $.command.run(run(''))).text).toBe('off; 1 picture(s) this session; this terminal has no kitty graphics protocol, so a picture is drawn as half block cells')
+    expect((await $.command.run(run(''))).text).toBe('off; 1 picture(s) this session; this terminal draws no picture itself, so a picture is drawn as half block cells')
   })
 
   test('a resize replaces a picture\'s cells instead of keeping one grid per size', async ($, on) => {

@@ -1,5 +1,5 @@
-import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
-import { absolute, allBytes, blockCells, cells, commandDir, commandImagePaths, copyName, GLYPHS, hasGraphics, isCut, isGlyphs, isImagePath, pngSize, readBmp, screenshotPath, type Bitmap, type Glyphs, type Size } from './shot'
+import type { EngineInterface, ImageSource, Register, ToolCallResult } from 'claude-code'
+import { absolute, allBytes, blockCells, cells, commandDir, commandImagePaths, copyName, GLYPHS, isCut, isGlyphs, isImagePath, pixelsOf, pngSize, readBmp, screenshotPath, type Bitmap, type Glyphs, type Pixels, type Size } from './shot'
 
 const ENABLED_KEY = 'enabled'
 const GLYPHS_KEY = 'glyphs'
@@ -24,11 +24,17 @@ const BMP_KEPT_MS = SIPS_MS + 10_000
 /** How far a file's time may lie before the command that wrote it: some file systems keep whole seconds. */
 const MTIME_SLACK_MS = 1000
 
+/** `Image` takes at most this many bytes of a PNG; a larger copy is made smaller for a terminal that needs the bytes. */
+const MAX_IMAGE_BYTES = 2 * 1024 * 1024
+
+/** The longer side of such a smaller copy: twice the pixels of 80 columns. */
+const SMALL_SIDE = 1280
+
 /** The newest pictures kept; an older row draws without its picture. */
 const MAX_SHOTS = 200
 
-/** A picture ready to draw: the row's own PNG copy, its pixel size, and the path the model named. */
-type Shot = { png: string; size: Size; source: string }
+/** A picture ready to draw: the row's own PNG copy, its size in pixels and in bytes, and the path the model named. */
+type Shot = { png: string; size: Size; source: string; bytes: number }
 
 /** The box of cells a picture is drawn in. */
 type Box = { columns: number; rows: number }
@@ -44,9 +50,9 @@ type State = {
   grids: Map<string, { box: string; grid: string | undefined }>
   /** The directory the session started in, read before a Bash `cd` can move it. */
   root: string
-  /** The terminal takes the kitty graphics protocol, so the picture itself is drawn. */
-  graphics: boolean
-  /** The block characters of a terminal without it. */
+  /** How the terminal gets the picture itself. */
+  pixels: Pixels
+  /** The block characters where it gets none. */
   glyphs: Glyphs
   /** Counts the BMPs, so two drawings of one picture at a time never share a file. */
   bmps: number
@@ -64,6 +70,16 @@ function report($: EngineInterface, state: State, err: unknown): void {
   state.lastError = text
 }
 
+/** How this terminal gets the picture itself, from its environment. */
+async function readPixels($: EngineInterface): Promise<Pixels> {
+  return pixelsOf({
+    term: (await $.env.get('TERM')) ?? '',
+    program: (await $.env.get('TERM_PROGRAM')) ?? '',
+    version: (await $.env.get('TERM_PROGRAM_VERSION')) ?? '',
+    ssh: (await $.env.get('SSH_CONNECTION')) ?? '',
+  })
+}
+
 async function sips($: EngineInterface, argv: string[]): Promise<void> {
   const r = await $.process.run(['sips', ...argv], { timeoutMs: SIPS_MS })
   if (r.exitCode !== 0) throw new Error(`sips failed: ${(r.stderr || r.stdout).trim().slice(0, 200)}`)
@@ -78,7 +94,7 @@ async function headSize($: EngineInterface, path: string): Promise<Size | undefi
  * The tool row's own PNG copy of a picture under the temp directory. The row shows what the model looked
  * at then: the next screenshot is often saved over the same file, and a picture is deleted after use.
  */
-async function keepCopy($: EngineInterface, id: string, path: string): Promise<{ png: string; size: Size }> {
+async function keepCopy($: EngineInterface, state: State, id: string, path: string): Promise<Omit<Shot, 'source'>> {
   const png = `${await tempDir($)}/${copyName(id)}`
   // By its content: a tool saves a JPG under a `.png` name and the other way round, and the model reads both.
   if ((await headSize($, path)) !== undefined) await $.fs.copy(path, png)
@@ -86,15 +102,17 @@ async function keepCopy($: EngineInterface, id: string, path: string): Promise<{
   // sips ends well on an empty file and writes nothing.
   const size = (await $.fs.exists(png)) ? await headSize($, png) : undefined
   if (size === undefined) throw new Error(`${path} has no readable picture size`)
-  return { png, size }
+  const needsBytes = state.pixels === 'bytes' || state.pixels === 'fullscreen'
+  if (needsBytes && ((await $.fs.stat(png)).size ?? 0) > MAX_IMAGE_BYTES) await sips($, ['-Z', String(SMALL_SIDE), png])
+  return { png, size, bytes: (await $.fs.stat(png)).size ?? 0 }
 }
 
 /** The picture for an image file, or undefined when the path is not a file or was last written before `since`. */
-async function prepare($: EngineInterface, id: string, path: string, since: number): Promise<Shot | undefined> {
+async function prepare($: EngineInterface, state: State, id: string, path: string, since: number): Promise<Shot | undefined> {
   if (!(await $.fs.exists(path))) return undefined
   const st = await $.fs.stat(path)
   if (st.kind !== 'file' || st.mtimeMs < since) return undefined
-  return { ...(await keepCopy($, id, path)), source: path }
+  return { ...(await keepCopy($, state, id, path)), source: path }
 }
 
 /** The temp directory the mod writes its copies into, readable by the person alone. */
@@ -127,6 +145,22 @@ async function pixelsFor($: EngineInterface, state: State, shot: Shot, box: Box)
   return bmp
 }
 
+/** Whether this terminal draws the picture itself now. */
+const isDrawn = (pixels: Pixels, isFullscreen: boolean): boolean => pixels === 'file' || pixels === 'bytes' || (pixels === 'fullscreen' && isFullscreen)
+
+/** What `Image` draws the picture from, or undefined where block cells are drawn. */
+async function imageOf($: EngineInterface, state: State, shot: Shot, isFullscreen: boolean): Promise<ImageSource | undefined> {
+  if (!isDrawn(state.pixels, isFullscreen)) return undefined
+  if (state.pixels === 'file') return { file: shot.png, format: 'png' }
+  if (shot.bytes > MAX_IMAGE_BYTES) return undefined
+  try {
+    return { png: (await $.fs.read(shot.png, { as: 'bytes' })).base64 }
+  } catch (err) {
+    if (!isCut(errorText(err))) report($, state, err)
+    return undefined
+  }
+}
+
 /** The block cells for one picture at one box, kept while the picture is and until the box or the glyphs change. */
 async function gridFor($: EngineInterface, state: State, id: string, shot: Shot, box: Box, key: string): Promise<string | undefined> {
   const kept = state.grids.get(id)
@@ -150,7 +184,7 @@ async function gridFor($: EngineInterface, state: State, id: string, shot: Shot,
 async function remember($: EngineInterface, state: State, id: string, paths: readonly string[], base: string, since = 0): Promise<void> {
   try {
     for (const path of paths) {
-      const shot = await prepare($, id, absolute(path, base), since)
+      const shot = await prepare($, state, id, absolute(path, base), since)
       if (shot === undefined) continue
       state.shots.set(id, shot)
       if (state.shots.size > MAX_SHOTS) {
@@ -166,6 +200,9 @@ async function remember($: EngineInterface, state: State, id: string, paths: rea
   }
 }
 
+/** The box of a picture: at most 80 columns, and inside the view. */
+const boxFor = (size: Size, viewColumns = 84): Box => cells(size, Math.min(80, Math.max(10, viewColumns - 4)))
+
 const answered = (r: ToolCallResult): boolean => r.deny === undefined && r.isError !== true
 
 /** Stores the block characters and redraws; every grid is made again for the new family. */
@@ -175,7 +212,7 @@ async function setGlyphs($: EngineInterface, state: State, word: string): Promis
   state.glyphs = word
   $.ui.invalidate('ui.render')
   const { across, down } = GLYPHS[word]
-  return `glyphs ${word}: ${across}x${down} pixels a cell on a terminal without the kitty graphics protocol`
+  return `glyphs ${word}: ${across}x${down} pixels a cell where the terminal draws no picture itself`
 }
 
 /**
@@ -193,7 +230,14 @@ async function readSettings($: EngineInterface, state: State): Promise<boolean> 
   return state.enabled
 }
 
-async function runCommand($: EngineInterface, state: State, args: string): Promise<string> {
+/** How a picture is drawn in this terminal, for the status. */
+function drawingText(state: State, isFullscreen: boolean): string {
+  if (isDrawn(state.pixels, isFullscreen)) return 'this terminal draws the picture itself'
+  const why = state.pixels === 'fullscreen' ? 'this terminal draws the picture itself under /tui fullscreen only' : 'this terminal draws no picture itself'
+  return `${why}, so a picture is drawn as ${state.glyphs} block cells`
+}
+
+async function runCommand($: EngineInterface, state: State, args: string, isFullscreen: boolean): Promise<string> {
   const word = args.trim()
   await readSettings($, state)
   if (word === 'on' || word === 'off') {
@@ -203,12 +247,11 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
     return word === 'on' ? 'on: saved and read pictures draw under their tool row' : 'off: no picture is drawn'
   }
   if (word.startsWith('glyphs')) return setGlyphs($, state, word.slice('glyphs'.length).trim())
-  const how = state.graphics ? 'this terminal draws the picture itself' : `this terminal has no kitty graphics protocol, so a picture is drawn as ${state.glyphs} block cells`
-  return word === '' ? `${state.enabled ? 'on' : 'off'}; ${state.shots.size} picture(s) this session; ${how}` : USAGE
+  return word === '' ? `${state.enabled ? 'on' : 'off'}; ${state.shots.size} picture(s) this session; ${drawingText(state, isFullscreen)}` : USAGE
 }
 
 export const register: Register = on => {
-  const state: State = { shots: new Map(), enabled: true, grids: new Map(), root: '', graphics: false, glyphs: DEFAULT_GLYPHS, bmps: 0 }
+  const state: State = { shots: new Map(), enabled: true, grids: new Map(), root: '', pixels: 'none', glyphs: DEFAULT_GLYPHS, bmps: 0 }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
@@ -216,12 +259,12 @@ export const register: Register = on => {
     await readSettings($, state)
     // The start directory: a reload after a Bash cd starts the session in the shell's directory.
     state.root = await $.session.root()
-    state.graphics = hasGraphics((await $.env.get('TERM')) ?? '')
+    state.pixels = await readPixels($)
     return r
   })
 
   // The engine prints the plugin name in front of command text and log lines, so the texts do not repeat it.
-  on('command.run', { command: 'shot-inline' }, async ($, e) => ({ text: await runCommand($, state, String(e.args ?? '')) }))
+  on('command.run', { command: 'shot-inline' }, async ($, e) => ({ text: await runCommand($, state, String(e.args ?? ''), e.presentation.isFullscreen) }))
 
   on('tool.call', { tool: 'Read' }, async ($, e, next) => {
     const r = await next(e)
@@ -258,14 +301,15 @@ export const register: Register = on => {
     if (shot === undefined || e.surface !== 'terminal') return next(e)
     const drawn = await next(e)
     const { Box, Image, Raster } = $.ui.resolve(e)
-    const box = cells(shot.size, Math.min(80, Math.max(10, (e.viewport?.columns ?? 84) - 4)))
+    const box = boxFor(shot.size, e.viewport?.columns)
     const key = `${e.requestId}:${box.columns}x${box.rows}:${state.glyphs}`
-    const grid = state.graphics ? undefined : await gridFor($, state, e.requestId, shot, box, key)
+    const image = await imageOf($, state, shot, e.viewport?.isFullscreen === true)
+    const grid = image === undefined ? await gridFor($, state, e.requestId, shot, box, key) : undefined
     return (
       <Box flexDirection="column">
         {drawn}
         {grid === undefined
-          ? <Image source={{ file: shot.png, format: 'png' }} columns={box.columns} rows={box.rows} alt={`picture: ${shot.source}`} />
+          ? <Image source={image ?? { file: shot.png, format: 'png' }} columns={box.columns} rows={box.rows} alt={`picture: ${shot.source}`} />
           : <Raster key={key} columns={box.columns} rows={box.rows} cells={grid} />}
       </Box>
     )

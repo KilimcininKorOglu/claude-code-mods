@@ -101,7 +101,23 @@ export const copyName = (id: string): string => `${id.replace(/[^\w-]/g, '_').sl
  * in TERM only (measured): KITTY_WINDOW_ID and TERM_PROGRAM change nothing, and both leak into tmux and
  * into an editor started from such a terminal, where only the picture's path would be drawn.
  */
-export const hasGraphics = (term: string): boolean => term === 'xterm-kitty' || term === 'xterm-ghostty'
+const hasKitty = (term: string): boolean => term === 'xterm-kitty' || term === 'xterm-ghostty'
+
+/**
+ * How a terminal gets the picture itself: it opens the file, it takes the bytes, it takes the bytes in
+ * fullscreen rendering only, or not at all, and then block cells are drawn.
+ */
+export type Pixels = 'file' | 'bytes' | 'fullscreen' | 'none'
+
+export type TerminalEnv = { term: string; program: string; version: string; ssh: string }
+
+/** How this terminal gets the picture. Over ssh it cannot open a file of this machine. */
+export function pixelsOf(env: TerminalEnv): Pixels {
+  if (hasKitty(env.term)) return env.ssh === '' ? 'file' : 'bytes'
+  const [major = 0, minor = 0] = env.version.split('.').map(Number)
+  // iTerm2 takes pictures from 3.5 on. In tmux TERM_PROGRAM names tmux.
+  return env.program === 'iTerm.app' && (major > 3 || (major === 3 && minor >= 5)) ? 'fullscreen' : 'none'
+}
 
 /**
  * Whether an engine call failed because its dispatch was cut (a redraw drops the drawing under it), not
