@@ -682,6 +682,16 @@ describe('limit-watch', () => {
     expect(w.logs.filter(l => l.startsWith('cannot'))).toEqual([])
   })
 
+  test('a session with no first-party OAuth credential neither shows nor writes over the per-model limits of the account', async ($, on) => {
+    const shared = { at: T0 - 6 * 60_000, readAt: T0 - 6 * 60_000, limits: [{ kind: 'seven_day:Fable', percentUsed: 44, resetsAt: '2026-09-20T00:00:00Z' }] }
+    const w = world(on, { scoped: shared })
+    w.setLimits([fiveHour(23)])
+    await $.session.start(session)
+    expect(String((await $.tool.call({ tool: 'mcp__limit-watch__limits' } as never)).result)).not.toContain('Fable')
+    expect(w.logs.join()).not.toContain('Fable')
+    expect(w.store.scoped).toEqual(shared)
+  })
+
   test('a failed endpoint read other than a 429 is logged once, drops the per-model limit and keeps the others', async ($, on) => {
     const w = world(on)
     w.auth = { handle: 'h1', kind: 'bearer' }

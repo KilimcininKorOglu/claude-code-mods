@@ -202,13 +202,17 @@ async function clearDrawings($: EngineInterface, state: State): Promise<void> {
 }
 
 /**
- * Reads the per-model weekly limits from the usage endpoint. A session with no first-party OAuth
- * credential (an API key, a gateway, a third-party provider) has none to read.
+ * The handle of the session's first-party OAuth credential, or undefined when it has none (an API key, a
+ * gateway, a third-party provider). Asking makes no request.
  */
-async function fetchScoped($: EngineInterface): Promise<SessionRateLimit[]> {
+async function bearerHandle($: EngineInterface): Promise<string | undefined> {
   const auth = await $.session.authorize()
-  if (auth === null || auth.kind !== 'bearer') return []
-  const response = await $.http.fetch(USAGE_URL, { auth: auth.handle, headers: { 'anthropic-beta': USAGE_BETA } })
+  return auth?.kind === 'bearer' ? auth.handle : undefined
+}
+
+/** Reads the per-model weekly limits from the usage endpoint. */
+async function fetchScoped($: EngineInterface, auth: string): Promise<SessionRateLimit[]> {
+  const response = await $.http.fetch(USAGE_URL, { auth, headers: { 'anthropic-beta': USAGE_BETA } })
   if (!response.ok) throw new EndpointError(response.status, response.headers['retry-after'])
   const limits = scopedLimits(JSON.parse(response.text))
   if (limits === undefined) throw new Error('the answer has no limits list')
@@ -219,9 +223,15 @@ async function fetchScoped($: EngineInterface): Promise<SessionRateLimit[]> {
  * Reads the per-model limits again when `read` asks for it and the account's last read, shared through
  * the store, is old enough. Every sample first takes what the store holds, so a read another session
  * made, or one from before a reload, shows here without a request of its own. The attempt is stored
- * before the request goes, so the other sessions skip theirs.
+ * before the request goes, so the other sessions skip theirs. A session with no first-party credential
+ * neither takes the shared limits, which are another account's, nor writes over them.
  */
 async function refreshScoped($: EngineInterface, state: State, now: number, read: ScopedRead): Promise<void> {
+  const auth = await bearerHandle($)
+  if (auth === undefined) {
+    state.scoped = []
+    return
+  }
   const shared = parseScopedRecord(await $.store.get(SCOPED_KEY))
   if (shared !== undefined) {
     state.scoped = shared.limits
@@ -230,7 +240,7 @@ async function refreshScoped($: EngineInterface, state: State, now: number, read
   if (read === 'none' || !isScopedDue(shared, now, SCOPED_MS)) return
   await $.store.set(SCOPED_KEY, { ...shared, at: now, limits: state.scoped, until: undefined })
   try {
-    const limits = await fetchScoped($)
+    const limits = await fetchScoped($, auth)
     state.scoped = limits
     state.scopedReadAt = now
     state.scopedError = undefined
