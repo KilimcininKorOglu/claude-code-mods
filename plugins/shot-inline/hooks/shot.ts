@@ -103,6 +103,13 @@ export const copyName = (id: string): string => `${id.replace(/[^\w-]/g, '_').sl
  */
 export const hasGraphics = (term: string): boolean => term === 'xterm-kitty' || term === 'xterm-ghostty'
 
+/**
+ * Whether an engine call failed because its dispatch was cut (a redraw drops the drawing under it), not
+ * because the command failed. The engine's own time limit goes on after `aborted:` (`still running after
+ * <n>ms`), so a slow `sips` is never read as a cut.
+ */
+export const isCut = (message: string): boolean => /\) aborted$|The operation was aborted\.?$|user-cancel$/.test(message)
+
 /** Upper half block: the cell's top pixel is its foreground, its bottom pixel its background. */
 const UPPER_HALF = 0x2580
 

@@ -38,7 +38,7 @@ function bmp24(width: number, height: number): string {
  * Files on a fake disk, the commands run, the lines logged, and the store every window shares, which a
  * test writes as another window.
  */
-type World = { files: Map<string, { base64: string; size: number; mtimeMs?: number }>; argv: string[]; clock: ReturnType<typeof mock.clock>; logs: string[]; failNext: boolean; bmpFails?: boolean; reads: string[]; cwd: string; store: Map<string, unknown> }
+type World = { files: Map<string, { base64: string; size: number; mtimeMs?: number }>; argv: string[]; clock: ReturnType<typeof mock.clock>; logs: string[]; failNext: boolean; deny?: string; bmpFails?: boolean; reads: string[]; cwd: string; store: Map<string, unknown> }
 
 /** The time in every test world. */
 const NOW = 1_800_000_000_000
@@ -86,6 +86,7 @@ function world(on: On, graphics = true): World {
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('process.run', (_, e) => {
     w.argv.push(e.argv.join(' '))
+    if (w.deny !== undefined) return { deny: w.deny }
     if (w.failNext && e.argv[0] === 'sips') return { value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 1, stdout: '', stderr: 'sips: not found' } }
     const out = e.argv.includes('--out') ? (e.argv.at(-1) ?? '') : ''
     if (out.endsWith('.bmp')) w.files.set(out, { base64: bmp24(Number(e.argv[3] ?? 1), Number(e.argv[2] ?? 1)), size: 1 })
@@ -228,6 +229,18 @@ describe('shot-inline', () => {
     expect(bmps()).toBe(1)
     await w.clock.advance(30_000)
     expect(bmps()).toBe(0)
+  })
+
+  test('a sips past its time limit is said once and not started again at each redraw', async ($, on) => {
+    const w = world(on, false)
+    await started($)
+    await $.tool.call({ tool: 'Read', file_path: `${ROOT}/.playwright-mcp/shot.png`, tool_use_id: 's1' } as never)
+    w.deny = 'aborted: still running after 20000ms'
+    const before = w.argv.length
+    for (let i = 0; i < 3; i++) await (await row($, 's1')).unmount()
+    expect(w.argv.length - before).toBe(1)
+    expect(w.logs).toHaveLength(1)
+    expect(w.logs[0]).toContain('still running after 20000ms')
   })
 
   test('glyphs half keeps each pixel\'s own colour, and a bad family is refused', async ($, on) => {

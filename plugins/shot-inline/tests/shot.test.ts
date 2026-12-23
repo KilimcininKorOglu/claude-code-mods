@@ -1,6 +1,6 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 
-import { absolute, allBytes, base64, blockCells, cells, commandDir, commandImagePaths, copyName, halfBlocks, hasGraphics, headBytes, pngSize, quadrant, readBmp, screenshotPath, splitCell } from '../hooks/shot'
+import { absolute, allBytes, base64, blockCells, cells, commandDir, commandImagePaths, copyName, halfBlocks, hasGraphics, headBytes, isCut, pngSize, quadrant, readBmp, screenshotPath, splitCell } from '../hooks/shot'
 
 tier('user')
 
@@ -79,6 +79,12 @@ describe('shot', () => {
     expect(hasGraphics('xterm-kitty')).toBe(true)
     expect(hasGraphics('xterm-ghostty')).toBe(true)
     for (const term of ['xterm-256color', 'tmux-256color', 'screen', '']) expect(hasGraphics(term), term).toBe(false)
+  })
+
+  test('tells a cut dispatch from a time limit', async () => {
+    expect(isCut('shot-inline: $.process.run(sips) aborted')).toBe(true)
+    expect(isCut('shot-inline: $.process.run(sips) aborted: still running after 20000ms')).toBe(false)
+    expect(isCut('sips failed: /tmp/aborted.png')).toBe(false)
   })
 
   test('reads a BMP header and reads a pixel from its rows', async () => {

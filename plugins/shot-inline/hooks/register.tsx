@@ -1,5 +1,5 @@
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
-import { absolute, allBytes, blockCells, cells, commandDir, commandImagePaths, copyName, GLYPHS, hasGraphics, isGlyphs, isImagePath, pngSize, readBmp, screenshotPath, type Bitmap, type Glyphs, type Size } from './shot'
+import { absolute, allBytes, blockCells, cells, commandDir, commandImagePaths, copyName, GLYPHS, hasGraphics, isCut, isGlyphs, isImagePath, pngSize, readBmp, screenshotPath, type Bitmap, type Glyphs, type Size } from './shot'
 
 const ENABLED_KEY = 'enabled'
 const GLYPHS_KEY = 'glyphs'
@@ -39,8 +39,9 @@ type State = {
   /**
    * The block cells of each picture at the newest box it was drawn in, keyed by the tool row: one
    * grid per picture, dropped with its picture, so a resize replaces a grid instead of adding one.
+   * Without a grid the drawing failed at that box, and a redraw does not try it again.
    */
-  grids: Map<string, { box: string; grid: string }>
+  grids: Map<string, { box: string; grid: string | undefined }>
   /** The directory the session started in, read before a Bash `cd` can move it. */
   root: string
   /** The terminal takes the kitty graphics protocol, so the picture itself is drawn. */
@@ -135,8 +136,9 @@ async function gridFor($: EngineInterface, state: State, id: string, shot: Shot,
     state.grids.set(id, { box: key, grid })
     return grid
   } catch (err) {
-    // A redraw drops the dispatch under it, so the work of the old one is not a failure.
-    if (!/\baborted\b/.test(errorText(err))) report($, state, err)
+    if (isCut(errorText(err))) return undefined
+    state.grids.set(id, { box: key, grid: undefined })
+    report($, state, err)
     return undefined
   }
 }
