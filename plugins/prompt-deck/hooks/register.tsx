@@ -126,7 +126,7 @@ async function removeCommand($: EngineInterface, state: State, arg: string): Pro
   if (!/^\d+$/.test(arg) || rest === undefined) return `no prompt at ${arg || '?'}; /prompt-deck list names the numbers`
   if (rest.pins.length !== state.pins.length) await savePins($, state, rest.pins)
   await saveCounts($, state, rest.counts)
-  return `removed; ${rest.pins.length + Object.keys(rest.counts).length} prompt(s) left`
+  return `removed "${rest.text}"; ${rest.pins.length + Object.keys(rest.counts).length} prompt(s) left`
 }
 
 async function clearCommand($: EngineInterface, state: State): Promise<string> {

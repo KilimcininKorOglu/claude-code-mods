@@ -130,7 +130,7 @@ describe('prompt-deck', () => {
     await started($)
     for (let i = 0; i < 3; i++) await $.prompt.submit(typed('a'))
     for (let i = 0; i < 4; i++) await $.prompt.submit(typed('b'))
-    expect((await $.command.run(run('remove 1'))).text).toBe('removed; 1 prompt(s) left')
+    expect((await $.command.run(run('remove 1'))).text).toBe('removed "b"; 1 prompt(s) left')
     const kept = structuredClone(w.store)
     for (const args of ['clear 1', 'off 1', 'on x', 'list a']) expect((await $.command.run(run(args))).text, args).toContain('expects nothing')
     expect((await $.command.run(run('remove 1 2'))).text).toBe('no prompt at 1 2; /prompt-deck list names the numbers')
@@ -159,7 +159,7 @@ describe('prompt-deck', () => {
     await ui.press({ key: 'deck:1' })
     await w.clock.settle()
     expect(w.entered.at(-1)?.text).toBe(long)
-    expect((await $.command.run(run('remove 1'))).text).toBe('removed; 1 prompt(s) left')
+    expect((await $.command.run(run('remove 1'))).text).toBe(`removed "${long}"; 1 prompt(s) left`)
     expect(w.store['pins:/Users/u/app']).toEqual([])
   })
 

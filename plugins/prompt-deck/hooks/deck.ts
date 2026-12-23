@@ -127,11 +127,12 @@ export function listText(counts: Counts, pins: readonly string[] = []): string {
   return all.map((t, i) => `${i + 1}. ${t} ${pins.includes(t) ? '(pinned)' : `(${counts[t]?.n ?? 0})`}`).join('\n')
 }
 
-/** The deck without the prompt at 1-based place `place` of the `/prompt-deck` list, or undefined for no such place. */
-export function removeAt(counts: Counts, pins: readonly string[], place: number): { counts: Counts; pins: string[] } | undefined {
+/** The prompt at 1-based place `place` of the `/prompt-deck` list and the deck without it, or undefined for no such place. */
+export function removeAt(counts: Counts, pins: readonly string[], place: number): { text: string; counts: Counts; pins: string[] } | undefined {
   const text = listed(counts, pins)[place - 1]
   if (text === undefined) return undefined
   return {
+    text,
     counts: Object.fromEntries(Object.entries(counts).filter(([t]) => t !== text)),
     pins: pins.filter(p => p !== text),
   }
