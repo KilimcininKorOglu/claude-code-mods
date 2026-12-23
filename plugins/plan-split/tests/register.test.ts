@@ -308,6 +308,23 @@ describe('plan-split', () => {
     await $.command.run(run(''))
     expect(p.sections.at(-1)).toEqual(['plan · claude-fable-5-1[1m]', 'plan haiku · code opus'])
   })
+
+  withSidebar('off drops a section drawn before a hooks reload', async ($, on) => {
+    world(on)
+    const p = pane(on)
+    // A reloaded module starts with a fresh state, while the pane still holds the section the old one drew.
+    await started($)
+    await $.command.run(run('off'))
+    expect(p.cleared).toEqual(['models'])
+  })
+
+  withSidebar('a hooks reload that finds the mod off drops the section drawn before it', async ($, on) => {
+    world(on, { enabled: false })
+    const p = pane(on)
+    await started($)
+    expect(p.cleared).toEqual(['models'])
+    expect(p.sections).toEqual([])
+  })
 })
 
 describe('the planla trigger (a prompt that starts with the word planla enters plan mode)', () => {

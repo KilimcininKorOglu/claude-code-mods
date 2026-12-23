@@ -54,11 +54,13 @@ async function draw($: EngineInterface, state: State, log?: string): Promise<voi
   await toPerson($, state, sectionLines(state.route, state.mode, state.model), log)
 }
 
-/** Drops the section and the conversation's mode and model, when the mod is turned off or a new conversation begins. */
+/**
+ * Drops the section and the conversation's mode and model, when the mod is turned off or a new conversation
+ * begins. It clears a section drawn before a hooks reload too, which `inSidebar` forgot.
+ */
 async function dropSection($: EngineInterface, state: State): Promise<void> {
   state.model = undefined
   state.mode = undefined
-  if (!state.inSidebar) return
   state.inSidebar = false
   try {
     await $.sidebar.clear(SECTION)
@@ -186,6 +188,8 @@ export const register: Register = on => {
       argumentHint: '[on | off | plan <model> | code <model>]',
     })
     await readSettings($, state)
+    // A section the module before a hooks reload drew stands while another window has turned the mod off.
+    if (!state.enabled) await dropSection($, state)
     return r
   })
 
@@ -193,7 +197,7 @@ export const register: Register = on => {
   // before and must not reach the new one. A compaction is the same conversation, so it keeps them. A hooks
   // reload arrives as a fresh module with a fresh state, so it needs no reset here.
   on('classic.SessionStart', async ($, e, next) => {
-    if (e.source === 'clear' || e.source === 'resume' || e.source === 'fork') await dropSection($, state)
+    if (state.enabled && (e.source === 'clear' || e.source === 'resume' || e.source === 'fork')) await dropSection($, state)
     return next(e)
   })
 
