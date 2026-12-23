@@ -151,9 +151,12 @@ export function versionOf(text: string): string | undefined {
   return safeVersion((JSON.parse(text) as { version?: unknown }).version)
 }
 
-/** The numbers and words of a version, so `0.10.0` sorts after `0.9.0`; what stands after a `+` does not decide. */
+/**
+ * The numbers and words of a version, so `0.10.0` sorts after `0.9.0`; a leading `v` and what stands after
+ * a `+` do not decide.
+ */
 function parts(version: string): (number | string)[] {
-  return version.replace(/\+.*$/, '').split(/[.-]/).map(p => (/^\d+$/.test(p) ? Number(p) : p))
+  return version.replace(/^v(?=\d)/, '').replace(/\+.*$/, '').split(/[.-]/).map(p => (/^\d+$/.test(p) ? Number(p) : p))
 }
 
 /** Whether part `one` is above part `two`: a word is a pre-release, so it is below every number. */
