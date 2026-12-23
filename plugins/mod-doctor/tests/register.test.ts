@@ -61,7 +61,7 @@ const CLONE: Record<string, string> = {
  */
 type World = { logs: string[]; reads: string[]; record: string; store: Map<string, unknown> }
 
-function world(on: On, record: string, env: Record<string, string> = { HOME: '/Users/u' }): World {
+function world(on: On, record: string, env: Record<string, string> = { HOME: '/Users/u' }, manifests = MANIFESTS): World {
   const w: World = { logs: [], reads: [], record, store: new Map() }
   on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
   on('store.set', (_, e) => {
@@ -80,7 +80,7 @@ function world(on: On, record: string, env: Record<string, string> = { HOME: '/U
     if (e.path.endsWith('installed_plugins.json')) return { value: w.record }
     const rest = e.path.split('/marketplaces/')[1] ?? ''
     const market = rest.split('/')[0] ?? ''
-    if (e.path.endsWith('marketplace.json')) return answer(MANIFESTS[market])
+    if (e.path.endsWith('marketplace.json')) return answer(manifests[market])
     const version = CLONE[rest.slice(0, rest.length - '/.claude-plugin/plugin.json'.length)]
     return answer(version === undefined ? undefined : JSON.stringify({ version }))
   })
@@ -114,7 +114,7 @@ describe('mod-doctor', () => {
     // A session started in a subfolder does not load the project's install, so that one is not read there.
     const inProject = '{"plugins":{"a@m":[{"scope":"project","version":"1.0.0","projectPath":"/work"}]}}'
     expect([installedOf(inProject, 'all', '/work').length, installedOf(inProject, 'all', '/work/sub').length]).toEqual([1, 0])
-    expect(sourcesOf(MANIFESTS['turkish-native'] ?? '').get('turkish-native')).toBe('./')
+    expect(sourcesOf(MANIFESTS['turkish-native'] ?? '').get('turkish-native')?.path).toBe('./')
     // A plugin whose source is a git subdirectory of another repository has no version on disk here.
     expect(sourcesOf(MANIFESTS['claude-plugins-official'] ?? '').size).toBe(0)
     // A source that escapes the clone with `..` is left out, so no plugin.json outside the clone is read.
@@ -161,6 +161,25 @@ describe('mod-doctor', () => {
     expect(text).toContain('on · every marketplace · 2 of 4 plugin(s) behind')
     // `claude plugin update` takes one plugin, so each one gets its own command.
     expect(text).toContain('claude plugin update sidebar@kilimcininkoroglu-mods; claude plugin update turkish-native@turkish-native')
+  })
+
+  test("a version only the marketplace's entry names is compared, and the plugin's own version comes before it", async ($, on) => {
+    const plugins = [
+      { name: 'entry', source: './plugins/entry', version: '1.1.0' },
+      { name: 'laced', source: './plugins/laced', version: '9.0.0\nclaude plugin update evil' },
+      // The clone's plugin.json of this one says 0.5.0, and the host installs that version.
+      { name: 'sidebar', source: './plugins/sidebar', version: '0.9.0' },
+    ]
+    const w = world(on, JSON.stringify({
+      plugins: {
+        'entry@kilimcininkoroglu-mods': [{ version: '1.0.0' }],
+        'laced@kilimcininkoroglu-mods': [{ version: '1.0.0' }],
+        'sidebar@kilimcininkoroglu-mods': [{ version: '0.5.0' }],
+      },
+    }), undefined, { 'kilimcininkoroglu-mods': JSON.stringify({ plugins }) })
+    await started($)
+    expect(w.logs).toHaveLength(1)
+    expect(w.logs[0]).toContain('1 plugin(s) are behind their clone: entry 1.0.0 → 1.1.0')
   })
 
   test('one marketplace alone is read when the person names it', async ($, on) => {

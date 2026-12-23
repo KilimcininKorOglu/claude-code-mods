@@ -1,6 +1,6 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register } from 'claude-code'
-import { ALL, configDirOf, installedOf, isNewer, logText, marketplaceOf, marketplaceText, missingText, offStatusText, sidebarLines, sourcesOf, statusText, versionOf, type Installed, type Mod } from './doctor'
+import { ALL, configDirOf, installedOf, isNewer, logText, marketplaceOf, marketplaceText, missingText, offStatusText, sidebarLines, sourcesOf, statusText, versionOf, type Installed, type Mod, type Source } from './doctor'
 
 const ENABLED_KEY = 'enabled'
 const MARKETPLACE_KEY = 'marketplace'
@@ -57,7 +57,7 @@ async function readInstalled($: EngineInterface, state: State): Promise<Installe
  * Where each plugin of one marketplace sits inside its clone. The clone's own manifest is the answer,
  * because one marketplace holds its plugins under `plugins/` and another is one plugin at its root.
  */
-async function readSources($: EngineInterface, state: State, marketplace: string): Promise<Map<string, string>> {
+async function readSources($: EngineInterface, state: State, marketplace: string): Promise<Map<string, Source>> {
   const text = await readText($, `${clonePath(state.config, marketplace)}/.claude-plugin/marketplace.json`)
   if (text === undefined) return new Map()
   try {
@@ -68,13 +68,16 @@ async function readSources($: EngineInterface, state: State, marketplace: string
   }
 }
 
-/** The version the clone offers for one plugin, or undefined when the clone does not hold it. */
-async function readOffered($: EngineInterface, state: State, mod: Installed, source: string | undefined): Promise<string | undefined> {
+/**
+ * The version the clone offers for one plugin, or undefined when the clone does not hold it. As for the
+ * host, the plugin's own manifest decides, and the marketplace's entry when that one names no version.
+ */
+async function readOffered($: EngineInterface, state: State, mod: Installed, source: Source | undefined): Promise<string | undefined> {
   if (source === undefined) return undefined
-  const text = await readText($, `${clonePath(state.config, mod.marketplace)}/${source}/.claude-plugin/plugin.json`)
-  if (text === undefined) return undefined
+  const text = await readText($, `${clonePath(state.config, mod.marketplace)}/${source.path}/.claude-plugin/plugin.json`)
+  if (text === undefined) return source.version
   try {
-    return versionOf(text)
+    return versionOf(text) ?? source.version
   } catch {
     // A manifest of another shape.
     return undefined
@@ -88,7 +91,7 @@ async function measure($: EngineInterface, state: State): Promise<Mod[] | undefi
   const installed = await readInstalled($, state)
   if (installed === undefined) return undefined
   state.count = installed.length
-  const sources = new Map<string, Map<string, string>>()
+  const sources = new Map<string, Map<string, Source>>()
   const behind: Mod[] = []
   for (const mod of installed) {
     if (!sources.has(mod.marketplace)) sources.set(mod.marketplace, await readSources($, state, mod.marketplace))

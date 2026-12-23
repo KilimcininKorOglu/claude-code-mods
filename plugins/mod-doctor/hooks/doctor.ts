@@ -112,20 +112,28 @@ function isSafeSource(source: string): boolean {
   return !source.split('/').includes('..')
 }
 
+/** Where a plugin sits inside its clone, and the version the marketplace's own entry names for it. */
+export type Source = { path: string; version: string | undefined }
+
 /**
  * Where each plugin of one marketplace sits inside its clone, from that marketplace's own manifest. A
  * plugin whose source is not a path in the clone (a git subdirectory of another repository, or one that
  * escapes the clone with `..` or an absolute path) is left out, because its version is not on disk here.
  */
-export function sourcesOf(text: string): Map<string, string> {
+export function sourcesOf(text: string): Map<string, Source> {
   const read = (JSON.parse(text) as { plugins?: unknown }).plugins
-  const out = new Map<string, string>()
+  const out = new Map<string, Source>()
   if (!Array.isArray(read)) return out
   for (const one of read) {
-    const { name, source } = (one ?? {}) as { name?: unknown; source?: unknown }
-    if (typeof name === 'string' && typeof source === 'string' && isSafeSource(source)) out.set(name, source)
+    const { name, source, version } = (one ?? {}) as { name?: unknown; source?: unknown; version?: unknown }
+    if (typeof name === 'string' && typeof source === 'string' && isSafeSource(source)) out.set(name, { path: source, version: safeVersion(version) })
   }
   return out
+}
+
+/** A version read from a file, or undefined for a value that is not one. */
+function safeVersion(version: unknown): string | undefined {
+  return typeof version === 'string' && isSafeVersion(version) ? version : undefined
 }
 
 /**
@@ -133,8 +141,7 @@ export function sourcesOf(text: string): Map<string, string> {
  * is not a version, so a value laced with a newline never reaches the displayed update command.
  */
 export function versionOf(text: string): string | undefined {
-  const version = (JSON.parse(text) as { version?: unknown }).version
-  return typeof version === 'string' && isSafeVersion(version) ? version : undefined
+  return safeVersion((JSON.parse(text) as { version?: unknown }).version)
 }
 
 /** The numbers of a version, so `0.10.0` sorts after `0.9.0` and a suffix does not decide. */
