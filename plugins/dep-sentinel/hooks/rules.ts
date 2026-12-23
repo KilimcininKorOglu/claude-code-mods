@@ -222,9 +222,20 @@ export function failureLines(failures: readonly Failure[]): Line[] {
   return failures.map(f => partsLine([part(f.name, 'error'), part(` (${f.why})`, 'dim')]))
 }
 
-/** One sidebar line per package installed unchecked on request: yellow, because the person asked for it. */
-export function skippedLines(names: readonly string[]): Line[] {
-  return names.map(text => ({ text, kind: 'warn' }))
+/** A package installed on request whatever the check says: the vulnerability OSV.dev lists for it, or why it was not checked. */
+export type Skipped = { name: string; vuln?: Reason; why?: string }
+
+/** One line per package installed on request: its known vulnerability, else its name yellow, because the person asked for it. */
+export function skippedLines(packages: readonly Skipped[]): Line[] {
+  return packages.map(({ name, vuln, why }) => {
+    if (vuln !== undefined) return partsLine(vuln)
+    return why === undefined ? { text: name, kind: 'warn' } : partsLine([part(name, 'warn'), part(` (not checked: ${why})`, 'dim')])
+  })
+}
+
+/** The note the model reads after an install the skip prefix let through although OSV.dev lists a vulnerability. */
+export function skippedNote(vulns: readonly string[]): string {
+  return `dep-sentinel: the DEP_SENTINEL_SKIP=1 prefix let this install run, and OSV.dev knows a problem with it: ${vulns.join(' · ')}. Tell the user.`
 }
 
 /** One sidebar line per reason, each coloured by its parts. */

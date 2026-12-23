@@ -22,6 +22,7 @@ import {
   reasonLines,
   registryReasonParts,
   skippedLines,
+  skippedNote,
   targetVersion,
   textOf,
   uncheckedLog,
@@ -44,8 +45,8 @@ const HEADERS = { 'User-Agent': 'dep-sentinel (Claude Code mod; github.com/Kilim
 /** A Go install names a package; its module is the path or one of its parents, of which this many are asked for. */
 const GO_PARENT_TRIES = 16
 
-/** One package's check: reasons to stop it, or why it could not be checked. */
-type Outcome = { reasons: Reason[]; failure?: Failure }
+/** One package's check: reasons to stop it, the known vulnerability among them, or why it could not be checked. */
+type Outcome = { reasons: Reason[]; vuln?: Reason; failure?: Failure }
 
 /**
  * The on/off setting and the mode as the store held them at the last read, and the packages an earlier
@@ -196,7 +197,7 @@ async function checkOne($: EngineInterface, p: Install, now: number): Promise<Ou
     // A package of the registry the command names is private to it: the public one has nothing to say about it.
     if (info === undefined) return { reasons: p.elsewhere === true ? [] : [missingReason(p)] }
     const vuln = await osvCheck($, p, info)
-    return { reasons: [...registryReasonParts(p, info, now), ...(vuln === undefined ? [] : [vuln])] }
+    return { reasons: [...registryReasonParts(p, info, now), ...(vuln === undefined ? [] : [vuln])], vuln }
   } catch (err) {
     return { reasons: [], failure: { name: p.name, why: errorText(err) } }
   }
@@ -339,18 +340,25 @@ async function ranUnchecked($: EngineInterface, state: State, installs: readonly
   return { ...r, context: [...(r.context ?? []), uncheckedNote(texts)] }
 }
 
-/** Runs an install the DEP_SENTINEL_SKIP=1 prefix leaves unchecked, and tells the person which packages it brought. */
+/**
+ * Runs an install the DEP_SENTINEL_SKIP=1 prefix lets through, and checks its packages beside it, so nothing
+ * stops the install and it waits for no check. The person reads which packages it brought, and the person and
+ * the model read a known vulnerability of one. The other reasons stay unsaid, because the prefix answers them,
+ * and a package that was not checked opens no finding.
+ */
 async function runSkipped($: EngineInterface, state: State, plan: Plan, run: () => Promise<ToolCallResult>): Promise<ToolCallResult> {
-  const r = await run()
-  const names = plan.installs.map(p => p.name)
-  if (r.deny === undefined && state.enabled) await toPerson($, 'skipped', 'installs skipped on request', skippedLines(names), `skipped on request: ${names.join(', ')}`)
-  return r
+  const now = await $.clock.now()
+  const [r, outcomes] = await Promise.all([run(), checkAll($, plan.installs, now)])
+  if (r.deny !== undefined || !state.enabled) return r
+  const lines = skippedLines(plan.installs.map((p, i) => ({ name: p.name, vuln: outcomes[i]?.vuln, why: outcomes[i]?.failure?.why })))
+  await toPerson($, 'skipped', 'installs skipped on request', lines, `skipped on request: ${lines.map(l => l.text).join(' · ')}`)
+  const vulns = outcomes.flatMap(o => (o.vuln === undefined ? [] : [textOf(o.vuln)]))
+  return vulns.length === 0 ? r : { ...r, context: [...(r.context ?? []), skippedNote(vulns)] }
 }
 
 /**
  * Checks an install before it runs: a reason stops it, and a package the registry or OSV.dev did not answer
- * for runs unchecked and stays open. A skip on request is logged and runs. A mod turned off while the check
- * ran stops nothing.
+ * for runs unchecked and stays open. A mod turned off while the check ran stops nothing.
  */
 async function checkInstall($: EngineInterface, state: State, plan: Plan, run: () => Promise<ToolCallResult>): Promise<ToolCallResult> {
   if (plan.skipped) return runSkipped($, state, plan, run)

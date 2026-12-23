@@ -125,7 +125,7 @@ describe('rules', () => {
     expect(failureLines([{ name: 'lodash', why: 'api.osv.dev answered HTTP 503' }])).toEqual([
       { text: 'lodash (api.osv.dev answered HTTP 503)', parts: [{ text: 'lodash', kind: 'error' }, { text: ' (api.osv.dev answered HTTP 503)', kind: 'dim' }] },
     ])
-    expect(skippedLines(['lodash'])).toEqual([{ text: 'lodash', kind: 'warn' }])
+    expect(skippedLines([{ name: 'lodash' }])).toEqual([{ text: 'lodash', kind: 'warn' }])
   })
 
   // The gate has no exception (README: "There is no bypass"): a commit, push or merge that only asks git stops

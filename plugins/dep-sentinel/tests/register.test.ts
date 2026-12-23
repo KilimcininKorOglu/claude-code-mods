@@ -209,7 +209,8 @@ describe('dep-sentinel', () => {
     await $.tool.call({ tool: 'Bash', command: 'npm i lodash' })
     await $.tool.call({ tool: 'Bash', command: 'DEP_SENTINEL_SKIP=1 npm i lodash@4.17.15' })
     expect(bar.sections.map(s => s.key)).toEqual(['unchecked', 'skipped'])
-    expect(bar.sections[1]?.lines).toEqual(['lodash'])
+    expect(bar.sections[1]?.lines).toHaveLength(1)
+    expect(bar.sections[1]?.lines[0]).toMatch(/^lodash \(not checked: .+\)$/)
     expect(w.logs).toEqual([])
   })
 
@@ -293,7 +294,42 @@ describe('dep-sentinel', () => {
     expect(deep.context?.[0]).toContain('none of its first 16 parent paths is a module')
   })
 
-  test('a network failure lets the install run with a note; the skip prefix and off check nothing', async ($, on) => {
+  // The prefix says the person wants exactly this package. It runs, and a known vulnerability of it is still said.
+  test('an install the skip prefix lets through runs, and its known vulnerability is told to the person and the model', async ($, on) => {
+    const w = world(on)
+    w.osv = OSV_BAD
+    const found = 'lodash@4.17.15 has 1 known vulnerability(ies) on OSV.dev: GHSA-29mw-wpgm-hmr9; fixed in 4.17.21'
+    const skip = (packages: string) => $.tool.call({ tool: 'Bash', command: `DEP_SENTINEL_SKIP=1 npm i ${packages}` })
+    const r = await skip('lodash@4.17.15')
+    expect(r.result).toBe('ok')
+    expect(r.context).toHaveLength(1)
+    expect(r.context?.[0]).toContain(found)
+    // The old pin is what the prefix asks for, so nobody reads it as a reason again.
+    expect(w.logs).toEqual([`skipped on request: ${found}`])
+    w.osv = {}
+    expect(await skip('lodash@4.17.15 no-such-package-x')).toEqual({ result: 'ok' })
+    expect(w.logs.at(-1)).toBe('skipped on request: lodash · no-such-package-x')
+    w.down = true
+    expect(await skip('lodash@4.17.15')).toEqual({ result: 'ok' })
+    expect(w.logs.at(-1)).toMatch(/^skipped on request: lodash \(not checked: .+\)$/)
+    expect((await $.command.run(run(''))).text).toContain('no package is open')
+    expect(w.ran).toHaveLength(3)
+  })
+
+  // AGENTS.md rule 1, and an install stopped beneath the mod brought no package.
+  test('a skipped install says nothing when it was stopped beneath the mod or the mod was turned off meanwhile', async ($, on) => {
+    const w = world(on)
+    w.osv = OSV_BAD
+    const skip = () => $.tool.call({ tool: 'Bash', command: 'DEP_SENTINEL_SKIP=1 npm i lodash@4.17.15' })
+    w.bashAnswer = { deny: 'stopped by another mod' }
+    expect(await skip()).toEqual({ deny: 'stopped by another mod' })
+    w.bashAnswer = undefined
+    w.whileAsked = () => $.command.run(run('off'))
+    expect(await skip()).toEqual({ result: 'ok' })
+    expect(w.logs).toEqual([])
+  })
+
+  test('a network failure lets the install run with a note, and off checks nothing', async ($, on) => {
     const w = world(on)
     w.down = true
     const r = await $.tool.call({ tool: 'Bash', command: 'npm i lodash' })
@@ -301,12 +337,12 @@ describe('dep-sentinel', () => {
     expect(r.context?.[0]).toMatch(/^dep-sentinel could not check every package, so the install ran unchecked for: lodash \(.+\)\. Tell the user\.$/)
     expect(w.logs[0]).toMatch(/^the install ran unchecked for: lodash \(.+\)$/)
     w.asked = []
-    await $.tool.call({ tool: 'Bash', command: 'DEP_SENTINEL_SKIP=1 npm i lodash@4.17.15' })
-    expect(w.logs.slice(1)).toEqual(['skipped on request: lodash'])
     expect((await $.command.run(run('off'))).text).toBe('off: installs run unchecked')
     await $.tool.call({ tool: 'Bash', command: 'npm i lodash@4.17.15' })
+    await $.tool.call({ tool: 'Bash', command: 'DEP_SENTINEL_SKIP=1 npm i lodash@4.17.15' })
     expect(w.asked).toEqual([])
-    expect(w.ran).toEqual(['npm i lodash', 'DEP_SENTINEL_SKIP=1 npm i lodash@4.17.15', 'npm i lodash@4.17.15'])
+    expect(w.logs).toHaveLength(1)
+    expect(w.ran).toEqual(['npm i lodash', 'npm i lodash@4.17.15', 'DEP_SENTINEL_SKIP=1 npm i lodash@4.17.15'])
     expect((await $.command.run(run('x'))).text).toBe('expects nothing (the status), on, off or mode note | deny')
   })
 
