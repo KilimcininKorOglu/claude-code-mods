@@ -24,7 +24,14 @@ const turn = (answer: string): TurnCompleteInput => ({ answer, durationMs: 10, i
  * meets: `slow` is one the engine cut at its time limit; `store` is the store every window shares, which a
  * test writes as another window.
  */
-type World = { argv: string[]; cwds: (string | undefined)[]; written: Map<string, string>; logs: string[]; mmdc: 'found' | 'missing' | 'slow'; browser?: 'none'; onRun?: (argv: readonly string[]) => Promise<void>; clock: MockClock; store: Map<string, unknown> }
+type World = { argv: string[]; cwds: (string | undefined)[]; written: Map<string, string>; logs: string[]; mmdc: 'found' | keyof typeof NOT_RUN; browser?: 'none'; onRun?: (argv: readonly string[]) => Promise<void>; clock: MockClock; store: Map<string, unknown> }
+
+/** The engine's words for a run that did not happen. */
+const NOT_RUN = {
+  missing: 'failed to start: ENOENT: Executable not found in $PATH: "mmdc"',
+  slow: 'aborted: still running after 20000ms',
+  'no directory': "failed to start: ENOENT: no such file or directory, posix_spawn 'mmdc'",
+}
 
 /** What mmdc prints for a render that fails, or nothing: no browser, or a block that ends in an open arrow. */
 function renderError(w: World, input: string): string {
@@ -50,7 +57,7 @@ function world(on: On): World {
     w.argv.push(e.argv.join(' '))
     w.cwds.push(e.init?.cwd)
     await w.onRun?.(e.argv)
-    if (w.mmdc !== 'found') return { deny: w.mmdc === 'missing' ? 'failed to start: ENOENT: Executable not found in $PATH: "mmdc"' : 'aborted: still running after 20000ms' }
+    if (w.mmdc !== 'found') return { deny: NOT_RUN[w.mmdc] }
     const stderr = e.argv.includes('-i') ? renderError(w, e.argv[2] ?? '') : ''
     return { value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: stderr === '' ? 0 : 1, stdout: '', stderr } }
   })
@@ -194,6 +201,17 @@ describe('diagram-render', () => {
     await $.turn.complete(turn('no diagram here'))
     await w.clock.settle()
     expect((await $.command.run(run(''))).text).toBe('on; mmdc found; 0 rendered, 0 failed this session')
+  })
+
+  test('a mod directory that is gone is not called a missing mmdc', async ($, on) => {
+    const w = world(on)
+    w.mmdc = 'no directory'
+    await started($)
+    await $.turn.complete(turn(GOOD))
+    await w.clock.settle()
+    expect(w.logs).toHaveLength(1)
+    expect(w.logs[0]).toContain('no such file or directory')
+    expect(w.logs[0]).not.toContain('not installed')
   })
 
   test('an mmdc cut at its time limit is not called missing, and the diagram comes at the next turn end', async ($, on) => {

@@ -67,7 +67,8 @@ async function mmdcReady($: EngineInterface, state: State): Promise<boolean> {
   const failure = await runMmdc($, ['--version'], CHECK_TIMEOUT_MS).then(r => (r.exitCode === 0 ? undefined : failureLine(`${r.stderr}\n${r.stdout}`)), errorText)
   if (!state.enabled) return false
   if (failure === undefined) state.mmdc = 'found'
-  else if (failure.includes('ENOENT')) stop($, state, 'missing', INSTALL_HINT)
+  // A working directory that is gone fails with ENOENT too.
+  else if (failure.includes('Executable not found')) stop($, state, 'missing', INSTALL_HINT)
   else if (state.unanswered !== failure) {
     state.unanswered = failure
     $.ui.log(`mmdc did not answer, so the diagrams wait for the next turn's end: ${failure}`)
