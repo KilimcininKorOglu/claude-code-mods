@@ -151,6 +151,14 @@ describe('shot-inline', () => {
     expect((await (await row($, 'b2')).find({ type: 'Image' }))?.props.alt).toBe(`picture: ${ROOT}/new.png`)
   })
 
+  test('a picture a command wrote after its own cd is read there', async ($, on) => {
+    const w = world(on)
+    w.files.set(`${ROOT}/docs/new.png`, { base64: pngHead(16, 16), size: 90, mtimeMs: NOW })
+    await started($)
+    await $.tool.call({ tool: 'Bash', command: 'cd docs && screencapture new.png', tool_use_id: 'b3' } as never)
+    expect((await (await row($, 'b3')).find({ type: 'Image' }))?.props.alt).toBe(`picture: ${ROOT}/docs/new.png`)
+  })
+
   test('a terminal without the kitty protocol draws the picture as quadrant cells, made once per box', async ($, on) => {
     const w = world(on, false)
     w.files.set(`${ROOT}/tiny.png`, { base64: pngHead(16, 16), size: 90 })

@@ -1,5 +1,5 @@
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
-import { absolute, allBytes, blockCells, bmpName, cells, commandImagePaths, copyName, GLYPHS, hasGraphics, isGlyphs, isImagePath, isPng, pngSize, readBmp, screenshotPath, sipsSize, type Glyphs, type Size } from './shot'
+import { absolute, allBytes, blockCells, bmpName, cells, commandDir, commandImagePaths, copyName, GLYPHS, hasGraphics, isGlyphs, isImagePath, isPng, pngSize, readBmp, screenshotPath, sipsSize, type Glyphs, type Size } from './shot'
 
 const ENABLED_KEY = 'enabled'
 const GLYPHS_KEY = 'glyphs'
@@ -214,10 +214,11 @@ export const register: Register = on => {
     if (paths.length === 0) return next(e)
     // The model sees no picture a command only names (`ls`, `rm`, `git add`), so one the command wrote is drawn.
     const startedAt = await $.clock.now()
+    // Read before the command runs: its own `cd` may move the shell.
+    const dir = commandDir(e.command, await $.session.cwd())
     const r = await next(e)
     if (!answered(r) || !(await readSettings($, state))) return r
-    // A Bash command runs where its shell stands, which a `cd` moves, so its paths read against that.
-    await remember($, state, e.tool_use_id, paths, await $.session.cwd(), startedAt - MTIME_SLACK_MS)
+    await remember($, state, e.tool_use_id, paths, dir, startedAt - MTIME_SLACK_MS)
     return r
   })
 

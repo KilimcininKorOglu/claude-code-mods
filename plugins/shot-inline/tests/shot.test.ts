@@ -1,6 +1,6 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 
-import { absolute, allBytes, base64, blockCells, bmpName, cells, commandImagePaths, copyName, halfBlocks, hasGraphics, headBytes, pngSize, quadrant, readBmp, screenshotPath, sipsSize, splitCell } from '../hooks/shot'
+import { absolute, allBytes, base64, blockCells, bmpName, cells, commandDir, commandImagePaths, copyName, halfBlocks, hasGraphics, headBytes, pngSize, quadrant, readBmp, screenshotPath, sipsSize, splitCell } from '../hooks/shot'
 
 tier('user')
 
@@ -47,6 +47,13 @@ describe('shot', () => {
     expect(commandImagePaths('sips -s format png in.jpg --out "out dir/x.png" && open ./shots/a.PNG')).toEqual(['./shots/a.PNG', 'out dir/x.png', 'in.jpg'])
     expect(commandImagePaths('convert a.png b.png; echo a.png')).toEqual(['a.png', 'b.png'])
     expect(commandImagePaths('ls *.txt')).toEqual([])
+  })
+
+  test('takes the directory a command works in from the cd at its start', async () => {
+    expect(commandDir('cd docs/img && magick a.png b.png', '/r')).toBe('/r/docs/img')
+    expect(commandDir('cd "/out dir"; shot x.png', '/r')).toBe('/out dir')
+    expect(commandDir("cd 'a b'\nshot x.png", '/r')).toBe('/r/a b')
+    expect(commandDir('shot x.png && cd docs', '/r')).toBe('/r')
   })
 
   test('reads a PNG size from its IHDR and a size from sips', async () => {

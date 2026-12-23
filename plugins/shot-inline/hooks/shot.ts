@@ -23,6 +23,13 @@ export function absolute(path: string, cwd: string): string {
   return path.startsWith('/') || path.startsWith('~') ? path : `${cwd.replace(/\/+$/, '')}/${path.replace(/^\.\//, '')}`
 }
 
+/** The directory a command works in: where a `cd` at its start goes, else where the shell stands. */
+export function commandDir(command: string, cwd: string): string {
+  const m = /^\s*cd\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))\s*(?:&&|;|\n)/.exec(command)
+  const dir = m?.[1] ?? m?.[2] ?? m?.[3]
+  return dir === undefined ? cwd : absolute(dir, cwd)
+}
+
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
 
 /** The first bytes of a base64 string; a module has no Node Buffer. */
