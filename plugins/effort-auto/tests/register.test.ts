@@ -307,6 +307,19 @@ describe('effort-auto', () => {
     expect(w.asked).toHaveLength(1)
     expect(w.sent).toEqual(['high', 'max'])
   })
+
+  test('a slash command and an ultrathink prompt are not rated, so the effort the engine set for the turn goes out', async ($, on) => {
+    const w = world(on)
+    w.reply = 'low'
+    await started($)
+    await $.prompt.submit({ text: '/deploy staging', wait: false, origin: { kind: 'composer' }, command: { name: 'deploy', args: 'staging' } })
+    await step($)
+    await turnEnds($)
+    await prompt($, 'Ultrathink: neden kilitleniyor?')
+    await step($)
+    expect(w.asked).toEqual([])
+    expect(w.sent).toEqual(['high', 'high'])
+  })
 })
 
 /** sidebar as an inline plugin: it adds `$.sidebar`, whose calls the world answers. */

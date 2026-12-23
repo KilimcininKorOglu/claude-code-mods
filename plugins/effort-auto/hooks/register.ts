@@ -1,5 +1,5 @@
 import type {} from '../types/sidebar'
-import type { EngineInterface, ModelCompleteResult, Register, TurnStepInput } from 'claude-code'
+import type { EngineInterface, ModelCompleteResult, PromptSubmitInput, Register, TurnStepInput } from 'claude-code'
 import { allowedLine, effortLine, keepsCacheAcrossEffort, levelFor, levelsOf, parseLevels, RATE_TIMEOUT_MS, RATER_MODEL, RATER_SYSTEM, raterPrompt, ratingOf, type Level, type Line, type Rating, type TurnEffort } from './effort'
 
 const ENABLED_KEY = 'enabled'
@@ -149,6 +149,16 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
   return state.enabled ? `on · allowed ${state.allowed.join(', ')}` : 'off'
 }
 
+/**
+ * Whether a prompt is the person's own request in words. A slash command's line does not say what its
+ * prompt asks, and a skill can name its own effort; `ultrathink` makes the engine raise the turn itself. A
+ * rating would overwrite both.
+ */
+function isRated(e: PromptSubmitInput): boolean {
+  const typed = e.origin.kind === 'composer' || e.origin.kind === 'bridge'
+  return typed && e.command === undefined && !/\bultrathink\b/i.test(e.text)
+}
+
 /** A rated main-loop turn's level, which the subagents it starts run at. */
 const ratedLevel = (t: TurnEffort | undefined): Level | undefined => (t?.rated === true ? t.level : undefined)
 
@@ -196,13 +206,12 @@ export const register: Register = on => {
   // each model request, does not read the store.
   on('prompt.submit', async ($, e, next) => {
     await readSettings($, state)
-    const typed = e.origin.kind === 'composer' || e.origin.kind === 'bridge'
     const cacheSafe = keepsCacheAcrossEffort(await $.session.model())
     // A fresh prompt's rating replaces the last one, so a prompt that is not rated (a notification, a
     // prompt on a cache-losing model) clears a rating a dropped prompt left behind. A prompt over a
     // running turn keeps it, because that turn's requests read it.
     if (e.turnId === undefined) {
-      state.rating = state.enabled && typed && cacheSafe ? await rate($, e.text, state.allowed) : undefined
+      state.rating = state.enabled && isRated(e) && cacheSafe ? await rate($, e.text, state.allowed) : undefined
     }
     return next(e)
   })
