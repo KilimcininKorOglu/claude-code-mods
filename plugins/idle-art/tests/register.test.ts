@@ -311,6 +311,15 @@ describe('register', () => {
     expect(w.store.clips).toEqual(['spaces'])
   })
 
+  test('a stored clip with a broken frame is skipped, and can be removed', async ($, on) => {
+    const w = world(on, { clips: ['bad', 'row', 'wink'], 'clip:bad': { ...WINK, frames: [5] }, 'clip:row': { ...WINK, frames: [[[['ab', 7]]]] }, 'clip:wink': WINK })
+    await $.session.start(start)
+    expect((await $.command.run(run('list'))).text).toContain('saved clips: wink (1 frames, 2×1)')
+    expect((await $.command.run(run('remove bad'))).text).toBe('removed bad')
+    expect(w.store.clips).toEqual(['row', 'wink'])
+    expect(w.store).not.toHaveProperty('clip:bad')
+  })
+
   test('the command stores each setting and answers with the state', async ($, on) => {
     const w = world(on)
     await $.session.start(start)

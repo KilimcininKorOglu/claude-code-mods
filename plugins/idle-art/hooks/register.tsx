@@ -250,8 +250,9 @@ async function importGif($: EngineInterface, state: State, typed: string, name: 
   return `${replaced ? 'replaced' : 'saved'} ${name}: ${kept}, ${clip.width}×${clip.height} cells. Use it with /idle-art ${name}; random draws it too.`
 }
 
+/** Deletes a clip the store lists, also one that is broken and so never loaded, because it takes room too. */
 async function removeClip($: EngineInterface, state: State, name: string): Promise<string> {
-  if (!state.clips.has(name)) return `no saved clip is named ${name}`
+  if (!clipNames(await $.store.get(CLIPS_KEY)).includes(name)) return `no saved clip is named ${name}`
   await $.store.delete(`${CLIP_PREFIX}${name}`)
   await writeClipNames($, state, name, false)
   const wasChosen = state.cfg.style === name

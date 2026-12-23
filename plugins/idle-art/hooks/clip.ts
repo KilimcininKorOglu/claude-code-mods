@@ -160,7 +160,13 @@ export function* clipFromGif(bytes: Uint8Array, cols: number, rows: number): Gen
 export function isClip(v: unknown): v is Clip {
   if (typeof v !== 'object' || v === null) return false
   const c = v as Partial<Clip>
-  return typeof c.width === 'number' && typeof c.height === 'number' && Array.isArray(c.delays) && Array.isArray(c.frames) && c.frames.length > 0 && c.frames.length === c.delays.length
+  const hasLists = Array.isArray(c.delays) && Array.isArray(c.frames) && c.frames.length > 0 && c.frames.length === c.delays.length
+  return hasLists && [c.width, c.height, ...(c.delays as unknown[])].every(n => typeof n === 'number') && (c.frames as unknown[]).every(isFrame)
+}
+
+/** Whether a stored frame is rows of runs, each a text and its colour. */
+function isFrame(v: unknown): boolean {
+  return Array.isArray(v) && v.every(row => Array.isArray(row) && row.every(run => Array.isArray(run) && typeof run[0] === 'string' && typeof run[1] === 'string'))
 }
 
 /** Draws a stored row into a frame from column `x`, cutting what falls outside. */
