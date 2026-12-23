@@ -80,7 +80,7 @@ export const MAX_DELAY_MS = 300_000
 /**
  * The wait after a gateway passed on another provider's usage limit. The session holds no reading of that
  * limit, and the reset time in the text names no time zone, so the mod tries again now and then instead:
- * of 26 prompts sent 5 minutes apart after such an error, 23 only failed again.
+ * of 26 prompts sent after such an error with the usual waits, 23 only failed again.
  */
 export const GATEWAY_LIMIT_DELAY_MS = 1_800_000
 
