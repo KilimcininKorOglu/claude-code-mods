@@ -380,14 +380,27 @@ describe('memory-save', () => {
     expect(w.lines).toEqual([])
   })
 
-  test('shows the error when the fork has nothing to fork yet', async ($, on) => {
+  test('writes no line when there is nothing to fork, as in a claude -p that is exiting or after a /clear', async ($, on) => {
     const w = world(on, { [FILE]: OLD })
     w.replies.push({ isAnswered: false, reason: 'nothing-to-fork' })
     await $.session.start(session)
     await spoken($)
     await settled(w, 1)
-    expect(w.lines).toHaveLength(1)
-    expect(w.lines[0]).toMatch(/^error: the fork had nothing to fork yet/)
+    expect(w.prompts).toHaveLength(1)
+    expect(w.lines).toEqual([])
+    expect(w.logs).toEqual([])
+    expect(w.files.get(FILE)).toBe(OLD)
+  })
+
+  test('saves after a turn an app drove through the SDK or a Slack ping started, with words alone', async ($, on) => {
+    const w = world(on, { [FILE]: OLD })
+    w.replies.push('{"ops":[]}', '{"ops":[]}')
+    await $.session.start(session)
+    for (const kind of ['sdk', 'slack-ping']) {
+      await turnOf($, kind)
+      await settled(w, 1)
+    }
+    expect(w.prompts).toHaveLength(2)
   })
 
   test('names the status and kind of an API error, and keeps no failed reply', async ($, on) => {

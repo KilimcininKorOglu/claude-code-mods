@@ -56,8 +56,11 @@ type State = {
 /** The transcript begins again at every start but a compaction. */
 const SAME_TRANSCRIPT = 'compact'
 
-/** The person's own input: Enter at the prompt (typed or queued) or the bridge. */
-const PERSON: ReadonlySet<string> = new Set(['composer', 'bridge'])
+/**
+ * The person's own input: Enter at the prompt (typed or queued), the bridge, an app that drives the
+ * session through the SDK, or a Slack ping.
+ */
+const PERSON: ReadonlySet<string> = new Set(['composer', 'bridge', 'sdk', 'slack-ping'])
 
 /**
  * Whether the turn that just ended gave the fork anything to read: a prompt the person sent, or a
@@ -203,12 +206,17 @@ async function clearReport($: EngineInterface, state: State): Promise<void> {
 const FAILED_REPLY = 'memory-save.failed-reply.txt'
 
 /**
- * Asks the fork what to remember and reads its answer. A reply that cannot be
- * read is written to FAILED_REPLY, and the error names its output tokens.
+ * Asks the fork what to remember and reads its answer. A reply that cannot be read is written to
+ * FAILED_REPLY, and the error names its output tokens. Undefined when this save is left to a later turn.
  */
 async function ask($: EngineInterface, state: State, project: string, dir: string, current: string | undefined): Promise<Reply | undefined> {
   const reply = await $.model.fork({ prompt: buildPrompt(project, dir, current, state.skipped, state.refused) })
-  if (!reply.isAnswered) throw new Error(unansweredText(reply))
+  if (!reply.isAnswered) {
+    if (reply.reason !== 'nothing-to-fork') throw new Error(unansweredText(reply))
+    // No request was made: `claude -p` is already exiting, or a /clear left no conversation to read.
+    $.ui.log('nothing to fork, so nothing was saved', { to: 'debug' })
+    return undefined
+  }
   const u = reply.usage
   $.ui.log(`fork usage: in ${u.input_tokens}, cache read ${u.cache_read_input_tokens}, out ${u.output_tokens}`, { to: 'debug' })
   const parsed = parseReply(reply.text)
