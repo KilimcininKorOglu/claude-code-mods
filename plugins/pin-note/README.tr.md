@@ -23,8 +23,8 @@ Bu mod, `/pin-note` ile sabitlediğiniz notları session boyunca saklar. Her com
 
        pin-note: sent 1 pinned note(s) again after the compaction
 
-3. Notlar session'a aittir ve `$.store` içinde session'ın id'si altında tutulur. Bu sayede yeniden yüklenen bir modül ve resume edilen bir session notları yeniden bulur. `/clear` yeni bir session başlatır ve notlar yeni session'a taşınır.
-4. Session başında ve resume sırasında hiçbir şey gönderilmez, çünkü konuşma bu noktada notları sabitlediğiniz hâliyle zaten içerir.
+3. Notlar session'a aittir ve `$.store` içinde session'ın id'si altında tutulur. Bu sayede yeniden yüklenen bir modül, resume edilen bir session ve aynı konuşmayı açan ikinci bir pencere notları yeniden bulur. `/clear` ve `/branch` yeni bir session başlatır ve notlar yeni session'a taşınır. Bir branch'te sabitlediğiniz ya da çıkardığınız not, asıl konuşmanın notlarını değiştirmez.
+4. Session başında, resume sırasında ve `/branch`'ten hemen sonra hiçbir şey gönderilmez, çünkü konuşma bu noktada notları sabitlediğiniz hâliyle zaten içerir.
 
 `sonnet` modeliyle canlı session'larda ölçüldü:
 
@@ -39,7 +39,7 @@ Bu mod, `/pin-note` ile sabitlediğiniz notları session boyunca saklar. Her com
     /pin-note <not>            bir notu sabitler; metin yazıldığı gibi saklanır, birkaç satır olabilir
     /pin-note drop <n>         n numaralı notu çıkarır
 
-Mod kapalıyken `/pin-note <not>` ve `drop` reddedilir. Komut kelimeleri sadece `on`, `off` ve `drop <n>`'dir. Bu yüzden `drop` ile başlayan bir not, ardından tek başına bir sayı gelmediği sürece not olarak kabul edilir. Her `/pin-note` yalnızca kendi elinizden çalışır: yazdığınız bir `/pin-note` ya da Remote Control üzerinden gönderdiğiniz bir komut. Başka bir plugin'in veya otomatik bir çağıranın çalıştırdığı her kelime — bir not, `drop`, `on`, `off` ya da düz liste — reddedilir, böylece notları ne okuyabilir, ne açıp kapatabilir, ne de değiştirebilir, çünkü notlar modele sizin kendi talimatınız olarak gider.
+Mod kapalıyken `/pin-note <not>` ve `drop` reddedilir. Komut kelimeleri sadece `on`, `off` ve `drop <n>`'dir. Bu yüzden `drop` ile başlayan bir not, ardından tek başına bir sayı gelmediği sürece not olarak kabul edilir. Her `/pin-note` yalnızca kendi elinizden çalışır: yazdığınız bir `/pin-note` ya da Remote Control üzerinden gönderdiğiniz bir komut. Başka bir plugin'in veya otomatik bir çağıranın çalıştırdığı her kelime (bir not, `drop`, `on`, `off` ya da düz liste) reddedilir, böylece notları ne okuyabilir, ne açıp kapatabilir, ne de değiştirebilir, çünkü notlar modele sizin kendi talimatınız olarak gider.
 
 ## Kurulum
 
@@ -58,7 +58,7 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 `claude plugin validate` ile doğrulandı:
 
     ❯ ./register.ts hooks: session.start, command.run{command=pin-note}, classic.SessionStart
-    ❯ ./register.ts calls: $.command.register, $.session.id, $.store.get (via loadPins, readSettings), $.store.set (via runCommand, savePins), $.ui.log
+    ❯ ./register.ts calls: $.command.register, $.session.id, $.store.get (via isOn, loadPins), $.store.set (via addPin, dropPin, pinsAt, runCommand), $.ui.log
 
 Reach L0: mod network, dosya ve process kullanmaz.
 
@@ -73,7 +73,8 @@ Reach L0: mod network, dosya ve process kullanmaz.
 - Notlar sadece compaction'da ve `/clear`'da yeniden gönderilir. Bir notun context'ten çıkması için önce `drop` ile çıkarılması, ardından context'in compact edilmesi gerekir. Modelin okuduğu bir not konuşmada kalır.
 - Her session'ın notları `$.store` içinde session'ın id'si altında kalır. Eski session'ların notları hiçbir zaman silinmez.
 - Not sayısı ve not uzunluğu için bir sınır yoktur. Her not her compaction'dan sonra context'e girer.
-- Bir `--fork-session` başlangıcı, kendi id'si olan ve sabitlenmiş notu olmayan yeni bir session'dır. Bu yüzden parent'ın notları fork içinde yeniden gönderilmez; notları orada yeniden sabitleyin.
+- Mod kapalıyken yapılan bir `/clear` ya da `/branch` notları taşımaz. Notlar ayrıldığınız konuşmada kalır ve o konuşmayı resume ettiğinizde yeniden bulunur.
+- `--fork-session` ile başlatılan bir process yeni bir session id'si alır ve hangi konuşmadan geldiğini moda bildirmez. Bu yüzden sabitlenmiş not olmadan başlar; notları orada yeniden sabitleyin.
 
 ## Geliştirme
 
