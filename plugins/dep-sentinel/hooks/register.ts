@@ -262,11 +262,6 @@ async function closeChecked($: EngineInterface, state: State, checked: readonly 
   await finishIfClosed($, state, checkedLog)
 }
 
-function withNote(r: ToolCallResult, note: string): ToolCallResult {
-  if (r.deny !== undefined || r.isError === true) return r
-  return { ...r, context: [...(r.context ?? []), note] }
-}
-
 /** What a late answer has to say, written as its own finding, because the install it belongs to already ran. */
 async function reportLate($: EngineInterface, reasons: readonly Reason[]): Promise<void> {
   if (reasons.length === 0) return
@@ -316,13 +311,26 @@ async function gate($: EngineInterface, state: State, command: string): Promise<
   return gateText(openNames(state))
 }
 
-/** Opens the packages an install ran without a check, and tells the person and the model which and why. */
+/**
+ * Opens the packages an install ran without a check, and tells the person and the model which and why. An
+ * install stopped beneath the mod brought no package. A failed command may have: `npm i x && npm test` fails
+ * after the install.
+ */
 async function ranUnchecked($: EngineInterface, state: State, installs: readonly Install[], failures: readonly Failure[], r: ToolCallResult): Promise<ToolCallResult> {
+  if (r.deny !== undefined) return r
   for (const p of installs) state.open.set(openKey(p), p)
   // The note goes to the model, the finding to the person: neither reads the other's channel.
   const texts = failures.map(failureText)
   await toPerson($, 'unchecked', 'packages the install did not check', failureLines(failures), uncheckedLog(texts))
-  return withNote(r, uncheckedNote(texts))
+  return { ...r, context: [...(r.context ?? []), uncheckedNote(texts)] }
+}
+
+/** Runs an install the DEP_SENTINEL_SKIP=1 prefix leaves unchecked, and tells the person which packages it brought. */
+async function runSkipped($: EngineInterface, plan: Plan, run: () => Promise<ToolCallResult>): Promise<ToolCallResult> {
+  const r = await run()
+  const names = plan.installs.map(p => p.name)
+  if (r.deny === undefined) await toPerson($, 'skipped', 'installs skipped on request', skippedLines(names), `skipped on request: ${names.join(', ')}`)
+  return r
 }
 
 /**
@@ -330,11 +338,7 @@ async function ranUnchecked($: EngineInterface, state: State, installs: readonly
  * for runs unchecked and stays open. A skip on request is logged and runs.
  */
 async function checkInstall($: EngineInterface, state: State, plan: Plan, run: () => Promise<ToolCallResult>): Promise<ToolCallResult> {
-  if (plan.skipped) {
-    const names = plan.installs.map(p => p.name)
-    await toPerson($, 'skipped', 'installs skipped on request', skippedLines(names), `skipped on request: ${names.join(', ')}`)
-    return run()
-  }
+  if (plan.skipped) return runSkipped($, plan, run)
   const outcomes = await checkAll($, plan.installs, await $.clock.now())
   await closeChecked($, state, checkedOf(plan.installs, outcomes))
   const reasons = outcomes.flatMap(o => o.reasons)

@@ -62,6 +62,8 @@ type World = {
   startFails?: true
   /** A Bash command beneath the mod fails. */
   bashFails?: true
+  /** What a Bash command beneath the mod answers instead of running. */
+  bashAnswer?: { deny: string } | { isError: true; result: string }
 }
 
 const LEFT_PAD = { 'dist-tags': { latest: '1.3.0' }, versions: Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`1.${i}.0`, {}])), time: { created: '2016-01-01T00:00:00Z' } }
@@ -107,6 +109,7 @@ function world(on: On): World {
   })
   on('tool.call', { tool: 'Bash' }, (_, e) => {
     if (w.bashFails === true) throw new Error('the command failed beneath')
+    if (w.bashAnswer !== undefined) return w.bashAnswer as never
     w.ran.push(e.command)
     return { result: 'ok' } as never
   })
@@ -302,6 +305,22 @@ describe('dep-sentinel', () => {
     expect(w.asked).toEqual([])
     expect(w.ran).toEqual(['npm i lodash', 'DEP_SENTINEL_SKIP=1 npm i lodash@4.17.15', 'npm i lodash@4.17.15'])
     expect((await $.command.run(run('x'))).text).toBe('expects nothing (the status), on, off or mode note | deny')
+  })
+
+  // A finding says a package is installed unchecked, so a command another mod stopped opens none. `npm i x &&
+  // npm test` fails after the install, so a failed command keeps the finding and the model still reads the note.
+  test('an install stopped beneath the mod opens no finding, and one whose command failed opens it with the note', async ($, on) => {
+    const w = world(on)
+    w.down = true
+    w.bashAnswer = { deny: 'stopped by another mod' }
+    expect(await $.tool.call({ tool: 'Bash', command: 'npm i lodash' })).toEqual({ deny: 'stopped by another mod' })
+    expect(await $.tool.call({ tool: 'Bash', command: 'DEP_SENTINEL_SKIP=1 npm i lodash' })).toEqual({ deny: 'stopped by another mod' })
+    expect(w.logs).toEqual([])
+    expect((await $.command.run(run(''))).text).toContain('no package is open')
+    w.bashAnswer = { isError: true, result: 'exit code 1' }
+    const r = await $.tool.call({ tool: 'Bash', command: 'npm i lodash && npm test' })
+    expect(r.context?.[0]).toContain('the install ran unchecked for: lodash')
+    expect((await $.command.run(run(''))).text).toContain('1 package(s) still unchecked')
   })
 
   test('the gate runs the owed check itself, so the network coming back opens it', async ($, on) => {
