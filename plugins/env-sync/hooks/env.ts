@@ -352,10 +352,13 @@ function pathOf(line: string): string {
   return (word.startsWith('"') ? word.slice(1, -1).replace(/\\(["\\])/g, '$1') : word).replace(/^b\//, '')
 }
 
-/** The file a `+++` line names, undefined for a deleted file or a prose file. */
+/**
+ * The file a `+++` line names, undefined for a deleted file, a prose file or a file under `.github/`: a workflow
+ * sets the variables its own steps read, and no `.env` file reaches it.
+ */
 function newFile(line: string): string | undefined {
   const path = pathOf(line)
-  return path === '/dev/null' || PROSE.test(path) ? undefined : path
+  return path === '/dev/null' || PROSE.test(path) || path.startsWith('.github/') ? undefined : path
 }
 
 /** Keeps each name an added line reads at its first place; a file that is not read is undefined. */

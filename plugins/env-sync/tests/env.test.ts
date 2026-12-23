@@ -76,6 +76,12 @@ describe('env reads', () => {
     expect(diffReads(diff)).toEqual([{ name: 'KEY_P', file: 'src/plus.ts', line: 2 }])
   })
 
+  // A real finding named DRY_RUN of a cleanup workflow, whose own `env:` block sets it.
+  test('a file under .github/ reads nothing a reference file would document', () => {
+    const diff = ['+++ b/.github/workflows/cleanup.yml', '@@ -0,0 +1 @@', '+const dry = process.env.DRY_RUN', '+++ b/src/github/a.ts', '@@ -0,0 +1 @@', '+process.env.KEY_A'].join('\n')
+    expect(diffReads(diff).map(r => r.name)).toEqual(['KEY_A'])
+  })
+
   test('reads the names a reference file lists', () => {
     const names = listedNames('A=1\nexport B=\n# C=placeholder\n  #D =x\n# just a comment\nE\nlower_case=1\n')
     expect([...names].sort()).toEqual(['A', 'B', 'C', 'D', 'lower_case'])
