@@ -4,10 +4,20 @@ import { INPUT_SCHEMA, parseArgs, pluginDir, probeOf, scriptArgv, TOOL_DESCRIPTI
 /** A probe ends at ten minutes, the most `$.process.run` waits. */
 const PROBE_MS = 600_000
 
+/**
+ * The root of the repository the session started in, or that directory itself where git names none. A wrong
+ * root shows by itself: the answer names the path that holds no plugin.
+ */
+async function projectRoot($: EngineInterface): Promise<string> {
+  const start = await $.session.root()
+  const top = await $.process.run(['git', 'rev-parse', '--show-toplevel'], { cwd: start, timeoutMs: 10_000 })
+  return top.exitCode === 0 ? top.stdout.trim() : start
+}
+
 /** The plugin directories, each checked for its manifest; a string names the first one missing. */
 async function pluginDirs($: EngineInterface, probe: Probe): Promise<string[] | string> {
   const cwd = await $.session.cwd()
-  const root = (await $.session.repo())?.root ?? cwd
+  const root = await projectRoot($)
   const home = (await $.env.get('HOME')) ?? ''
   const dirs = probe.plugins.map(p => pluginDir(p, root, cwd, home))
   for (const dir of dirs) {

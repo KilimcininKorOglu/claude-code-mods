@@ -16,16 +16,26 @@ const run = (args: string): CommandRunInput => ({
  */
 type World = { clock: MockClock; argv: string[][]; exists: Set<string>; tools: string[]; prompts: string[]; logs: string[]; drop?: string }
 
+/** The session starts in a linked worktree at /tree/sub, and its shell has moved to /elsewhere. */
+function answerRun(argv: readonly string[], cwd: string | undefined): { exitCode: number; stdout: string } {
+  if (argv[0] === 'git') return cwd === '/tree/sub' ? { exitCode: 0, stdout: '/tree\n' } : { exitCode: 128, stdout: '' }
+  return { exitCode: 0, stdout: '# probe report' }
+}
+
 function world(on: On): World {
-  const w: World = { clock: mock.clock(on), argv: [], exists: new Set(['/repo/plugins/pin-note/.claude-plugin/plugin.json']), tools: [], prompts: [], logs: [] }
+  const w: World = { clock: mock.clock(on), argv: [], exists: new Set(['/tree/plugins/pin-note/.claude-plugin/plugin.json']), tools: [], prompts: [], logs: [] }
   on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('session.cwd', () => ({ value: '/repo/sub' }))
+  on('session.root', () => ({ value: '/tree/sub' }))
+  on('session.cwd', () => ({ value: '/elsewhere' }))
   on('session.repo', () => ({ value: { root: '/repo', remote: null, internal: false, name: 'repo' } }))
   on('env.get', () => ({ value: '/Users/u' }))
   on('fs.exists', (_, e) => ({ value: w.exists.has(e.path) }))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('tool.register', (_, e) => { w.tools.push(e.name); return { value: { tool: `mcp__probe-runner__${e.name}` } } })
-  on('process.run', (_, e) => { w.argv.push([...e.argv]); return { value: { exitCode: 0, stdout: '# probe report', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } })
+  on('process.run', (_, e) => {
+    if (e.argv[0] !== 'git') w.argv.push([...e.argv])
+    return { value: { ...answerRun(e.argv, e.init?.cwd), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
   on('prompt.submit', (_, e) => {
     if (w.drop !== undefined) return { drop: w.drop }
     const origin = e.origin as { kind?: string; name?: string; asUser?: boolean } | undefined
@@ -37,7 +47,7 @@ function world(on: On): World {
   return w
 }
 
-const start = { surface: null, isInteractive: true, cwd: '/repo/sub' } as const
+const start = { surface: null, isInteractive: true, cwd: '/tree/sub' } as const
 
 describe('arguments', () => {
   test('the command reads the model, the plugin list and the steps joined by ;;', () => {
@@ -73,18 +83,18 @@ describe('arguments', () => {
 describe('probe-runner', () => {
   test('the tool is declared at the start and answers the script\'s report', async ($, on) => {
     const w = world(on)
-    await $.session.start({ surface: null, isInteractive: true, cwd: '/repo/sub' })
+    await $.session.start({ surface: null, isInteractive: true, cwd: '/tree/sub' })
     expect(w.tools).toEqual(['probe'])
     const r = await $.tool.call({ tool: 'mcp__probe-runner__probe', plugins: ['pin-note'], steps: ['/pin-note on'] })
     expect(r.result).toBe('# probe report')
-    expect(w.argv[0]?.slice(2)).toEqual(['--model', 'sonnet', '--plugin-dir', '/repo/plugins/pin-note', '--step', '/pin-note on'])
+    expect(w.argv[0]?.slice(2)).toEqual(['--model', 'sonnet', '--plugin-dir', '/tree/plugins/pin-note', '--step', '/pin-note on'])
   })
 
   test('a plugin with no manifest is refused before anything runs', async ($, on) => {
     const w = world(on)
-    await $.session.start({ surface: null, isInteractive: true, cwd: '/repo/sub' })
+    await $.session.start({ surface: null, isInteractive: true, cwd: '/tree/sub' })
     const r = await $.tool.call({ tool: 'mcp__probe-runner__probe', plugins: ['nope'], steps: ['x'] })
-    expect(r.result).toBe('no plugin at /repo/plugins/nope: it has no .claude-plugin/plugin.json')
+    expect(r.result).toBe('no plugin at /tree/plugins/nope: it has no .claude-plugin/plugin.json')
     expect(w.argv).toEqual([])
     expect((await $.command.run(run('nope'))).text).toBe(USAGE)
   })
@@ -94,7 +104,7 @@ describe('probe-runner', () => {
     await $.session.start(start)
     await $.command.run(run('pin-note /pin-note on'))
     await w.clock.settle()
-    expect(w.argv[0]?.slice(2)).toEqual(['--model', 'sonnet', '--plugin-dir', '/repo/plugins/pin-note', '--step', '/pin-note on'])
+    expect(w.argv[0]?.slice(2)).toEqual(['--model', 'sonnet', '--plugin-dir', '/tree/plugins/pin-note', '--step', '/pin-note on'])
     expect(w.prompts).toEqual(['prompt # probe report'])
   })
 
