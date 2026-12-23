@@ -1,5 +1,5 @@
 import type { CommandRunInput, CommandRunResult, EngineInterface, PromptSubmitInput, Register, SkillPromptInput, ToolCallInput, ToolCallResult } from 'claude-code'
-import { cancelledText, doneText, droppedWhy, FAIL_DESCRIPTION, FAIL_SCHEMA, FAIL_TOOL, failedWhy, failNote, parseChain, reasonOf, statusText, stepText, stoppedText, thrownWhy, turnWhy, type Step, type Wait } from './chain'
+import { cancelledText, doneText, droppedWhy, FAIL_DESCRIPTION, FAIL_SCHEMA, FAIL_TOOL, failedWhy, failNote, parseChain, reasonOf, statusText, stepText, stoppedText, thrownWhy, turnWhy, workText, type Step, type Wait } from './chain'
 
 const ENABLED_KEY = 'enabled'
 const COMMAND = 'slash-chain'
@@ -26,7 +26,8 @@ const PERSON: ReadonlySet<string> = new Set(['composer', 'bridge'])
  * handed the model a prompt waits for its turn; one that opened a focused pane waits for that pane to close.
  * `before` is the command of the step before it. `isSent` is set once the step's command is with the engine.
  * `submitted` is the prompt command's name as the engine resolved it, set when its line is submitted.
- * `turnEnded` and `paneClosed` hold an end that came before the step's run resolved.
+ * `earlier` holds the background tasks that ran before the step, and `work` names the ones the step started that
+ * still run. `turnEnded` and `paneClosed` hold an end that came before the step's run resolved.
  */
 type Running = {
   step: Step
@@ -41,14 +42,17 @@ type Running = {
   turnEnded?: string
   pane?: string
   paneClosed: boolean
+  earlier: ReadonlySet<string>
+  work: string[]
 }
 
-type State = { enabled: boolean; running?: Running }
+/** `tasks` are the background tasks that ran when the main loop last stopped. */
+type State = { enabled: boolean; tasks: ReadonlySet<string>; running?: Running }
 
 type Next = (e: CommandRunInput) => Promise<CommandRunResult>
 
 function startStep(state: State, step: Step, left: Step[], index: number, total: number): Running {
-  const running: Running = { step, left, index, total, wait: 'run', isSent: false, sawPrompt: false, paneClosed: false }
+  const running: Running = { step, left, index, total, wait: 'run', isSent: false, sawPrompt: false, paneClosed: false, earlier: state.tasks, work: [] }
   state.running = running
   return running
 }
@@ -87,9 +91,18 @@ function advance($: EngineInterface, state: State, r: Running): Running | undefi
   return undefined
 }
 
+/**
+ * After a turn of the step ended. An answer that left background work running is no end yet: the engine wakes
+ * the model when that work ends, and the turn it wakes is measured the same way.
+ */
 function endTurn($: EngineInterface, state: State, r: Running, reason: string): Running | undefined {
-  if (reason === 'answer') return advance($, state, r)
-  stop($, state, turnWhy(reason))
+  if (reason !== 'answer') {
+    stop($, state, turnWhy(reason))
+    return undefined
+  }
+  if (r.work.length === 0 || r.left.length === 0) return advance($, state, r)
+  if (r.wait !== 'work') $.ui.log(workText(r.index, r.total, r.step, r.work))
+  r.wait = 'work'
   return undefined
 }
 
@@ -216,7 +229,7 @@ function isFork(e: SkillPromptInput): boolean {
 }
 
 export const register: Register = on => {
-  const state: State = { enabled: true }
+  const state: State = { enabled: true, tasks: new Set() }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
@@ -281,13 +294,22 @@ export const register: Register = on => {
     return next(e)
   })
 
+  // The engine tells the background tasks here, just before the turn completes; a subagent stops with SubagentStop.
+  on('classic.Stop', async (_, e, next) => {
+    const tasks = e.background_tasks ?? []
+    const r = state.running
+    if (r?.sawPrompt === true) r.work = tasks.filter(t => !r.earlier.has(t.id)).map(t => t.description)
+    state.tasks = new Set(tasks.map(t => t.id))
+    return next(e)
+  })
+
   on('turn.complete', async ($, e, next) => {
     const result = await next(e)
     const r = state.running
     // A subagent's turn ends inside the step's own; only the main loop's end is the step's.
     if (r === undefined || !r.sawPrompt || e.agentId !== undefined) return result
-    if (r.wait === 'turn') follow($, state, endTurn($, state, r, e.reason))
-    else if (r.wait === 'run') r.turnEnded = e.reason
+    if (r.wait === 'run') r.turnEnded = e.reason
+    else follow($, state, endTurn($, state, r, e.reason))
     return result
   })
 

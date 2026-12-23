@@ -31,6 +31,7 @@ function world($: Engine, on: On): { w: World; clock: ReturnType<typeof mock.clo
   const clock = mock.clock(on, { now: 1_000_000 })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('classic.SessionStart', () => ({}))
+  on('classic.Stop', () => ({}))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
@@ -66,6 +67,12 @@ const said = (text: string): PromptSubmitInput => ({ text, origin: { kind: 'comp
 
 let turns = 0
 const turn = (reason: 'answer' | 'aborted' | 'error', agentId?: string): TurnCompleteInput => ({ answer: 'ok', durationMs: 1, isAborted: reason === 'aborted', turnId: `t${++turns}`, reason, ...(agentId === undefined ? {} : { agentId }) })
+
+/** The main loop's turn ends while the named background tasks run, as the engine tells it. */
+async function turnWith($: Engine, tasks: string[], reason: 'answer' | 'aborted' = 'answer'): Promise<void> {
+  await $.classic.Stop({ background_tasks: tasks.map(id => ({ id, type: 'shell', status: 'running', description: `run ${id}` })) } as never)
+  await $.turn.complete(turn(reason))
+}
 
 const started = ($: Engine) => $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
 
@@ -181,7 +188,7 @@ describe('slash-chain', () => {
     expect(w.tools).toEqual(['fail'])
     await $.command.run(typed('tiny', '&& /exit'))
     await settle(clock)
-    expect(w.prompts).toEqual(['answer in one word\n\n[slash-chain] This is step 1/2 of a chain; after it: /exit. If you could not do what this step asks, call the mcp__slash-chain__fail tool with the reason before you end your turn, and the steps after it do not run.'])
+    expect(w.prompts).toEqual(['answer in one word\n\n[slash-chain] This is step 1/2 of a chain; after it: /exit. The next step runs by itself once this one is done and the background work it left has ended. Only if you could not do what this step asks, call the mcp__slash-chain__fail tool with the reason before you end your turn, and the steps after it do not run; never call it for a step that succeeded.'])
     const r = await $.tool.call({ tool: 'mcp__slash-chain__fail', reason: 'I could not write CLAUDE.md' })
     expect(r.result).toBe('The chain stopped; the steps after this one do not run.')
     expect(w.logs.at(-1)).toBe('stopped after /tiny: the model reported it failed: I could not write CLAUDE.md; not run: /exit')
@@ -324,6 +331,41 @@ describe('slash-chain', () => {
     await $.command.run(typed('cost', '&& /resume && /context'))
     await settle(clock)
     expect(w.ran.slice(2)).toEqual(['cost', 'resume', 'context'])
+  })
+
+  test('a step that left background work running is done once that work ended', async ($, on) => {
+    const { w, clock } = world($, on)
+    await started($)
+    // A dev server from before the chain is not the step's work.
+    await turnWith($, ['server'])
+    await $.command.run(typed('tiny', '&& /exit'))
+    await turnWith($, ['server', 'tests', 'lint'])
+    await settle(clock)
+    expect(w.ran).toEqual(['tiny'])
+    expect(w.logs.at(-1)).toBe('1/2: /tiny left background work, the next step waits for it: run tests, run lint (/slash-chain stop ends the chain)')
+    expect((await $.command.run(typed('slash-chain', ''))).text).toBe('on · 1/2 /tiny, waiting for its background work')
+    await turnWith($, ['server', 'lint'])
+    await settle(clock)
+    expect(w.ran).toEqual(['tiny'])
+    expect(w.logs.length).toBe(2)
+    await turnWith($, ['server'])
+    await settle(clock)
+    expect(w.ran).toEqual(['tiny', 'exit'])
+  })
+
+  test('background work holds nothing after the last step, and a stopped turn ends the wait', async ($, on) => {
+    const { w, clock } = world($, on)
+    await started($)
+    await $.command.run(typed('context', '&& /tiny'))
+    await settle(clock)
+    await turnWith($, ['server'])
+    expect(w.logs.at(-1)).toBe('all 2 command(s) ran')
+    await $.command.run(typed('tiny', '&& /cost'))
+    await turnWith($, ['server', 'tests'])
+    await turnWith($, ['server', 'tests'], 'aborted')
+    await settle(clock)
+    expect(w.logs.at(-1)).toBe('stopped after /tiny: its turn ended with aborted; not run: /cost')
+    expect(w.ran).toEqual(['context', 'tiny', 'tiny'])
   })
 
   test('a setting another window stored applies here at the next hook that acts on it', async ($, on) => {

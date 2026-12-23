@@ -39,6 +39,11 @@ export function stepText(index: number, total: number, step: Step): string {
   return `${index}/${total}: ${stepName(step)}`
 }
 
+/** The line once a step's turn ended and left work running; a server never ends, so it names the way out. */
+export function workText(index: number, total: number, step: Step, work: readonly string[]): string {
+  return `${index}/${total}: /${step.command} left background work, the next step waits for it: ${work.join(', ')} (/slash-chain stop ends the chain)`
+}
+
 export function doneText(total: number): string {
   return `all ${total} command(s) ran`
 }
@@ -82,7 +87,7 @@ export const FAIL_SCHEMA = {
 /** The line the model reads after a chained step's text: how to stop the steps after it. */
 export function failNote(index: number, total: number, left: readonly Step[]): string {
   const after = left.length === 0 ? 'none' : left.map(s => `/${s.command}`).join(', ')
-  return `[slash-chain] This is step ${index}/${total} of a chain; after it: ${after}. If you could not do what this step asks, call the ${FAIL_TOOL_ID} tool with the reason before you end your turn, and the steps after it do not run.`
+  return `[slash-chain] This is step ${index}/${total} of a chain; after it: ${after}. The next step runs by itself once this one is done and the background work it left has ended. Only if you could not do what this step asks, call the ${FAIL_TOOL_ID} tool with the reason before you end your turn, and the steps after it do not run; never call it for a step that succeeded.`
 }
 
 /** The reason a fail call carries, or undefined when it holds none. */
@@ -101,9 +106,9 @@ export function cancelledText(left: readonly Step[], after?: Step): string {
 }
 
 /** What the chain waits for after its running step. */
-export type Wait = 'run' | 'turn' | 'pane'
+export type Wait = 'run' | 'turn' | 'pane' | 'work'
 
-const WAITING: Record<Wait, string> = { run: 'running', turn: 'waiting for its turn', pane: 'waiting for its pane to close' }
+const WAITING: Record<Wait, string> = { run: 'running', turn: 'waiting for its turn', pane: 'waiting for its pane to close', work: 'waiting for its background work' }
 
 /** The `/slash-chain` answer. */
 export function statusText(enabled: boolean, running: { step: Step; index: number; total: number; wait: Wait } | undefined): string {
