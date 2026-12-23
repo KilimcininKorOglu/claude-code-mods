@@ -184,16 +184,21 @@ describe('limit-watch', () => {
     for (const source of ['clear', 'resume', 'fork']) {
       const before = w.logs.length
       await $.classic.SessionStart({ source } as never)
+      // An in-process /resume shows its transcript after this hook, and a line written before that is lost.
+      expect(w.logs).toHaveLength(before)
+      await w.clock.advance(1_000)
       expect(w.logs.slice(before)).toHaveLength(1)
       expect(w.logs.at(-1)).toContain('5h 23%')
     }
     const before = w.logs.length
     await $.classic.SessionStart({ source: 'compact' } as never)
     await $.classic.SessionStart({ source: 'clear', agent_id: 'a1' } as never)
+    await w.clock.advance(1_000)
     expect(w.logs).toHaveLength(before)
     // While off, a new conversation gets no line.
     await $.command.run({ ...run, args: 'off' })
     await $.classic.SessionStart({ source: 'clear' } as never)
+    await w.clock.advance(1_000)
     expect(w.logs).toHaveLength(before)
   })
 

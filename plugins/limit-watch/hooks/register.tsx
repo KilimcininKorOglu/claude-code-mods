@@ -38,6 +38,11 @@ const ENABLED_KEY = 'enabled'
 const TICK_MS = 60_000
 /** The classic SessionStart sources that begin a new conversation in the same window. */
 const NEW_CONVERSATION: readonly string[] = ['clear', 'resume', 'fork']
+/**
+ * How long after a new conversation its first line waits: an in-process /resume or /branch puts its transcript
+ * on the screen after classic.SessionStart, and a line written before that is lost (measured).
+ */
+const NEW_TRANSCRIPT_MS = 1000
 /** Body rows one limit takes in the pane: heading, bar, reset, pace, blank line. */
 const ROWS_PER_LIMIT = 5
 
@@ -386,13 +391,17 @@ export const register: Register = on => {
   on('classic.SessionStart', async ($, e, next) => {
     const r = await next(e)
     if (e.agent_id !== undefined || !NEW_CONVERSATION.includes(e.source)) return r
-    state.logged = undefined
     // The model of the new conversation has read no note.
     state.noted = {}
     state.pending = {}
     // Claude Code started with --resume raises this before session.start, which reads the stored samples; a
     // sample taken first would write over them.
-    if (state.started) await sampleOrLog($, state, 'none')
+    if (state.started) {
+      $.clock.after(NEW_TRANSCRIPT_MS, () => {
+        state.logged = undefined
+        void sampleOrLog($, state, 'none')
+      })
+    }
     return r
   })
 
