@@ -78,7 +78,8 @@ export const register: Register = on => {
   })
 
   on('prompt.submit', async (_, e, next) => {
-    if (state.unrun === '') return next(e)
+    // A slash command can end without a request, so the note waits for a prompt the model reads.
+    if (state.unrun === '' || e.command !== undefined) return next(e)
     const r = await next({ ...e, context: [...(e.context ?? []), unrunText(state.unrun)] })
     if (r.drop === undefined) state.unrun = ''
     return r

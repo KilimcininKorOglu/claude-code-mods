@@ -219,7 +219,9 @@ describe('self-command', () => {
     await settled(w)
     expect(w.logs).toEqual(['not run, because the turn was stopped: /reload-plugins, /sage-memory stats'])
     // The model reads it once, with the first prompt that reaches it.
-    const type = () => $.prompt.submit({ text: 'devam et', origin: { kind: 'composer' }, wait: false } as never)
+    const type = (command?: { name: string; args: string }) => $.prompt.submit({ text: 'devam et', origin: { kind: 'composer' }, wait: false, command } as never)
+    await type({ name: 'color', args: 'blue' })
+    expect(w.notes).toEqual([])
     w.drop = 'refused'
     await type()
     w.drop = undefined
@@ -228,7 +230,7 @@ describe('self-command', () => {
     expect(w.notes).toEqual(['[self-command] The person stopped the turn, so the commands it queued did not run and no output of them comes: /reload-plugins, /sage-memory stats'])
     await $.turn.complete({ ...mainEnd, turnId: 't2' })
     await settled(w)
-    expect(w.ran).toEqual(['plain devam et', 'plain devam et'])
+    expect(w.ran).toEqual(['plain devam et', 'plain devam et', 'plain devam et'])
   })
 
   test('a command queued while another still runs waits for it, so their runs never overlap', async ($, on) => {
