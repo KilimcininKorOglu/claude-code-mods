@@ -316,12 +316,16 @@ export function isManifest(path: string): boolean {
   return Object.hasOwn(LOCKS, baseName(path))
 }
 
-/** The lockfile paths a manifest may use, nearest directory first up to the repository root (a workspace keeps one at the root). */
+/**
+ * The lockfile paths a manifest may use, nearest directory first up to the repository root (a workspace keeps one
+ * at the root). A Go module keeps its go.sum beside its go.mod and never reads another module's.
+ */
 export function lockCandidates(manifest: string): string[] {
   const dirs = manifest.split('/').slice(0, -1)
   const locks = LOCKS[baseName(manifest)] ?? []
+  const last = baseName(manifest) === 'go.mod' ? dirs.length : 0
   const out: string[] = []
-  for (let n = dirs.length; n >= 0; n--) {
+  for (let n = dirs.length; n >= last; n--) {
     const prefix = dirs.slice(0, n).join('/')
     for (const lock of locks) out.push(prefix === '' ? lock : `${prefix}/${lock}`)
   }

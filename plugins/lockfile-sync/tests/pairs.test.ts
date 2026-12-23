@@ -189,9 +189,11 @@ describe('pairs', () => {
     for (const path of ['package-lock.json', 'constructor', 'src/toString', '__proto__']) expect(isManifest(path), path).toBe(false)
   })
 
-  test('looks for the lockfile from the manifest directory up to the root', () => {
+  // `go mod tidy` and `go build` read and write only the go.sum beside the module's own go.mod.
+  test('looks for the lockfile from the manifest directory up to the root, and for a go.sum beside its go.mod alone', () => {
     expect(lockCandidates('crates/a/Cargo.toml')).toEqual(['crates/a/Cargo.lock', 'crates/Cargo.lock', 'Cargo.lock'])
     expect(lockCandidates('go.mod')).toEqual(['go.sum'])
+    expect(lockCandidates('tools/lint/go.mod')).toEqual(['tools/lint/go.sum'])
   })
 
   test('a package.json dependency counts, a script or the version does not', () => {
