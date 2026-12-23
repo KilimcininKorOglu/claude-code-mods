@@ -85,6 +85,7 @@ import {
   noted,
   relativeTo,
   safeCommand,
+  touchedPath,
   topByImportance,
   type TurnEvidence,
 } from './consolidate'
@@ -1703,6 +1704,25 @@ async function shortened($: EngineInterface, state: State, text: string): Promis
   throw new Error(`the job model's rewrite was refused twice: ${problem ?? ''}`)
 }
 
+/**
+ * An input whose path anchors name files that exist: one the project does not hold is taken as the
+ * touched file it is the end of. The daemon would mark a memory on a missing path stale at its next check.
+ */
+async function groundedInput($: EngineInterface, state: State, input: RememberInput, touched: readonly string[]): Promise<RememberInput> {
+  const anchors: Memory['anchors'] = []
+  for (const anchor of input.anchors ?? []) {
+    const file = anchor.path === undefined ? undefined : touchedPath(anchor.path, touched)
+    const isMissing = file !== undefined && (await guarded($, state, 'the look at an anchored file', () => $.fs.exists(`${state.project?.root ?? ''}/${anchor.path}`))) === false
+    anchors.push(isMissing ? { ...anchor, path: file } : anchor)
+  }
+  return { ...input, anchors }
+}
+
+/** The files a turn read and wrote, by their paths from the project's root. */
+function touchedBy(state: State, turn: TurnEvidence): string[] {
+  return [...new Set([...turn.written, ...turn.read].map(path => relativeTo(state.project?.root ?? '', path)))]
+}
+
 /** Writes the parts of a consolidator text longer than a memory holds; a failed rewrite is a red line. */
 async function writeParts($: EngineInterface, state: State, input: RememberInput, counts: SessionCounts): Promise<boolean> {
   try {
@@ -1859,9 +1879,7 @@ async function existingFor($: EngineInterface, state: State, since: Since, answe
   const add = (memories: readonly Memory[]): void => {
     for (const memory of memories) if (found.size < MAX_EXISTING && memory.status === 'active') found.set(memory.id, memory)
   }
-  const root = state.project?.root ?? ''
-  const paths = [...new Set([...since.turn.written, ...since.turn.read].map(path => relativeTo(root, path)))]
-  for (const path of paths.slice(0, CURATED_FILES)) add(await ask<Memory[]>($, state, '/memory/for-path', { path, limit: PER_FILE }))
+  for (const path of touchedBy(state, since.turn).slice(0, CURATED_FILES)) add(await ask<Memory[]>($, state, '/memory/for-path', { path, limit: PER_FILE }))
   // The answer comes first: three long prompts alone would fill every piece.
   const pieces = queryPieces([answer, ...since.asked].join(' '))
   const limit = pieces.length === 1 ? SEARCH_LIMIT : PIECE_LIMIT
@@ -1890,7 +1908,7 @@ async function consolidate($: EngineInterface, state: State, answer: string, sin
   if (since.relevant.length > 0) await ask($, state, '/memory/judged', { sessionId, judged: since.relevant.map(memory => memory.id), followed: followedOf(text, since.relevant), evidence: followedEvidence(text, since.relevant) })
   const additions = additionsOf(text, { sessionId, root, existing, now })
   if (additions.length > 0) await working($, state, jobText('saving', additions.length))
-  for (const input of additions) await writeOne($, state, input, since.counts)
+  for (const input of additions) await writeOne($, state, await groundedInput($, state, input, touchedBy(state, since.turn)), since.counts)
 }
 
 /** The memories the curator audits: those anchored to the turn's written files, then the targets of pending candidates. */
@@ -1917,12 +1935,12 @@ async function curatorTargets($: EngineInterface, state: State, written: readonl
  * Writes the parts of a replace step. A refused part takes back the parts this step added, so no half
  * of a split stands beside the memory it was to replace; a part that joined a stored memory stays.
  */
-async function writeStepParts($: EngineInterface, state: State, inputs: readonly RememberInput[]): Promise<Memory[]> {
+async function writeStepParts($: EngineInterface, state: State, inputs: readonly RememberInput[], touched: readonly string[]): Promise<Memory[]> {
   const written: Memory[] = []
   const added: string[] = []
   try {
     for (const input of inputs) {
-      const result = await ask<RememberResult>($, state, '/memory/remember', { input: { ...input, distinct: true } })
+      const result = await ask<RememberResult>($, state, '/memory/remember', { input: { ...(await groundedInput($, state, input, touched)), distinct: true } })
       if (result.outcome === 'similar') continue
       written.push(result.memory)
       if (result.outcome === 'added') added.push(result.memory.id)
@@ -1947,21 +1965,21 @@ async function takeBack($: EngineInterface, state: State, ids: readonly string[]
   return left.length > 0 ? `; parts left behind: ${left.join(', ')}` : ''
 }
 
-async function replaceWith($: EngineInterface, state: State, step: Extract<Step, { kind: 'replace' }>): Promise<void> {
+async function replaceWith($: EngineInterface, state: State, step: Extract<Step, { kind: 'replace' }>, touched: readonly string[]): Promise<void> {
   // Checked before the first write, so a refused part leaves no other part beside the memories it was to replace.
   const long = step.inputs.find(input => input.text.length > MAX_NOTE_CHARS)
   if (long !== undefined) throw new Error(`a text of ${long.text.length} characters; a memory holds at most ${MAX_NOTE_CHARS}`)
-  const written = await writeStepParts($, state, step.inputs)
+  const written = await writeStepParts($, state, step.inputs, touched)
   const replaced = step.replaced.filter(id => !written.some(memory => memory.id === id))
   const reason = `curator: ${step.count} into ${written.map(memory => memory.id).join(', ')}`
   for (const id of replaced) await ask($, state, '/memory/delete', { id, force: true, reason })
 }
 
-async function applyStep($: EngineInterface, state: State, step: Step, tally: Tally): Promise<void> {
+async function applyStep($: EngineInterface, state: State, step: Step, tally: Tally, touched: readonly string[]): Promise<void> {
   try {
     if (step.kind === 'update') await ask($, state, '/memory/update', { id: step.id, patch: step.patch })
     else if (step.kind === 'delete') await ask($, state, '/memory/delete', { id: step.id, force: true, reason: step.reason })
-    else await replaceWith($, state, step)
+    else await replaceWith($, state, step, touched)
     tally[step.count] += 1
   } catch (err) {
     await failureLine($, state, 'a curator step was not applied', err)
@@ -1994,13 +2012,14 @@ async function unchangedTargets($: EngineInterface, state: State, targets: reado
 /** Audits the memories about the files a turn wrote, and applies what the model decided about the ids it was shown. */
 async function curate($: EngineInterface, state: State, answer: string, written: readonly string[]): Promise<void> {
   if (written.length === 0 || !(await isReady(state)) || (await $.store.get('curate')) === false) return
-  const targets = await curatorTargets($, state, written.map(path => relativeTo(state.project?.root ?? '', path)))
+  const touched = written.map(path => relativeTo(state.project?.root ?? '', path))
+  const targets = await curatorTargets($, state, touched)
   if (targets.length === 0) return
   await working($, state, jobText('curating', targets.length))
-  const text = await curatorAnswer($, state, curatorPrompt(written.map(path => relativeTo(state.project?.root ?? '', path)), answer, targets))
+  const text = await curatorAnswer($, state, curatorPrompt(touched, answer, targets))
   if (text === undefined) return
   const tally = emptyTally()
-  for (const step of stepsOf(text, await unchangedTargets($, state, targets), { sessionId: await $.session.id(), root: state.project?.root ?? '' })) await applyStep($, state, step, tally)
+  for (const step of stepsOf(text, await unchangedTargets($, state, targets), { sessionId: await $.session.id(), root: state.project?.root ?? '' })) await applyStep($, state, step, tally, touched)
   const line = tallyLine(tally)
   if (line !== undefined) await toStream($, state, 'curator', line)
 }

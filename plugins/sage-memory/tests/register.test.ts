@@ -70,6 +70,8 @@ type World = {
   cutFetches?: number
   /** How many launcher runs the engine cuts with their dispatch. */
   cutLaunches?: number
+  /** Every look at whether a file exists fails. */
+  lookFails?: boolean
   tools: string[]
   asked: { system: string; prompt: string; model: string; maxTokens?: number; timeoutMs?: number }[]
   modelText?: string
@@ -212,6 +214,10 @@ function world(on: On): World {
   })
   on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/Users/k' : undefined }))
   on('fs.read', (_, e) => ({ value: e.path.endsWith('server.json') ? JSON.stringify({ token: 'secret-token' }) : (w.files.get(e.path) ?? '') }))
+  on('fs.exists', (_, e) => {
+    if (w.lookFails) throw new Error('the disk did not answer')
+    return { value: w.files.has(e.path) }
+  })
   on('process.run', async (_, e) => {
     w.argvs.push([...e.argv])
     if (e.argv[0] === 'node' && w.nodeGate !== undefined) await w.nodeGate
@@ -3278,4 +3284,26 @@ withSidebar('a typed text keeps its quotes, and an import path in quotes keeps i
   const written = bodiesOf(w, '/memory/remember').length
   for (const args of ['import /Users/k/my notes/rules.md', 'import /Users/k/a.md "b"', 'import']) expect(String((await $.command.run(run(args))).text)).toContain('import takes one file path, in quotes when it holds a space')
   expect(bodiesOf(w, '/memory/remember')).toHaveLength(written)
+})
+
+withSidebar('a memory the job model anchored to a path without its leading directories is written on the touched file, one that exists stays', async ($, on) => {
+  const w = readyWorld(on)
+  w.routes.set('/memory/remember', { memory: DAEMON, outcome: 'added' })
+  w.files.set('/src/my app/README.md', 'the root one')
+  const named = (path: string) => ({ text: `About ${path}`, is: 'keep', memory: { text: `A fact about ${path}.`, kind: 'fact', anchors: [{ type: 'file', path }] } })
+  w.modelText = JSON.stringify({ candidates: [named('hooks/link.ts'), named('README.md'), named('hooks/gone.ts'), named('plugins/a/README.md'), named('lib/out.ts')] })
+  await $.session.start(START)
+  await $.prompt.submit(typed('what does the link file hold?'))
+  for (const path of ['/src/my app/plugins/a/hooks/link.ts', '/src/my app/plugins/a/README.md', '/other/lib/out.ts']) await $.classic.PostToolBatch(readOf(path))
+  await $.turn.complete(answered('The link file holds the texts of the daemon state.'))
+  await settled(w)
+  const paths = () => bodiesOf(w, '/memory/remember').map(body => (body.input as { anchors: { path: string }[] }).anchors[0]?.path)
+  expect(paths()).toEqual(['plugins/a/hooks/link.ts', 'README.md', 'hooks/gone.ts', 'plugins/a/README.md', 'lib/out.ts'])
+  // A look that fails leaves the named path, and the turn's other memories are still written.
+  w.lookFails = true
+  await $.prompt.submit(typed('and once more?'))
+  await $.classic.PostToolBatch(readOf('/src/my app/plugins/a/hooks/link.ts'))
+  await $.turn.complete(answered('The link file holds the texts of the daemon state.'))
+  await settled(w)
+  expect(paths().slice(5)).toEqual(['hooks/link.ts', 'README.md', 'hooks/gone.ts', 'plugins/a/README.md', 'lib/out.ts'])
 })

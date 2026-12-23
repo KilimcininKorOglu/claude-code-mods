@@ -459,6 +459,17 @@ export function anchorsOf(value: unknown, scope: 'project' | 'global', root: str
   return (scope === 'global' ? anchors.filter(anchor => !PATH_ANCHOR_TYPES.includes(anchor.type)) : anchors).slice(0, MAX_ANCHORS)
 }
 
+/**
+ * The touched file a path a job model named stands for when it left out the leading directories, as
+ * `hooks/a.ts` for `plugins/x/hooks/a.ts`; undefined when the turn touched that very path, or none or several such
+ * files. A touched file outside the project, which stands here by its absolute path, is none: no anchor may name it.
+ */
+export function touchedPath(path: string, touched: readonly string[]): string | undefined {
+  if (touched.includes(path)) return undefined
+  const found = touched.filter(file => !file.startsWith('/') && file.endsWith(`/${path}`))
+  return found.length === 1 ? found[0] : undefined
+}
+
 function tagsOf(value: unknown): string[] | undefined {
   return Array.isArray(value) ? value.filter((tag): tag is string => typeof tag === 'string').slice(0, 3) : undefined
 }
