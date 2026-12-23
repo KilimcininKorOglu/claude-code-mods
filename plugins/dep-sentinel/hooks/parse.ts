@@ -66,22 +66,16 @@ function commands(command: string): { env: string[]; argv: string[] }[] {
 
 const EXACT = /^v?\d+\.\d+\.\d+([-+][\w.]+)?$/
 
-/** Options whose next word is their value, so that word is not read as a package. */
-const VALUE_FLAGS = new Set(['-r', '--requirement', '-c', '--constraint', '-e', '--editable', '-i', '--index-url', '--extra-index-url', '--registry', '--prefix', '-C', '--dir', '--filter', '-w', '--workspace', '--features', '-F', '--package', '-p', '--target', '--python', '--group', '-G', '--optional'])
-
-/** The words after `from` that are packages: options and the values they take are left out. */
-function operands(argv: readonly string[], from: number): string[] {
+/** The words that are no option and no option's value; cargo's `+nightly` is an option too. */
+function operands(argv: readonly string[], valued: ReadonlySet<string>): string[] {
   const out: string[] = []
-  for (let i = from; i < argv.length; i++) {
+  for (let i = 0; i < argv.length; i++) {
     const w = argv[i] ?? ''
-    if (VALUE_FLAGS.has(w)) i++
-    else if (!w.startsWith('-')) out.push(w)
+    if (valued.has(w)) i++
+    else if (!/^[-+]/.test(w)) out.push(w)
   }
   return out
 }
-
-/** A requirement file or an editable install is not checked, so a command with one is read as having none. */
-const hasFileInstall = (argv: readonly string[]): boolean => argv.some(w => ['-r', '--requirement', '-e', '--editable'].includes(w))
 
 const isLocal = (spec: string): boolean => /^(\.|\/|~|file:|git[+:]|https?:|link:|workspace:|npm:)/.test(spec) || /\.(tgz|tar\.gz|whl|zip)$/.test(spec)
 
@@ -111,10 +105,11 @@ export function goSpec(spec: string): Install | undefined {
   return { ecosystem: 'Go', name: path, ...(exact ? { version } : {}), exact }
 }
 
-export function crateSpec(spec: string): Install | undefined {
+/** `cargo add x@1.2.3` asks for the range `^1.2.3`, while `cargo install x@1.2.3` installs exactly that version. */
+export function crateSpec(spec: string, _next?: string, verb?: string): Install | undefined {
   const m = /^([A-Za-z0-9_-]+)(?:@(=?)(.+))?$/.exec(spec)
   if (m === null) return undefined
-  const exact = m[2] === '=' && EXACT.test(m[3] ?? '')
+  const exact = (m[2] === '=' || verb === 'install') && EXACT.test(m[3] ?? '')
   return { ecosystem: 'crates.io', name: (m[1] ?? '').toLowerCase(), ...(m[3] === undefined ? {} : { version: m[3] }), exact }
 }
 
@@ -125,32 +120,70 @@ export function composerSpec(spec: string, next?: string): Install | undefined {
   return { ecosystem: 'Packagist', name: name.toLowerCase(), ...(version === undefined ? {} : { version }), exact: version !== undefined && EXACT.test(version) }
 }
 
-type Reader = { at: (argv: readonly string[]) => number | undefined; spec: (spec: string, next?: string) => Install | undefined }
+/**
+ * How one tool installs: the words that ask for it (`*` is any one word), the options whose next word is
+ * their value, so that word is no package, and how a package word reads. The options are each tool's own,
+ * because one letter differs between them: `-w` names a workspace to npm and takes no value from pnpm.
+ */
+type Installer = { verbs: string[][]; valued: ReadonlySet<string>; spec: (spec: string, next?: string, verb?: string) => Install | undefined }
 
-const after = (argv: readonly string[], lead: readonly string[][], verbs: readonly string[]): number | undefined => {
-  const hit = lead.find(l => l.every((w, i) => argv[i] === w))
-  if (hit === undefined) return undefined
-  return verbs.includes(argv[hit.length] ?? '') ? hit.length + 1 : undefined
+const list = (text: string): string[] => text.split(' ')
+const flags = (text: string): ReadonlySet<string> => new Set(list(text))
+
+const PIP_VALUED = '-r --requirement -c --constraint --build-constraint --requirements-from-script -e --editable -t --target --platform --python-version --implementation --abi --root --prefix --src --upgrade-strategy -C --config-settings --progress-bar --root-user-action --report --group --no-binary --only-binary -i --index-url --extra-index-url -f --find-links --python --log --keyring-provider --proxy --retries --timeout --exists-action --trusted-host --cert --client-cert --cache-dir --use-feature --use-deprecated --resume-retries'
+
+const PIP: Installer = { verbs: [['install']], valued: flags(PIP_VALUED), spec: pySpec }
+
+const INSTALLERS = new Map<string, Installer>([
+  ['npm', {
+    verbs: list('install add i in ins inst insta instal isnt isnta isntal isntall').map(v => [v]),
+    valued: flags('-w --workspace -C --prefix -L --location --registry --tag --omit --include --install-strategy --cache --userconfig --globalconfig --cpu --os --libc --before --min-release-age --min-release-age-exclude --allow-scripts --allow-git --allow-remote --allow-file --allow-directory --loglevel --otp --scope --save-prefix --script-shell --node-options --fetch-retries --fetch-timeout --maxsockets --https-proxy --noproxy --cafile'),
+    spec: npmSpec,
+  }],
+  ['pnpm', {
+    verbs: [['add'], ['install'], ['i']],
+    valued: flags('-C --dir --prefix -F --filter --filter-prod --registry --loglevel --reporter --store-dir --virtual-store-dir --global-dir --lockfile-dir --save-catalog-name --changed-files-ignore-pattern --test-pattern --workspace-concurrency --allow-build'),
+    spec: npmSpec,
+  }],
+  ['bun', {
+    verbs: [['add'], ['install'], ['a'], ['i']],
+    valued: flags('--cwd --registry --cache-dir --backend --ca --cafile --concurrent-scripts --network-concurrency --omit --linker --minimum-release-age --cpu --os -F --filter'),
+    spec: npmSpec,
+  }],
+  ['yarn', { verbs: [['add'], ['global', 'add'], ['workspace', '*', 'add']], valued: flags('--cwd --registry --mode --mutex --cache-folder --modules-folder --network-timeout'), spec: npmSpec }],
+  ['pip', PIP],
+  ['pip3', PIP],
+  ['uv', {
+    verbs: [['add'], ['pip', 'install'], ['tool', 'install']],
+    valued: flags(`${PIP_VALUED} --requirements --constraints --build-constraints --overrides --excludes -b -m --marker --optional --bounds --rev --tag --branch --extra --package --script -w --with --with-requirements --with-editable --with-executables-from --index --default-index --index-strategy -P --upgrade-package --upgrade-group --resolution --prerelease --fork-strategy --exclude-newer --exclude-newer-package --reinstall-package --refresh-package --link-mode --config-setting --python-platform --torch-backend -p --color --allow-insecure-host --directory --project --config-file`),
+    spec: pySpec,
+  }],
+  ['pipx', { verbs: [['install']], valued: flags('--suffix --python --preinstall --app --lock -i --index-url --pip-args --cooldown --include-resources-from'), spec: pySpec }],
+  ['poetry', { verbs: [['add']], valued: flags('-G --group -E --extras --optional --python --platform --markers --source -C --directory -P --project'), spec: pySpec }],
+  ['go', { verbs: [['get'], ['install']], valued: flags('-C -p -covermode -coverpkg -asmflags -buildmode -compiler -gccgoflags -gcflags -installsuffix -ldflags -mod -modfile -overlay -pgo -pkgdir -tags -toolexec'), spec: goSpec }],
+  ['cargo', {
+    verbs: [['add'], ['install']],
+    valued: flags('-F --features --rename --color --config --manifest-path --lockfile-path -p --package --path --base --git --branch --tag --rev --registry --index --target --version --root --message-format --bin --example -j --jobs --profile --target-dir'),
+    spec: crateSpec,
+  }],
+  ['composer', { verbs: [['require'], ['global', 'require']], valued: flags('-d --working-dir --ignore-platform-req --prefer-install --audit-format'), spec: composerSpec }],
+])
+
+/** The tool a command runs and its arguments; `python -m pip` is pip. */
+function toolOf(argv: readonly string[]): { tool: string; args: readonly string[] } {
+  const [tool = '', ...args] = argv
+  return /^python3?$/.test(tool) && args[0] === '-m' && args[1] === 'pip' ? { tool: 'pip', args: args.slice(2) } : { tool, args }
 }
 
-/** Where each installer's packages start, and how one of its package words reads. */
-const READERS: Reader[] = [
-  { at: a => after(a, [['npm'], ['pnpm'], ['bun']], ['i', 'install', 'add', 'in']) ?? after(a, [['yarn']], ['add']), spec: npmSpec },
-  { at: a => after(a, [['pip'], ['pip3'], ['python', '-m', 'pip'], ['python3', '-m', 'pip'], ['uv', 'pip']], ['install']) ?? after(a, [['uv'], ['poetry']], ['add']), spec: pySpec },
-  { at: a => after(a, [['go']], ['get', 'install']), spec: goSpec },
-  { at: a => after(a, [['cargo']], ['add']), spec: crateSpec },
-  { at: a => after(a, [['composer']], ['require']), spec: composerSpec },
-]
-
 function installsOf(argv: readonly string[]): Install[] {
-  if (hasFileInstall(argv)) return []
-  for (const reader of READERS) {
-    const from = reader.at(argv)
-    if (from === undefined) continue
-    const specs = operands(argv, from)
-    return specs.map((s, i) => reader.spec(s, specs[i + 1])).filter((p): p is Install => p !== undefined)
-  }
-  return []
+  const { tool, args } = toolOf(argv)
+  const installer = INSTALLERS.get(tool)
+  if (installer === undefined) return []
+  const words = operands(args, installer.valued)
+  const verb = installer.verbs.find(v => v.every((w, i) => (w === '*' ? words[i] !== undefined : words[i] === w)))
+  if (verb === undefined) return []
+  const specs = words.slice(verb.length)
+  return specs.map((s, i) => installer.spec(s, specs[i + 1], verb.at(-1))).filter((p): p is Install => p !== undefined)
 }
 
 /** The packages a command installs, at most `limit`, and whether it carries the skip prefix. */

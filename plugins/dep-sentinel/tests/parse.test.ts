@@ -61,4 +61,31 @@ describe('parse', () => {
     expect(names('cat <<< "x"\nnpm i foo')).toEqual(['npm:foo'])
     expect(names('echo $((1<<2))\nnpm i foo')).toEqual(['npm:foo'])
   })
+
+  // Each tool's own --help: `-w` takes a value from npm and none from pnpm, and these pip options take one.
+  test("an option's value is no package, and an option without a value hides none", () => {
+    expect(names('pnpm add -w foo')).toEqual(['npm:foo'])
+    expect(names('npm i -w web foo')).toEqual(['npm:foo'])
+    expect(names('yarn add --optional foo')).toEqual(['npm:foo'])
+    expect(names('pip install --timeout 100 -t lib --progress-bar off foo')).toEqual(['PyPI:foo'])
+    expect(names('pip install -r requirements.txt foo')).toEqual(['PyPI:foo'])
+    expect(names('go install -tags netgo -ldflags "-s -w" github.com/a/b')).toEqual(['Go:github.com/a/b'])
+  })
+
+  test('finds the install behind the options and the words a tool takes before it', () => {
+    expect(names('npm --prefix web install foo')).toEqual(['npm:foo'])
+    expect(names('pnpm --filter web add foo')).toEqual(['npm:foo'])
+    expect(names('yarn workspace web add foo')).toEqual(['npm:foo'])
+    expect(names('yarn global add foo')).toEqual(['npm:foo'])
+    expect(names('cargo +nightly add foo')).toEqual(['crates.io:foo'])
+    expect(names('go -C sub get github.com/a/b')).toEqual(['Go:github.com/a/b'])
+    expect(names('composer global require a/b')).toEqual(['Packagist:a/b'])
+    expect(names('npm run install foo')).toEqual([])
+  })
+
+  // cargo-install(1): a version without an operator installs exactly that version.
+  test('reads the installs of command line tools: cargo install, uv tool install and pipx', () => {
+    expect(names('cargo install ripgrep@14.0.0 --locked')).toEqual(['crates.io:ripgrep@14.0.0!'])
+    expect(names('uv tool install ruff && pipx install --python 3.12 black')).toEqual(['PyPI:ruff', 'PyPI:black'])
+  })
 })
