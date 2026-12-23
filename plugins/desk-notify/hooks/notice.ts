@@ -1,8 +1,21 @@
 /** Which desktop notification goes out for which moment of a session, and the command that shows it. */
 
 /** The moments the mod can report; each is turned on and off on its own. */
-export const EVENTS = ['ask', 'plan', 'stop'] as const
+export const EVENTS = ['ask', 'plan', 'permission', 'stop'] as const
 export type Event = (typeof EVENTS)[number]
+
+/** The events of the versions before `permission`. */
+const OLDER_EVENTS = ['ask', 'plan', 'stop'] as const
+
+/**
+ * Each event's setting from what the store holds: on, unless it was turned off. A person who turned every
+ * older event off turned the mod off, so while they set nothing for `permission` it stays off with them.
+ */
+export function settingsOf(stored: Partial<Record<Event, unknown>>): Record<Event, boolean> {
+  const isAllOff = OLDER_EVENTS.every(ev => stored[ev] === false)
+  const permission = stored.permission === undefined ? !isAllOff : stored.permission !== false
+  return { ask: stored.ask !== false, plan: stored.plan !== false, permission, stop: stored.stop !== false }
+}
 
 /** The desktop the notification is shown on; each has its own command. */
 export type Platform = 'darwin' | 'linux' | 'windows'
@@ -24,10 +37,11 @@ const SUBTITLE = 'Claude Code'
 const EVENT_TEXT: Record<Event, string> = {
   ask: 'a question waits for your answer',
   plan: 'a plan waits for your approval',
+  permission: 'a tool call waits for your permission',
   stop: 'a turn ended or failed',
 }
 
-export const USAGE = 'expects nothing (the status), or ask, plan or stop followed by on or off'
+export const USAGE = 'expects nothing (the status), or ask, plan, permission or stop followed by on or off'
 
 /**
  * The platform `uname -s` names, with the Windows `OS` variable read first, because Windows has no uname.
@@ -139,6 +153,11 @@ export function askNotice(project: string): Notice {
 /** The notification of a plan put up for approval. */
 export function planNotice(project: string): Notice {
   return { title: 'Plan awaiting your approval', message: project, subtitle: SUBTITLE }
+}
+
+/** The notification of a tool call that waits at the permission prompt. */
+export function permissionNotice(project: string): Notice {
+  return { title: 'Tool call awaiting your permission', message: project, subtitle: SUBTITLE }
 }
 
 /** The notification of a turn that ended with an answer. */

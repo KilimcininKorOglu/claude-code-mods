@@ -1,18 +1,32 @@
-import type { EngineInterface, Register } from 'claude-code'
-import { argvFor, askNotice, EVENTS, failNotice, NO_COMMAND_TEXT, planNotice, platformOf, projectNameOf, settingOf, statusText, stopNotice, USAGE, type Desktop, type Event, type Notice } from './notice'
+import type { EngineInterface, Register, SessionState } from 'claude-code'
+import { argvFor, askNotice, EVENTS, failNotice, NO_COMMAND_TEXT, permissionNotice, planNotice, platformOf, projectNameOf, settingOf, settingsOf, statusText, stopNotice, USAGE, type Desktop, type Event, type Notice } from './notice'
 
 /** A notification command that runs longer than this is killed, so a hung daemon holds nothing up. */
 const NOTIFY_TIMEOUT_MS = 5_000
 
-/** A question or a plan that has waited this long is on the screen: a refused call comes back sooner. */
+/** A prompt that has waited this long is on the screen: a refused call comes back sooner. */
 const WAITING_MS = 1_000
+
+/** A timer that can still be called off. */
+type Pending = { cancel(): void }
 
 /**
  * The desktop and the project the notifications name, each undefined until it could be read, each event's
  * setting, the last failure of the notification command, and the last line each reading step wrote, so a
  * failure that repeats is written once. `isInteractive` is false in a `claude -p` run, which waits for nobody.
+ * `isPlanOpen` holds while a plan waits for its approval, and `permission` is the timer of a permission prompt
+ * that has just opened.
  */
-type State = { desktop?: Desktop; project?: string; on: Record<Event, boolean>; lastError?: string; told: Map<string, string>; isInteractive: boolean }
+type State = {
+  desktop?: Desktop
+  project?: string
+  on: Record<Event, boolean>
+  lastError?: string
+  told: Map<string, string>
+  isInteractive: boolean
+  isPlanOpen: boolean
+  permission?: Pending
+}
 
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
@@ -52,7 +66,7 @@ async function runNotice($: EngineInterface, argv: string[]): Promise<string | u
  * not in the calling dispatch: a process call still in flight when the dispatch closes is aborted, and a
  * turn's end notification would die that way. Every step catches its own failure, because nobody awaits it.
  */
-function notifyLater($: EngineInterface, state: State, event: Event, notice: (project: string) => Notice, ms = 0): { cancel(): void } {
+function notifyLater($: EngineInterface, state: State, event: Event, notice: (project: string) => Notice, ms = 0): Pending {
   return $.clock.after(ms, () => void notify($, state, event, notice))
 }
 
@@ -67,6 +81,27 @@ async function whileWaiting<R>($: EngineInterface, state: State, event: Event, n
   } finally {
     timer.cancel()
   }
+}
+
+/** Runs the approval of a plan, which the session's state names a permission prompt too. */
+async function whilePlanWaits<R>($: EngineInterface, state: State, call: () => Promise<R>): Promise<R> {
+  state.isPlanOpen = true
+  try {
+    return await whileWaiting($, state, 'plan', planNotice, call)
+  } finally {
+    state.isPlanOpen = false
+  }
+}
+
+/**
+ * Sends the notification of a permission prompt once it has waited WAITING_MS, unless the session moved on
+ * before that: the person answered, or another prompt took its place. A plan has its own notification.
+ */
+function followPermission($: EngineInterface, state: State, now: SessionState): void {
+  state.permission?.cancel()
+  state.permission = undefined
+  if (now.waitingFor !== 'permission prompt' || state.isPlanOpen) return
+  state.permission = notifyLater($, state, 'permission', permissionNotice, WAITING_MS)
 }
 
 async function notify($: EngineInterface, state: State, event: Event, notice: (project: string) => Notice): Promise<void> {
@@ -135,7 +170,9 @@ async function unameOut($: EngineInterface): Promise<string | undefined> {
  */
 async function readSettings($: EngineInterface, state: State): Promise<void> {
   try {
-    for (const ev of EVENTS) state.on[ev] = (await $.store.get(ev)) !== false
+    const stored: Partial<Record<Event, unknown>> = {}
+    for (const ev of EVENTS) stored[ev] = await $.store.get(ev)
+    state.on = settingsOf(stored)
   } catch (err) {
     tellOnce($, state, 'settings', `the settings could not be read, so the last ones hold: ${errorText(err)}`)
   }
@@ -147,6 +184,8 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
   const setting = settingOf(args)
   if (!isStatus && setting === undefined) return USAGE
   if (setting !== undefined) {
+    // Stored with every setting, so turning the other three off here leaves it as the status shows it.
+    await $.store.set('permission', state.on.permission)
     await $.store.set(setting.event, setting.on)
     state.on[setting.event] = setting.on
   }
@@ -154,15 +193,15 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
 }
 
 export const register: Register = on => {
-  const state: State = { on: { ask: true, plan: true, stop: true }, told: new Map(), isInteractive: true }
+  const state: State = { on: settingsOf({}), told: new Map(), isInteractive: true, isPlanOpen: false }
 
   on('session.start', async ($, e, next) => {
     state.isInteractive = e.isInteractive
     const r = await next(e)
     await $.command.register({
       name: 'desk-notify',
-      description: 'Desktop notifications for a question, a plan and a turn end: status, ask|plan|stop on|off (desk-notify)',
-      argumentHint: '[ask | plan | stop] [on | off]',
+      description: 'Desktop notifications for a question, a plan, a permission prompt and a turn end: status, ask|plan|permission|stop on|off (desk-notify)',
+      argumentHint: '[ask | plan | permission | stop] [on | off]',
       immediate: true,
     })
     state.desktop = undefined
@@ -182,7 +221,13 @@ export const register: Register = on => {
   // RegExp literals, because a headless /plugin-types lists neither tool, so a string matcher does not type.
   on('tool.call', { tool: /^AskUserQuestion$/ }, ($, e, next) => whileWaiting($, state, 'ask', askNotice, () => next(e)))
 
-  on('tool.call', { tool: /^ExitPlanMode$/ }, ($, e, next) => whileWaiting($, state, 'plan', planNotice, () => next(e)))
+  on('tool.call', { tool: /^ExitPlanMode$/ }, ($, e, next) => whilePlanWaits($, state, () => next(e)))
+
+  // A subagent's permission prompt moves the session's state too, so it is announced as well.
+  on('session.state', ($, e, next) => {
+    followPermission($, state, e)
+    return next(e)
+  })
 
   // The main loop's end; a subagent's end is SubagentStop, so it never lands here.
   on('classic.Stop', async ($, e, next) => {

@@ -86,6 +86,7 @@ function world(on: On, env: Record<string, string> = {}, store: Record<string, u
   })
   on('classic.Stop', () => (w.stopBlock === undefined ? {} : { block: w.stopBlock }))
   on('classic.StopFailure', () => ({}))
+  on('session.state', (_, e) => ({ status: e.status }))
   return w
 }
 
@@ -104,6 +105,16 @@ async function waiting($: Engine, w: World, call: object): Promise<void> {
 
 const ask = ($: Engine, w: World) => waiting($, w, { tool: 'AskUserQuestion', questions: [] })
 const plan = ($: Engine, w: World) => waiting($, w, { tool: 'ExitPlanMode', plan: 'p' })
+
+const PERMISSION = { status: 'waiting', waitingFor: 'permission prompt' } as const
+const PERMISSION_ARGV = ['osascript', '-e', 'display notification "app" with title "Tool call awaiting your permission" subtitle "Claude Code"']
+
+/** A permission prompt that stays open for a second and is answered then. */
+async function permission($: Engine, w: World): Promise<void> {
+  await $.session.state(PERMISSION)
+  await w.clock.advance(1_000)
+  await $.session.state({ status: 'busy' })
+}
 
 describe('desk-notify', () => {
   test('a question, a plan and a turn end each send one notification naming the project', async ($, on) => {
@@ -130,6 +141,87 @@ describe('desk-notify', () => {
     expect(w.sent).toEqual([])
   })
 
+  test('a permission prompt sends one notification once it has waited a second', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await $.session.state(PERMISSION)
+    await w.clock.advance(999)
+    expect(w.sent).toEqual([])
+    await w.clock.advance(1)
+    expect(w.sent).toEqual([PERMISSION_ARGV])
+    await w.clock.advance(60_000)
+    expect(w.sent).toHaveLength(1)
+    // The next prompt opens after the first one is answered, and is announced on its own.
+    await $.session.state({ status: 'busy' })
+    await permission($, w)
+    expect(w.sent).toEqual([PERMISSION_ARGV, PERMISSION_ARGV])
+  })
+
+  test('a permission prompt answered within a second, or another kind of wait, sends no permission notification', async ($, on) => {
+    const w = world(on)
+    await started($)
+    for (const next of ['busy', 'idle'] as const) {
+      await $.session.state(PERMISSION)
+      await w.clock.advance(900)
+      await $.session.state({ status: next })
+      await w.clock.advance(5_000)
+    }
+    for (const waitingFor of ['input needed', 'dialog open', 'goal proposal', 'sandbox request', 'worker request'] as const) {
+      await $.session.state({ status: 'waiting', waitingFor })
+      await w.clock.advance(5_000)
+    }
+    expect(w.sent).toEqual([])
+  })
+
+  test('a plan is announced as a plan alone, although the session waits at a permission prompt for it', async ($, on) => {
+    const w = world(on)
+    await started($)
+    const answered = $.tool.call({ tool: 'ExitPlanMode', plan: 'p' } as never)
+    await w.clock.settle()
+    await $.session.state(PERMISSION)
+    await w.clock.advance(5_000)
+    w.answer?.()
+    await answered
+    await $.session.state({ status: 'busy' })
+    expect(w.sent.map(a => a[2])).toEqual(['display notification "app" with title "Plan awaiting your approval" subtitle "Claude Code"'])
+    // The approval ended with the plan, so the next prompt is a tool call's again.
+    await permission($, w)
+    expect(w.sent.at(-1)).toEqual(PERMISSION_ARGV)
+  })
+
+  test('permission turns off on its own, here and from another window', async ($, on) => {
+    const w = world(on)
+    await started($)
+    expect((await $.command.run(run('permission off'))).text).toContain('permission off: a tool call waits for your permission')
+    await permission($, w)
+    expect(w.sent).toEqual([])
+    w.store.set('permission', true)
+    await permission($, w)
+    expect(w.sent).toEqual([PERMISSION_ARGV])
+  })
+
+  test('a person who had turned every older event off gets no permission notification until they ask for it', async ($, on) => {
+    const w = world(on, {}, { ask: false, plan: false, stop: false })
+    await started($)
+    await permission($, w)
+    expect(w.sent).toEqual([])
+    expect((await $.command.run(run('stop on'))).text).toContain('permission off')
+    await permission($, w)
+    expect(w.sent).toEqual([])
+    await $.command.run(run('permission on'))
+    await permission($, w)
+    expect(w.sent).toEqual([PERMISSION_ARGV])
+  })
+
+  test('turning the other three events off leaves permission on', async ($, on) => {
+    const w = world(on)
+    await started($)
+    for (const event of ['ask', 'plan', 'stop']) await $.command.run(run(`${event} off`))
+    expect((await $.command.run(run(''))).text).toContain('permission on')
+    await permission($, w)
+    expect(w.sent).toEqual([PERMISSION_ARGV])
+  })
+
   test('a claude -p run waits for nobody, so it sends nothing, runs nothing and writes nothing', async ($, on) => {
     const w = world(on)
     w.uname = 'FreeBSD'
@@ -137,7 +229,7 @@ describe('desk-notify', () => {
     await ask($, w)
     await $.classic.Stop({ stop_hook_active: false })
     await $.classic.StopFailure({ error: 'server_error' } as never)
-    await w.clock.settle()
+    await permission($, w)
     expect(w.sent).toEqual([])
     expect(w.logs).toEqual([])
     // The status still answers the one who asks for it.
@@ -198,9 +290,9 @@ describe('desk-notify', () => {
     const w = world(on)
     await started($)
     expect((await $.command.run(run('ask off'))).text).toBe(
-      'notifications on darwin\nask off: a question waits for your answer\nplan on: a plan waits for your approval\nstop on: a turn ended or failed',
+      'notifications on darwin\nask off: a question waits for your answer\nplan on: a plan waits for your approval\npermission on: a tool call waits for your permission\nstop on: a turn ended or failed',
     )
-    expect((await $.command.run(run('ask maybe'))).text).toBe('expects nothing (the status), or ask, plan or stop followed by on or off')
+    expect((await $.command.run(run('ask maybe'))).text).toBe('expects nothing (the status), or ask, plan, permission or stop followed by on or off')
     await ask($, w)
     await plan($, w)
     await w.clock.settle()
