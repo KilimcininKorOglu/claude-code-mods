@@ -49,7 +49,7 @@ export function isOwnSwitch(running: Request | undefined, e: ModelSwitch): boole
   return running?.command === 'model' && e.source === 'command' && e.requested_model === running.args
 }
 
-const shown = (r: Request): string => (r.args === '' ? `/${r.command}` : `/${r.command} ${r.args}`)
+export const shown = (r: Request): string => (r.args === '' ? `/${r.command}` : `/${r.command} ${r.args}`)
 
 export const queuedText = (r: Request): string =>
   `queued: ${shown(r)} runs once this turn ends, and its output comes back as the next prompt. It has not run yet, so do not report its outcome before that output arrives.`

@@ -171,6 +171,19 @@ describe('self-command', () => {
     expect(w.ran).toHaveLength(4)
   })
 
+  test('a turn the person stops runs none of the commands it queued, and one line names them', async ($, on) => {
+    const w = world(on)
+    await $.session.start(start)
+    await $.tool.call({ tool: 'mcp__self-command__run', command: 'reload-plugins' })
+    await $.tool.call({ tool: 'mcp__self-command__run', command: 'sage-memory', args: 'stats' })
+    await $.turn.complete({ ...mainEnd, isAborted: true, reason: 'aborted' })
+    await settled(w)
+    expect(w.logs).toEqual(['not run, because the turn was stopped: /reload-plugins, /sage-memory stats'])
+    await $.turn.complete({ ...mainEnd, turnId: 't2' })
+    await settled(w)
+    expect(w.ran).toEqual([])
+  })
+
   test('a command queued while another still runs waits for it, so their runs never overlap', async ($, on) => {
     const w = world(on)
     let release = (): void => undefined

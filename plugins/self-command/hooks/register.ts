@@ -1,5 +1,5 @@
 import type { EngineInterface, Register } from 'claude-code'
-import { INPUT_SCHEMA, isOwnSwitch, queuedText, reportText, requestOf, TOOL_DESCRIPTION, TOOL_NAME, type Request } from './commands'
+import { INPUT_SCHEMA, isOwnSwitch, queuedText, reportText, requestOf, shown, TOOL_DESCRIPTION, TOOL_NAME, type Request } from './commands'
 
 type State = {
   /** The commands the model asked for that have not started. */
@@ -53,12 +53,20 @@ function runQueued($: EngineInterface, state: State): void {
   })
 }
 
+/** Drops what the model queued in a turn the person stopped, and says so: the stop holds for the commands too. */
+function dropQueued($: EngineInterface, state: State): void {
+  if (state.queue.length === 0) return
+  $.ui.log(`not run, because the turn was stopped: ${state.queue.splice(0).map(shown).join(', ')}`)
+}
+
 export const register: Register = on => {
   const state: State = { queue: [], isWorking: false }
 
   on('turn.complete', async ($, e, next) => {
     const r = await next(e)
-    if (e.agentId === undefined) runQueued($, state)
+    if (e.agentId !== undefined) return r
+    if (e.isAborted) dropQueued($, state)
+    else runQueued($, state)
     return r
   })
 
