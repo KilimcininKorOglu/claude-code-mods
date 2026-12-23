@@ -12,18 +12,25 @@ const USAGE = 'expects nothing (the status), stop, on or off'
  */
 const STEP_GAP_MS = 300
 
+/** A `/resume` and a `/branch` draw the new transcript after their hook, and a line written before it is lost. */
+const NEW_TRANSCRIPT_MS = 1000
+
+/** The engine's commands that change the conversation, by every name they are typed with. */
+const SWITCHES: ReadonlySet<string> = new Set(['clear', 'reset', 'new', 'resume', 'continue', 'branch', 'fork'])
+
 /** The person's own input: the prompt's Enter or the bridge. */
 const PERSON: ReadonlySet<string> = new Set(['composer', 'bridge'])
 
 /**
  * The running chain: the step that runs, the steps after it, and what the step waits for. A step that
  * handed the model a prompt waits for its turn; one that opened a focused pane waits for that pane to close.
- * `isSent` is set once the step's command is with the engine. `submitted` is the prompt command's name as the
- * engine resolved it, set when its line is submitted.
+ * `before` is the command of the step before it. `isSent` is set once the step's command is with the engine.
+ * `submitted` is the prompt command's name as the engine resolved it, set when its line is submitted.
  * `turnEnded` and `paneClosed` hold an end that came before the step's run resolved.
  */
 type Running = {
   step: Step
+  before?: string
   left: Step[]
   index: number
   total: number
@@ -66,10 +73,15 @@ function hasMore(r: Running): boolean {
   return !r.isSent || r.left.length > 0
 }
 
+/** Whether the chain itself changed the conversation: the change is told while the step runs, or just after it. */
+function isSwitching(r: Running): boolean {
+  return SWITCHES.has(r.isSent ? r.step.command : (r.before ?? ''))
+}
+
 /** Makes the next step the running one and hands it back; the last one ends the chain. */
 function advance($: EngineInterface, state: State, r: Running): Running | undefined {
   const [step, ...left] = r.left
-  if (step !== undefined) return startStep(state, step, left, r.index + 1, r.total)
+  if (step !== undefined) return Object.assign(startStep(state, step, left, r.index + 1, r.total), { before: r.step.command })
   state.running = undefined
   $.ui.log(doneText(r.total))
   return undefined
@@ -213,6 +225,17 @@ export const register: Register = on => {
     // Declared once at the start, so the tool list the prompt cache holds does not change mid-session.
     await $.tool.register({ name: FAIL_TOOL, description: FAIL_DESCRIPTION, inputSchema: FAIL_SCHEMA })
     return r
+  })
+
+  // The steps were typed for the conversation the person leaves; a compaction leaves none.
+  on('classic.SessionStart', async ($, e, next) => {
+    const r = state.running
+    if (r !== undefined && e.source !== 'compact' && !isSwitching(r)) {
+      const isTold = hasMore(r)
+      const text = cancel(state)
+      if (isTold) $.clock.after(NEW_TRANSCRIPT_MS, () => $.ui.log(text))
+    }
+    return next(e)
   })
 
   // A plugin's tool waits behind ToolSearch by default; this one is listed, so the model can call it at once.

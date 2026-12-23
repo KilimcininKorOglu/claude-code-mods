@@ -9,8 +9,9 @@ tier('user')
  * the store every window shares, which a test writes as another window. `drop` is what a hook beneath the mod
  * answers a submission with, and `queued` what runs before the engine takes the next prompt command from its
  * queue. `forked` is a skill that runs as a fork: its text is computed and no line is submitted.
+ * `switched` is a command that changes the conversation before it returns.
  */
-type World = { ran: string[]; logs: string[]; prompts: string[]; tools: string[]; store: Map<string, unknown>; drop?: string; queued?: () => Promise<void> }
+type World = { ran: string[]; logs: string[]; prompts: string[]; tools: string[]; store: Map<string, unknown>; drop?: string; queued?: () => Promise<void>; switched?: string }
 
 /** What the engine does with a prompt command: it submits the typed line, and computes the text when no hook dropped it. */
 async function handPrompt($: Engine, w: World, e: CommandRunInput): Promise<void> {
@@ -29,6 +30,7 @@ function world($: Engine, on: On): { w: World; clock: ReturnType<typeof mock.clo
   })
   const clock = mock.clock(on, { now: 1_000_000 })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('classic.SessionStart', () => ({}))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
@@ -40,6 +42,7 @@ function world($: Engine, on: On): { w: World; clock: ReturnType<typeof mock.clo
     w.ran.push(e.args === '' ? e.command : `${e.command} ${e.args}`)
     if (e.command === 'boom') throw new Error('no such command')
     if (e.command === 'tiny') await handPrompt($, w, e)
+    if (e.command === w.switched) await $.classic.SessionStart({ source: 'resume' } as never)
     if (e.command === 'forked') w.prompts.push((await $.skill.prompt(skill('forked', { context: 'fork' }))).text)
     return {}
   })
@@ -289,6 +292,38 @@ describe('slash-chain', () => {
     await $.command.run(typed('tiny', '&& /cost'))
     expect((await $.command.run(typed('slash-chain', 'off'))).text).toBe('off: the engine runs the first command alone, as it does without the mod; cancelled after /tiny; not run: /cost')
     expect(w.logs).toEqual(['1/2: /tiny', '1/2: /tiny'])
+  })
+
+  test('a conversation the person leaves takes its chain along, and a compaction does not', async ($, on) => {
+    const { w, clock } = world($, on)
+    await started($)
+    for (const source of ['clear', 'resume', 'fork']) {
+      await $.command.run(typed('tiny', '&& /context'))
+      await $.classic.SessionStart({ source } as never)
+      await $.turn.complete(turn('answer'))
+      await settle(clock)
+      expect(w.logs.at(-1)).toBe('cancelled after /tiny; not run: /context')
+    }
+    expect(w.ran).toEqual(['tiny', 'tiny', 'tiny'])
+    await $.command.run(typed('tiny', '&& /context'))
+    await $.classic.SessionStart({ source: 'compact' } as never)
+    await $.turn.complete(turn('answer'))
+    await settle(clock)
+    expect(w.ran.at(-1)).toBe('context')
+  })
+
+  test('a chain that changes the conversation itself goes on in the new one', async ($, on) => {
+    const { w, clock } = world($, on)
+    await started($)
+    // `/clear` tells the change after its command returned, `/resume` before.
+    await $.command.run(typed('clear', '&& /context'))
+    await $.classic.SessionStart({ source: 'clear' } as never)
+    await settle(clock)
+    expect(w.ran).toEqual(['clear', 'context'])
+    w.switched = 'resume'
+    await $.command.run(typed('cost', '&& /resume && /context'))
+    await settle(clock)
+    expect(w.ran.slice(2)).toEqual(['cost', 'resume', 'context'])
   })
 
   test('a setting another window stored applies here at the next hook that acts on it', async ($, on) => {
