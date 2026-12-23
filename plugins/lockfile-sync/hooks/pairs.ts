@@ -446,31 +446,39 @@ export function sidebarLines(stale: readonly Stale[]): Line[] {
   return stale.map(s => partsLine([part(s.manifest, undefined), part(' but not ', 'dim'), part(s.lock, 'error'), ...(s.isWritten === true ? [part(WRITTEN_MARK, 'warn')] : [])]))
 }
 
-/** The title of a closed finding, by what closed it. */
-export function doneTitle(updated: readonly Stale[], settled: readonly Stale[]): string {
-  if (settled.length === 0) return 'lockfiles updated'
-  return updated.length === 0 ? 'manifests back in step' : 'lockfiles settled'
-}
+/** The file of a pair the project no longer keeps. */
+export type Gone = 'manifest' | 'lock'
 
-/** A pair that closed without a new lockfile; `tool` names the package manager that read it as in step. */
-export type Settled = Stale & { tool?: string }
+/**
+ * A pair that closed without a new lockfile: `tool` names the package manager that read it as in step, and `gone` the
+ * file the project no longer keeps.
+ */
+export type Settled = Stale & { tool?: string; gone?: Gone }
+
+/** The title of a closed finding, by what closed it. */
+export function doneTitle(updated: readonly Stale[], settled: readonly Settled[]): string {
+  if (settled.length === 0) return 'lockfiles updated'
+  return updated.length === 0 && settled.every(s => s.gone === undefined) ? 'manifests back in step' : 'lockfiles settled'
+}
 
 /**
  * The transcript line of a finding that closed: the lockfiles a later change brought along, the
- * manifests whose dependencies match the lockfile's own commit again, and the lockfiles their package
- * manager reads as in step.
+ * manifests whose dependencies match the lockfile's own commit again, the files the project no longer keeps, and the
+ * lockfiles their package manager reads as in step.
  */
 export function doneLog(updated: readonly Stale[], settled: readonly Settled[]): string {
   const parts: string[] = []
-  const reverted = settled.filter(s => s.tool === undefined)
+  const reverted = settled.filter(s => s.tool === undefined && s.gone === undefined)
   if (updated.length > 0) parts.push(`a later change brought the lockfiles along: ${updated.map(s => s.lock).join(' · ')}`)
   if (reverted.length > 0) parts.push(`the dependencies match the lockfile again: ${reverted.map(s => s.manifest).join(' · ')}`)
+  for (const s of settled) if (s.gone !== undefined) parts.push(`the project no longer keeps ${s[s.gone]}`)
   for (const s of settled) if (s.tool !== undefined) parts.push(`${s.tool} reads ${s.lock} as in step with ${s.manifest}`)
   return parts.join(' · ')
 }
 
 /** A settled pair's line: the lockfile green, or the manifest where no lockfile is named, the rest faint. */
 function settledLine(s: Settled): Line {
+  if (s.gone !== undefined) return partsLine([part('the project no longer keeps ', 'dim'), part(s[s.gone], 'ok')])
   if (s.tool === undefined) return partsLine([part(s.manifest, 'ok'), part(' asks for no lockfile change any more', 'dim')])
   return partsLine([part(`${s.tool} reads `, 'dim'), part(s.lock, 'ok'), part(` as in step with ${s.manifest}`, 'dim')])
 }

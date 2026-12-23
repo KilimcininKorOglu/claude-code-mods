@@ -1,7 +1,7 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
 import { checkFor, lockDir, type Verdict } from './checks'
-import { bareError, blobsOf, commitDirs, denyText, doneLines, doneLog, doneTitle, errorText, failsClosed, goneLines, goneLog, isCommit, isCommitOnly, isGuarded, isHomeRoot, isManifest, labeled, lockCandidates, logText, modeOf, newCommits, noteText, openNote, openStatus, pairKey, repoOf, sectionKey, sidebarLines, statusOf, type Line, type Mode, type Repo, type Settled, type Stale } from './pairs'
+import { bareError, blobsOf, commitDirs, denyText, doneLines, doneLog, doneTitle, errorText, failsClosed, goneLines, goneLog, isCommit, isCommitOnly, isGuarded, isHomeRoot, isManifest, labeled, lockCandidates, logText, modeOf, newCommits, noteText, openNote, openStatus, pairKey, repoOf, sectionKey, sidebarLines, statusOf, type Gone, type Line, type Mode, type Repo, type Settled, type Stale } from './pairs'
 import { touchesDependencies } from './manifest'
 
 const ENABLED_KEY = 'enabled'
@@ -244,7 +244,7 @@ async function lockOnDisk($: EngineInterface, root: string, manifest: string): P
 async function staleAt($: EngineInterface, state: State, root: string, { manifest, lock, since }: LeftOut): Promise<Stale | undefined> {
   const pair: Stale = { manifest, lock }
   const at = await pairAt($, root, pair)
-  if (!isKept(pair, at)) return undefined
+  if (goneFrom(pair, at) !== undefined) return undefined
   const { verdict } = await lockVerdict($, state, root, pair, at)
   if (verdict === 'in-sync') return undefined
   if (verdict === 'behind') return judgedPair(pair, at)
@@ -255,11 +255,12 @@ async function staleAt($: EngineInterface, state: State, root: string, { manifes
 }
 
 /**
- * Whether the project keeps both files: HEAD holds the manifest, and the lockfile is in HEAD or waits to be added. A
- * lockfile git ignores is in neither, and no commit can bring it along.
+ * The file of a pair the project does not keep, or undefined when it keeps both: HEAD holds the manifest, and the
+ * lockfile is in HEAD or waits to be added. A lockfile git ignores is in neither, and no commit can bring it along.
  */
-function isKept({ manifest, lock }: Stale, at: PairAt): boolean {
-  return at.blobs.has(manifest) && (at.blobs.has(lock) || at.off.has(lock))
+function goneFrom({ manifest, lock }: Stale, at: PairAt): Gone | undefined {
+  if (!at.blobs.has(manifest)) return 'manifest'
+  return at.blobs.has(lock) || at.off.has(lock) ? undefined : 'lock'
 }
 
 /** The two blobs of a pair at HEAD as one text, to tell whether a later commit changed either. */
@@ -324,9 +325,9 @@ async function dropEntry($: EngineInterface, key: string): Promise<void> {
 
 /**
  * What one measure says of an open pair: it still stands, a commit brought its lockfile, or it settled without one,
- * with the package manager that read the lockfile as in step when one did.
+ * with the package manager that read the lockfile as in step, or the file the project no longer keeps.
  */
-type Outcome = { kind: 'open'; pair: Stale } | { kind: 'updated' } | { kind: 'settled'; tool?: string }
+type Outcome = { kind: 'open'; pair: Stale } | { kind: 'updated' } | { kind: 'settled'; tool?: string; gone?: Gone }
 
 /**
  * Measures one open pair against HEAD, because HEAD is what a push sends: a fix that is only in the working tree
@@ -336,7 +337,8 @@ type Outcome = { kind: 'open'; pair: Stale } | { kind: 'updated' } | { kind: 'se
  */
 async function measurePair($: EngineInterface, state: State, root: string, pair: Stale): Promise<Outcome> {
   const at = await pairAt($, root, pair)
-  if (!isKept(pair, at)) return { kind: 'settled' }
+  const gone = goneFrom(pair, at)
+  if (gone !== undefined) return { kind: 'settled', gone }
   const blob = at.blobs.get(pair.lock)
   const { verdict, tool } = await lockVerdict($, state, root, pair, at)
   if (verdict === 'behind') return { kind: 'open', pair: judgedPair(pair, at) }
@@ -365,7 +367,7 @@ function afterOutcomes(open: Open, outcomes: ReadonlyMap<string, Outcome>): Meas
     const outcome = outcomes.get(pairKey(s)) ?? { kind: 'open', pair: s }
     if (outcome.kind === 'open') after.left.push(outcome.pair)
     else if (outcome.kind === 'updated') after.updated.push(s)
-    else after.settled.push({ ...s, tool: outcome.tool })
+    else after.settled.push({ ...s, tool: outcome.tool, gone: outcome.gone })
   }
   return after
 }

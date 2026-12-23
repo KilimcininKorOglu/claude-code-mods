@@ -1153,7 +1153,7 @@ describe('lockfile-sync', () => {
     expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m derive' })).context?.[0]).toContain('Cargo.toml but not Cargo.lock')
   })
 
-  test('with the pair off HEAD in the working tree the tool is not asked, and the diff decides', async ($, on) => {
+  test('with the pair off HEAD in the working tree the tool is not asked, and the dependencies decide', async ($, on) => {
     const w = world(on)
     w.tool = ok('')
     w.treeMoved = true
@@ -1234,6 +1234,28 @@ describe('lockfile-sync', () => {
     expect((await $.command.run(run(''))).text).toBe('on · mode note · Cargo.lock still behind')
   })
 
+  // The closing line names what closed the finding: a file that is gone asks for nothing, and no dependency was taken back.
+  withSidebar('a finding whose manifest or lockfile left the project says which file is gone', async ($, on) => {
+    const w = world(on)
+    const bar: Bar = { open: false, sections: [], cleared: [] }
+    seatSidebar(on, bar)
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m bump' })
+    w.names = 'D\tpackage-lock.json\n'
+    w.next = 'ccc'
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m "leave npm"' })
+    expect(w.logs.at(-1)).toBe('the project no longer keeps package-lock.json')
+    w.blobs.delete('package-lock.json')
+    w.names = 'M\tpackage.json\n'
+    w.next = 'ddd'
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m again' })
+    bar.open = true
+    w.names = 'D\tpackage.json\n'
+    w.next = 'eee'
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m "drop the package"' })
+    expect(bar.sections.map(s => ({ title: s.title, lines: s.lines }))).toEqual([{ title: 'lockfiles settled', lines: ['the project no longer keeps package.json'] }])
+    expect((await $.command.run(run(''))).text).toBe('on · mode note · no lockfile is open')
+  })
+
   // A turn's end and a Bash call of a background agent may measure at the same time.
   test('two measures that run together close a finding once', async ($, on) => {
     const w = world(on)
@@ -1268,7 +1290,7 @@ describe('lockfile-sync', () => {
     expect((await $.command.run(run(''))).text).toBe('off · mode note · package-lock.json still behind')
   })
 
-  test('a package manager that cannot start is logged once, and the diff decides', async ($, on) => {
+  test('a package manager that cannot start is logged once, and the dependencies decide', async ($, on) => {
     const w = world(on)
     w.tool = 'throws'
     expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m bump' })).context).toEqual([NOTE])
