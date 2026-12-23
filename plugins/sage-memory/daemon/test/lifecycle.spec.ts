@@ -222,6 +222,17 @@ describe('recover and backfill', () => {
     w.close()
   })
 
+  test('a memory deleted while stale comes back active, with no reason to be stale left on it', async () => {
+    const w = world()
+    const [a] = await three(w)
+    await w.run(op => updateMemory(op, { id: a, patch: { status: 'stale' } }))
+    assert.notEqual(w.read(a).staleReason, undefined)
+    await w.run(op => deleteMemory(op, { id: a, reason: 'oops', force: true }))
+    await w.run(op => recoverMemory(op, { id: a }))
+    assert.deepEqual([w.read(a).status, w.read(a).staleReason], ['active', undefined])
+    w.close()
+  })
+
   test('a superseded memory whose chain has no active end, and a stale one, are refused', async () => {
     const w = world()
     const [a, b] = await three(w)

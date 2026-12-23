@@ -74,7 +74,7 @@ function renewedEnd(memory: Memory, now: string): string | undefined {
 }
 
 function restored(op: Op, memory: Memory, reason: string, sessionId: string | undefined): Recovered {
-  const next: Memory = { ...memory, status: 'active', expiresAt: renewedEnd(memory, op.now), revision: memory.revision + 1, updatedAt: op.now }
+  const next: Memory = { ...memory, status: 'active', staleReason: undefined, expiresAt: renewedEnd(memory, op.now), revision: memory.revision + 1, updatedAt: op.now }
   writeMemory(op.store.db, next)
   syncEdges(op.store.db, next, op.now)
   audit(op.store, op.now, 'memory.recovered', { memoryId: memory.id, sessionId, detail: { reason } })
