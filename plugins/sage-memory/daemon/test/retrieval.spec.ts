@@ -96,6 +96,15 @@ describe('the graph read back', () => {
     w.close()
   })
 
+  test('the graph around a pattern or a trigger, by the name its node carries', async () => {
+    const w = world()
+    const glob = (await w.remember({ text: 'Every message field keeps its number for good', anchors: [{ type: 'glob', pattern: '**/*.proto' }] })).memory
+    const trigger = (await w.remember({ text: 'Answer in the language the question was asked in', anchors: [{ type: 'trigger', on: 'prompt' }] })).memory
+    assert.deepEqual(graphFor(w.op(), 'glob:**/*.proto', SHOWN, 1, 100).map(edge => edge.from), [`mem:${glob.id}`])
+    assert.deepEqual(graphFor(w.op(), 'trigger:prompt', SHOWN, 1, 100).map(edge => edge.from), [`mem:${trigger.id}`])
+    w.close()
+  })
+
   test('the graph around a memory id or a path', async () => {
     const w = world()
     const { memory } = await w.remember({ text: 'main() must stay synchronous for the test harness', anchors: [{ type: 'symbol', path: 'src/app.ts', symbol: 'main' }] })

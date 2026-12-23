@@ -57,7 +57,7 @@ export function traverseGraph(db: DatabaseSync, starts: readonly string[], maxDe
   return walk.edges
 }
 
-const NODE_NAME = /^(mem|file|dir|symbol|command|agent):/
+const NODE_NAME = /^(mem|file|dir|symbol|command|agent|glob|trigger):/
 const BARE_ID = /^[A-Za-z0-9_]+$/
 
 const SYMBOLS_OF_FILE = 'SELECT DISTINCT to_node AS node FROM edges WHERE to_node >= ? AND to_node < ?'
