@@ -384,8 +384,8 @@ export function modelTone(model: string): Tone | undefined {
 
 /** The effort level's colour: low faint, medium green, high yellow, xhigh and max red; a budget has none. */
 export function effortTone(effort: Effort): Tone | undefined {
-  const tones: Record<string, Tone> = { low: 'dim', medium: 'ok', high: 'warn', xhigh: 'error', max: 'error' }
-  return typeof effort === 'string' ? tones[effort] : undefined
+  const tones = new Map<Effort, Tone>([['low', 'dim'], ['medium', 'ok'], ['high', 'warn'], ['xhigh', 'error'], ['max', 'error']])
+  return tones.get(effort)
 }
 
 /** One effort value: the label and the value, only the value coloured. */

@@ -76,7 +76,7 @@ describe('reading', () => {
   })
 
   test('the thinking level is coloured by how hard it asks, and only the level itself', () => {
-    expect(['low', 'medium', 'high', 'xhigh', 'max', 'turbo', 12_000, null, undefined].map(effortTone)).toEqual(['dim', 'ok', 'warn', 'error', 'error', undefined, undefined, undefined, undefined])
+    expect(['low', 'medium', 'high', 'xhigh', 'max', 'turbo', 'constructor', 12_000, null, undefined].map(effortTone)).toEqual(['dim', 'ok', 'warn', 'error', 'error', undefined, undefined, undefined, undefined, undefined])
     expect(sidebarLines(reading({ effort: 'low' }))[3]?.parts?.at(-1)).toEqual({ text: 'low', kind: 'dim' })
     expect(sidebarLines(reading({ effort: null }))[3]?.parts?.at(-1)).toEqual({ text: 'no effort setting', kind: 'dim' })
   })
