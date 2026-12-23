@@ -241,12 +241,13 @@ async function refreshScoped($: EngineInterface, state: State, now: number, read
   await $.store.set(SCOPED_KEY, { ...shared, at: now, limits: state.scoped, until: undefined })
   try {
     const limits = await fetchScoped($, auth)
+    if (!state.enabled) return
     state.scoped = limits
     state.scopedReadAt = now
     state.scopedError = undefined
     await $.store.set(SCOPED_KEY, { at: now, readAt: now, limits })
   } catch (err) {
-    await scopedFailed($, state, now, err)
+    if (state.enabled) await scopedFailed($, state, now, err)
   }
 }
 
@@ -293,17 +294,20 @@ async function sample($: EngineInterface, state: State, read: ScopedRead): Promi
   const usage = await $.session.usage()
   const now = await $.clock.now()
   await refreshScoped($, state, now, read)
+  const stored = parseTracks(await $.store.get(TRACKS_KEY)) ?? {}
+  // An `off` that landed while these reads ran leaves nothing to write.
+  if (!state.enabled) return
   state.limits = [...usage.rateLimits, ...state.scoped]
   // A reset is a new state even when the colour stays, so the next transcript line is due.
   if (state.limits.some(l => isCycleStart(state.tracks[l.kind], l))) state.logged = undefined
-  state.tracks = record(state.tracks, state.limits, now)
-  state.tracks = mergeWarned(state.tracks, parseTracks(await $.store.get(TRACKS_KEY)) ?? {})
+  state.tracks = mergeWarned(record(state.tracks, state.limits, now), stored)
   warn($, state, now)
   queueNotes(state)
-  await $.store.set(TRACKS_KEY, state.tracks)
-  if (!(await toSidebar($, state, now))) logChange($, state, now)
-  $.ui.invalidate('ui.render')
   state.drawn = true
+  // Both go out in one step, so an `off` clears what they wrote and never comes between them.
+  const [isTaken] = await Promise.all([toSidebar($, state, now), $.store.set(TRACKS_KEY, state.tracks)])
+  if (!isTaken && state.enabled) logChange($, state, now)
+  $.ui.invalidate('ui.render')
 }
 
 /**

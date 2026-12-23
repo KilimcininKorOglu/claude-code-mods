@@ -39,6 +39,8 @@ type World = {
   auth: SessionAuthorization
   /** The usage endpoint's status and body, and the requests it received. */
   usage: { status: number; body: string; retryAfter?: string }
+  /** While set, the usage endpoint answers only after it. */
+  hold?: Promise<void>
   fetches: { url: string; auth?: string; beta?: string }[]
 }
 
@@ -63,8 +65,9 @@ const usageBody = (fable: number): string =>
 /** Answers the credential and the usage endpoint from the world's fields, and records each request. */
 function seatEndpoint(on: On, w: World): void {
   on('session.authorize', () => ({ value: w.auth }))
-  on('http.fetch', (_, e) => {
+  on('http.fetch', async (_, e) => {
     w.fetches.push({ url: e.url, auth: e.init?.auth, beta: e.init?.headers?.['anthropic-beta'] })
+    await w.hold
     const headers: Record<string, string> = w.usage.retryAfter === undefined ? {} : { 'retry-after': w.usage.retryAfter }
     return { value: { status: w.usage.status, ok: w.usage.status < 300, headers, text: w.usage.body } }
   })
@@ -410,6 +413,36 @@ describe('limit-watch', () => {
     await $.turn.complete(turn())
     await w.clock.advance(60_000)
     expect(w.logs).toHaveLength(1)
+  })
+
+  // Rules 1 and 3: the read started while the watcher was on, and its answer comes after `off`.
+  withSidebar('an off that lands during a read of the usage endpoint leaves nothing of that read', async ($, on) => {
+    const bar: Bar = { open: true, sections: [], cleared: [] }
+    seatSidebar(on, bar)
+    const w = world(on)
+    w.setLimits([fiveHour(23)])
+    await $.session.start(session)
+    w.auth = { handle: 'h1', kind: 'bearer' }
+    w.setLimits([fiveHour(97)])
+    for (const status of [200, 500]) {
+      await $.command.run({ ...run, args: 'on' })
+      await w.clock.advance(5 * 60_000)
+      let release = (): void => undefined
+      w.hold = new Promise(resolve => {
+        release = resolve
+      })
+      w.usage.status = status
+      const reads = w.fetches.length
+      const call = $.tool.call({ tool: 'mcp__limit-watch__limits' } as never)
+      await w.clock.settle()
+      expect(w.fetches).toHaveLength(reads + 1)
+      await $.command.run({ ...run, args: 'off' })
+      const before = { store: structuredClone(w.store), logs: w.logs.length, sections: bar.sections.length }
+      release()
+      w.hold = undefined
+      expect((await call).result).toContain('limit-watch is off')
+      expect({ store: w.store, logs: w.logs.length, sections: bar.sections.length }).toEqual(before)
+    }
   })
 
   test('on samples again at once, writes the reading again and stores the setting', async ($, on) => {
