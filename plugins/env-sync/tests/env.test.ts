@@ -70,6 +70,12 @@ describe('env reads', () => {
     expect(diffReads(diff).map(r => r.file)).toEqual(['src/my file.ts', 'src/ödeme.ts', 'src/a"b\\c.ts'])
   })
 
+  // git's own output for a file whose first line is `++ b/fake.ts`: the hunk header counts its two added lines.
+  test('an added line that looks like a file header stays a line of its file', () => {
+    const diff = ['+++ b/src/plus.ts', '@@ -0,0 +1,2 @@', '+++ b/fake.ts', '+x = process.env.KEY_P'].join('\n')
+    expect(diffReads(diff)).toEqual([{ name: 'KEY_P', file: 'src/plus.ts', line: 2 }])
+  })
+
   test('reads the names a reference file lists', () => {
     const names = listedNames('A=1\nexport B=\n# C=placeholder\n  #D =x\n# just a comment\nE\nlower_case=1\n')
     expect([...names].sort()).toEqual(['A', 'B', 'C', 'D', 'lower_case'])

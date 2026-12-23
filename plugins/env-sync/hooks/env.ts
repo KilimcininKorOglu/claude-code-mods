@@ -341,19 +341,31 @@ function newFile(line: string): string | undefined {
   return path === '/dev/null' || PROSE.test(path) ? undefined : path
 }
 
-/** The env reads on the added lines of a `git show --unified=0` diff, each name once at its first place. */
+/** Keeps each name an added line reads at its first place; a file that is not read is undefined. */
+function keepReads(reads: Map<string, EnvRead>, text: string, file: string | undefined, line: number): void {
+  if (file === undefined) return
+  for (const name of lineReads(text)) if (!reads.has(name)) reads.set(name, { name, file, line })
+}
+
+/**
+ * The env reads on the added lines of a `git show --unified=0` diff, each name once at its first place. The hunk
+ * header says how many added lines follow it, so an added line that starts with `++ ` is not read as a file name.
+ */
 export function diffReads(diff: string): EnvRead[] {
   const reads = new Map<string, EnvRead>()
   let file: string | undefined
   let line = 0
+  let left = 0
   for (const text of diff.split('\n')) {
-    const hunk = /^@@ -\S+ \+(\d+)/.exec(text)
-    if (text.startsWith('+++ ')) file = newFile(text)
-    else if (hunk !== null) line = Number(hunk[1])
-    else if (text.startsWith('+')) {
-      for (const name of file === undefined ? [] : lineReads(text)) if (!reads.has(name)) reads.set(name, { name, file: file ?? '', line })
+    const hunk = /^@@ -\S+ \+(\d+)(?:,(\d+))? @@/.exec(text)
+    if (left > 0 && text.startsWith('+')) {
+      keepReads(reads, text.slice(1), file, line)
       line++
-    }
+      left--
+    } else if (hunk !== null) {
+      line = Number(hunk[1])
+      left = Number(hunk[2] ?? 1)
+    } else if (text.startsWith('+++ ')) file = newFile(text)
   }
   return [...reads.values()]
 }
