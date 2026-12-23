@@ -14,6 +14,12 @@ const SECTION = { consumer: 'mod-doctor', key: 'behind' }
 const MEASURE_MS = 60_000
 
 /**
+ * How long the measure for a new conversation waits: a /resume and a /branch put the new transcript on the
+ * screen after the hook that names them, and a line written before is gone.
+ */
+const NEW_TRANSCRIPT_MS = 1000
+
+/**
  * The on/off setting, the scope read, how many plugins are installed in it, which are behind, the host's
  * config directory, the directory the session started in, what was last said to the person, whether a
  * measure after the session's start is under way, and whether the last one failed (so it is reported once).
@@ -296,7 +302,7 @@ export const register: Register = on => {
       state.behind = []
       state.count = 0
       state.failed = false
-      await measureAgain($, state)
+      $.clock.after(NEW_TRANSCRIPT_MS, () => void measureAgain($, state))
     }
     return r
   })
