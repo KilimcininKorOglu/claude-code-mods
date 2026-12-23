@@ -96,21 +96,21 @@ export function addFlagFindings(a: Parsed, options: ReadonlySet<string> | undefi
   if (options?.has('all') === true) return out
   if (a.flags.has('all')) out.push(deny('add -A', '`git add -A` stages every change in the repository, including other work and new files. Name this change\'s files: `git add <path> <path>`.'))
   if (a.flags.has('update') && options?.has('modified') !== true) out.push(deny('add -u', '`git add -u` stages every modified tracked file. Name this change\'s files: `git add <path> <path>`.'))
-  return [...out, ...pathspecFindings(a.operands, options)]
+  return [...out, ...pathspecFindings('add', a.operands, options)]
 }
 
 /** Operands that reach past this change's files; `--all` opens them, since the user asked for everything. */
-export function pathspecFindings(operands: readonly string[], options: ReadonlySet<string> | undefined): Finding[] {
+export function pathspecFindings(sub: 'add' | 'commit', operands: readonly string[], options: ReadonlySet<string> | undefined): Finding[] {
   if (options?.has('all') === true) return []
   return operands.flatMap(operand => {
     const why = blanketReason(operand)
-    return why === undefined ? [] : [blanketFinding(operand, why)]
+    return why === undefined ? [] : [blanketFinding(sub, operand, why)]
   })
 }
 
-/** A staging operand that reaches past this change's files. */
-export function blanketFinding(operand: string, why: string): Finding {
-  return deny(`git add ${operand}`, `\`${operand}\` ${why}, so it can sweep in unrelated changes or another session's work. Name this change's files one by one: \`git add <path> <path>\`.`)
+/** An operand of a `git add` or a `git commit` that reaches past this change's files. */
+export function blanketFinding(sub: 'add' | 'commit', operand: string, why: string): Finding {
+  return deny(`git ${sub} ${operand}`, `\`${operand}\` ${why}, so it can sweep in unrelated changes or another session's work. Name this change's files one by one: \`git add <path> <path>\`.`)
 }
 
 /** One path `git check-ignore -v` matched: the ignore file, its line, the pattern. */

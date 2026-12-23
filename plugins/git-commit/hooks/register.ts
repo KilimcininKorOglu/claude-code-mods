@@ -154,12 +154,12 @@ async function withoutBracketFiles($: EngineInterface, operands: string[], dir: 
 }
 
 /** Operands that are directories (a submodule excepted), where the skill names files. */
-async function directoryFindings($: EngineInterface, operands: readonly string[], dir: string): Promise<Finding[]> {
+async function directoryFindings($: EngineInterface, sub: 'add' | 'commit', operands: readonly string[], dir: string): Promise<Finding[]> {
   const out: Finding[] = []
   for (const operand of operands.filter(o => blanketReason(o) === undefined)) {
     const path = joinPath(dir, operand)
     const stat = await $.fs.stat(path).catch(() => undefined)
-    if (stat?.kind === 'dir' && !(await $.fs.exists(`${path}/.git`).catch(() => false))) out.push(blanketFinding(operand, 'is a directory'))
+    if (stat?.kind === 'dir' && !(await $.fs.exists(`${path}/.git`).catch(() => false))) out.push(blanketFinding(sub, operand, 'is a directory'))
   }
   return out
 }
@@ -199,7 +199,7 @@ async function judgeAdd($: EngineInterface, state: State, run: Run, call: GitCal
     run.replayFailed = true
     return [...out, unmeasured('the staged paths', 'xargs names them when the command runs')]
   }
-  if (options?.has('all') !== true) out.push(...(await directoryFindings($, a.operands, dir)))
+  if (options?.has('all') !== true) out.push(...(await directoryFindings($, 'add', a.operands, dir)))
   out.push(...(await forcedFindings($, a, dir)), ...(await newFileFindings($, a, dir)))
   if (run.commits > 0 && !INTERACTIVE_ADD.some(flag => a.flags.has(flag))) await replay($, run, dir, ['add', ...call.args])
   return out
@@ -325,11 +325,11 @@ async function judgeCommit($: EngineInterface, state: State, run: Run, call: Git
   if (isDryCommit(c)) return []
   const options = state.loops.get(run.loop)
   const dir = dirOf(run, call)
-  const out = [...hookSkipFindings(call, options), ...commitFlagFindings(c, options), ...pathspecFindings(await withoutBracketFiles($, c.operands, dir), options)]
+  const out = [...hookSkipFindings(call, options), ...commitFlagFindings(c, options), ...pathspecFindings('commit', await withoutBracketFiles($, c.operands, dir), options)]
   const top = dir === undefined ? undefined : await topOf($, dir)
   const message = await messageCheck($, run, call, c, dir, top)
   if (dir === undefined || top === undefined) return [...out, ...message, unmeasured('what the commit holds', 'the command does not say which repository it runs in')]
-  const dirs = options?.has('all') === true ? [] : await directoryFindings($, c.operands, dir)
+  const dirs = options?.has('all') === true ? [] : await directoryFindings($, 'commit', c.operands, dir)
   return [...out, ...dirs, ...message, ...(await contentFindings($, run, c, dir, top))]
 }
 
