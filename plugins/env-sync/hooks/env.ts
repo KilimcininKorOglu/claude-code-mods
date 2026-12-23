@@ -226,9 +226,10 @@ export function modeOf(arg: string): Mode | undefined {
   return arg === 'note' || arg === 'deny' ? arg : undefined
 }
 
-/** What the deny says: why the command stopped, and the one setting that turns the gate off. */
-export function denyText(open: readonly string[], reference: string): string {
-  return `stopped: ${reference} still lacks ${open.length} variable(s): ${namedPlain(open)}. Add them with a placeholder value and run the command again; there is no way around this gate.`
+/** What the deny says: why the command stopped, by reference file, and how it goes on. */
+export function denyText(groups: Groups<{ name: string }>): string {
+  const lacks = groups.map(([label, open]) => `${label} still lacks ${open.length} variable(s): ${namedPlain(open.map(o => o.name))}`)
+  return `stopped: ${lacks.join('; ')}. Add them with a placeholder value and run the command again; there is no way around this gate.`
 }
 
 /** One piece of a word: a double-quoted run, a single-quoted run, an escaped character or plain characters. */
@@ -305,8 +306,14 @@ export function newCommits(reflog: string, before: string | undefined, head: str
   return [...new Set((old < 0 ? moves : moves.slice(0, old)).filter(m => m.isCommit).map(m => m.to))]
 }
 
-/** The reference files, in the order they are looked for at the repository root. */
-export const REFERENCE_FILES = ['.env.example', '.env.sample', '.env.dist']
+/** The names of a reference file, in the order they are looked for in one directory. */
+export const REFERENCE_FILES = ['.env.example', '.env.sample', '.env.dist', '.env.template', '.env.local.example']
+
+/** The directories of a file named from the repository root, its own first and the root, the empty name, last. */
+export function dirsUp(file: string): string[] {
+  const parts = file.split('/').slice(0, -1)
+  return Array.from({ length: parts.length + 1 }, (_, i) => parts.slice(0, parts.length - i).join('/'))
+}
 
 const NAME = '([A-Z][A-Z0-9_]*)'
 
@@ -425,15 +432,16 @@ function newFile(line: string): string | undefined {
   return path === '/dev/null' || PROSE.test(path) || path.startsWith('.github/') ? undefined : path
 }
 
-/** Keeps each name an added line reads at its first place; a file that is not read is undefined. */
+/** Keeps each name an added line reads at its first place in the file; a file that is not read is undefined. */
 function keepReads(reads: Map<string, EnvRead>, text: string, file: string | undefined, line: number): void {
   if (file === undefined) return
-  for (const name of lineReads(text)) if (!reads.has(name)) reads.set(name, { name, file, line })
+  for (const name of lineReads(text)) if (!reads.has(`${name}\n${file}`)) reads.set(`${name}\n${file}`, { name, file, line })
 }
 
 /**
- * The env reads on the added lines of a `git show --unified=0` diff, each name once at its first place. The hunk
- * header says how many added lines follow it, so an added line that starts with `++ ` is not read as a file name.
+ * The env reads on the added lines of a `git show --unified=0` diff, each name once per file at its first place,
+ * because two files may be checked against two reference files. The hunk header says how many added lines follow
+ * it, so an added line that starts with `++ ` is not read as a file name.
  */
 export function diffReads(diff: string): EnvRead[] {
   const reads = new Map<string, EnvRead>()
@@ -460,8 +468,16 @@ export function listedNames(text: string): Set<string> {
   return new Set(names.map(m => m[1] ?? ''))
 }
 
-/** At most this many variables are named in the note, the rest counted. */
+/** At most this many variables are named per reference file, the rest counted. */
 const MAX_NAMED = 10
+
+/** What the texts name, by the reference file it is checked against, each under the name the texts give that file. */
+export type Groups<T> = readonly (readonly [label: string, items: readonly T[]])[]
+
+/** The reference files of a title: the one by its name, several by what they are. */
+function filesOf(groups: Groups<unknown>): string {
+  return groups.length === 1 ? groups[0]?.[0] ?? '' : 'the reference files'
+}
 
 function namedReads(missing: readonly EnvRead[]): string {
   const named = missing.slice(0, MAX_NAMED).map(r => `${r.name} (${r.file}:${r.line})`)
@@ -474,8 +490,13 @@ export function noteText(missing: readonly EnvRead[], reference: string): string
 }
 
 /** The transcript line: the variables alone, without the instruction the model reads. The engine adds the mod name. */
-export function logText(missing: readonly EnvRead[], reference: string): string {
-  return `env variables ${reference} lacks: ${namedReads(missing)}`
+export function logText(groups: Groups<EnvRead>): string {
+  return `env variables ${groups.map(([label, missing]) => `${label} lacks: ${namedReads(missing)}`).join('; ')}`
+}
+
+/** The title of the section that names the open variables. */
+export function lackTitle(groups: Groups<EnvRead>): string {
+  return `env variables ${filesOf(groups)} ${groups.length === 1 ? 'lacks' : 'lack'}`
 }
 
 /** How the sidebar colours a line or a part of one. */
@@ -489,11 +510,17 @@ const part = (text: string, kind: Tone | undefined): Part => (kind === undefined
 /** A line made of parts, its `text` their texts joined. */
 const partsLine = (parts: Part[]): Line => ({ text: parts.map(p => p.text).join(''), parts })
 
-/** One sidebar line per variable, so the section reads as a list: the name red, where it is read faint. */
-export function sidebarLines(missing: readonly EnvRead[]): Line[] {
-  const rows = missing.slice(0, MAX_NAMED).map(r => partsLine([part(r.name, 'error'), part(` (${r.file}:${r.line})`, 'dim')]))
-  if (missing.length > MAX_NAMED) rows.push({ text: `${missing.length - MAX_NAMED} more`, kind: 'dim' })
-  return rows
+/**
+ * One sidebar line per variable, so the section reads as a list: the name red, where it is read faint. With several
+ * reference files the title names none, so each line names its own.
+ */
+export function sidebarLines(groups: Groups<EnvRead>): Line[] {
+  return groups.flatMap(([label, missing]) => {
+    const lacking = groups.length === 1 ? '' : `, not in ${label}`
+    const rows = missing.slice(0, MAX_NAMED).map(r => partsLine([part(r.name, 'error'), part(` (${r.file}:${r.line}${lacking})`, 'dim')]))
+    if (missing.length > MAX_NAMED) rows.push({ text: `${missing.length - MAX_NAMED} more${lacking}`, kind: 'dim' })
+    return rows
+  })
 }
 
 /** Every variable a whole file reads, so a finding is measured against the file it came from. */
@@ -501,13 +528,24 @@ export function fileReads(text: string): Set<string> {
   return new Set(lineReads(text))
 }
 
-/** One open variable and the file whose added lines read it; the file is the measure that can close it. */
-export type Open = { name: string; file: string }
+/**
+ * One open variable, the file whose added lines read it, which is the measure that can close it, and the reference
+ * file it was last checked against, named from the repository root. A later measure looks the reference file up again.
+ */
+export type Open = { name: string; file: string; reference: string }
 
-/** The variables a finding holds open after a new report: the earlier ones and the new ones, each once. */
-export function openReads(before: readonly Open[], missing: readonly EnvRead[]): Open[] {
-  const out = new Map(before.map(o => [o.name, o]))
-  for (const r of missing) if (!out.has(r.name)) out.set(r.name, { name: r.name, file: r.file })
+/** What tells two variables apart: one name read in two packages may be missing from two reference files. */
+export function variableKey(o: { name: string; reference: string }): string {
+  return `${o.name}\n${o.reference}`
+}
+
+/** The variables a finding holds open after a new report: the earlier ones and the new ones, each once per reference file. */
+export function openReads(before: readonly Open[], missing: readonly Open[]): Open[] {
+  const out = new Map<string, Open>()
+  for (const { name, file, reference } of [...before, ...missing]) {
+    const key = variableKey({ name, reference })
+    if (!out.has(key)) out.set(key, { name, file, reference })
+  }
   return [...out.values()]
 }
 
@@ -518,22 +556,26 @@ function namedPlain(names: readonly string[]): string {
 }
 
 /** The title of a closed finding, by what closed it. */
-export function doneTitle(added: readonly string[], gone: readonly string[], reference: string): string {
-  if (gone.length === 0) return `env variables ${reference} gained`
+export function doneTitle(added: Groups<Open>, gone: readonly string[]): string {
+  if (gone.length === 0) return `env variables ${filesOf(added)} gained`
   return added.length === 0 ? 'env reads gone' : 'env variables settled'
 }
 
-/** The transcript line of a finding that closed: the variables the reference file gained, the reads the code dropped. */
-export function doneLog(added: readonly string[], gone: readonly string[], reference: string): string {
-  const parts: string[] = []
-  if (added.length > 0) parts.push(`${reference} now lists the variables it lacked: ${namedPlain(added)}`)
+/** The transcript line of a finding that closed: the variables each reference file gained, the reads the code dropped. */
+export function doneLog(added: Groups<Open>, gone: readonly string[]): string {
+  const parts = added.map(([label, open]) => `${label} now lists the variables it lacked: ${namedPlain(open.map(o => o.name))}`)
   if (gone.length > 0) parts.push(`the code no longer reads: ${namedPlain(gone)}`)
   return parts.join(' · ')
 }
 
-/** One sidebar line per variable, the ones the file gained and the ones nothing reads any more. */
-export function doneLines(added: readonly string[], gone: readonly string[]): Line[] {
-  const addedRows = added.slice(0, MAX_NAMED).map((text): Line => ({ text, kind: 'ok' }))
+/** The line of a variable a reference file gained, which names the file when the title names none. */
+function addedLine(name: string, label: string | undefined): Line {
+  return label === undefined ? { text: name, kind: 'ok' } : partsLine([part(name, 'ok'), part(` (${label})`, 'dim')])
+}
+
+/** One sidebar line per variable, the ones a reference file gained and the ones nothing reads any more. */
+export function doneLines(added: Groups<Open>, gone: readonly string[]): Line[] {
+  const addedRows = added.flatMap(([label, open]) => open.slice(0, MAX_NAMED).map(o => addedLine(o.name, added.length === 1 ? undefined : label)))
   const goneRows = gone.slice(0, MAX_NAMED).map(n => partsLine([part(n, 'ok'), part(' (no longer read)', 'dim')]))
   return [...addedRows, ...goneRows]
 }
@@ -564,7 +606,7 @@ export function rootKey(root: string): string {
 }
 
 /**
- * The name a text gives a reference file: the bare name in the repository the session started in, and the
+ * The name a text gives a reference file: its path from the root in the repository the session started in, and the
  * full path in any other, so a finding in another repository never sends the model to the session's own file.
  */
 export function referenceLabel(root: string, reference: string, isHome: boolean): string {

@@ -94,9 +94,16 @@ function reflogAnswer(w: World, cwd: string | undefined) {
   return answer(0, w.moveLog ?? `${head} ${w.reflog}\n`)
 }
 
+/** The changed files' names of each named commit, as `git show --name-only -z` ends them. */
+function namesAnswer(w: World, argv: readonly string[]) {
+  const diffs = argv.slice(argv.indexOf('-z') + 1).map(c => w.diffs.get(c) ?? DIFF).join('')
+  return answer(0, [...diffs.matchAll(/^\+\+\+ b\/(.*)$/gm)].map(m => `${m[1]}\0`).join(''))
+}
+
 /** What git show prints: each named commit's diff, `HEAD` read as the one HEAD is at. */
 function showAnswer(w: World, argv: readonly string[]) {
   if (w.showFails) return answer(128, '')
+  if (argv.includes('--name-only')) return namesAnswer(w, argv)
   const commits = argv.slice(argv.indexOf('--no-ext-diff') + 1).filter(a => !a.startsWith('-'))
   const shown = answer(0, commits.map(c => w.diffs.get(c === 'HEAD' ? w.head : c) ?? DIFF).join(''))
   return w.showCut === true ? { value: { ...shown.value, isStdoutTruncated: true } } : shown
@@ -205,6 +212,17 @@ function twoRepos(w: World, moves: string[]): void {
   w.files.set(`${OTHER}/src/pay.ts`, SOURCE)
   w.repos = [{ root: ROOT, head: 'aaa', next: 'bbb' }, { root: OTHER, head: 'ccc', next: 'ddd' }]
   w.moves = new Set(moves)
+}
+
+/** Makes the next commit add these files, each reading its variables one per line, in a repository without `.env.example`. */
+function commitFiles(w: World, files: Record<string, string[]>): void {
+  w.files.delete(`${ROOT}/.env.example`)
+  const diffs = Object.entries(files).map(([file, names]) => {
+    const lines = names.map(name => `const v = process.env.${name}`)
+    w.files.set(`${ROOT}/${file}`, `${lines.join('\n')}\n`)
+    return `+++ b/${file}\n@@ -0,0 +1,${lines.length} @@\n${lines.map(line => `+${line}\n`).join('')}`
+  })
+  w.diffs.set(w.next, diffs.join(''))
 }
 
 describe('env-sync', () => {
@@ -566,7 +584,8 @@ describe('env-sync', () => {
     expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m x' })).context).toBe(undefined)
     w.notRepo = true
     expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m x' })).context).toBe(undefined)
-    expect(w.argv.filter(a => a.includes(' show '))).toEqual([])
+    // With no reference file the changed files' names are asked for, never their lines.
+    expect(w.argv.filter(a => a.includes('--unified=0'))).toEqual([])
     expect((await $.command.run(run('off'))).text).toBe('off: commits are not checked')
     const before = w.argv.length
     await $.tool.call({ tool: 'Bash', command: 'git commit -m x' })
@@ -784,6 +803,122 @@ describe('env-sync', () => {
     expect(bar.sections).toEqual([{ key: 'unchecked', title: 'not checked', lines: ["the commit's env reads were not checked: the commit's directory is not known: cd $D"] }])
     expect(bar.kinds).toEqual(['warn'])
     expect(w.logs).toEqual([])
+  })
+
+  // README item 3: the first reference file from the reading file's directory up to the root is the one used, so a
+  // variable only the root file lists is still missing for the package.
+  test('a read is checked against the nearest reference file above its file', async ($, on) => {
+    const w = world(on)
+    commitFiles(w, { 'apps/web/src/a.ts': ['WEB_KEY', 'ROOT_KEY', 'NEW_KEY'], 'src/b.ts': ['ROOT_KEY', 'WEB_KEY'] })
+    w.files.set(`${ROOT}/.env.example`, 'ROOT_KEY=\n')
+    w.files.set(`${ROOT}/apps/web/.env.example`, 'WEB_KEY=\n')
+    const r = await $.tool.call({ tool: 'Bash', command: 'git commit -m web' })
+    expect(r.context).toEqual([
+      'env-sync: this commit reads env variables apps/web/.env.example lacks: ROOT_KEY (apps/web/src/a.ts:2) · NEW_KEY (apps/web/src/a.ts:3). Add them to apps/web/.env.example with a placeholder value, never a real secret.',
+      'env-sync: this commit reads env variables .env.example lacks: WEB_KEY (src/b.ts:2). Add them to .env.example with a placeholder value, never a real secret.',
+    ])
+    expect(w.logs).toEqual(['env variables apps/web/.env.example lacks: ROOT_KEY (apps/web/src/a.ts:2) · NEW_KEY (apps/web/src/a.ts:3); .env.example lacks: WEB_KEY (src/b.ts:2)'])
+  })
+
+  // README item 3: the search ends at the repository root, and a read with no reference file up to it is not checked.
+  test('a package is checked without a reference file at the root, and one above the repository is not used', async ($, on) => {
+    const w = world(on)
+    commitFiles(w, { 'apps/web/a.ts': ['WEB_KEY'], 'tools/b.ts': ['TOOL_KEY'] })
+    w.files.set('/Users/u/.env.example', '')
+    expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m none' })).context).toBe(undefined)
+    // The changed files' names are asked for once, never their lines.
+    expect(w.argv.filter(a => a.includes('--unified=0'))).toEqual([])
+    expect(w.argv.filter(a => a.includes('--name-only'))).toHaveLength(1)
+    w.files.set(`${ROOT}/apps/web/.env.template`, 'OTHER=\n')
+    w.next = 'ccc'
+    commitFiles(w, { 'apps/web/a.ts': ['WEB_KEY'], 'tools/b.ts': ['TOOL_KEY'] })
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m web' })
+    expect(w.logs).toEqual(['env variables apps/web/.env.template lacks: WEB_KEY (apps/web/a.ts:1)'])
+  })
+
+  test('.env.template and .env.local.example are reference files, after the older names', async ($, on) => {
+    const w = world(on)
+    w.files.delete(`${ROOT}/.env.example`)
+    w.files.set(`${ROOT}/.env.local.example`, 'STRIPE_KEY=\nDB_URL=\n')
+    expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m a' })).context).toBe(undefined)
+    w.files.set(`${ROOT}/.env.template`, 'STRIPE_KEY=\n')
+    w.next = 'ccc'
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m b' })
+    w.files.set(`${ROOT}/.env.dist`, 'DB_URL=\n')
+    w.next = 'ddd'
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m c' })
+    // The open variable is measured against the file that comes first now, which lists it.
+    expect(w.logs).toEqual([
+      'env variables .env.template lacks: DB_URL (src/pay.ts:2)',
+      '.env.dist now lists the variables it lacked: DB_URL',
+      'env variables .env.dist lacks: STRIPE_KEY (src/pay.ts:1)',
+    ])
+  })
+
+  // README item 8: a name two packages read is missing from two files, and adding it to one closes only that one.
+  withSidebar('one name missing from two reference files stays open until both list it', async ($, on) => {
+    const w = world(on)
+    const bar: Bar = { open: true, sections: [], cleared: [] }
+    seatSidebar(on, bar)
+    commitFiles(w, { 'api/a.ts': ['KEY'], 'web/a.ts': ['KEY'] })
+    w.files.set(`${ROOT}/api/.env.example`, '')
+    w.files.set(`${ROOT}/web/.env.example`, '')
+    await $.command.run(run('mode deny'))
+    expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m both' })).context).toHaveLength(2)
+    expect(bar.sections).toEqual([{ key: rootKey(ROOT), title: 'env variables the reference files lack', lines: ['KEY (api/a.ts:1, not in api/.env.example)', 'KEY (web/a.ts:1, not in web/.env.example)'] }])
+    expect((await $.tool.call({ tool: 'Bash', command: 'git push' })).deny).toBe('stopped: api/.env.example still lacks 1 variable(s): KEY; web/.env.example still lacks 1 variable(s): KEY. Add them with a placeholder value and run the command again; there is no way around this gate.')
+    w.files.set(`${ROOT}/api/.env.example`, 'KEY=\n')
+    expect((await $.tool.call({ tool: 'Bash', command: 'git push' })).deny).toContain('stopped: web/.env.example still lacks 1 variable(s): KEY.')
+    expect((await $.command.run(run(''))).text).toBe('on · mode deny · web/.env.example lacks KEY')
+    w.files.set(`${ROOT}/web/.env.example`, 'KEY=\n')
+    expect((await $.tool.call({ tool: 'Bash', command: 'git push' })).result).toBe('ok')
+    expect(bar.sections).toEqual([{ key: rootKey(ROOT), title: 'env variables web/.env.example gained', lines: ['KEY'] }])
+  })
+
+  test('two reference files that gain the variable together are each named once', async ($, on) => {
+    const w = world(on)
+    commitFiles(w, { 'api/a.ts': ['KEY'], 'web/a.ts': ['KEY'] })
+    w.files.set(`${ROOT}/api/.env.example`, '')
+    w.files.set(`${ROOT}/web/.env.example`, '')
+    const notes: string[][] = []
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    on('prompt.submit', (_, e) => { notes.push([...(e.context ?? [])]); return { text: e.text } })
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m both' })
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+    await $.prompt.submit({ text: 'next', origin: { kind: 'composer' }, wait: false })
+    expect(notes[0]?.map(note => note.slice(0, note.indexOf(' still')))).toEqual(['env-sync: api/.env.example', 'env-sync: web/.env.example'])
+    w.files.set(`${ROOT}/api/.env.example`, 'KEY=\n')
+    w.files.set(`${ROOT}/web/.env.example`, 'KEY=\n')
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't2', reason: 'answer' })
+    expect(w.logs.at(-1)).toBe('api/.env.example now lists the variables it lacked: KEY · web/.env.example now lists the variables it lacked: KEY')
+  })
+
+  // README item 8: each measure looks the reference file up again.
+  test('a nearer reference file added later is the one an open variable is measured against', async ($, on) => {
+    const w = world(on)
+    commitFiles(w, { 'web/a.ts': ['KEY', 'OTHER'] })
+    w.files.set(`${ROOT}/.env.example`, '')
+    await $.command.run(run('mode deny'))
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m web' })
+    w.files.set(`${ROOT}/web/.env.example`, 'KEY=\n')
+    expect((await $.tool.call({ tool: 'Bash', command: 'git push' })).deny).toContain('stopped: web/.env.example still lacks 1 variable(s): OTHER.')
+    w.files.set(`${ROOT}/web/.env.example`, 'KEY=\nOTHER=\n')
+    expect((await $.tool.call({ tool: 'Bash', command: 'git push' })).result).toBe('ok')
+    expect(w.logs.at(-1)).toBe('web/.env.example now lists the variables it lacked: OTHER')
+  })
+
+  // The closing line says which side closed the finding, and web's file gained nothing here.
+  test('a read dropped in one package is not followed to another package that reads the same name', async ($, on) => {
+    const w = world(on)
+    w.files.set(`${ROOT}/api/.env.example`, '')
+    w.files.set(`${ROOT}/web/.env.example`, 'KEY=\n')
+    commitFiles(w, { 'api/a.ts': ['KEY'] })
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m api' })
+    w.files.delete(`${ROOT}/api/a.ts`)
+    w.next = 'ccc'
+    commitFiles(w, { 'web/a.ts': ['KEY'] })
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m move' })
+    expect(w.logs).toEqual(['env variables api/.env.example lacks: KEY (api/a.ts:1)', 'the code no longer reads: KEY'])
   })
 
   // One finding per repository: each is measured against its own root and reference file and has its own

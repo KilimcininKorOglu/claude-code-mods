@@ -67,7 +67,8 @@ describe('env reads', () => {
     ])
   })
 
-  test('names the file and line of each added read, once, and skips prose and deleted files', () => {
+  // README item 3: two files may be checked against two reference files, so each file's read of a name is kept.
+  test('names the file and line of each added read, once per file, and skips prose and deleted files', () => {
     const diff = [
       'diff --git a/src/pay.ts b/src/pay.ts',
       '--- a/src/pay.ts',
@@ -95,6 +96,7 @@ describe('env reads', () => {
     expect(diffReads(diff)).toEqual([
       { name: 'STRIPE_KEY', file: 'src/pay.ts', line: 5 },
       { name: 'REDIS_URL', file: 'src/pay.ts', line: 22 },
+      { name: 'REDIS_URL', file: 'app/cache.py', line: 4 },
       { name: 'CACHE_TTL', file: 'app/cache.py', line: 4 },
     ])
   })
@@ -139,12 +141,12 @@ describe('env reads', () => {
   })
 
   test('the sidebar colours the variable red and where it is read faint', () => {
-    expect(sidebarLines([{ name: 'STRIPE_KEY', file: 'src/pay.ts', line: 12 }])).toEqual([
+    expect(sidebarLines([['.env.example', [{ name: 'STRIPE_KEY', file: 'src/pay.ts', line: 12 }]]])).toEqual([
       { text: 'STRIPE_KEY (src/pay.ts:12)', parts: [{ text: 'STRIPE_KEY', kind: 'error' }, { text: ' (src/pay.ts:12)', kind: 'dim' }] },
     ])
     const many = Array.from({ length: 13 }, (_, i) => ({ name: `V${i}`, file: 'a.ts', line: i }))
-    expect(sidebarLines(many).at(-1)).toEqual({ text: '3 more', kind: 'dim' })
-    expect(doneLines(['A'], ['B'])).toEqual([
+    expect(sidebarLines([['.env.example', many]]).at(-1)).toEqual({ text: '3 more', kind: 'dim' })
+    expect(doneLines([['.env.example', [{ name: 'A', file: 'a.ts', reference: '.env.example' }]]], ['B'])).toEqual([
       { text: 'A', kind: 'ok' },
       { text: 'B (no longer read)', parts: [{ text: 'B', kind: 'ok' }, { text: ' (no longer read)', kind: 'dim' }] },
     ])
@@ -319,7 +321,7 @@ describe('commits', () => {
     for (const command of ['git status', 'git log', 'echo "gitcommit"']) expect(isGuarded(command), command).toBe(false)
     expect(modeOf('deny')).toBe('deny')
     expect(modeOf('x')).toBe(undefined)
-    expect(denyText(['A', 'B'], '.env.example')).toBe('stopped: .env.example still lacks 2 variable(s): A · B. Add them with a placeholder value and run the command again; there is no way around this gate.')
+    expect(denyText([['.env.example', [{ name: 'A' }, { name: 'B' }]]])).toBe('stopped: .env.example still lacks 2 variable(s): A · B. Add them with a placeholder value and run the command again; there is no way around this gate.')
   })
 
   test('takes git wherever it is not the tail of a longer name: after a quote, a backquote or a backslash', () => {
@@ -417,10 +419,14 @@ describe('commits', () => {
 
   // README item 5: each variable is named once. A later commit that reads an open variable in another file adds
   // no second entry, so the status, the note and the gate never name it twice; the first file stays the one measured.
-  test('a finding holds each variable once, at the file that first read it', () => {
-    const before = [{ name: 'STRIPE_KEY', file: 'src/pay.ts' }]
-    const missing = [{ name: 'STRIPE_KEY', file: 'src/refund.ts', line: 3 }, { name: 'DB_URL', file: 'src/db.ts', line: 1 }]
-    expect(openReads(before, missing)).toEqual([{ name: 'STRIPE_KEY', file: 'src/pay.ts' }, { name: 'DB_URL', file: 'src/db.ts' }])
-    expect(openReads([], [{ name: 'DB_URL', file: 'a.ts', line: 1 }, { name: 'DB_URL', file: 'b.ts', line: 9 }])).toEqual([{ name: 'DB_URL', file: 'a.ts' }])
+  // One name in two packages may be missing from two reference files, and adding it to one leaves the other open.
+  test('a finding holds each variable once per reference file, at the file that first read it', () => {
+    const reference = '.env.example'
+    const stripe = { name: 'STRIPE_KEY', file: 'src/pay.ts', reference }
+    const db = { name: 'DB_URL', file: 'src/db.ts', reference }
+    expect(openReads([stripe], [{ ...stripe, file: 'src/refund.ts' }, db])).toEqual([stripe, db])
+    expect(openReads([], [db, { ...db, file: 'b.ts' }])).toEqual([db])
+    const web = { ...db, file: 'apps/web/db.ts', reference: 'apps/web/.env.example' }
+    expect(openReads([db], [web])).toEqual([db, web])
   })
 })
