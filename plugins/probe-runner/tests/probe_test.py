@@ -97,6 +97,9 @@ class ProbeTest(unittest.TestCase):
     def test_an_answer_that_quotes_the_busy_text_does_not_hold_the_step(self) -> None:
         self.assertNotIn("note:", self.worlds["plain"].out)
 
+    def test_a_long_slash_command_is_typed_and_not_pasted(self) -> None:
+        self.assertIn(f"answer to {LONG[:40]} ({len(LONG.strip())})", self.worlds["plain"].out)
+
     def test_a_question_stops_the_probe_at_once(self) -> None:
         world = self.worlds["question"]
         self.assertIn("note: a question or a menu waits for an answer after the step: ask", world.out)

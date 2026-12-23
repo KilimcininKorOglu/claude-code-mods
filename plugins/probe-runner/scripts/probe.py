@@ -38,6 +38,8 @@ TRUST_TEXT = "trust this folder"
 BUSY_TEXT = "esc to interrupt"
 MAX_TEXT = 600
 LOOK_S = 3.0
+# Claude Code reads a long burst of keys as a paste, and a pasted slash command is a prompt.
+CHUNK = 200
 
 
 def tmux(*args: str) -> str:
@@ -90,7 +92,9 @@ def wait_ready(session: str, timeout: float) -> None:
 
 def submit(session: str, text: str) -> None:
     """Types one step and presses Enter until the box empties: a completion menu can take the first press."""
-    tmux("send-keys", "-t", session, "-l", "--", text)
+    for i in range(0, len(text), CHUNK):
+        tmux("send-keys", "-t", session, "-l", "--", text[i:i + CHUNK])
+        time.sleep(0.3)
     for _ in range(4):
         time.sleep(1.5)
         tmux("send-keys", "-t", session, "C-m")
