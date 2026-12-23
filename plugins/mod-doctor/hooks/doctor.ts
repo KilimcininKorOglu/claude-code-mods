@@ -121,14 +121,21 @@ export type Source = { path: string; version: string | undefined }
  * escapes the clone with `..` or an absolute path) is left out, because its version is not on disk here.
  */
 export function sourcesOf(text: string): Map<string, Source> {
-  const read = (JSON.parse(text) as { plugins?: unknown }).plugins
+  const { plugins, metadata } = JSON.parse(text) as { plugins?: unknown; metadata?: { pluginRoot?: unknown } }
   const out = new Map<string, Source>()
-  if (!Array.isArray(read)) return out
-  for (const one of read) {
+  if (!Array.isArray(plugins)) return out
+  for (const one of plugins) {
     const { name, source, version } = (one ?? {}) as { name?: unknown; source?: unknown; version?: unknown }
-    if (typeof name === 'string' && typeof source === 'string' && isSafeSource(source)) out.set(name, { path: source, version: safeVersion(version) })
+    if (typeof name !== 'string' || typeof source !== 'string') continue
+    const path = pathOf(source, metadata?.pluginRoot)
+    if (isSafeSource(path)) out.set(name, { path, version: safeVersion(version) })
   }
   return out
+}
+
+/** A source as a path from the clone's root: a bare name sits under the marketplace's `pluginRoot`. */
+function pathOf(source: string, pluginRoot: unknown): string {
+  return typeof pluginRoot === 'string' && !/^\.{0,2}\//.test(source) ? `${pluginRoot}/${source}` : source
 }
 
 /** A version read from a file, or undefined for a value that is not one. */

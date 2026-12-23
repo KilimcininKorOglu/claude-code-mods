@@ -182,6 +182,18 @@ describe('mod-doctor', () => {
     expect(w.logs[0]).toContain('1 plugin(s) are behind their clone: entry 1.0.0 → 1.1.0')
   })
 
+  test("a source that is a bare name is read under the marketplace's pluginRoot", async ($, on) => {
+    const plugins = [{ name: 'cache-warm', source: 'cache-warm' }, { name: 'sidebar', source: './plugins/sidebar' }]
+    const manifest = JSON.stringify({ metadata: { pluginRoot: './plugins' }, plugins })
+    const w = world(on, JSON.stringify({
+      plugins: { 'cache-warm@kilimcininkoroglu-mods': [{ version: '0.4.0' }], 'sidebar@kilimcininkoroglu-mods': [{ version: '0.4.1' }] },
+    }), undefined, { 'kilimcininkoroglu-mods': manifest })
+    await started($)
+    expect(w.logs[0]).toContain('2 plugin(s) are behind their clone: cache-warm 0.4.0 → 0.5.0, sidebar 0.4.1 → 0.5.0')
+    // A root that leaves the clone is refused as a source that does.
+    for (const pluginRoot of ['../..', '/etc']) expect(sourcesOf(JSON.stringify({ metadata: { pluginRoot }, plugins })).has('cache-warm'), pluginRoot).toBe(false)
+  })
+
   test('one marketplace alone is read when the person names it', async ($, on) => {
     world(on, RECORD)
     await started($)
