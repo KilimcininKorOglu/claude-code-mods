@@ -16,7 +16,14 @@ export const POKE_TEXT =
   'If you cannot tell how far you got, say so and stop.'
 
 /** What the mod does after one main-loop turn. */
-export type Decision = 'idle' | 'poke' | 'limit'
+export type Decision = 'idle' | 'poke' | 'limit' | 'blocked'
+
+/**
+ * The error kinds another try does not clear, because the account, the model or the request itself has to
+ * change first. `authentication_failed` is not one of them: in real sessions most of the turns after it
+ * were answered with nothing changed, for example once a gateway's own block page was gone.
+ */
+const NEEDS_PERSON: readonly string[] = ['invalid_request', 'model_not_found', 'billing_error', 'account_on_hold', 'verification_required', 'oauth_org_not_allowed']
 
 /** Prompt origins the person sends: typed, over the bridge or the SDK, a Slack ping, or a follow-up to their UI action. */
 const PERSON_KINDS: readonly string[] = ['composer', 'bridge', 'sdk', 'slack-ping', 'auto-continuation']
@@ -42,10 +49,12 @@ export function isKeepWarmOrigin(origin: { kind?: string; name?: string } | unde
 
 /**
  * Whether the turn's end asks for a continue prompt. Only `error` counts: the engine reports a turn the
- * user interrupted as `aborted` and a model refusal as `refusal`, and neither is a failure to retry.
+ * user interrupted as `aborted` and a model refusal as `refusal`, and neither is a failure to retry. `error`
+ * is the kind the engine gave the failure, undefined when it named none.
  */
-export function decide(reason: string, pokes: number, max: number): Decision {
+export function decide(reason: string, error: string | undefined, pokes: number, max: number): Decision {
   if (reason !== 'error') return 'idle'
+  if (error !== undefined && NEEDS_PERSON.includes(error)) return 'blocked'
   return pokes >= max ? 'limit' : 'poke'
 }
 
@@ -70,8 +79,8 @@ export const MAX_DELAY_MS = 300_000
 
 /**
  * The wait before the `pokes`-th continue prompt: 5 s, then three times the last one, up to 5 minutes.
- * An overloaded API recovers in seconds, while an error that fails the same way on every try (a context
- * limit) would otherwise spend the whole limit of prompts back to back.
+ * An overloaded API recovers in seconds, while one that is down for hours would otherwise spend the whole
+ * limit of prompts back to back.
  */
 export function pokeDelay(pokes: number): number {
   return Math.min(FIRST_DELAY_MS * 3 ** Math.max(pokes - 1, 0), MAX_DELAY_MS)
@@ -185,6 +194,16 @@ export function pokeLines(pokes: number, max: number): Line[] {
 /** `limitLog` as a sidebar line: the stop red, the way to reset faint. */
 export function limitLines(max: number): Line[] {
   return [partsLine([part(`stopped after ${max} continue prompts`, 'error'), part('; the API keeps failing. ', undefined), part('Send a prompt to reset the count.', 'dim')])]
+}
+
+/** The line of a failure another try does not clear: the engine's word for it red, what the person can do faint. */
+export function blockedLines(error: string): Line[] {
+  return [partsLine([
+    part('the turn died on an API error another try does not fix (', undefined),
+    part(error.replaceAll('_', ' '), 'error'),
+    part('), so no continue prompt goes out. ', undefined),
+    part('Send a prompt once it is fixed.', 'dim'),
+  ])]
 }
 
 /** A `<head>: <detail>` event as a sidebar line: the head red, the detail in the default colour. */

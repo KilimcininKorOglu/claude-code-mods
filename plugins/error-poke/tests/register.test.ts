@@ -162,10 +162,25 @@ describe('error-poke', () => {
     expect(w.sent).toEqual([POKE_TEXT])
   })
 
+  test('an error another try does not fix gets one line and no prompt, a lost login is tried again', async ($, on) => {
+    const w = world(on)
+    await started($)
+    // The kinds the engine's own documentation says will not clear, and the ones an account has to settle.
+    for (const error of ['invalid_request', 'model_not_found', 'billing_error', 'account_on_hold', 'verification_required', 'oauth_org_not_allowed']) {
+      await fails($, error, 'API Error: 400')
+      await w.clock.advance(MAX_DELAY_MS)
+      expect(w.sent, error).toEqual([])
+      expect(w.logs.at(-1), error).toBe(`the turn died on an API error another try does not fix (${error.replaceAll('_', ' ')}), so no continue prompt goes out. Send a prompt once it is fixed.`)
+    }
+    await fails($, 'authentication_failed', 'Login expired · Please run /login')
+    await w.clock.advance(5_000)
+    expect(w.sent).toEqual([POKE_TEXT])
+  })
+
   test('only an API error asks for a continue prompt', () => {
-    expect(decide('error', 0, DEFAULT_MAX_POKES)).toBe('poke')
-    expect(decide('error', DEFAULT_MAX_POKES, DEFAULT_MAX_POKES)).toBe('limit')
-    for (const reason of ['answer', 'aborted', 'refusal']) expect(decide(reason, 0, DEFAULT_MAX_POKES), reason).toBe('idle')
+    expect(decide('error', undefined, 0, DEFAULT_MAX_POKES)).toBe('poke')
+    expect(decide('error', 'server_error', DEFAULT_MAX_POKES, DEFAULT_MAX_POKES)).toBe('limit')
+    for (const reason of ['answer', 'aborted', 'refusal']) expect(decide(reason, undefined, 0, DEFAULT_MAX_POKES), reason).toBe('idle')
     expect(statusText(true, 2, DEFAULT_MAX_POKES, 'error')).toBe('on · 2/99 continue prompts in a row · last turn: error')
     expect(statusText(false, 0, DEFAULT_MAX_POKES, undefined)).toBe('off · 0/99 continue prompts in a row · no turn has ended yet')
   })

@@ -1,6 +1,6 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register, Timer } from 'claude-code'
-import { DEFAULT_MAX_POKES, decide, eventLines, isKeepWarmOrigin, isPersonOrigin, limitLines, limitOf, limitText, limitWait, limitWaitLines, POKE_TEXT, pokeDelay, pokeLines, statusText, type LimitWait, type Line } from './poke'
+import { blockedLines, DEFAULT_MAX_POKES, decide, eventLines, isKeepWarmOrigin, isPersonOrigin, limitLines, limitOf, limitText, limitWait, limitWaitLines, POKE_TEXT, pokeDelay, pokeLines, statusText, type LimitWait, type Line } from './poke'
 
 const ENABLED_KEY = 'enabled'
 const LIMIT_KEY = 'limit'
@@ -80,13 +80,13 @@ async function readLimitWait($: EngineInterface, failure: Failure | undefined, n
 
 /** Acts on one main-loop turn that ended: a continue prompt, the limit, or nothing. */
 async function afterTurn($: EngineInterface, state: State, reason: string, failure: Failure | undefined): Promise<void> {
-  const decision = decide(reason, state.pokes, state.max)
+  const decision = decide(reason, failure?.error, state.pokes, state.max)
+  if (decision === 'blocked') {
+    await toPerson($, 'blocked', 'turn not continued', blockedLines(failure?.error ?? ''))
+    return
+  }
   if (decision === 'idle') {
-    // The API answered, so the failures are no longer in a row. A prompt that waits still goes out: the turn
-    // that answered may be a background task's, and the work cut off before it is not done.
-    if (reason === 'answer') countFromZero(state)
-    // The person stopped the work, so nothing restarts it behind their back.
-    if (reason === 'aborted') resetCount(state)
+    settle(state, reason)
     return
   }
   if (decision === 'limit') {
@@ -95,6 +95,20 @@ async function afterTurn($: EngineInterface, state: State, reason: string, failu
     await toPerson($, 'limit', 'continue prompts stopped', limitLines(state.max))
     return
   }
+  await armPoke($, state, failure)
+}
+
+/** What a turn that needs no continue prompt changes. */
+function settle(state: State, reason: string): void {
+  // The API answered, so the failures are no longer in a row. A prompt that waits still goes out: the turn
+  // that answered may be a background task's, and the work cut off before it is not done.
+  if (reason === 'answer') countFromZero(state)
+  // The person stopped the work, so nothing restarts it behind their back.
+  if (reason === 'aborted') resetCount(state)
+}
+
+/** Sets the timer of one continue prompt and says when it goes out, unless the stretch ended meanwhile. */
+async function armPoke($: EngineInterface, state: State, failure: Failure | undefined): Promise<void> {
   state.pokes += 1
   const epoch = state.epoch
   const now = await $.clock.now()
