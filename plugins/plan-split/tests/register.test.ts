@@ -339,6 +339,22 @@ describe('plan-split', () => {
     expect(p.sections).toEqual([['code · claude-opus-5-5[1m]', 'plan fable · code opus']])
     expect(w.logs.length).toBe(1)
   })
+
+  withSidebar('an off that lands while the section is drawn leaves no section behind', async ($, on) => {
+    world(on)
+    const p = pane(on)
+    let isTurnedOff = false
+    p.onSet = async () => {
+      if (isTurnedOff) return
+      isTurnedOff = true
+      await $.command.run(run('off'))
+    }
+    await started($)
+    await step($)
+    // The pane took the section after the off cleared it, so it is cleared once more.
+    expect(p.sections.length).toBe(1)
+    expect(p.cleared).toEqual(['models', 'models'])
+  })
 })
 
 describe('the planla trigger (a prompt that starts with the word planla enters plan mode)', () => {

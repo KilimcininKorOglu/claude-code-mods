@@ -42,12 +42,14 @@ type Submit = { text: string; command?: { name: string; args: string }; turnId?:
 async function toPerson($: EngineInterface, state: State, lines: Line[], log: string | undefined): Promise<void> {
   try {
     const taken = await $.sidebar.set({ ...SECTION, title: 'plan-split', lines, until: 'session', order: 7 })
+    // An off that landed while the pane drew has cleared already, so the section it took since goes again.
+    if (taken && !state.enabled) return dropSection($, state)
     state.inSidebar = taken
     if (taken) return
   } catch {
     // The sidebar mod is not installed.
   }
-  if (log !== undefined) $.ui.log(log)
+  if (log !== undefined && state.enabled) $.ui.log(log)
 }
 
 async function draw($: EngineInterface, state: State, log?: string): Promise<void> {
