@@ -67,6 +67,8 @@ type World = RepoState & {
   tool: Ran | 'throws'; treeMoved: boolean
   /** What happens while a package manager runs. */
   duringTool?: () => Promise<unknown>
+  /** What happens while a Bash command runs; one that ends in `&& false` commits and then fails. */
+  duringBash?: () => void
   /**
    * The store every window shares, which a test writes as another window; `storeFails` makes it unreadable, as
    * when another window holds its file; `registerFails` makes the command table refuse the mod's command;
@@ -216,15 +218,22 @@ function world(on: On): World {
   })
   on('tool.call', { tool: 'Bash' }, (_, e) => {
     if (w.bashFails === true) throw new Error('the command failed beneath')
-    if (w.commitFails) return { result: 'Error: Exit code 1', text: 'Exit code 1', isError: true } as never
-    for (const dir of w.makes ?? []) w.dirs.add(dir)
-    // A commit moves the HEAD of each repository the test names, else of the one the command names or the session's own.
-    const roots = w.commits ?? [e.command.includes(LIB) ? LIB : w.cwd]
-    if (e.command.includes('commit')) for (const root of roots) repoIn(w, root).head = repoIn(w, root).next
-    w.committed = true
-    return { result: 'ok' } as never
+    w.duringBash?.()
+    if (!w.commitFails) moveHeads(w, e.command)
+    return w.commitFails || e.command.endsWith('&& false') ? FAILURE : ({ result: 'ok' } as never)
   })
   return w
+}
+
+const FAILURE = { result: 'Error: Exit code 1', text: 'Exit code 1', isError: true } as never
+
+/** What a Bash command that ran changes: the directories it makes, and the HEAD of each repository it commits in. */
+function moveHeads(w: World, command: string): void {
+  for (const dir of w.makes ?? []) w.dirs.add(dir)
+  // A commit moves the HEAD of each repository the test names, else of the one the command names or the session's own.
+  const roots = w.commits ?? [command.includes(LIB) ? LIB : w.cwd]
+  if (command.includes('commit')) for (const root of roots) repoIn(w, root).head = repoIn(w, root).next
+  w.committed = true
 }
 
 const NOTE = "lockfile-sync: this commit changes package.json but not package-lock.json. Run the package manager's install so the lockfile matches, and commit it."
@@ -354,6 +363,14 @@ describe('lockfile-sync', () => {
     expect((await $.tool.call({ tool: 'Bash', command: 'git push' })).result).toBe('ok')
     expect(w.logs.at(-1)).toBe('the dependencies match the lockfile again: package.json')
     expect((await $.command.run(run(''))).text).toBe('on · mode deny · no lockfile is open')
+  })
+
+  // The engine hands a failed command's result to the model with the context a hook adds to it.
+  test('a commit made by a command that failed after it gets the note', async ($, on) => {
+    world(on)
+    const r = await $.tool.call({ tool: 'Bash', command: 'git commit -m bump && false' })
+    expect(r.isError).toBe(true)
+    expect(r.context).toEqual([NOTE])
   })
 
   test('a workspace manifest pairs with the root lockfile', async ($, on) => {
