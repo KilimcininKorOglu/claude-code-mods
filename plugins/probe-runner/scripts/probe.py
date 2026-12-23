@@ -301,7 +301,7 @@ def purge(workdir: str) -> str:
         return f"claude purge {workdir} failed: {err}"
     said = (r.stderr.strip() or r.stdout.strip())
     if r.returncode == 0 or "No Claude Code project data found" in said:
-        return f"claude purge {workdir}"
+        return f"what Claude Code kept about {workdir} (claude purge ran)"
     return f"claude purge {workdir} failed (exit {r.returncode}): {said}"
 
 
