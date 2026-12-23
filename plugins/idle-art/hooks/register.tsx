@@ -103,13 +103,16 @@ async function sync($: EngineInterface, state: State): Promise<void> {
   if (await readSettings($, state)) $.ui.invalidate('ui.render')
 }
 
-/** The timer's read: a read that fails is named once and stops the timer, and the next turn reads again. */
+/**
+ * The read of a turn's start, its timer and the session's start: one that fails stops the timer and is named
+ * while the mod is on, and the next turn reads again.
+ */
 async function rereadOrStop($: EngineInterface, state: State): Promise<void> {
   try {
     await sync($, state)
   } catch (err) {
     stopRereading(state)
-    $.ui.log(`the settings could not be read again: ${errorText(err)}`)
+    if (state.cfg.enabled) $.ui.log(`the settings could not be read: ${errorText(err)}`)
   }
 }
 
@@ -335,7 +338,7 @@ export const register: Register = on => {
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
-    await readSettings($, state)
+    await rereadOrStop($, state)
     await $.command.register({ name: 'idle-art', description: 'ASCII animation above the prompt while the model works: on, off, a scene, random, delay, import a GIF (idle-art)', immediate: true })
     return r
   })
@@ -368,7 +371,7 @@ export const register: Register = on => {
   // too, also while this window has the mod off and draws nothing.
   on('turn.start', async ($, e, next) => {
     const r = await next(e)
-    await sync($, state)
+    await rereadOrStop($, state)
     return r
   })
 

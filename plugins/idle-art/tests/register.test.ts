@@ -365,6 +365,31 @@ describe('register', () => {
     expect(w.store).not.toHaveProperty('clip:bad')
   })
 
+  test('a store that cannot be read at the start costs neither the command nor the next turn', async ($, on) => {
+    const w = world(on)
+    on('turn.start', (_, e) => ({ turnId: e.turnId }))
+    w.broken = true
+    await $.session.start(start)
+    expect(w.commands).toEqual(['idle-art'])
+    expect(w.lines).toHaveLength(1)
+    w.broken = false
+    w.store.style = 'fire'
+    await $.turn.start({ text: 'devam et', turnId: 't1' })
+    expect((await $.command.run(run(''))).text).toBe('on · style fire · shows 3s into a turn')
+  })
+
+  test('while off, a read that fails writes no line', async ($, on) => {
+    const w = world(on, { delay: 0 })
+    on('turn.start', (_, e) => ({ turnId: e.turnId }))
+    await $.session.start(start)
+    await band($)
+    await $.command.run(run('off'))
+    w.broken = true
+    await w.clock.advance(2000)
+    await $.turn.start({ text: 'devam et', turnId: 't1' })
+    expect(w.lines).toEqual([])
+  })
+
   test('the command stores each setting and answers with the state', async ($, on) => {
     const w = world(on)
     await $.session.start(start)
