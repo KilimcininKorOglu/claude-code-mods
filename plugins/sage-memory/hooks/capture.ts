@@ -3,7 +3,7 @@
  * successful one (`tool_outcome`), at most 20 distinct commands an hour and each once an hour.
  * Pure code; `register.tsx` writes the memory.
  */
-import { safeCommand } from './consolidate'
+import { HIDDEN, safeCommand } from './consolidate'
 import { MAX_NOTE_CHARS, type RememberInput } from './shared/model'
 import { cutAt } from './shared/text'
 
@@ -21,7 +21,7 @@ export function outputOf(result: unknown): string {
 /** What a finished command teaches, or nothing for a command that carries a credential. */
 export function captureOf(command: string, output: string, failed: boolean, sessionId: string): RememberInput | undefined {
   const shown = safeCommand(command)
-  if (shown === undefined || shown.startsWith('[redacted')) return undefined
+  if (shown === undefined || shown === HIDDEN) return undefined
   const out = output.replace(/\s+/g, ' ').trim()
   const common = { scope: 'project' as const, persistence: 'long_lived' as const, anchors: [{ type: 'command' as const, command: shown }], sources: [{ type: 'command' as const, command: shown, sessionId }] }
   if (failed) return { ...common, text: within('Error pattern from Bash: ', out), kind: 'error_pattern', importance: 0.55, confidence: 0.6, tags: ['auto-capture', 'error_pattern', 'bash'] }

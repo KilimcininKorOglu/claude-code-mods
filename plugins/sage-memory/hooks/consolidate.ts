@@ -66,11 +66,14 @@ const SENSITIVE = new RegExp(
   'i',
 )
 
+/** What stands for a command that carries a credential. */
+export const HIDDEN = '[redacted sensitive command]'
+
 /** A command as evidence: one line, cut at 300 characters, and hidden when it carries a credential. */
 export function safeCommand(value: string): string | undefined {
   const command = cutAt(value.trim().replace(/\s+/g, ' '), 300)
   if (command === '') return undefined
-  return SENSITIVE.test(command) ? '[redacted sensitive command]' : command
+  return SENSITIVE.test(command) ? HIDDEN : command
 }
 
 /** A path relative to the project root, or the path itself when it lies outside. */
@@ -402,16 +405,27 @@ function trimmed(value: unknown, max: number): string | undefined {
   return typeof value === 'string' && value.trim() !== '' ? cutAt(value.trim(), max) : undefined
 }
 
-/** A path inside the project, relative to its root, or undefined for one that lies outside it. */
+/** A path inside the project, relative to its root and without `.` and `..` steps, or undefined for one that lies outside it. */
 function projectPath(root: string, path: string): string | undefined {
   const relative = relativeTo(root, path)
-  return relative.startsWith('/') || relative === '..' || relative.startsWith('../') ? undefined : relative
+  if (/^[/~]/.test(relative)) return undefined
+  const kept: string[] = []
+  for (const step of relative.split('/').filter(part => part !== '' && part !== '.')) {
+    if (step !== '..') kept.push(step)
+    else if (kept.pop() === undefined) return undefined
+  }
+  return kept.length === 0 ? '.' : kept.join('/')
+}
+
+/** A command anchor, or undefined for a command that carries a credential: the hidden text names no command. */
+function commandAnchor(command: string | undefined): Anchor | undefined {
+  const shown = command === undefined ? undefined : safeCommand(command)
+  return shown === undefined || shown === HIDDEN ? undefined : { type: 'command', command: shown }
 }
 
 /** A command anchor with its command, or a path anchor (a symbol one with its symbol too) inside the project. */
 function withTarget(type: AnchorType, value: Record<string, unknown>, root: string): Anchor | undefined {
-  const command = trimmed(value.command, 300)
-  if (type === 'command') return command === undefined ? undefined : { type, command: safeCommand(command) }
+  if (type === 'command') return commandAnchor(trimmed(value.command, 300))
   const raw = trimmed(value.path, 500)
   const path = raw === undefined ? undefined : projectPath(root, raw)
   const symbol = trimmed(value.symbol, 300)

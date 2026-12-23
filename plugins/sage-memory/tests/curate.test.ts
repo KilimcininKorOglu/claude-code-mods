@@ -92,6 +92,18 @@ describe('curate', () => {
     expect(anchorsOf(named, 'project', '/repo')).toEqual([{ type: 'file', path: 'src/a.ts' }])
   })
 
+  test('an anchor of a job model that leaves the project by its steps, or whose command holds a credential, is dropped', () => {
+    const named = [
+      { type: 'file', path: 'src/../../other/a.ts' },
+      { type: 'file', path: '/repo/../other/a.ts' },
+      { type: 'file', path: '~/.zshrc' },
+      { type: 'command', command: `gh auth login --token ${'x7'.repeat(12)}` },
+      { type: 'file', path: './src/lib/../a.ts' },
+      { type: 'command', command: 'make check' },
+    ]
+    expect(anchorsOf(named, 'project', '/repo')).toEqual([{ type: 'file', path: 'src/a.ts' }, { type: 'command', command: 'make check' }])
+  })
+
   // The user's rule: a stale mark a person or a review set is undone only by them, never by the curator.
   test('the curator makes a memory a failed check staled active again, never one a person or a review marked stale', () => {
     const shown = [
