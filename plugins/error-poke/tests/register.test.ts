@@ -1,7 +1,7 @@
 import { describe, expect, mock, test, tier, type Engine, type MockClock, type Plugin, type TestBody } from 'claude-code/testing'
 import type { CommandRunInput, On, SessionRateLimit } from 'claude-code'
 
-import { DEFAULT_MAX_POKES, RESET_MARGIN_MS, decide, isPersonOrigin, limitWait, eventLines, limitLines, limitLog, limitOf, MAX_DELAY_MS, POKE_TEXT, pokeDelay, pokeLines, pokeLog, statusText } from '../hooks/poke'
+import { DEFAULT_MAX_POKES, RESET_MARGIN_MS, decide, isPersonOrigin, limitWait, limitWaitLines, eventLines, limitLines, limitLog, limitOf, MAX_DELAY_MS, POKE_TEXT, pokeDelay, pokeLines, pokeLog, statusText } from '../hooks/poke'
 
 tier('user')
 
@@ -112,6 +112,12 @@ describe('usage limits', () => {
     expect(limitWait(limits, "You've hit your weekly limit · resets 7am (Europe/Istanbul)", NOW)).toEqual({ kind: 'seven_day', until: Date.parse(at(30)) + RESET_MARGIN_MS })
     // A reset just past leaves no reading of the limit, and the weekly one would hold the prompt for days.
     expect(limitWait([week], "You've hit your 5-hour limit · resets 12:00pm (Europe/Istanbul)", NOW)).toBe(undefined)
+  })
+
+  test('a wait of a day or more names the day', () => {
+    const until = new Date(2026, 8, 30, 7, 5).getTime()
+    expect(limitWaitLines({ kind: 'seven_day', until }, until - 100 * 3_600_000, 1, 99)[0]?.text).toBe('the turn hit the 7d usage limit, continuing at Sep 30, 07:05 (in 100 h 0 min) (1/99)')
+    expect(limitWaitLines({ kind: 'five_hour', until }, until - 3 * 3_600_000, 1, 99)[0]?.text).toBe('the turn hit the 5h usage limit, continuing at 07:05 (in 3 h 0 min) (1/99)')
   })
 
   test('another error, or a reset already past, keeps the usual backoff', () => {

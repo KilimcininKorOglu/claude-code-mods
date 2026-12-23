@@ -119,10 +119,13 @@ function limitName(kind: string): string {
   return ({ five_hour: '5h', seven_day: '7d', spend_limit: 'spend' } as Record<string, string>)[kind] ?? kind.replaceAll('_', ' ')
 }
 
-/** A local clock time, `15:41`. */
-function clockOf(at: number): string {
+const DAY_MS = 86_400_000
+
+/** A local clock time, `15:41`, with its day (`Dec 24, 15:41`) once the hour alone could mean another one. */
+function clockOf(at: number, now: number): string {
   const d = new Date(at)
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+  const clock = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+  return at - now < DAY_MS ? clock : `${d.toLocaleString('en-US', { month: 'short', day: 'numeric' })}, ${clock}`
 }
 
 /** The line of a continue prompt held back until a limit resets: the limit red, the count as a poke's. */
@@ -130,7 +133,7 @@ export function limitWaitLines(w: LimitWait, now: number, pokes: number, max: nu
   return [partsLine([
     part('the turn hit the ', undefined),
     part(`${limitName(w.kind)} usage limit`, 'error'),
-    part(`, continuing at ${clockOf(w.until)} (in ${waitText(w.until - now)}) `, undefined),
+    part(`, continuing at ${clockOf(w.until, now)} (in ${waitText(w.until - now)}) `, undefined),
     part(`(${pokes}/${max})`, countTone(pokes, max)),
   ])]
 }
