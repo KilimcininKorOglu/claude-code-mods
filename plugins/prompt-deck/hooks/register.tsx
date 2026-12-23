@@ -151,10 +151,11 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
   return word === '' || word === 'list' ? statusText(state) : USAGE
 }
 
+/** The band's row; it wraps, because on a narrow screen a button past the edge is not drawn and its key still sends. */
 function bandTree(els: Elements, prompts: readonly string[], columns: number, onPick: (text: string) => Promise<void>) {
   const { Box, Button } = els
   return (
-    <Box flexDirection="row" gap={2} marginTop={1}>
+    <Box flexDirection="row" flexWrap="wrap" columnGap={2} marginTop={1}>
       {prompts.map((text, i) => (
         <Button key={`deck:${i + 1}`} plain dimColor hotkey={String(i + 1)} label={fit(text, prompts.length, columns)} onPress={() => onPick(text)} />
       ))}

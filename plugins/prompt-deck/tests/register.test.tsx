@@ -114,6 +114,13 @@ describe('prompt-deck', () => {
     expect(await (await band($)).find({ type: 'Button', key: 'deck:1' })).not.toBe(undefined)
   })
 
+  test('the band wraps, so no button leaves the screen while its key still sends', async ($, on) => {
+    world(on, { 'pins:/Users/u/app': ['a', 'b', 'c', 'd', 'e'] })
+    await started($)
+    const boxes = await (await band($, { ...BAND, bodyColumns: 35 })).findAll({ type: 'Box' })
+    expect(boxes.map(b => b.props.flexWrap)).toContain('wrap')
+  })
+
   test('remove, clear and off change what is counted and drawn', async ($, on) => {
     world(on)
     await started($)
