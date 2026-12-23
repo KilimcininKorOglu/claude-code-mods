@@ -126,11 +126,15 @@ describe('prompt-deck', () => {
   })
 
   test('remove, clear and off change what is counted and drawn', async ($, on) => {
-    world(on)
+    const w = world(on)
     await started($)
     for (let i = 0; i < 3; i++) await $.prompt.submit(typed('a'))
     for (let i = 0; i < 4; i++) await $.prompt.submit(typed('b'))
     expect((await $.command.run(run('remove 1'))).text).toBe('removed; 1 prompt(s) left')
+    const kept = structuredClone(w.store)
+    for (const args of ['clear 1', 'off 1', 'on x', 'list a']) expect((await $.command.run(run(args))).text, args).toContain('expects nothing')
+    expect((await $.command.run(run('remove 1 2'))).text).toBe('no prompt at 1 2; /prompt-deck list names the numbers')
+    expect(w.store).toEqual(kept)
     expect((await $.command.run(run('remove 9'))).text).toBe('no prompt at 9; /prompt-deck list names the numbers')
     expect((await $.command.run(run('off'))).text).toBe('off: nothing is counted or drawn; the counts stay')
     await $.prompt.submit(typed('c'))

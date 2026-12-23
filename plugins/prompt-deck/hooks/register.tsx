@@ -143,12 +143,13 @@ function statusText(state: State): string {
 async function runCommand($: EngineInterface, state: State, args: string): Promise<string> {
   await loadDeck($, state)
   const trimmed = args.trim()
-  const [word = '', arg = ''] = trimmed.split(/\s+/)
+  const [word = '', ...rest] = trimmed.split(/\s+/)
   if (word === 'add') return addCommand($, state, trimmed.slice(word.length))
-  if (word === 'remove') return removeCommand($, state, arg)
-  if (word === 'clear') return clearCommand($, state)
-  if (word === 'on' || word === 'off') return setEnabled($, state, word === 'on')
-  return word === '' || word === 'list' ? statusText(state) : USAGE
+  if (word === 'remove') return removeCommand($, state, rest.join(' '))
+  // The rest take no words: `clear 3` is a person who wants one prompt gone, not all of them.
+  if (trimmed === 'clear') return clearCommand($, state)
+  if (trimmed === 'on' || trimmed === 'off') return setEnabled($, state, trimmed === 'on')
+  return trimmed === '' || trimmed === 'list' ? statusText(state) : USAGE
 }
 
 /** The band's row; it wraps, because on a narrow screen a button past the edge is not drawn and its key still sends. */
