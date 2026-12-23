@@ -248,11 +248,13 @@ describe('prompt-deck', () => {
     const w = world(on, { 'pins:/Users/u/app': ['keep'] })
     await started($)
     const from = (origin: PromptOrigin) => (args: string): CommandRunInput => ({ command: 'prompt-deck', args, origin, presentation: { isFullscreen: false, columns: 80 } })
-    const plugin = from({ kind: 'plugin', name: 'self-command' })
-    // A plugin cannot pin, toggle or clear the deck: the store stays as it was.
-    await $.command.run(plugin('add injected'))
-    await $.command.run(plugin('off'))
-    await $.command.run(plugin('clear'))
+    const others = [{ kind: 'plugin', name: 'self-command' }, { kind: 'plugin', name: 'x', asUser: true }, { kind: 'sdk' }, { kind: 'scheduled-trigger' }] as PromptOrigin[]
+    // Nobody else can read, pin, toggle or clear the deck: the store stays as it was.
+    for (const origin of others) {
+      for (const args of ['', 'list', 'add injected', 'remove 1', 'off', 'clear']) {
+        expect((await $.command.run(from(origin)(args))).text, `${origin.kind} ${args}`).toBe('this runs only from your own prompt, not from a plugin or an automation')
+      }
+    }
     expect(w.store['pins:/Users/u/app']).toEqual(['keep'])
     expect(w.store.enabled).toBe(undefined)
     // The person's own hand, at the terminal or from Remote Control, still works.
@@ -261,7 +263,7 @@ describe('prompt-deck', () => {
     expect(w.store['pins:/Users/u/app']).toEqual(['keep', 'mine', 'phone'])
   })
 
-  test('a failing count does not drop the pressed prompt', async ($, on) => {
+  test('a failing count drops neither a pressed nor a typed prompt', async ($, on) => {
     const store: Record<string, unknown> = { 'pins:/Users/u/app': ['devam et'] }
     const failSet = ((ev: string, ...rest: unknown[]) => ev === 'store.set'
       ? (on as unknown as (e: string, h: unknown) => unknown)('store.set', (_: unknown, e: { key: string; value: unknown }) => {
@@ -278,6 +280,9 @@ describe('prompt-deck', () => {
     // The press still reaches the engine; the count failure is reported, never swallowed.
     expect(w.entered.at(-1)?.text).toBe('devam et')
     expect(w.logs.some(l => l.includes('not counted'))).toBe(true)
+    // A typed prompt goes out too: the engine passes over the hook that failed and reports it itself.
+    await $.prompt.submit(typed('commitle'))
+    expect(w.entered.at(-1)).toEqual({ text: 'commitle', origin: { kind: 'composer' } })
   })
 
   test('a cross-window off clears the open band at the next read command', async ($, on) => {
