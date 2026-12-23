@@ -339,6 +339,8 @@ describe('sidebar', () => {
     const w = world(on, { open: true })
     await started($)
     w.store.open = false
+    await $.turn.start({ text: '', turnId: 't2', agentId: 'a1' })
+    expect(w.panes.map(p => p.id)).toEqual([PANE_ID])
     await turn($)
     expect(w.panes).toEqual([])
     expect((await $.command.run(run('status'))).text).toBe('off')
