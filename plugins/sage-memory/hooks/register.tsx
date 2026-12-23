@@ -623,20 +623,20 @@ async function pollSetup($: EngineInterface, state: State): Promise<void> {
       return
     }
     void ask<EmbedStatus>($, state, '/embed/status', {}).then(
-      status => {
+      async status => {
         if (!state.enabled) return
         if (state.link.state === 'ready') state.link = { ...state.link, embedding: status.embedding, setup: status.setup }
         if (status.setup.state !== 'running') {
           tick.cancel()
           state.polling = false
-          $.ui.log(setupText(status.setup))
+          await toStream($, state, 'setup', { text: setupText(status.setup), kind: status.setup.state === 'failed' ? 'error' : 'ok' })
         }
         return show($, state)
       },
       (err: unknown) => {
         tick.cancel()
         state.polling = false
-        $.ui.log(`the setup job could not be followed: ${errorText(err)}`)
+        return failureLine($, state, 'the setup job could not be followed', err)
       },
     )
   })

@@ -586,7 +586,8 @@ describe('sage-memory', () => {
     expect((await $.command.run(run('setup'))).text).toBe('setup running: install npm install')
     w.routes.set('/embed/status', { embedding: { state: 'ready', modelId: 'paraphrase-multilingual', dims: 384 }, setup: { state: 'done', indexed: 3, startedAt: '', finishedAt: '' } })
     await w.clock.advance(2000)
-    expect(w.logs).toContain('setup done: 3 memories embedded')
+    expect(streamOf(w, 'setup')).toEqual(['setup done: 3 memories embedded'])
+    expect(w.logs).toEqual([])
     expect(w.lines.at(-1)).toBe('daemon ready · my app / embeddings paraphrase-multilingual / this session: reminded 0 · added 0 · used 0 · global rules 0')
   })
 
