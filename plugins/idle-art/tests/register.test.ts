@@ -335,6 +335,27 @@ describe('register', () => {
     expect(w.store).toEqual(before)
   })
 
+  test('a clip replaced or removed while it plays gives way at once', async ($, on) => {
+    const w = world(on, { delay: 0, style: 'wink', clips: ['wink'], 'clip:wink': WINK })
+    on('turn.start', (_, e) => ({ turnId: e.turnId }))
+    await $.session.start(start)
+    const ui = await $.ui.mount({ plugin: 'idle-art', surface: 'terminal', component: 'AbovePrompt', props: BAND_PROPS })
+    const drawn = async (): Promise<string> => JSON.stringify(await ui.drawn())
+    const seed = (text: string): string => /"seed":(\d+)/.exec(text)?.[1] ?? ''
+    const first = await drawn()
+    expect(first).toContain('"style":"wink"')
+    // Another window imports it again: the running turn takes the new frames, under a new seed, which starts them.
+    w.store['clip:wink'] = { ...WINK, delays: [700] }
+    w.store.clipsRev = 'wink imported again'
+    await w.clock.advance(2000)
+    const second = await drawn()
+    expect(second).toContain('"delays":[700]')
+    expect(seed(second)).not.toBe(seed(first))
+    expect((await $.command.run(run('remove wink'))).text).toBe('removed wink; the style is random again')
+    expect(await drawn()).not.toContain('"style":"wink"')
+    expect(await drawn()).toContain('scene.tsx')
+  })
+
   test('a stored clip with a broken frame is skipped, and can be removed', async ($, on) => {
     const w = world(on, { clips: ['bad', 'row', 'wink'], 'clip:bad': { ...WINK, frames: [5] }, 'clip:row': { ...WINK, frames: [[[['ab', 7]]]] }, 'clip:wink': WINK })
     await $.session.start(start)

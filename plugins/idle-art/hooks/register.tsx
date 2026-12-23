@@ -65,25 +65,37 @@ async function clipsMark($: EngineInterface): Promise<string> {
   return JSON.stringify([names ?? null, rev ?? null])
 }
 
-/** Loads the clips again once their mark moved, and only then, because each clip costs one store read, which grows with the whole store. */
+/**
+ * Loads the clips again once their mark moved, and only then, because each clip costs one store read, which
+ * grows with the whole store. A clip that a running turn shows and that was replaced or removed gives way to
+ * the next scene, because its old frames are gone.
+ */
 async function refreshClips($: EngineInterface, state: State): Promise<void> {
   const mark = await clipsMark($)
   if (mark === state.clipsMark) return
+  const shown = shownClip(state)
   state.clips = await loadClips($)
   state.clipsMark = mark
+  if (shown !== undefined && JSON.stringify(shown) !== JSON.stringify(shownClip(state))) pickScene(state)
+}
+
+/** The saved clip a running turn shows, if it shows one. */
+function shownClip(state: State): Clip | undefined {
+  return state.since === null || state.style === null ? undefined : state.clips.get(state.style)
 }
 
 /**
  * Reads the settings and the saved clips again, because every window shares the store, and answers whether
- * the band changes: the mod was turned on or off, or the style or the delay changed. A new style takes the
- * place of the scene a running turn shows, as `/idle-art <scene>` does in the window that ran it.
+ * the band changes: the mod was turned on or off, the delay changed, or another scene was picked. A new style
+ * takes the place of the scene a running turn shows, as `/idle-art <scene>` does in the window that ran it.
  */
 async function readSettings($: EngineInterface, state: State): Promise<boolean> {
+  const seed = state.seed
   await refreshClips($, state)
   const was = state.cfg
   state.cfg = await loadConfig($, [...state.clips.keys()])
   if (state.cfg.style !== was.style && state.since !== null) pickScene(state)
-  return state.cfg.enabled !== was.enabled || state.cfg.style !== was.style || state.cfg.delaySec !== was.delaySec
+  return state.cfg.enabled !== was.enabled || state.cfg.delaySec !== was.delaySec || state.seed !== seed
 }
 
 /** Reads the settings again, and redraws the band when another window changed what it shows. */
@@ -212,10 +224,11 @@ async function writeClipNames($: EngineInterface, name: string, keep: boolean): 
   await $.store.set(CLIPS_KEY, editNames(clipNames(await $.store.get(CLIPS_KEY)), name, keep))
 }
 
-/** Writes a new stamp, which makes every window load the clips again, this one too. */
+/** Writes a new stamp, which makes every window load the clips again, this one too, and redraws the band. */
 async function stampClips($: EngineInterface, state: State): Promise<void> {
   await $.store.set(CLIPS_REV_KEY, Math.random().toString(36).slice(2))
   await refreshClips($, state)
+  $.ui.invalidate('ui.render')
 }
 
 /**
@@ -260,14 +273,14 @@ async function importGif($: EngineInterface, state: State, typed: string, name: 
 /** Deletes a clip the store lists, also one that is broken and so never loaded, because it takes room too. */
 async function removeClip($: EngineInterface, state: State, name: string): Promise<string> {
   if (!clipNames(await $.store.get(CLIPS_KEY)).includes(name)) return `no saved clip is named ${name}`
-  await $.store.delete(`${CLIP_PREFIX}${name}`)
-  await writeClipNames($, name, false)
-  await stampClips($, state)
   const wasChosen = state.cfg.style === name
   if (wasChosen) {
     state.cfg.style = 'random'
     await $.store.set('style', 'random')
   }
+  await $.store.delete(`${CLIP_PREFIX}${name}`)
+  await writeClipNames($, name, false)
+  await stampClips($, state)
   return `removed ${name}${wasChosen ? '; the style is random again' : ''}`
 }
 
