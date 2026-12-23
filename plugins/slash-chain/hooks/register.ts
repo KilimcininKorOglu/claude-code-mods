@@ -325,11 +325,12 @@ export const register: Register = on => {
   })
 
   // The work a step starts is told by its tools' results. The list of running tasks cannot tell it from older
-  // work: a turn stopped with Esc raises no Stop, so what it left running shows first at the step's own end.
+  // work: a turn stopped with Esc raises no Stop, so what it left running shows first at the step's own end. A
+  // subagent's shell is in that list too; the step waits for the subagent it started, not for an older one's shell.
   on('tool.call', { tool: /^(?:Bash|PowerShell|Agent|SendMessage|Monitor|Workflow)$/ }, async (_, e, next) => {
     const result = await next(e)
     const r = state.running
-    if (r?.sawPrompt === true) for (const id of workIds(result.result)) r.started.add(id)
+    if (r?.sawPrompt === true && e.agentId === undefined) for (const id of workIds(result.result)) r.started.add(id)
     return result
   })
 

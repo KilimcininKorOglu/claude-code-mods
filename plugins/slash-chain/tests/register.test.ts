@@ -79,9 +79,9 @@ async function turnWith($: Engine, tasks: string[], reason: 'answer' | 'aborted'
   await $.turn.complete(turn(reason))
 }
 
-/** The model starts a shell in the background, which the engine names by `id`. */
-async function inBackground($: Engine, id: string): Promise<void> {
-  await $.tool.call({ tool: 'Bash', command: id, run_in_background: true })
+/** The model, or the subagent `agentId`, starts a shell in the background, which the engine names by `id`. */
+async function inBackground($: Engine, id: string, agentId?: string): Promise<void> {
+  await $.tool.call({ tool: 'Bash', command: id, run_in_background: true, ...(agentId === undefined ? {} : { agentId }) })
 }
 
 const started = ($: Engine) => $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
@@ -362,6 +362,16 @@ describe('slash-chain', () => {
     expect(w.ran).toEqual(['tiny'])
     expect(w.logs.length).toBe(2)
     await turnWith($, ['server'])
+    await settle(clock)
+    expect(w.ran).toEqual(['tiny', 'exit'])
+  })
+
+  test('a shell that a subagent from before the chain starts during a step does not hold the chain', async ($, on) => {
+    const { w, clock } = world($, on)
+    await started($)
+    await $.command.run(typed('tiny', '&& /exit'))
+    await inBackground($, 'watch', 'older')
+    await turnWith($, ['older', 'watch'])
     await settle(clock)
     expect(w.ran).toEqual(['tiny', 'exit'])
   })
