@@ -49,16 +49,17 @@ nav {
 }
 nav h2, #notes h2 { font-size: 13px; text-transform: uppercase; color: var(--muted); margin: 8px 4px; }
 #project-list { list-style: none; margin: 0; padding: 0; }
-#project-list li {
+#project-list button {
+  width: 100%;
   padding: 8px;
-  border-radius: 6px;
-  cursor: pointer;
+  border: 0;
+  text-align: left;
   word-break: break-word;
 }
-#project-list li:hover { background: var(--border); }
-#project-list li.active { background: var(--accent); color: var(--accent-text); }
+#project-list button:hover { background: var(--border); }
+#project-list button[aria-current] { background: var(--accent); color: var(--accent-text); }
 #project-list .key { display: block; font-size: 11px; color: var(--muted); }
-#project-list li.active .key { color: var(--accent-text); }
+#project-list button[aria-current] .key { color: var(--accent-text); }
 #notes { flex: 1; overflow-y: auto; padding: 8px 16px; }
 .bar { display: flex; align-items: baseline; gap: 12px; }
 .counts { color: var(--muted); font-size: 12px; }

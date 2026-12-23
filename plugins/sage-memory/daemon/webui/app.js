@@ -45,13 +45,15 @@ function fillKinds(select) {
 
 function projectItem(ref) {
   const li = document.createElement('li')
+  const button = document.createElement('button')
   const name = document.createElement('span')
   name.textContent = ref.name || ref.key
   const key = document.createElement('span')
   key.className = 'key'
   key.textContent = ref.key
-  li.append(name, key)
-  li.addEventListener('click', () => selectProject(ref, li))
+  button.append(name, key)
+  button.addEventListener('click', () => selectProject(ref, button))
+  li.appendChild(button)
   return li
 }
 
@@ -69,14 +71,14 @@ async function loadProjects() {
   for (const ref of refs) list.appendChild(projectItem(ref))
 }
 
-function markActive(li) {
-  for (const node of el('project-list').children) node.classList.remove('active')
-  if (li) li.classList.add('active')
+function markActive(button) {
+  for (const node of el('project-list').querySelectorAll('button')) node.removeAttribute('aria-current')
+  button.setAttribute('aria-current', 'true')
 }
 
-async function selectProject(ref, li) {
+async function selectProject(ref, button) {
   state.project = ref
-  markActive(li)
+  markActive(button)
   el('project-name').textContent = ref.name || ref.key
   el('search').value = ''
   el('show-deleted').checked = false
