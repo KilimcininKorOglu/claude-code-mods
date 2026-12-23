@@ -80,12 +80,17 @@ async function ended($: Engine, w: World, reason: 'answer' | 'aborted' | 'error'
   await w.clock.advance(MAX_DELAY_MS)
 }
 
+/** The engine's own word on the error, which comes just before the end of the turn it killed. */
+async function stopFailure($: Engine, error = 'server_error', text = 'API Error: 529 Overloaded.'): Promise<void> {
+  await $.classic.StopFailure({ hook_event_name: 'StopFailure', error, last_assistant_message: text, session_id: 's1', transcript_path: '/Users/u/s1.jsonl', cwd: '/Users/u/app' } as never)
+}
+
 /**
  * One main-loop turn an API error of kind `error` ended, as the engine raises it: `StopFailure`, then the
  * turn's end. The continue prompt still waits.
  */
 async function fails($: Engine, error = 'server_error', text = 'API Error: 529 Overloaded.'): Promise<void> {
-  await $.classic.StopFailure({ hook_event_name: 'StopFailure', error, last_assistant_message: text, session_id: 's1', transcript_path: '/Users/u/s1.jsonl', cwd: '/Users/u/app' } as never)
+  await stopFailure($, error, text)
   await $.turn.complete({ answer: '', durationMs: 10, isAborted: false, turnId: 't1', reason: 'error' })
 }
 
@@ -258,6 +263,28 @@ describe('error-poke', () => {
     expect(w.sent).toEqual([])
     expect(w.logs).toEqual([])
     expect((await $.command.run(run(''))).text).toContain('last turn: aborted')
+  })
+
+  test('a queued prompt whose turn starts before the dead turn has ended here replaces it too', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await $.prompt.submit({ text: 'do the other thing', wait: false, origin: { kind: 'composer' }, turnId: 't1' })
+    await stopFailure($)
+    // The hooks beneath hold the end of the turn, so the next one starts first.
+    await $.turn.start({ text: 'do the other thing', turnId: 't2' })
+    await $.turn.complete({ answer: '', durationMs: 10, isAborted: false, turnId: 't1', reason: 'error' })
+    await w.clock.advance(MAX_DELAY_MS)
+    expect(w.sent).toEqual(['do the other thing'])
+  })
+
+  test('a slash command submitted while the turn is still ending replaces the continue prompt', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await stopFailure($)
+    await $.prompt.submit({ text: '/init', wait: false, origin: { kind: 'composer' } })
+    await $.turn.complete({ answer: '', durationMs: 10, isAborted: false, turnId: 't1', reason: 'error' })
+    await w.clock.advance(MAX_DELAY_MS)
+    expect(w.sent).toEqual(['/init'])
   })
 
   test("a keep-warm turn of cache-warm that dies is not continued, a turn after it is", async ($, on) => {

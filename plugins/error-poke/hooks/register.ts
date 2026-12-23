@@ -8,8 +8,7 @@ const LIMIT_KEY = 'limit'
 const USAGE = 'expects nothing (the status), on, off or limit <n>'
 
 /**
- * The on/off setting, the limit, the prompts sent since the last prompt of the person, how the last turn
- * ended, and the continue prompt waiting on its timer, so a prompt of the person or `off` can cancel it.
+ * The on/off setting, the limit, the prompts sent for one stretch of failures, how the last turn ended, and the continue prompt waiting on its timer, so a prompt of the person or `off` can cancel it.
  * `epoch` counts what ended a stretch: work still in flight then belongs to a stretch that is over.
  * `queued` holds what the person sent while the running turn was still at work, and `failure` the kind and
  * the text of the error that just ended a turn, because `turn.complete` names neither. `keepWarm` is the
@@ -29,7 +28,8 @@ type State = {
   isKeepWarm: boolean
 }
 
-type Failure = { error: string; text: string }
+/** `epoch` is the state's at the error, so what the person sends right after it still counts. */
+type Failure = { error: string; text: string; epoch: number }
 
 /**
  * The finding the person reads: an entry in the shared sidebar's stream while it is open, else the
@@ -79,7 +79,10 @@ async function readLimitWait($: EngineInterface, failure: Failure | undefined, n
 }
 
 /** Acts on one main-loop turn that ended: a continue prompt, the limit, or nothing. */
-async function afterTurn($: EngineInterface, state: State, reason: string, failure: Failure | undefined): Promise<void> {
+async function afterTurn($: EngineInterface, state: State, reason: string, failure: Failure | undefined, epoch: number): Promise<void> {
+  // The person spoke after the error and before this: a slash command queued behind the turn that died is
+  // submitted in the same millisecond as the turn's end.
+  if (epoch !== state.epoch) return
   const decision = decide(reason, failure?.error, state.pokes, state.max)
   if (decision === 'blocked') {
     await toPerson($, 'blocked', 'turn not continued', blockedLines(failure?.error ?? ''))
@@ -95,7 +98,7 @@ async function afterTurn($: EngineInterface, state: State, reason: string, failu
     await toPerson($, 'limit', 'continue prompts stopped', limitLines(state.max))
     return
   }
-  await armPoke($, state, failure)
+  await armPoke($, state, failure, epoch)
 }
 
 /** What a turn that needs no continue prompt changes. */
@@ -108,9 +111,8 @@ function settle(state: State, reason: string): void {
 }
 
 /** Sets the timer of one continue prompt and says when it goes out, unless the stretch ended meanwhile. */
-async function armPoke($: EngineInterface, state: State, failure: Failure | undefined): Promise<void> {
+async function armPoke($: EngineInterface, state: State, failure: Failure | undefined, epoch: number): Promise<void> {
   state.pokes += 1
-  const epoch = state.epoch
   const now = await $.clock.now()
   const wait = await readLimitWait($, failure, now)
   if (epoch !== state.epoch) return
@@ -201,8 +203,8 @@ export const register: Register = on => {
     return { text: statusText(state.enabled, state.pokes, state.max, state.lastReason) }
   })
 
-  // Only the origin is read. The prompt text passes through untouched. A prompt whose origin the engine
-  // does not name is left alone, so a missing origin cannot fail this hook and swallow the submit's answer.
+  // The origin decides, and the text is kept only to know the prompt's own turn; it passes through untouched.
+  // A prompt whose origin the engine does not name is left alone, so a missing origin cannot fail this hook.
   // The count starts again before the prompt goes on, so a waiting continue prompt cannot overtake it.
   on('prompt.submit', async (_, e, next) => {
     const origin = e.origin as { kind?: string; name?: string } | undefined
@@ -219,7 +221,7 @@ export const register: Register = on => {
   // and another turn, such as a background task's, continues nothing: both leave the continue prompt waiting.
   on('turn.start', async (_, e, next) => {
     if (e.agentId === undefined) {
-      if (state.pending !== undefined && state.queued.some(q => e.text === q || (q !== '' && e.text.includes(q)))) resetCount(state)
+      if (state.queued.some(q => e.text === q || (q !== '' && e.text.includes(q)))) resetCount(state)
       state.queued = []
       state.isKeepWarm = e.text === state.keepWarm
       state.keepWarm = undefined
@@ -239,21 +241,22 @@ export const register: Register = on => {
 
   // It comes just before the turn.complete of the same turn (measured: 1 to 12 ms).
   on('classic.StopFailure', async (_, e, next) => {
-    if (e.agent_id === undefined) state.failure = { error: e.error, text: e.last_assistant_message ?? '' }
+    if (e.agent_id === undefined) state.failure = { error: e.error, text: e.last_assistant_message ?? '', epoch: state.epoch }
     return next(e)
   })
 
   on('turn.complete', async ($, e, next) => {
-    const r = await next(e)
-    if (e.agentId !== undefined) return r
+    if (e.agentId !== undefined) return next(e)
     const failure = state.failure
+    const epoch = failure?.epoch ?? state.epoch
     state.failure = undefined
+    const r = await next(e)
     state.lastReason = e.reason
     await readSettings($, state)
     // cache-warm's own turn did no work, so there is nothing to continue: the prompt would start old work.
     const hasNoWork = state.isKeepWarm && e.reason === 'error'
     state.isKeepWarm = false
-    if (state.enabled && !hasNoWork) await afterTurn($, state, e.reason, failure)
+    if (state.enabled && !hasNoWork) await afterTurn($, state, e.reason, failure, epoch)
     return r
   })
 }
