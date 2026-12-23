@@ -1,7 +1,7 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 
 import {
-  addSplit, cacheHit, otherSessionOf, sessionsLines, cacheHitTone, contextTone, effortTone, endFile, failedGit, fmtTok, gitLine, modelTone, NO_SPLIT, parseStatus, scanUsage, sentEffort, settingsEffort, lastEffortOf, lastSplitOf, sidebarLines, statusText, storedSplits, transcriptDir, usageScannerOf, usageTotal, withSplit,
+  addSplit, bareError, cacheHit, otherSessionOf, sessionsLines, cacheHitTone, contextTone, effortTone, endFile, failedGit, fmtTok, gitLine, modelTone, NO_SPLIT, parseStatus, scanUsage, sentEffort, settingsEffort, lastEffortOf, lastSplitOf, sidebarLines, statusText, storedSplits, transcriptDir, usageScannerOf, usageTotal, withSplit,
   type Reading,
 } from '../hooks/watch'
 
@@ -136,6 +136,10 @@ describe('reading', () => {
     expect(statusText(reading({ git: parseStatus(DIRTY), costUsd: undefined }))).toBe('ctx 25% · 245k / 1.0M · main*')
     expect(statusText(reading({ context: { window: 1_000_000 }, last }))).toBe('ctx - · $1.23 · main')
   })
+})
+
+test('a failure line does not carry the name the engine prints in front of it', () => {
+  expect(bareError('session-watch: $.process.run(ps) aborted: still running after 10000ms')).toBe('$.process.run(ps) aborted: still running after 10000ms')
 })
 
 describe('other sessions', () => {

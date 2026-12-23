@@ -20,6 +20,14 @@ export type Usage = {
   output_tokens_details?: { thinking_tokens?: unknown } | null
 }
 
+/**
+ * An engine failure's text without the error class and the mod's name the engine puts in front of it,
+ * which the engine already prints in front of every line the mod logs.
+ */
+export function bareError(message: string): string {
+  return message.replace(/^HooksError: /, '').replace(/^session-watch: /, '')
+}
+
 const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0
 
 /** A count read from a usage record, which a transcript line makes untrusted; another value reads as 0. */

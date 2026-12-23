@@ -48,7 +48,7 @@ const SUB = `${DIR}/${SID}/subagents/agent-a1.jsonl`
 type Line = { text: string; kind?: string; parts?: { text: string; kind?: string }[] }
 
 /** The world: what git prints, what the usage says, the files, the store, and what the person saw. */
-type World = { sid: string; live: number[]; psDown: boolean; tailFail: string | null; stepUsage: TurnUsage | null; git: { exitCode: number; stdout: string; stderr: string; isStdoutTruncated: false; isStderrTruncated: false }; gitRuns: number; percent?: number; usageDown: boolean; settings: Record<string, unknown>; files: Map<string, string>; store: Record<string, unknown>; statuses: (string | undefined)[]; logs: string[]; bar: { open: boolean; lines: Line[][] }; clock: MockClock }
+type World = { sid: string; live: number[]; psDown: boolean; tailFail: string | null; stepUsage: TurnUsage | null; git: { exitCode: number; stdout: string; stderr: string; isStdoutTruncated: false; isStderrTruncated: false }; gitRuns: number; percent?: number; usageDown: boolean; settings: Record<string, unknown>; files: Map<string, string>; store: Record<string, unknown>; statuses: (string | undefined)[]; logs: string[]; bar: { open: boolean; lines: Line[][]; stream: string[] }; clock: MockClock }
 
 /** `ps -o pid= -p <pids>`: the pids that still run, or a run that did not finish in time. */
 function psRun(w: World) {
@@ -87,7 +87,7 @@ async function* spawnReply(w: World, argv: readonly string[]): AsyncGenerator<Sp
 }
 
 function world(on: On, store: Record<string, unknown> = {}): World {
-  const w: World = { sid: SID, live: [], psDown: false, tailFail: null, stepUsage: null, git: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: CLEAN, stderr: '' }, gitRuns: 0, percent: 12, usageDown: false, settings: {}, files: new Map(), store: { ...store }, statuses: [], logs: [], bar: { open: false, lines: [] }, clock: mock.clock(on, { now: T0 }) }
+  const w: World = { sid: SID, live: [], psDown: false, tailFail: null, stepUsage: null, git: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: CLEAN, stderr: '' }, gitRuns: 0, percent: 12, usageDown: false, settings: {}, files: new Map(), store: { ...store }, statuses: [], logs: [], bar: { open: false, lines: [], stream: [] }, clock: mock.clock(on, { now: T0 }) }
   mock.env(on, { HOME: '/Users/u' })
   on('store.get', (_, e) => ({ value: w.store[e.key] }))
   on('store.set', (_, e) => { w.store[e.key] = e.value; return { value: undefined } })
@@ -142,8 +142,9 @@ const failures = (w: World): string[] => w.logs.filter(l => !l.startsWith('ctx '
 /** Answers `$.sidebar.set`; only a test that loads the sidebar plugin may seat it. */
 function seatSidebar(on: On, w: World): void {
   on('sidebar.set', (_, e) => {
-    const s = e as unknown as { lines: Line[] }
-    if (w.bar.open) w.bar.lines.push(s.lines)
+    const s = e as unknown as { lines: Line[]; until: string }
+    if (w.bar.open && s.until === 'stream') w.bar.stream.push(...s.lines.map(l => l.text))
+    else if (w.bar.open) w.bar.lines.push(s.lines)
     return { value: w.bar.open }
   })
 }
@@ -284,7 +285,7 @@ describe('session-watch', () => {
     expect(lines.at(-2)).toEqual({ text: '  cors-fix', kind: 'dim' })
   })
 
-  withSidebar('a ps that does not finish costs the sessions line alone: the section is still drawn with the last list, and the cause is said once', async ($, on) => {
+  withSidebar('a ps that does not finish costs the sessions line alone: the section is still drawn with the last list, and the cause is said once, in the open sidebar', async ($, on) => {
     const w = world(on)
     seatSidebar(on, w)
     w.bar.open = true
@@ -303,8 +304,9 @@ describe('session-watch', () => {
     expect(lines[0]?.text).toContain('ctx 40%')
     expect(lines.at(-2)).toEqual({ text: '  cors-fix', kind: 'dim' })
     // A throwing world hook reaches the mod as `no implementation for <event>`, so only the line's start is fixed.
-    expect(w.logs).toHaveLength(1)
-    expect(w.logs[0]).toMatch(/^the other sessions were not read, the last list stays: /)
+    expect(w.bar.stream).toHaveLength(1)
+    expect(w.logs).toEqual([])
+    expect(w.bar.stream[0]).toMatch(/^the other sessions were not read, the last list stays: /)
   })
 
   test('a ps that hangs now and then, and answers in between, is said once in a conversation', async ($, on) => {

@@ -1,7 +1,7 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register } from 'claude-code'
 import {
-  addSplit, endFile, failedGit, logKey, otherSessionOf, thinkingOf, usageOf, valueOf, NO_SPLIT, parseStatus, scanUsage, sentEffort, settingsEffort, lastEffortOf, lastSplitOf, sidebarLines, statusText, storedSplits, sumSplits, transcriptDir, usageScannerOf, usageTotal, withSplit,
+  addSplit, bareError, endFile, failedGit, logKey, otherSessionOf, thinkingOf, usageOf, valueOf, NO_SPLIT, parseStatus, scanUsage, sentEffort, settingsEffort, lastEffortOf, lastSplitOf, sidebarLines, statusText, storedSplits, sumSplits, transcriptDir, usageScannerOf, usageTotal, withSplit,
   type Effort, type GitState, type OtherSession, type Reading, type Split, type Usage, type UsageScanner,
 } from './watch'
 
@@ -31,16 +31,31 @@ type Follow = { offset: number; scan: UsageScanner }
 const utf8 = new TextEncoder()
 
 function errorText(err: unknown): string {
-  return err instanceof Error ? err.message : String(err)
+  return bareError(err instanceof Error ? err.message : String(err))
 }
 
 /**
- * Logs a step's failure once in a conversation until that step fails another way. A step that works again
+ * Writes one event line into the sidebar's stream, or into the transcript while the sidebar does not take it
+ * (AGENTS.md rule 2).
+ */
+async function toPerson($: EngineInterface, text: string): Promise<void> {
+  let shown = false
+  try {
+    shown = await $.sidebar.set({ consumer: 'session-watch', key: 'event', title: 'session', lines: [{ text }], until: 'stream' })
+  } catch {
+    // The sidebar mod is not installed.
+  }
+  if (!shown) $.ui.log(text)
+}
+
+/**
+ * Says a step's failure once in a conversation until that step fails another way. A step that works again
  * in between keeps its line: `ps` hangs for some seconds many times a day, and each time is no news.
  */
-function logOnce($: EngineInterface, state: State, step: string, text: string): void {
-  if (text !== state.lastErrors.get(step)) $.ui.log(text)
+async function logOnce($: EngineInterface, state: State, step: string, text: string): Promise<void> {
+  if (text === state.lastErrors.get(step)) return
   state.lastErrors.set(step, text)
+  await toPerson($, text)
 }
 
 /** Starts following each transcript at the size it has now; one that appears later is read whole. */
@@ -85,7 +100,7 @@ async function tryFollow($: EngineInterface, state: State, main: boolean): Promi
   try {
     await followThinking($, state, main)
   } catch (err) {
-    logOnce($, state, 'follow', `the thinking tokens were not read: ${errorText(err)}`)
+    await logOnce($, state, 'follow', `the thinking tokens were not read: ${errorText(err)}`)
   }
 }
 
@@ -136,7 +151,7 @@ async function seedTotals($: EngineInterface, state: State, files: readonly Tran
     state.split = sumSplits(seeded, state.split)
   } catch (err) {
     if (state.gen !== gen) return
-    $.ui.log(`the token totals count from the module's load, because the transcripts were not read: ${errorText(err)}`)
+    await toPerson($, `the token totals count from the module's load, because the transcripts were not read: ${errorText(err)}`)
   }
   state.seeding = false
   await keepTotals($, state)
@@ -163,7 +178,7 @@ async function startTotals($: EngineInterface, state: State): Promise<void> {
     const gen = state.gen
     $.clock.after(0, () => void seedTotals($, state, files, gen))
   } catch (err) {
-    $.ui.log(`the token totals count from the module's load, because the transcripts were not found: ${errorText(err)}`)
+    await toPerson($, `the token totals count from the module's load, because the transcripts were not found: ${errorText(err)}`)
   }
 }
 
@@ -235,7 +250,7 @@ async function seedFromTail($: EngineInterface, state: State): Promise<void> {
     if (state.effort === undefined && found.effort !== undefined) state.effort = found.effort
     if (state.last === undefined && found.last !== undefined) state.last = found.last
   } catch (err) {
-    logOnce($, state, 'tail', `the transcript's last response was not read before the first request: ${errorText(err)}`)
+    await logOnce($, state, 'tail', `the transcript's last response was not read before the first request: ${errorText(err)}`)
   }
 }
 
@@ -274,7 +289,7 @@ async function readOthers($: EngineInterface, state: State): Promise<OtherSessio
     state.others = found.filter(s => live.has(s.pid))
   } catch (err) {
     // A `ps` that does not finish in time costs this line alone; the rest of the section is still drawn.
-    logOnce($, state, 'others', `the other sessions were not read, the last list stays: ${errorText(err)}`)
+    await logOnce($, state, 'others', `the other sessions were not read, the last list stays: ${errorText(err)}`)
   }
   return state.others ?? []
 }
@@ -310,7 +325,7 @@ async function refresh($: EngineInterface, state: State): Promise<void> {
   try {
     await show($, state, await readNow($, state))
   } catch (err) {
-    logOnce($, state, 'read', `cannot read the session: ${errorText(err)}`)
+    await logOnce($, state, 'read', `cannot read the session: ${errorText(err)}`)
   }
 }
 
