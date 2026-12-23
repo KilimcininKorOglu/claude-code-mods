@@ -51,7 +51,7 @@ async function runCommand($: EngineInterface, state: State, action: Action, orig
 async function pinsAt($: EngineInterface, left: string | undefined, sessionId: string, source: string): Promise<string[]> {
   if (left === undefined || left === sessionId || (source !== 'clear' && source !== 'fork')) return loadPins($, sessionId)
   const pins = await loadPins($, left)
-  await $.store.set(pinsKey(sessionId), pins)
+  if (pins.length > 0) await $.store.set(pinsKey(sessionId), pins)
   return pins
 }
 

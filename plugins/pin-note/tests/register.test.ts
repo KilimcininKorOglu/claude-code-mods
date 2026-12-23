@@ -144,6 +144,14 @@ describe('pin-note', () => {
     expect(w.store['pins:s2']).toEqual(['kept', 'branch only'])
   })
 
+  test('a /clear or a /branch with no pinned note stores nothing', async ($, on) => {
+    const w = world(on, { enabled: true })
+    await started($)
+    await restart($, 'clear', 's2')
+    await restart($, 'fork', 's3')
+    expect(w.store).toEqual({ enabled: true })
+  })
+
   test('off keeps the notes but sends none', async ($, on) => {
     world(on, { enabled: true, 'pins:s1': ['kept'] })
     await started($)
@@ -157,6 +165,9 @@ describe('pin-note', () => {
     // A /clear while off must not carry the notes to the new session's store key (rule 1: off writes nothing).
     expect((await restart($, 'clear', 's2')).additionalContext).toBeUndefined()
     expect(w.store['pins:s2']).toBeUndefined()
+    // Nor does a /branch.
+    await restart($, 'resume', 's1')
+    await restart($, 'fork', 's3')
     expect(w.store).toEqual({ enabled: false, 'pins:s1': ['kept'] })
   })
 
