@@ -179,6 +179,33 @@ describe('anchor checks', () => {
     w.close()
   })
 
+  test('a command is read as the shell reads it, and one the probe cannot look up is unknown, never stale', async () => {
+    const w = world()
+    const bin = tempDir()
+    writeFileSync(join(bin, 'present'), '#!/bin/sh\n', { mode: 0o755 })
+    const expected: Array<[string, string]> = [
+      ['FLAGS="-a -b" MODE=x present', 'verified'], ['nohup present', 'verified'], ['env', 'verified'], ['present; echo done', 'verified'], ['"present" --all', 'verified'],
+      ['~/bin/present', 'verified'], ['$HOME/bin/present --all', 'verified'], ['${HOME}/bin/present', 'verified'],
+      ['if true; then present; fi', 'verified'], ['for f in a b; do present; done', 'verified'], ['[[ -f a ]] && present', 'verified'], ['exec present', 'verified'],
+      ['(cd src && present)', 'unknown'], ['$TOOL run', 'unknown'], ['$(which present) run', 'unknown'], ['/reload-plugins', 'unknown'], ['/sage-memory setup', 'unknown'], ['MODE=x', 'unknown'],
+      ['MODE=x missing-tool-xyz', 'stale'], ['~/bin/missing-tool-xyz', 'stale'], ['/usr/bin/missing-tool-xyz', 'stale'],
+    ]
+    const memory = await anchored(w, expected.map(([command]) => ({ type: 'command', command })))
+    const saved = { PATH: process.env.PATH, HOME: process.env.HOME }
+    mkdirSync(join(bin, 'home', 'bin'), { recursive: true })
+    writeFileSync(join(bin, 'home', 'bin', 'present'), '#!/bin/sh\n', { mode: 0o755 })
+    process.env.PATH = `${bin}:${saved.PATH ?? ''}`
+    process.env.HOME = join(bin, 'home')
+    try {
+      const found = await verdicts(w, memory.id)
+      assert.deepEqual(expected.map(([command], index) => [command, found[index]?.[0]]), expected)
+    } finally {
+      process.env.PATH = saved.PATH
+      process.env.HOME = saved.HOME
+    }
+    w.close()
+  })
+
   test('an agent anchor names a type Claude Code ships or one an agent file declares by its name', async () => {
     const w = world()
     mkdirSync(join(w.root, '.claude', 'agents', 'team'), { recursive: true })
