@@ -82,6 +82,8 @@ type World = {
   showCut?: true
   /** The whole reflog git prints, for a command that moves HEAD more than once; empty for a repository that keeps none. */
   moveLog?: string
+  /** What happens while a Bash command runs. */
+  during?: () => Promise<void>
 }
 
 const REFLOG = 'git reflog -n 100 --format=%H %gs'
@@ -172,8 +174,9 @@ function world(on: On): World {
     if (cmd === 'git rev-parse --show-toplevel') return { value: w.notRepo ? { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 128, stdout: '', stderr: 'not a git repository' } : { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: `${w.top}\n`, stderr: '' } }
     return showAnswer(w, e.argv)
   })
-  on('tool.call', { tool: 'Bash' }, (_, e) => {
+  on('tool.call', { tool: 'Bash' }, async (_, e) => {
     if (w.bashFails === true) throw new Error('the command failed beneath')
+    await w.during?.()
     w.ran.push(e.command)
     const failed = { result: 'Error: Exit code 1', text: 'Exit code 1', isError: true } as never
     if (w.commitFails) return failed
@@ -1006,6 +1009,29 @@ describe('env-sync', () => {
     w.bashFails = true
     await expect($.tool.call({ tool: 'Bash', command: 'ls' })).rejects.toThrow(/^no implementation for tool\.call/)
     expect(w.logs).toHaveLength(said)
+  })
+
+  // AGENTS.md rule 1: a mod that is off writes nothing, a failure of its own step included.
+  test('a mod that is off says nothing when its settings cannot be read', async ($, on) => {
+    const w = world(on)
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m pay' })
+    await $.command.run(run('off'))
+    const said = w.logs.length
+    w.storeFails = true
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m more' })
+    await $.tool.call({ tool: 'Bash', command: 'git push' })
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+    expect(w.logs).toHaveLength(said)
+  })
+
+  // AGENTS.md rule 3: work that ends after the mod was turned off writes nothing.
+  test('a commit whose command ends after the mod was turned off is not checked', async ($, on) => {
+    const w = world(on)
+    w.during = async () => { await $.command.run(run('off')) }
+    expect((await $.tool.call({ tool: 'Bash', command: 'npm test && git commit -m pay' })).context).toBe(undefined)
+    expect(w.logs).toEqual([])
+    expect((await $.command.run(run(''))).text).toBe('off · mode note · no variable is open')
   })
 
   test('only the word mode is the mode command, and the store keeps what it held', async ($, on) => {

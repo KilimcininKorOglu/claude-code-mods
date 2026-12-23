@@ -58,9 +58,10 @@ const MAX_MOVES = 100
 
 /**
  * Writes a failure line only when it differs from the last one of the same step, so a failure that repeats
- * at every turn's end is said once, and a new one is said at once.
+ * at every turn's end is said once, and a new one is said at once. A mod that is off writes none.
  */
 function logOnce($: EngineInterface, state: State, step: string, text: string): void {
+  if (!state.enabled) return
   if (text !== state.lastErrors.get(step)) $.ui.log(text)
   state.lastErrors.set(step, text)
 }
@@ -83,9 +84,10 @@ async function goOn<R>($: EngineInterface, state: State, step: string, line: str
 
 /**
  * Writes an error once until a different one comes: a yellow entry in the sidebar's stream while it is
- * open, else the transcript line.
+ * open, else the transcript line. A mod that is off writes none.
  */
 async function report($: EngineInterface, state: State, err: unknown): Promise<void> {
+  if (!state.enabled) return
   const text = errorText(err)
   if (text === state.lastError) return
   state.lastError = text
@@ -377,10 +379,10 @@ async function noteIn($: EngineInterface, state: State, made: Made): Promise<{ o
 
 /**
  * The command's result with the notes of its commits. A command that failed may have committed first (`git commit
- * && npm test`), so HEAD says it and not the exit code.
+ * && npm test`), so HEAD says it and not the exit code. A mod turned off while the command ran checks nothing.
  */
 async function afterCommit($: EngineInterface, state: State, before: Before, r: ToolCallResult): Promise<ToolCallResult> {
-  if (r.deny !== undefined) return r
+  if (r.deny !== undefined || !state.enabled) return r
   const notes: string[] = []
   const committed = await committedRoots($, state, before)
   let ok = committed.ok
