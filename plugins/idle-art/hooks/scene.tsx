@@ -14,14 +14,14 @@ export type SceneProps = { style: string; seed: number; width: number; height: n
 export type NextMessage = { next: string }
 
 /**
- * The running animation and what it was started for, so new props start a new one; how long it has run,
- * and whether it has asked for the next scene.
+ * The running animation and what it was started for, so new props start a new one; the frame it shows, how
+ * long it has run, and whether it has asked for the next scene.
  */
-type Live = { anim: Animation; key: string; scene: string; rotate: boolean; ms: number; asked: boolean }
+type Live = { anim: Animation; key: string; scene: string; rotate: boolean; ms: number; asked: boolean; frame: Frame }
 
 /**
- * Milliseconds per animation tick, about 60 frames a second. Each scene moves by the time a tick stands for,
- * so its pace does not hang on this rate; a fire and a clip still change at their own pace.
+ * Milliseconds per animation tick, about 60 a second. Each scene moves by the time a tick stands for, so its
+ * pace does not hang on this rate; a fire and a clip still change at their own pace.
  */
 const TICK_MS = 16
 
@@ -37,10 +37,21 @@ function animOf(p: SceneProps): Animation | undefined {
 
 function start(p: SceneProps): Live | undefined {
   const anim = animOf(p)
-  return anim === undefined ? undefined : { anim, key: keyOf(p), scene: sceneOf(p), rotate: p.rotate === true, ms: 0, asked: false }
+  return anim === undefined ? undefined : { anim, key: keyOf(p), scene: sceneOf(p), rotate: p.rotate === true, ms: 0, asked: false, frame: anim.frame() }
 }
 
-/** One tick: advance the scene, and once it has run its time, ask the hooks module for the next one, once. */
+/** Whether two frames of one animation look the same. */
+function isSame(a: Frame, b: Frame): boolean {
+  return a.every((row, y) => row.every((cell, x) => {
+    const other = b[y]?.[x]
+    return cell === other || (cell.ch === other?.ch && cell.color === other.color)
+  }))
+}
+
+/**
+ * One tick: advance the scene, and once it has run its time, ask the hooks module for the next one, once. Only
+ * a frame that changed is drawn, because a redraw of the terminal costs far more than the comparison.
+ */
 function tick(surface: ClientSurface<Live>): void {
   const now = surface.state
   if (now === undefined) return
@@ -50,7 +61,8 @@ function tick(surface: ClientSurface<Live>): void {
     now.asked = true
     surface.post({ next: now.scene } satisfies NextMessage)
   }
-  surface.setState({ ...now })
+  const frame = now.anim.frame()
+  if (!isSame(frame, now.frame)) surface.setState({ ...now, frame })
 }
 
 function draw(surface: ClientSurface<Live>, frame: Frame): RenderElement {
@@ -66,7 +78,7 @@ function draw(surface: ClientSurface<Live>, frame: Frame): RenderElement {
   )
 }
 
-/** Draws one frame per tick; the tick only advances the animation and asks for the next call. */
+/** Draws the frame the last tick left; new props start a new scene. */
 const Scene: ClientModule<SceneProps, Live> = (props, surface) => {
   let live = surface.state
   if (live === undefined || live.key !== keyOf(props)) {
@@ -77,7 +89,7 @@ const Scene: ClientModule<SceneProps, Live> = (props, surface) => {
     live = fresh
     surface.setState(live)
   }
-  return draw(surface, live.anim.frame())
+  return draw(surface, live.frame)
 }
 
 export default Scene
