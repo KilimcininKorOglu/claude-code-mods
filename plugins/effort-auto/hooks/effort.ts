@@ -12,6 +12,9 @@ export const RATER_MODEL = 'haiku'
 /** How long the rating may take before the turn runs at the session's own effort. */
 export const RATE_TIMEOUT_MS = 8000
 
+/** The rater's token cap: the answer is a word or two, but it may stand after a paragraph of reasons. */
+export const RATE_MAX_TOKENS = 512
+
 /** How much of the prompt the rater reads, half of it from each end. */
 const MAX_PROMPT_CHARS = 4000
 

@@ -1,6 +1,6 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, ModelCompleteResult, PromptSubmitInput, Register, TurnStepInput } from 'claude-code'
-import { allowedLine, effortLine, keepsCacheAcrossEffort, levelFor, levelsOf, parseLevels, RATE_TIMEOUT_MS, RATER_MODEL, RATER_SYSTEM, raterPrompt, ratingOf, type Level, type Line, type Rating, type TurnEffort } from './effort'
+import { allowedLine, effortLine, keepsCacheAcrossEffort, levelFor, levelsOf, parseLevels, RATE_MAX_TOKENS, RATE_TIMEOUT_MS, RATER_MODEL, RATER_SYSTEM, raterPrompt, ratingOf, type Level, type Line, type Rating, type TurnEffort } from './effort'
 
 const ENABLED_KEY = 'enabled'
 const LEVELS_KEY = 'levels'
@@ -103,7 +103,7 @@ const RATER_REFUSED: ModelCompleteResult = { isAnswered: false, reason: 'api-err
  * An answer that comes after the mod was turned off writes and rates nothing.
  */
 async function rate($: EngineInterface, state: State, text: string): Promise<Rating | undefined> {
-  const r = await $.model.complete({ model: RATER_MODEL, system: RATER_SYSTEM, prompt: raterPrompt(text), effort: 'low', maxTokens: 16, timeoutMs: RATE_TIMEOUT_MS }).catch(() => RATER_REFUSED)
+  const r = await $.model.complete({ model: RATER_MODEL, system: RATER_SYSTEM, prompt: raterPrompt(text), effort: 'low', maxTokens: RATE_MAX_TOKENS, timeoutMs: RATE_TIMEOUT_MS }).catch(() => RATER_REFUSED)
   if (!state.enabled) return undefined
   if (!r.isAnswered) {
     $.ui.log(`the rater did not answer (${r.reason}), so this turn keeps the session's effort`)
