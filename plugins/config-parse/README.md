@@ -16,7 +16,7 @@ A missing comma in `package.json` or a bad indent in a YAML file costs nothing a
 
        config-parse: 1 file(s) still do not parse: package.json. Fix them.
 
-   That is one note per turn, not one per prompt. A finding the turn's end could not measure (the settings could not be read) stays open, and its note still reaches the model with your next prompt. A turn that ends while the mod is off owes no note. Without it the finding would be said once, at the edit, and then sit in the pane while the model forgot about it. You read nothing new, because the pane already shows the same finding.
+   That is one note per turn, not one per prompt. A finding the turn's end could not measure (the settings could not be read) stays open, and its note still reaches the model with your next prompt. A note whose prompt another mod dropped goes with the prompt after it. A turn that ends while the mod is off owes no note. Without it the finding would be said once, at the edit, and then sit in the pane while the model forgot about it. You read nothing new, because the pane already shows the same finding.
 8. In `deny` mode it also stops every `git commit`, `git push` and `git merge` while a file does not parse. Before stopping one it parses every open file again, so the command goes through by itself once the model fixed them. The gate has no exception: a commit that holds none of the broken files and a call that only asks (`--dry-run`, `-h`, `--help`) stop too, and there is no bypass. A `git` after a quote, a backquote or a backslash stops too (`bash -c "git commit"`, `` `git push` ``, `\git merge`), and so does a command that only names `git commit` in its text, such as `echo "git commit"`. A word that bash runs as `git commit` once it removes quotes and backslashes stops too: `git "commit"`, `g"i"t push`, `git c\ommit`, and a `commit` on the next line after a trailing backslash. `note` mode is the default and stops nothing.
 
 In the live check a JSON file broken with a trailing comma got the note (`Property name must be a string literal`), a YAML file broken with `a: 1: 2` got the python error, and the next Write of `a: 1` closed the finding with `parses as YAML again`.
@@ -27,6 +27,8 @@ In the live check a JSON file broken with a trailing comma got the note (`Proper
     /config-parse on | off        on by default
     /config-parse mode note       note only; the default
     /config-parse mode deny       a commit, a push and a merge also stop while a file does not parse
+
+`off` and `mode` work only when you run them, in the terminal or over Remote Control. A run from another plugin or an automated caller is refused, because the model can start one and the gate holds the model. The status and `on` answer every caller.
 
 ## Install
 

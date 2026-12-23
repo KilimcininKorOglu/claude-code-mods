@@ -16,7 +16,7 @@
 
        config-parse: 1 file(s) still do not parse: package.json. Fix them.
 
-   Bu not her prompt'ta değil, her turn'de bir kez gönderilir. Turn sonunda ölçülemeyen bir sorun (ayarlar okunamadıysa) açık kalır. Notu yine bir sonraki prompt'unuzla modele gider. Mod kapalıyken biten bir turn not göndermez. Bu not olmasaydı sorun sadece düzenleme anında bir kez gösterilirdi. Sonra pane'de kalırdı ve model onu unuturdu. Size yeni bir satır gösterilmez, çünkü pane aynı sorunu zaten gösterir.
+   Bu not her prompt'ta değil, her turn'de bir kez gönderilir. Turn sonunda ölçülemeyen bir sorun (ayarlar okunamadıysa) açık kalır. Notu yine bir sonraki prompt'unuzla modele gider. Başka bir mod prompt'u durdurursa not ondan sonraki prompt ile gider. Mod kapalıyken biten bir turn not göndermez. Bu not olmasaydı sorun sadece düzenleme anında bir kez gösterilirdi. Sonra pane'de kalırdı ve model onu unuturdu. Size yeni bir satır gösterilmez, çünkü pane aynı sorunu zaten gösterir.
 8. `deny` modunda bir dosya parse edilemediği sürece her `git commit`, `git push` ve `git merge` komutu da durdurulur. Mod bir komutu durdurmadan önce açık bütün dosyaları yeniden parse eder. Model dosyaları düzelttiyse komut otomatik olarak çalışır. Gate'in hiçbir istisnası yoktur. Bozuk dosyaların hiçbirini içermeyen bir commit de durdurulur. Sadece bilgi isteyen bir çağrı da (`--dry-run`, `-h`, `--help`) durdurulur. Bu gate'i atlamanın bir yolu yoktur. Tırnak, ters tırnak ya da ters bölü işaretinden sonra gelen `git` de durdurulur (`bash -c "git commit"`, `` `git push` ``, `\git merge`). Metninde sadece `git commit` geçen bir komut da durdurulur, örneğin `echo "git commit"`. Bash tırnakları ve ters bölüleri kaldırdıktan sonra `git commit` olarak çalışan bir yazım da durdurulur: `git "commit"`, `g"i"t push`, `git c\ommit` ve ters bölüyle biten satırın ardından gelen `commit`. Varsayılan mod `note` modudur ve hiçbir işlemi durdurmaz.
 
 Canlı testte sonunda fazladan bir virgül olan bir JSON dosyası için not gönderildi (`Property name must be a string literal`). `a: 1: 2` ile bozulan bir YAML dosyası için python hatası gösterildi. Ardından yapılan `a: 1` Write çağrısı sorunu `parses as YAML again` ile kapattı.
@@ -27,6 +27,8 @@ Canlı testte sonunda fazladan bir virgül olan bir JSON dosyası için not gön
     /config-parse on | off        varsayılan açık
     /config-parse mode note       sadece not verir; varsayılan
     /config-parse mode deny       bir dosya parse edilemediği sürece commit, push ve merge de durdurulur
+
+`off` ve `mode` sadece siz çalıştırdığınızda işler: terminalde ya da Remote Control üzerinden. Başka bir plugin'den ya da otomatik bir kaynaktan gelen çağrı reddedilir. Çünkü böyle bir çağrıyı model de başlatabilir ve bu gate modeli denetler. Durum ve `on` her çağrıya yanıt verir.
 
 ## Kurulum
 
