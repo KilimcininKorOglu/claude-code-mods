@@ -23,7 +23,7 @@ One call does what a live check needs by hand: a temp git repository, tmux, the 
 
     ## deleted
     /private/tmp/probe-runner-k_mj_kix
-    claude purge /private/tmp/probe-runner-k_mj_kix
+    what Claude Code kept about /private/tmp/probe-runner-k_mj_kix (claude purge ran)
 
 ## How it works
 
@@ -32,7 +32,7 @@ One call does what a live check needs by hand: a temp git repository, tmux, the 
 3. It answers the folder trust question, waits for the prompt box, and types each step, a long one in pieces, because Claude Code reads a long burst of keys as a paste and a pasted slash command does not run. A completion menu can take the first Enter of a slash command, so Enter is pressed again, up to four times, until the box empties.
 4. A step has finished when the prompt box shows, the line under it does not say `esc to interrupt`, and the pane did not change between two looks 3 seconds apart. The probe stops early, with a note in the report, when a question or a menu waits for an answer (a permission prompt, a plan to approve, `/model`), when claude ends (`/exit`), when a step takes 5 minutes, and after 9 minutes in all.
 5. The report holds the pane's final text, the transcript condensed (prompts, replies, tool calls and results, command output, mod log lines, and the context hooks added), and what was removed.
-6. Before it removes anything, it waits for the probe's claude to exit, because claude writes its transcript as it exits and would bring a deleted directory back. `claude purge` then removes the transcripts, the typed prompts, the file history and the directory's entry in `~/.claude.json`. The script removes the temp directories, a plan file the session wrote, and the files that `sidebar`, `memory-save` and `sage-memory` name after the project. What it could not remove, the report says.
+6. Before it removes anything, it waits for the probe's claude to exit, because claude writes its transcript as it exits and would bring a deleted directory back. `claude purge` then removes the transcripts, the typed prompts, the file history and the directory's entry in `~/.claude.json`. The script removes the temp directories, the session's plan files and environment directory, and the files that `sidebar`, `memory-save` and `sage-memory` name after the project. What it could not remove, the report says.
 7. The cleanup runs in a process of its own, so it also finishes when the calling session closes or stops the probe.
 
 ## Limits
@@ -54,7 +54,7 @@ The tool call waits for the probe and answers the report. You run it with the co
 
 The command answers `started` at once. When the probe ends, its report reaches the model as a message of this plugin, not as your own words, because it quotes what another model said. If you left the conversation in the meantime (`/clear`, `/resume`, `/branch`), one line says so and the report is not sent. A report the engine drops or refuses is reported with one line too. A probe that fails answers its exit code and its error text instead of a report.
 
-A plugin is a name under the session's repository `plugins/` directory, or a path (absolute, `~/...`, or relative to the session's directory). A plugin without `.claude-plugin/plugin.json` is refused before anything runs. The model is `sonnet` unless named.
+A plugin is a name under the session's repository `plugins/` directory, or a path (absolute, `~/...`, or relative to the session's directory). A plugin without `.claude-plugin/plugin.json` is refused before anything runs. When git does not run, one line says so and a name is looked up under the directory the session started in. The model is `sonnet` unless named.
 
 ## Install
 
@@ -76,7 +76,7 @@ Function hooks are early access. Claude Code loads them by default, so there is 
 Validated with `claude plugin validate`:
 
     ❯ ./register.ts hooks: session.start, classic.SessionStart, tool.describe{tool=/"^mcp__probe-runner__probe$"/}, tool.call{tool=/"^mcp__probe-runner__probe$"/}, command.run{command=probe-runner}
-    ❯ ./register.ts calls: $.clock.after (via runInBackground), $.command.register, $.env.get (via pluginDirs), $.fs.exists (via pluginDirs), $.process.run (via projectRoot, runProbe), $.prompt.submit (via runInBackground), $.session.cwd (via pluginDirs), $.session.root (via projectRoot), $.tool.register, $.ui.log (via runInBackground)
+    ❯ ./register.ts calls: $.clock.after (via runInBackground), $.command.register, $.env.get (via pluginDirs), $.fs.exists (via pluginDirs), $.process.run (via projectRoot, runProbe), $.prompt.submit (via runInBackground), $.session.cwd (via pluginDirs), $.session.root (via projectRoot), $.tool.register, $.ui.log (via projectRoot, runInBackground)
     ❯ ./register.ts env writes: nothing
     ❯ ./register.ts env reads: HOME
 

@@ -34,7 +34,7 @@ Ardından session'ın bıraktığı her şeyi siler. Rapor şöyle görünür:
 
     ## deleted
     /private/tmp/probe-runner-k_mj_kix
-    claude purge /private/tmp/probe-runner-k_mj_kix
+    what Claude Code kept about /private/tmp/probe-runner-k_mj_kix (claude purge ran)
 
 ## Nasıl çalışır
 
@@ -54,7 +54,7 @@ Ardından session'ın bıraktığı her şeyi siler. Rapor şöyle görünür:
    - silinen dosyalar.
 6. Script bir şey silmeden önce probe'un claude process'inin çıkmasını bekler. Bunun nedeni, claude'un çıkarken transcript'ini yazması ve silinmiş bir dizini yeniden oluşturmasıdır.
 
-   Ardından `claude purge` şunları siler: transcript'leri, yazılan prompt'ları, dosya geçmişini ve dizinin `~/.claude.json` içindeki kaydını. Script de geçici dizinleri, session'ın yazdığı plan dosyasını ve `sidebar`, `memory-save` ve `sage-memory` modlarının projenin adıyla oluşturduğu dosyaları siler. Silinemeyen bir şey varsa rapor bunu söyler.
+   Ardından `claude purge` şunları siler: transcript'leri, yazılan prompt'ları, dosya geçmişini ve dizinin `~/.claude.json` içindeki kaydını. Script de geçici dizinleri, session'ın plan dosyalarını ve environment dizinini, ayrıca `sidebar`, `memory-save` ve `sage-memory` modlarının projenin adıyla oluşturduğu dosyaları siler. Silinemeyen bir şey varsa rapor bunu söyler.
 7. Temizlik ayrı bir process'te çalışır. Bu yüzden çağıran session kapansa ya da probe'u durdursa bile temizlik tamamlanır.
 
 ## Sınırlar
@@ -76,7 +76,7 @@ Tool çağrısı probe'un bitmesini bekler ve raporu döndürür. Siz probe'u ş
 
 Komut hemen `started` cevabını verir. Probe bittiğinde rapor modele bu plugin'in mesajı olarak gider, sizin sözünüz olarak değil. Çünkü rapor başka bir modelin söylediklerini aktarır. Bu arada konuşmadan ayrıldıysanız (`/clear`, `/resume`, `/branch`) rapor gönderilmez ve bunu tek bir satır söyler. Engine raporu düşürürse ya da reddederse bunu da tek bir satır söyler. Başarısız olan bir probe rapor yerine exit kodunu ve hata metnini döndürür.
 
-Bir plugin, session'ın repository'sindeki `plugins/` dizini altındaki bir ad ya da bir path'tir (mutlak, `~/...` ya da session'ın dizinine göre göreli). `.claude-plugin/plugin.json` dosyası olmayan bir plugin, hiçbir şey çalıştırılmadan reddedilir. Model belirtilmezse `sonnet` kullanılır.
+Bir plugin, session'ın repository'sindeki `plugins/` dizini altındaki bir ad ya da bir path'tir (mutlak, `~/...` ya da session'ın dizinine göre göreli). `.claude-plugin/plugin.json` dosyası olmayan bir plugin, hiçbir şey çalıştırılmadan reddedilir. Git çalışmazsa bunu tek bir satır söyler ve plugin adı, session'ın başladığı dizinin altında aranır. Model belirtilmezse `sonnet` kullanılır.
 
 ## Kurulum
 
@@ -98,7 +98,7 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 `claude plugin validate` ile doğrulandı:
 
     ❯ ./register.ts hooks: session.start, classic.SessionStart, tool.describe{tool=/"^mcp__probe-runner__probe$"/}, tool.call{tool=/"^mcp__probe-runner__probe$"/}, command.run{command=probe-runner}
-    ❯ ./register.ts calls: $.clock.after (via runInBackground), $.command.register, $.env.get (via pluginDirs), $.fs.exists (via pluginDirs), $.process.run (via projectRoot, runProbe), $.prompt.submit (via runInBackground), $.session.cwd (via pluginDirs), $.session.root (via projectRoot), $.tool.register, $.ui.log (via runInBackground)
+    ❯ ./register.ts calls: $.clock.after (via runInBackground), $.command.register, $.env.get (via pluginDirs), $.fs.exists (via pluginDirs), $.process.run (via projectRoot, runProbe), $.prompt.submit (via runInBackground), $.session.cwd (via pluginDirs), $.session.root (via projectRoot), $.tool.register, $.ui.log (via projectRoot, runInBackground)
     ❯ ./register.ts env writes: nothing
     ❯ ./register.ts env reads: HOME
 
