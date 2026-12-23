@@ -13,9 +13,10 @@ import { isInside } from './paths.ts'
 
 /**
  * Checking a memory's anchors against the project as it is now. Each anchor is `verified`, `stale`
- * or `unknown`; a memory is stale when one anchor is, and verified when every one is. Ported from
- * SAGE's `verifyMemoryAnchors`, with the depth applied: a check the depth skips answers `unknown`,
- * so a shallow check never passes what a deeper one would fail.
+ * or `unknown`; a memory is stale only when every anchor is, because it still speaks about the one
+ * that is left (the user's rule), and verified when every anchor that is left is. Ported from SAGE's
+ * `verifyMemoryAnchors`, with the depth applied: a check the depth skips answers `unknown`, so a
+ * shallow check never passes what a deeper one would fail.
  */
 
 /** Where a store's anchors are read from: the project root (none for the global store) and the agent directories. */
@@ -53,8 +54,9 @@ export function containsSymbol(text: string, symbol: string): boolean {
 export function aggregate(verifications: readonly AnchorVerification[]): VerificationStatus {
   const anchors = verifications.filter(verification => isCheckable(verification.anchor))
   if (anchors.length === 0) return 'unknown'
-  if (anchors.some(anchor => anchor.status === 'stale')) return 'stale'
-  return anchors.every(anchor => anchor.status === 'verified') ? 'verified' : 'unknown'
+  const left = anchors.filter(anchor => anchor.status !== 'stale')
+  if (left.length === 0) return 'stale'
+  return left.every(anchor => anchor.status === 'verified') ? 'verified' : 'unknown'
 }
 
 function blobPaths(root: string, anchors: readonly Anchor[]): string[] {

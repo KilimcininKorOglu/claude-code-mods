@@ -221,7 +221,7 @@ describe('writing what a check found', () => {
     assert.deepEqual([back.status, back.staleReason, back.freshness, back.revision], ['active', undefined, 1, 3])
     const actions = readAudit(w.project.db, 10).map(entry => [entry.action, (entry.detail as { reason?: string } | undefined)?.reason])
     assert.deepEqual(actions.slice(0, 2), [
-      ['memory.reactivated', 'every anchor verified again'],
+      ['memory.reactivated', 'an anchor verified again'],
       ['memory.staled', 'the anchored path no longer exists'],
     ])
     w.close()

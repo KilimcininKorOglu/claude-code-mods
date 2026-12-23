@@ -1,4 +1,4 @@
-import { VERIFY_DEPTHS, type HygieneOptions, type HygieneReport } from '../hooks/shared/model.ts'
+import { VERIFY_DEPTHS, type HygieneOptions, type HygieneReport, type Status, type VerifyDepth } from '../hooks/shared/model.ts'
 import { keptTranscripts } from './claude-dirs.ts'
 import { forgetSessions, recordedSessions } from './contexts.ts'
 import { mergeExact } from './dedupe.ts'
@@ -9,7 +9,7 @@ import { flagContradictions, purgeDeleted, reviewAndCollect, type ReviewLimits }
 import { audit, selectMemories } from './rows.ts'
 import { transaction } from './stores.ts'
 import { writeVerifications } from './verdicts.ts'
-import { verifyMemories, type VerifyScope } from './verify.ts'
+import { verifyMemories, type Checked, type VerifyScope } from './verify.ts'
 
 /**
  * One hygiene run over one store, in SAGE's order: verify the anchors, merge memories with the
@@ -40,6 +40,17 @@ const VERIFIABLE = `
     AND (status = 'active' OR (status = 'stale' AND json_extract(data, '$.staleReason') = 'verification'))
   ORDER BY id`
 
+/**
+ * Checks the active memories at the depth asked for, and the ones a check made stale at the deepest:
+ * a shallow check leaves a symbol or a command unknown, so it would never bring one of them back.
+ */
+async function checksOf(job: HygieneJob, depth: VerifyDepth): Promise<Checked[]> {
+  const memories = selectMemories(job.op.store.db, VERIFIABLE)
+  const check = (status: Status, at: VerifyDepth): Promise<Checked[]> =>
+    verifyMemories(job.scope, memories.filter(memory => memory.status === status), at, job.op.now, job.stopping)
+  return [...(await check('active', depth)), ...(await check('stale', 'git'))]
+}
+
 function limitsOf(options: HygieneOptions): ReviewLimits {
   return {
     staleMs: (options.staleReviewDays ?? 90) * DAY_MS,
@@ -52,8 +63,7 @@ type Step = (job: HygieneJob, report: HygieneReport) => Promise<void>
 
 const verifyStep: Step = async (job, report) => {
   if (report.depth === 'off') return
-  const memories = selectMemories(job.op.store.db, VERIFIABLE)
-  const checks = await verifyMemories(job.scope, memories, report.depth, job.op.now, job.stopping)
+  const checks = await checksOf(job, report.depth)
   const applied = await writeVerifications(job.op, checks)
   report.checked = checks.length
   report.verified = applied.verified

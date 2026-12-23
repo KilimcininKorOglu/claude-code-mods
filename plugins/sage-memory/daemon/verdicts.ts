@@ -26,6 +26,11 @@ function anchorsKey(anchors: readonly Anchor[]): string {
   return JSON.stringify(anchors.map(keyOf))
 }
 
+/** Whether the check found something the memory is about: one that is only unknown brings no memory back. */
+function hasLivingAnchor(result: MemoryVerification): boolean {
+  return result.anchors.some(anchor => anchor.status === 'verified')
+}
+
 type Outcome = 'staled' | 'reactivated' | 'verified' | 'stamped'
 
 type Change = { outcome: Outcome; memory: Memory }
@@ -34,7 +39,7 @@ function changeOf(op: Op, current: Memory, result: MemoryVerification): Change |
   const at = result.checkedAt
   const moved = { revision: current.revision + 1, updatedAt: op.now, lastVerifiedAt: at }
   if (result.status === 'stale' && current.status === 'active') return { outcome: 'staled', memory: { ...current, ...moved, status: 'stale', staleReason: 'verification' } }
-  if (result.status === 'verified' && isVerificationStale(current)) {
+  if (isVerificationStale(current) && hasLivingAnchor(result)) {
     return { outcome: 'reactivated', memory: { ...current, ...moved, status: 'active', staleReason: undefined, freshness: 1 } }
   }
   if (result.status === 'verified' && current.status === 'active') return { outcome: 'verified', memory: { ...current, freshness: 1, lastVerifiedAt: at } }
@@ -53,7 +58,7 @@ function record(op: Op, change: Change, result: MemoryVerification, applied: App
     audit(op.store, op.now, 'memory.staled', { memoryId: id, detail: { reason: staleCause(result) } })
   } else if (change.outcome === 'reactivated') {
     applied.reactivated.push(id)
-    audit(op.store, op.now, 'memory.reactivated', { memoryId: id, detail: { reason: 'every anchor verified again' } })
+    audit(op.store, op.now, 'memory.reactivated', { memoryId: id, detail: { reason: 'an anchor verified again' } })
   } else if (change.outcome === 'verified') {
     applied.verified++
   }

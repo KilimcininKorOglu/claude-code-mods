@@ -92,6 +92,21 @@ describe('hygiene verification', () => {
     w.close()
   })
 
+  test('a memory stays active while one of its files is there, and one staled for a part of them comes back', async () => {
+    const w = world()
+    const app = { type: 'file', path: 'src/app.ts' } as const
+    const gone = { type: 'file', path: 'src/gone.ts' } as const
+    const held = await remembered(w, { text: 'The app entry and the old worker share one queue', anchors: [gone, app] })
+    const partly = await remembered(w, { text: 'The queue name is read by both entry files', anchors: [app, gone] })
+    const symbol = await remembered(w, { text: 'The main function starts the worker pool', anchors: [{ ...gone, path: 'src/lost.ts' }, { type: 'symbol', path: 'src/app.ts', symbol: 'main' }] })
+    const none = await remembered(w, { text: 'The export job writes one file a day', anchors: [gone, { type: 'symbol', path: 'src/app.ts', symbol: 'exportJob' }] })
+    for (const memory of [partly, symbol, none]) await patched(w, memory.id, { status: 'stale', staleReason: 'verification' })
+    const report = await hygieneAt(w, 0)
+    assert.deepEqual([report.staled, report.reactivated], [0, 2])
+    assert.deepEqual([held, partly, symbol, none].map(memory => w.read(memory.id).status), ['active', 'active', 'active', 'stale'])
+    w.close()
+  })
+
   test('glob and trigger anchors leave the verdict to the anchors hygiene can check', async () => {
     const w = world()
     const bash = { type: 'trigger', on: 'tool', tools: 'Bash' } as const
