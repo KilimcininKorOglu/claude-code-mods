@@ -1,8 +1,43 @@
 /** The mermaid blocks of a reply, their file names, and the box of cells a rendered picture is drawn in. */
 
-/** The source of each closed ```mermaid block in `text`, in order; a block still streaming has no closing fence yet. */
+/** An open code fence: its marks, how far it is indented, and, for a mermaid block, the lines so far. */
+type Fence = { marks: string; indent: number; lines?: string[] }
+
+function fenceOf(line: string): Fence | undefined {
+  const [, space = '', marks = '', info = ''] = /^([ \t]*)(`{3,}|~{3,})(.*)$/.exec(line) ?? []
+  // Backquotes after the marks are code inside a sentence, not a fence.
+  if (marks === '' || (marks.startsWith('`') && info.includes('`'))) return undefined
+  return { marks, indent: space.length, ...(/^[ \t]*mermaid(?![\w-])/.test(info) ? { lines: [] } : {}) }
+}
+
+/** A fence closes on a line of its own mark alone, at least as long as it opened. */
+function closes(fence: Fence, line: string): boolean {
+  const marks = line.trim()
+  return marks.length >= fence.marks.length && marks === fence.marks.charAt(0).repeat(marks.length)
+}
+
+/** The line without the indentation its fence has: mermaid takes a title block only at the line's start. */
+function unindented(line: string, indent: number): string {
+  return line.slice(Math.min(indent, line.length - line.trimStart().length))
+}
+
+/**
+ * The source of each closed ```mermaid block in `text`, in order; a block still streaming has no closing
+ * fence yet. The text is read line by line, so a block shown inside another fence is not taken for a
+ * diagram.
+ */
 export function mermaidBlocks(text: string): string[] {
-  return [...text.matchAll(/^[ \t]*```mermaid[^\n]*\n([\s\S]*?)^[ \t]*```[ \t]*$/gm)].map(m => (m[1] ?? '').trim()).filter(s => s !== '')
+  const blocks: string[] = []
+  let open: Fence | undefined
+  for (const line of text.split(/\r?\n/)) {
+    if (open === undefined) open = fenceOf(line)
+    else if (closes(open, line)) {
+      const source = open.lines?.join('\n').trim() ?? ''
+      if (source !== '') blocks.push(source)
+      open = undefined
+    } else open.lines?.push(unindented(line, open.indent))
+  }
+  return blocks
 }
 
 /** A file name for a block, FNV-1a 32 of its source, so the same block renders once. */

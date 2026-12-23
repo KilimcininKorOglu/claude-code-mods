@@ -6,9 +6,19 @@ tier('user')
 
 describe('diagram', () => {
   test('finds each closed mermaid block, not other fences or a block still streaming', async () => {
-    const reply = 'Flow:\n\n```mermaid\ngraph TD\n  A-->B\n```\n\n```ts\nconst x = 1\n```\n\n  ```mermaid\nsequenceDiagram\n  A->>B: hi\n  ```\n\n```mermaid\ngraph LR\n  C-->'
+    const reply = 'Flow:\n\n```mermaid\ngraph TD\n  A-->B\n```\n\n```ts\nconst x = 1\n```\n\n  ```mermaid\n  sequenceDiagram\n    A->>B: hi\n  ```\n\n```mermaid\ngraph LR\n  C-->'
     expect(mermaidBlocks(reply)).toEqual(['graph TD\n  A-->B', 'sequenceDiagram\n  A->>B: hi'])
     expect(mermaidBlocks('no diagram')).toEqual([])
+  })
+
+  test('a block shown inside a longer fence, and a fence of another language, is no diagram', async () => {
+    expect(mermaidBlocks('Write it so:\n\n````markdown\n```mermaid\ngraph TD\n  A-->B\n```\n````')).toEqual([])
+    expect(mermaidBlocks('```mermaid-config\n{}\n```')).toEqual([])
+  })
+
+  test('a block in a list keeps its title block at the start of the line, where mermaid reads it', async () => {
+    const reply = '1. The flow:\n   ```mermaid\n   ---\n   title: Flow\n   ---\n   graph TD\n     A-->B\n   ```'
+    expect(mermaidBlocks(reply)).toEqual(['---\ntitle: Flow\n---\ngraph TD\n  A-->B'])
   })
 
   test('names a block by its source and sizes a picture in cells', async () => {
