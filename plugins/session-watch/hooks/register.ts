@@ -159,7 +159,7 @@ const KEEP_TRIES = 10
 
 /**
  * Keeps the totals in the store, which every window writes: a write lands only on the value it read, so none
- * drops what another one kept. A store that fails is said once and costs no request its answer.
+ * drops what another one kept. A store that fails is said once and costs no turn its answer.
  */
 async function keepTotals($: EngineInterface, state: State): Promise<void> {
   const { sid } = state
@@ -423,22 +423,14 @@ function redrawLater($: EngineInterface, state: State): void {
 }
 
 /**
- * Adds one request's tokens and keeps the totals in the store, so a reloaded module goes on from them.
- * While the transcripts are read the totals are partial, so they are kept once the reading ends.
- */
-async function countRequest($: EngineInterface, state: State, usage: Usage | undefined): Promise<void> {
-  if (usage === undefined) return
-  state.split = addSplit(state.split, usage)
-  if (!state.seeding) await keepTotals($, state)
-}
-
-/**
- * Counts a model call or a compaction and redraws from a timer, so the caller (memory-save's fork at a
+ * Counts a model call or a compaction and keeps the totals; while the transcripts are read the totals are
+ * partial, so they are kept once the reading ends. It redraws from a timer, so the caller (memory-save's fork at a
  * turn's end) does not wait for the git run of the redraw.
  */
 async function countCall($: EngineInterface, state: State, usage: Usage | undefined): Promise<void> {
   if (usage === undefined) return
-  await countRequest($, state, usage)
+  state.split = addSplit(state.split, usage)
+  if (!state.seeding) await keepTotals($, state)
   redrawLater($, state)
 }
 
@@ -500,7 +492,7 @@ export const register: Register = on => {
     }
     const gen = state.gen
     const r = yield* next(e)
-    await countRequest($, state, r.usage ?? undefined)
+    state.split = addSplit(state.split, r.usage ?? undefined)
     if (e.agentId !== undefined || state.gen !== gen) return r
     // A hook beneath this one may have sent the request at another effort; the chain's trace says which.
     state.sent = sentEffort(next.trace, e.effort)
@@ -511,6 +503,8 @@ export const register: Register = on => {
 
   on('turn.complete', async ($, e, next) => {
     const r = await next(e)
+    // Kept here and not in turn.step, so no request waits for the store (AGENTS.md rule 6).
+    if (!state.seeding) await keepTotals($, state)
     if (e.agentId !== undefined) return r
     // A changed effort lasts one turn at most (effort-auto), so the line goes back to the session's setting.
     state.sent = undefined

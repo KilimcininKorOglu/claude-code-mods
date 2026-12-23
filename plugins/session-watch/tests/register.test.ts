@@ -148,7 +148,7 @@ function world(on: On, store: Record<string, unknown> = {}): World {
     return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: null, usage: w.stepUsage }
   })
   on('tool.call', { tool: 'Bash' }, () => ({ result: { stdout: '', stderr: '', interrupted: false } }) as never)
-  // Measured on 2.1.282: a fork of 16 input tokens and a haiku completion of 14.
+  // Measured: a fork of 16 input tokens and a haiku completion of 14.
   on('model.fork', () => ({ value: { isAnswered: true, text: 'ok', usage: { input_tokens: 16, output_tokens: 4, cache_read_input_tokens: 74_105, cache_creation_input_tokens: 6845 } } }))
   on('model.complete', () => ({ value: { isAnswered: true, text: 'ok', usage: { input_tokens: 14, output_tokens: 4, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } }))
   on('session.compact', (_, e) => (e.trigger === 'plugin' ? { skip: 'off' } : { messages: [SUMMARY], usage: { input_tokens: 100, output_tokens: 50, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } }))
@@ -186,11 +186,12 @@ async function step($: Engine, effort?: 'low' | 'high', agentId?: string): Promi
   for await (const chunk of stream) void chunk
 }
 
-/** One request of a loop that costs what `usage()` says. */
+/** One turn of a loop with one request that costs what `usage()` says. */
 async function asked($: Engine, w: World, agentId?: string, effort?: 'low' | 'high'): Promise<void> {
   w.stepUsage = usage()
   await step($, effort, agentId)
   w.stepUsage = null
+  await $.turn.complete(turn(agentId))
 }
 
 describe('session-watch', () => {
@@ -600,6 +601,22 @@ describe('session-watch', () => {
     w.onStep = async () => { await $.classic.SessionStart(begins('clear', 's-new')) }
     for await (const chunk of stream) void chunk
     expect((await $.command.run(run)).text?.split('\n')[0]).toBe('ctx 12% · 120k / 1.0M')
+  })
+
+  test('a request neither reads nor writes the store; the end of its turn keeps what it cost', async ($, on) => {
+    const w = world(on)
+    await started($, w)
+    let reads = 0
+    w.onGet = () => {
+      reads += 1
+      return Promise.resolve()
+    }
+    const writes = w.kept.length
+    w.stepUsage = usage()
+    await step($)
+    expect([reads, w.kept.length - writes]).toEqual([0, 0])
+    await $.turn.complete(turn())
+    expect(w.store.totals).toMatchObject({ [SID]: { input: 1000 } })
   })
 
   test('totals another window keeps at the same moment stay in the store', async ($, on) => {
