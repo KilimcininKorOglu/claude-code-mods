@@ -427,9 +427,9 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const r = await next(e)
     const stored = parseTracks(await $.store.get(TRACKS_KEY))
-    if (stored === undefined) $.ui.log('the stored samples have an unknown shape, so the pace starts over')
     state.tracks = stored ?? {}
     await readSettings($, state)
+    if (stored === undefined && state.enabled) $.ui.log('the stored samples have an unknown shape, so the pace starts over')
     await $.command.register({
       name: 'limit-watch',
       description: 'Open or close the usage limits pane, or turn the watcher off and on (limit-watch)',

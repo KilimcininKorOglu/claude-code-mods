@@ -325,6 +325,13 @@ describe('limit-watch', () => {
     expect(w.logs.at(-1)).toContain('5h 10%')
   })
 
+  // Rule 1.
+  test('a session that starts while the watcher is off writes no line about the stored samples', async ($, on) => {
+    const w = world(on, { tracks: { five_hour: 'broken' }, enabled: false })
+    await $.session.start(session)
+    expect(w.logs).toEqual([])
+  })
+
   test('does not sample on a subagent turn', async ($, on) => {
     const w = world(on)
     w.setLimits([fiveHour(23)])
