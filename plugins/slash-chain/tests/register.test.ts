@@ -7,12 +7,14 @@ tier('user')
  * The engine's commands: `tiny` hands the model a prompt as a prompt command does (its line is submitted, then
  * its text is computed), `boom` throws, every other one answers at once as a local command does. `store` is
  * the store every window shares, which a test writes as another window. `drop` is what a hook beneath the mod
- * answers a submission with.
+ * answers a submission with, and `queued` what runs before the engine takes the next prompt command from its
+ * queue. `forked` is a skill that runs as a fork: its text is computed and no line is submitted.
  */
-type World = { ran: string[]; logs: string[]; prompts: string[]; tools: string[]; store: Map<string, unknown>; drop?: string }
+type World = { ran: string[]; logs: string[]; prompts: string[]; tools: string[]; store: Map<string, unknown>; drop?: string; queued?: () => Promise<void> }
 
 /** What the engine does with a prompt command: it submits the typed line, and computes the text when no hook dropped it. */
 async function handPrompt($: Engine, w: World, e: CommandRunInput): Promise<void> {
+  await w.queued?.()
   const sent = await $.prompt.submit({ text: `/${e.command} ${e.args}`, command: { name: e.command, args: e.args }, origin: e.origin, wait: false })
   if (sent.drop === undefined) w.prompts.push((await $.skill.prompt(skill('tiny'))).text)
 }
@@ -38,6 +40,7 @@ function world($: Engine, on: On): { w: World; clock: ReturnType<typeof mock.clo
     w.ran.push(e.args === '' ? e.command : `${e.command} ${e.args}`)
     if (e.command === 'boom') throw new Error('no such command')
     if (e.command === 'tiny') await handPrompt($, w, e)
+    if (e.command === 'forked') w.prompts.push((await $.skill.prompt(skill('forked', { context: 'fork' }))).text)
     return {}
   })
   return { w, clock }
@@ -224,6 +227,34 @@ describe('slash-chain', () => {
     await $.command.run(typed('tiny', '&& /context'))
     await $.prompt.submit({ text: '/tinyextra', command: { name: 'tinyextra', args: '' }, origin: { kind: 'composer' } as PromptOrigin, wait: false })
     expect(w.logs.at(-1)).toMatch(/^cancelled/)
+  })
+
+  test('a skill and a turn that run while the step waits in the queue are not the step\'s own', async ($, on) => {
+    const { w, clock } = world($, on)
+    await started($)
+    w.queued = async () => {
+      expect((await $.skill.prompt(skill('other'))).text).toBe('answer in one word')
+      await $.turn.complete(turn('answer'))
+    }
+    await $.command.run(typed('context', '&& /tiny && /cost'))
+    await settle(clock)
+    expect(w.ran).toEqual(['context', 'tiny'])
+    await $.turn.complete(turn('error'))
+    await settle(clock)
+    expect(w.ran).toEqual(['context', 'tiny'])
+    expect(w.logs.at(-1)).toBe('stopped after /tiny: its turn ended with error; not run: /cost')
+  })
+
+  test('a skill that runs as a fork is waited for, and its agent gets no line about the tool', async ($, on) => {
+    const { w, clock } = world($, on)
+    await started($)
+    await $.command.run(typed('forked', '&& /context'))
+    await settle(clock)
+    expect(w.prompts).toEqual(['answer in one word'])
+    expect(w.ran).toEqual(['forked'])
+    await $.turn.complete(turn('answer'))
+    await settle(clock)
+    expect(w.ran).toEqual(['forked', 'context'])
   })
 
   test('a setting another window stored applies here at the next hook that acts on it', async ($, on) => {

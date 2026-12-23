@@ -1,4 +1,4 @@
-import type { CommandRunInput, CommandRunResult, EngineInterface, PromptSubmitInput, Register, ToolCallInput, ToolCallResult } from 'claude-code'
+import type { CommandRunInput, CommandRunResult, EngineInterface, PromptSubmitInput, Register, SkillPromptInput, ToolCallInput, ToolCallResult } from 'claude-code'
 import { cancelledText, doneText, droppedWhy, FAIL_DESCRIPTION, FAIL_SCHEMA, FAIL_TOOL, failedWhy, failNote, parseChain, reasonOf, statusText, stepText, stoppedText, thrownWhy, turnWhy, type Step, type Wait } from './chain'
 
 const ENABLED_KEY = 'enabled'
@@ -165,6 +165,21 @@ function isOwnPrompt(e: PromptSubmitInput, r: Running): boolean {
   return e.command.name === r.step.command || (e.origin.kind === 'plugin' && e.origin.name === COMMAND)
 }
 
+/**
+ * Whether a skill's text is the running step's own. While the step waits in the engine's queue another turn can
+ * run, and a skill the model opens there is not the step. A skill that runs as a fork submits no line, so its
+ * name alone tells it.
+ */
+function isOwnSkill(e: SkillPromptInput, r: Running): boolean {
+  if (r.wait !== 'run') return false
+  if (isFork(e)) return e.skill === r.step.command || e.skill.endsWith(`:${r.step.command}`)
+  return e.skill === r.submitted
+}
+
+function isFork(e: SkillPromptInput): boolean {
+  return e.frontmatter.context === 'fork'
+}
+
 export const register: Register = on => {
   const state: State = { enabled: true }
 
@@ -198,9 +213,10 @@ export const register: Register = on => {
   on('skill.prompt', async (_, e, next) => {
     const result = await next(e)
     const r = state.running
-    if (r?.wait !== 'run') return result
+    if (r === undefined || !isOwnSkill(e, r)) return result
     r.sawPrompt = true
-    return r.left.length === 0 ? result : { ...result, text: `${result.text.trimEnd()}\n\n${failNote(r.index, r.total, r.left)}` }
+    // A fork's agent is a subagent, whose `fail` call is refused, so it gets no line about the tool.
+    return r.left.length === 0 || isFork(e) ? result : { ...result, text: `${result.text.trimEnd()}\n\n${failNote(r.index, r.total, r.left)}` }
   })
 
   on('ui.open', async (_, e, next) => {
