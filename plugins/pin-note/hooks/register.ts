@@ -60,7 +60,7 @@ export const register: Register = on => {
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
-    await $.command.register({ name: 'pin-note', description: 'Pin notes the model gets again after each compaction and /clear: list, on, off, drop <n>, or a note (pin-note)', argumentHint: '[<note> | drop <n> | on | off]' })
+    await $.command.register({ name: 'pin-note', description: 'Pin notes the model gets again after each compaction and /clear: a note, drop <n>, on, off, or nothing for the list (pin-note)', argumentHint: '[<note> | drop <n> | on | off]' })
     state.sessionId = await $.session.id()
     return r
   })
