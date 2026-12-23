@@ -18,6 +18,7 @@ import {
   parseReply,
   projectNameFrom,
   repairSections,
+  repositoryName,
   skippedText,
   topicFiles,
   unansweredText,
@@ -96,7 +97,8 @@ async function locate($: EngineInterface): Promise<Place> {
   if (home === undefined || home === '') throw new Error('HOME is not set')
   const root = await $.session.root()
   const commonDir = await git($, root, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
-  const topLevel = commonDir === '' ? await git($, root, ['rev-parse', '--show-toplevel']) : ''
+  // A submodule's common dir names no repository, so its own top level does.
+  const topLevel = repositoryName(commonDir) === '' ? await git($, root, ['rev-parse', '--show-toplevel']) : ''
   const project = projectNameFrom(commonDir, topLevel, root)
   if (!isProjectName(project)) throw new Error(`project name ${JSON.stringify(project)} is not a safe directory name`)
   return { project, dir: `${home}/.cli-tweaks/memory/${project}` }

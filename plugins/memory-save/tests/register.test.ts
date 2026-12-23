@@ -67,6 +67,8 @@ type World = {
   cwd?: string
   /** When set, git answers by the directory it is asked from: the deepest of these top levels that holds it. */
   tops?: string[]
+  /** When set, git's common dir as it is, for a layout `tops` cannot tell (a submodule). */
+  commonDir?: string
   /** When set, a git call gets no answer and rejects with this text. */
   gitCut?: string
 }
@@ -83,7 +85,7 @@ function gitAnswer(w: World, argv: readonly string[], dir: string) {
   if (w.tops === undefined) return answer(0, asked ? '/src/app/.git\n' : '')
   const top = w.tops.filter(t => `${dir}/`.startsWith(`${t}/`)).sort((a, b) => b.length - a.length)[0]
   if (top === undefined) return answer(128, '', 'fatal: not a git repository (or any of the parent directories): .git\n')
-  return answer(0, `${asked ? `${top}/.git` : top}\n`)
+  return answer(0, `${asked ? (w.commonDir ?? `${top}/.git`) : top}\n`)
 }
 
 function world(on: On, files: Record<string, string> = {}): World {
@@ -270,6 +272,18 @@ describe('memory-save', () => {
     await spoken($)
     await settled(w, 1)
     expect([...w.files.keys()]).toEqual(['/Users/u/.cli-tweaks/memory/pkg/MEMORY.md'])
+  })
+
+  test('a session started in a subfolder of a submodule uses the submodule\'s name', async ($, on) => {
+    const w = world(on)
+    w.root = '/src/app/lib/src'
+    w.tops = ['/src/app/lib']
+    w.commonDir = '/src/app/.git/modules/lib'
+    w.replies.push('{"ops":[{"op":"add","section":"CRITICAL RULES","text":"- Rule."}]}')
+    await $.session.start(session)
+    await spoken($)
+    await settled(w, 1)
+    expect([...w.files.keys()]).toEqual(['/Users/u/.cli-tweaks/memory/lib/MEMORY.md'])
   })
 
   test('creates the file from the skeleton when the project has no memory', async ($, on) => {
