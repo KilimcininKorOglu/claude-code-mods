@@ -27,6 +27,8 @@ type World = {
   cwd?: string
   /** When set, git answers by the directory it is asked from: the deepest of these top levels that holds it. */
   tops?: string[]
+  /** What a Stop hook beneath the mod sends the model back to work with. */
+  stopBlock?: string
 }
 
 const START = '/Users/u/app/sub'
@@ -65,7 +67,7 @@ function world(on: On, env: Record<string, string> = {}, store: Record<string, u
     return answer(w.notifyExit, '', w.notifyExit === 0 ? '' : 'daemon down')
   })
   on('tool.call', { tool: /^(AskUserQuestion|ExitPlanMode)$/ }, () => ({ result: 'answered' }) as never)
-  on('classic.Stop', () => ({}))
+  on('classic.Stop', () => (w.stopBlock === undefined ? {} : { block: w.stopBlock }))
   on('classic.StopFailure', () => ({}))
   return w
 }
@@ -90,6 +92,19 @@ describe('desk-notify', () => {
       ['osascript', '-e', 'display notification "app" with title "Plan awaiting your approval" subtitle "Claude Code"'],
       ['osascript', '-e', 'display notification "app" with title "Turn finished" subtitle "Claude Code"'],
     ])
+  })
+
+  test('a turn a Stop hook keeps going is announced once, when it ends', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.stopBlock = 'run the tests first'
+    expect(await $.classic.Stop({ stop_hook_active: false })).toEqual({ block: 'run the tests first' })
+    await w.clock.settle()
+    expect(w.sent).toEqual([])
+    w.stopBlock = undefined
+    await $.classic.Stop({ stop_hook_active: true })
+    await w.clock.settle()
+    expect(w.sent).toEqual([['osascript', '-e', 'display notification "app" with title "Turn finished" subtitle "Claude Code"']])
   })
 
   test('a reload after a cd keeps naming the project the session started in', async ($, on) => {

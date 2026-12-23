@@ -130,8 +130,10 @@ export const register: Register = on => {
 
   // The main loop's end; a subagent's end is SubagentStop, so it never lands here.
   on('classic.Stop', async ($, e, next) => {
-    await notifyOn($, state, 'stop', stopNotice(state.project))
-    return next(e)
+    const r = await next(e)
+    // A Stop hook that blocks sends the model back to work, so the turn has not ended yet.
+    if (r.block === undefined) await notifyOn($, state, 'stop', stopNotice(state.project))
+    return r
   })
 
   on('classic.StopFailure', async ($, e, next) => {
