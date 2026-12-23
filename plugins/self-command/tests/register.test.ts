@@ -40,6 +40,7 @@ function world(on: On): World {
     w.logs.push(e.text)
     return { value: undefined }
   })
+  on('classic.SessionStart', () => ({}))
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
   return w
@@ -169,6 +170,35 @@ describe('self-command', () => {
     await $.turn.complete(mainEnd)
     await w.clock.settle()
     expect(w.ran).toHaveLength(4)
+  })
+
+  test('a new conversation gets neither the commands nor the output the one before it asked for, and a compaction keeps both', async ($, on) => {
+    const w = world(on)
+    const begin = (source: 'clear' | 'resume' | 'fork' | 'compact') =>
+      $.classic.SessionStart({ hook_event_name: 'SessionStart', source, session_id: 's2', transcript_path: '/t', cwd: '/repo' } as never)
+    await $.session.start(start)
+    for (const source of ['clear', 'resume', 'fork'] as const) {
+      await $.tool.call({ tool: 'mcp__self-command__run', command: 'reload-plugins' })
+      await begin(source)
+      await $.turn.complete(mainEnd)
+      await settled(w)
+      expect(w.ran).toEqual([])
+    }
+    let release = (): void => undefined
+    w.held = new Promise(resolve => (release = resolve))
+    await $.tool.call({ tool: 'mcp__self-command__run', command: 'sage-memory', args: 'triage' })
+    await $.turn.complete(mainEnd)
+    await w.clock.advance(0)
+    await begin('clear')
+    release()
+    await settled(w)
+    expect(w.ran).toEqual(['sage-memory triage'])
+    expect(w.logs).toEqual(['/sage-memory triage ended after its conversation, so its output was not handed to the model'])
+    await $.tool.call({ tool: 'mcp__self-command__run', command: 'reload-plugins' })
+    await begin('compact')
+    await $.turn.complete(mainEnd)
+    await settled(w)
+    expect(w.ran.slice(1)).toEqual(['reload-plugins', 'prompt The command /reload-plugins, which you ran with the self-command tool, ran. Its output:\nReloaded: 12 plugins'])
   })
 
   test('a turn the person stops runs none of the commands it queued, and one line names them', async ($, on) => {

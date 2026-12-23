@@ -8,6 +8,8 @@ type State = {
   running?: Request
   /** Whether a timer works through the queue, so two turns' commands never run at once. */
   isWorking: boolean
+  /** Counts the conversations of this window, so a late output is not handed to another one. */
+  conversation: number
 }
 
 const messageOf = (err: unknown): string => (err instanceof Error ? err.message : String(err))
@@ -25,9 +27,10 @@ async function send($: EngineInterface, report: string): Promise<void> {
   }
 }
 
-/** Runs one command and hands its outcome to the model. */
+/** Runs one command and hands its outcome to the model, unless another conversation began meanwhile. */
 async function runAndReport($: EngineInterface, state: State, request: Request): Promise<void> {
   state.running = request
+  const conversation = state.conversation
   const outcome = await $.command.run(request)
     .then(
       r => ({ text: r.text }),
@@ -36,7 +39,8 @@ async function runAndReport($: EngineInterface, state: State, request: Request):
     .finally(() => {
       state.running = undefined
     })
-  await send($, reportText(request, outcome))
+  if (state.conversation === conversation) await send($, reportText(request, outcome))
+  else $.ui.log(`${shown(request)} ended after its conversation, so its output was not handed to the model`)
 }
 
 /**
@@ -60,7 +64,7 @@ function dropQueued($: EngineInterface, state: State): void {
 }
 
 export const register: Register = on => {
-  const state: State = { queue: [], isWorking: false }
+  const state: State = { queue: [], isWorking: false, conversation: 0 }
 
   on('turn.complete', async ($, e, next) => {
     const r = await next(e)
@@ -68,6 +72,15 @@ export const register: Register = on => {
     if (e.isAborted) dropQueued($, state)
     else runQueued($, state)
     return r
+  })
+
+  // What the model of one conversation asked for is not run in the next one. A compaction keeps the conversation.
+  on('classic.SessionStart', async (_, e, next) => {
+    if (e.source !== 'startup' && e.source !== 'compact') {
+      state.conversation++
+      state.queue.length = 0
+    }
+    return next(e)
   })
 
   // A /model run from a timer stops at a "Switch model?" screen nobody answers, and every queued command
