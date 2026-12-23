@@ -41,6 +41,16 @@ describe('env reads', () => {
     expect(lineReads("# os.getenv('GONE')\nkey = os.getenv('KEY')\n")).toEqual(['KEY'])
   })
 
+  // README item 4's table. PEP 3333 names the request values of a WSGI `environ`.
+  test('reads a destructured environment, optional chaining, Bun, Deno, a bare environ and the getenv map', () => {
+    expect(lineReads("const { KEY_A, KEY_B: b, KEY_C = 'x', lower } = process.env")).toEqual(['KEY_A', 'KEY_B', 'KEY_C'])
+    expect(lineReads('const { VITE_A, MODE } = import.meta.env')).toEqual(['VITE_A'])
+    expect(lineReads('const { KEY_A } = process.env.NESTED; const { KEY_B } = config')).toEqual(['NESTED'])
+    const forms = ['process.env?.KEY', "process.env?.['KEY']", "import.meta.env['KEY']", 'Bun.env.KEY', "Deno.env.get('KEY')", "environ['KEY']", "environ.get('KEY')", 'System.getenv().get("KEY")']
+    for (const line of forms) expect(lineReads(line), line).toEqual(['KEY'])
+    expect(lineReads("environ['REQUEST_METHOD']; environ.get('HTTP_HOST'); environ['PATH_INFO']; import.meta.env['MODE']")).toEqual([])
+  })
+
   test('reads every language form and skips system and request names', () => {
     const lines = [
       'const a = process.env.STRIPE_KEY; const b = process.env["DB_URL"]; import.meta.env.VITE_API',

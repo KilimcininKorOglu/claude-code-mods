@@ -302,18 +302,30 @@ const NAME = '([A-Z][A-Z0-9_]*)'
 /** The constants Vite and Astro put on `import.meta.env` themselves; the same name on `process.env` is a variable. */
 const BUILT_IN = '(?!(?:MODE|BASE_URL|PROD|DEV|SSR|SITE)\\b)'
 
+/** The names a `const { A, B: b, C = 'x' } = process.env` takes; group 2 says it takes them from `import.meta.env`. */
+const TAKEN = /\{([^{}]*)\}\s*=\s*(?:process|Bun|(import\.meta))\.env\b(?!\s*[.?[])/g
+const TAKEN_NAME = new RegExp(`^\\s*${NAME}\\s*(?:[:=]|$)`)
+const TAKEN_META = new RegExp(`^\\s*${BUILT_IN}${NAME}\\s*(?:[:=]|$)`)
+
+/** The variables a destructuring of the environment reads. */
+function takenNames(text: string): string[] {
+  return [...text.matchAll(TAKEN)].flatMap(m => (m[1] ?? '').split(',').map(part => (m[2] === undefined ? TAKEN_NAME : TAKEN_META).exec(part)?.[1] ?? ''))
+}
+
 /** One pattern per way a language reads an env variable; group 1 is the name. */
 const READS = [
-  new RegExp(`process\\.env\\.${NAME}\\b`, 'g'),
-  new RegExp(`process\\.env\\[\\s*['"]${NAME}['"]\\s*\\]`, 'g'),
-  new RegExp(`import\\.meta\\.env\\.${BUILT_IN}${NAME}\\b`, 'g'),
+  new RegExp(`(?:process|Bun)\\.env\\??\\.${NAME}\\b`, 'g'),
+  new RegExp(`(?:process|Bun)\\.env(?:\\?\\.)?\\[\\s*['"]${NAME}['"]\\s*\\]`, 'g'),
+  new RegExp(`import\\.meta\\.env\\??\\.${BUILT_IN}${NAME}\\b`, 'g'),
+  new RegExp(`import\\.meta\\.env(?:\\?\\.)?\\[\\s*['"]${BUILT_IN}${NAME}['"]\\s*\\]`, 'g'),
+  new RegExp(`\\bDeno\\.env\\.get\\(\\s*['"]${NAME}['"]`, 'g'),
   new RegExp(`\\bos\\.environ(?:\\.get\\(|\\[)\\s*['"]${NAME}['"]`, 'g'),
   new RegExp(`\\bos\\.(?:getenv|Getenv|LookupEnv)\\(\\s*['"]${NAME}['"]`, 'g'),
   new RegExp(`(?<![\\w$>.])(?:env|getenv)\\(\\s*['"]${NAME}['"]`, 'g'),
   new RegExp(`\\$_ENV\\[\\s*['"]${NAME}['"]\\s*\\]`, 'g'),
   new RegExp(`\\benv::var(?:_os)?\\(\\s*"${NAME}"`, 'g'),
   new RegExp(`\\bENV(?:\\.fetch\\(|\\[)\\s*['"]${NAME}['"]`, 'g'),
-  new RegExp(`\\bSystem\\.getenv\\(\\s*"${NAME}"`, 'g'),
+  new RegExp(`\\bSystem\\.getenv\\((?:\\)\\.get\\()?\\s*"${NAME}"`, 'g'),
 ]
 
 /**
@@ -331,11 +343,14 @@ const SYSTEM = new Set([
   'GITHUB_WORKFLOW_SHA GITHUB_WORKSPACE RUNNER_ARCH RUNNER_DEBUG RUNNER_ENVIRONMENT RUNNER_NAME RUNNER_OS RUNNER_TEMP RUNNER_TOOL_CACHE',
 ].join(' ').split(' '))
 
-/** PHP `$_SERVER`, which holds the env variables and also the web server's request values. */
-const SERVER_READ = new RegExp(`\\$_SERVER\\[\\s*['"]${NAME}['"]\\s*\\]`, 'g')
+/**
+ * PHP `$_SERVER` and a bare Python `environ` (`from os import environ`, and the one a WSGI app is called with),
+ * which hold the env variables and also the web server's request values.
+ */
+const SERVER_READ = new RegExp(`(?:\\$_SERVER\\[|(?<![\\w$>.])environ(?:\\.get\\(|\\[))\\s*['"]${NAME}['"]`, 'g')
 
 /**
- * The request values in `$_SERVER`, which the web server sets and are not env variables: the prefixed
+ * The request values in `$_SERVER` and a WSGI `environ`, which the web server sets and are not env variables: the prefixed
  * families, and the names PHP documents without a prefix (`HTTPS`, `AUTH_TYPE`, Apache's `UNIQUE_ID`).
  */
 const SERVER_VALUE = /^(?:(?:HTTP|REQUEST|SERVER|REMOTE|SCRIPT|PHP|CONTENT|DOCUMENT|QUERY|GATEWAY|PATH|ORIG|REDIRECT)_|(?:HTTPS|AUTH_TYPE|UNIQUE_ID)$)/
@@ -378,7 +393,7 @@ export function lineReads(line: string): string[] {
   const text = line.replace(COMMENT_LINE, '')
   const names = READS.flatMap(re => namesRead(text, re))
   const server = namesRead(text, SERVER_READ).filter(n => !SERVER_VALUE.test(n))
-  return [...names, ...server].filter(n => n !== '' && !SYSTEM.has(n))
+  return [...names, ...takenNames(text), ...server].filter(n => n !== '' && !SYSTEM.has(n))
 }
 
 /**
