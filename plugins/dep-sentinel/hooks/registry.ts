@@ -1,9 +1,12 @@
 /** What each registry and OSV.dev answer about a package, read into one shape. */
 
-import type { Ecosystem, Install } from './parse'
+import { pypiName, type Ecosystem, type Install } from './parse'
 
-/** A package as its registry lists it: the latest stable version, every published version, and when it was first published. */
-export type Info = { latest: string; versions: string[]; created?: number }
+/**
+ * A package as its registry lists it: the latest stable version, every published version, and when it was
+ * first published. `module` is the Go module a package path was found in, the name OSV.dev knows.
+ */
+export type Info = { latest: string; versions: string[]; created?: number; module?: string }
 
 type Json = Record<string, unknown>
 
@@ -142,10 +145,16 @@ export function packagistInfo(json: unknown, name: string): Info | undefined {
 /** The known vulnerabilities OSV.dev lists for one version, and the versions that fix them. */
 export type Vulns = { ids: string[]; fixed: string[] }
 
-export function osvVulns(json: unknown): Vulns {
+/** Whether an `affected` entry of a vulnerability is about this package: one vulnerability names every package it is in. */
+function isAbout(affected: Json, name: string): boolean {
+  const named = str(obj(affected['package'])['name'])
+  return named === undefined || pypiName(named) === pypiName(name)
+}
+
+export function osvVulns(json: unknown, name: string): Vulns {
   const vulns = (Array.isArray(obj(json)['vulns']) ? (obj(json)['vulns'] as unknown[]) : []).map(obj)
   const ids = vulns.map(v => str(v['id']) ?? '?')
-  const events = vulns.flatMap(v => (Array.isArray(v['affected']) ? v['affected'] : []).map(obj))
+  const events = vulns.flatMap(v => (Array.isArray(v['affected']) ? v['affected'] : []).map(obj)).filter(a => isAbout(a, name))
     .flatMap(a => (Array.isArray(a['ranges']) ? a['ranges'] : []).map(obj))
     .flatMap(r => (Array.isArray(r['events']) ? r['events'] : []).map(obj))
   // A GIT range fixes at a commit hash, which is no version to install.

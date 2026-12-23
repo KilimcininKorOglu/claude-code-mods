@@ -47,6 +47,8 @@ type World = {
   answers: Map<string, { status: number; body: unknown }>
   osv: unknown
   asked: string[]
+  /** The package names OSV.dev was asked for. */
+  osvAsked: string[]
   ran: string[]
   logs: string[]
   down: boolean
@@ -71,6 +73,7 @@ function world(on: On): World {
       ['https://registry.npmjs.org/left-pad', { status: 200, body: LEFT_PAD }],
     ]),
     osv: {},
+    osvAsked: [],
     asked: [],
     ran: [],
     logs: [],
@@ -97,6 +100,7 @@ function world(on: On): World {
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('http.fetch', (_, e) => {
     w.asked.push(e.url)
+    if (e.url === 'https://api.osv.dev/v1/query') w.osvAsked.push((JSON.parse(String(e.init?.body)) as { package: { name: string } }).package.name)
     if (w.down || (w.downFor !== undefined && e.url.includes(w.downFor))) throw new Error('network unreachable')
     const hit = e.url === 'https://api.osv.dev/v1/query' ? { status: 200, body: w.osv } : w.answers.get(e.url) ?? { status: 404, body: {} }
     return { value: { status: hit.status, ok: hit.status < 300, headers: {}, text: typeof hit.body === 'string' ? hit.body : JSON.stringify(hit.body) } }
@@ -219,6 +223,8 @@ describe('dep-sentinel', () => {
     w.answers.set(`${base}/@v/v0.1.0.info`, { status: 200, body: { Version: 'v0.1.0', Time: '2019-01-01T00:00:00Z' } })
     expect(await $.tool.call({ tool: 'Bash', command: 'go install golang.org/x/tools/cmd/goimports@latest' })).toEqual({ result: 'ok' })
     expect(w.asked[0]).toBe('https://proxy.golang.org/golang.org/x/tools/cmd/goimports/@latest')
+    // Measured: OSV.dev lists 32 vulnerabilities for golang.org/x/net v0.7.0 and one for its package path http2.
+    expect(w.osvAsked).toEqual(['golang.org/x/tools'])
   })
 
   test('a listed Go version whose .info answers 404 is skipped for the next oldest one', async ($, on) => {

@@ -60,8 +60,16 @@ describe('registry answers', () => {
 
   test('reads OSV ids and the versions that fix them, not commit hashes', async () => {
     const osv = { vulns: [{ id: 'GHSA-1', affected: [{ ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '4.17.21' }] }, { type: 'GIT', events: [{ fixed: '74ea7cf7a6a27a4eeb2ae24e162bcc942a6706d5' }] }] }] }, { id: 'GHSA-2', affected: [{ ranges: [{ events: [{ fixed: '4.17.19' }] }] }] }] }
-    expect(osvVulns(osv)).toEqual({ ids: ['GHSA-1', 'GHSA-2'], fixed: ['4.17.19', '4.17.21'] })
-    expect(osvVulns({})).toEqual({ ids: [], fixed: [] })
+    expect(osvVulns(osv, 'lodash')).toEqual({ ids: ['GHSA-1', 'GHSA-2'], fixed: ['4.17.19', '4.17.21'] })
+    expect(osvVulns({}, 'lodash')).toEqual({ ids: [], fixed: [] })
+  })
+
+  // OSV schema: `affected` holds one entry per package, each with its own fixed version.
+  test('names the versions that fix this package, not those of another package of the same vulnerability', () => {
+    const affected = (name: string, fixed: string) => ({ package: { ecosystem: 'npm', name }, ranges: [{ events: [{ fixed }] }] })
+    expect(osvVulns({ vulns: [{ id: 'GHSA-1', affected: [affected('lodash.omit', '4.18.0'), affected('lodash', '4.17.23')] }] }, 'lodash').fixed).toEqual(['4.17.23'])
+    // The two names are one crate: crates.io reads `-` and `_` alike.
+    expect(osvVulns({ vulns: [{ id: 'RUSTSEC-1', affected: [affected('serde_json', '1.0.1')] }] }, 'serde-json').fixed).toEqual(['1.0.1'])
   })
 })
 

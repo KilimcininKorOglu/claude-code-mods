@@ -117,7 +117,8 @@ async function goModule($: EngineInterface, p: Install): Promise<Info | undefine
     const latest = await fetchText($, `${base}@latest`)
     if (latest.status === 200) {
       const list = (await fetchText($, `${base}@v/list`)).text
-      return goInfo(JSON.parse(latest.text), list, await goFirstInfo($, base, list))
+      const info = goInfo(JSON.parse(latest.text), list, await goFirstInfo($, base, list))
+      return info && { ...info, module: path }
     }
     path = path.slice(0, Math.max(0, path.lastIndexOf('/')))
   }
@@ -172,11 +173,14 @@ async function lookUp($: EngineInterface, p: Install): Promise<Info | undefined>
   return info
 }
 
-async function osvCheck($: EngineInterface, p: Install, version: string): Promise<Reason | undefined> {
-  const body = JSON.stringify({ version: version.replace(/^v(?=\d)/, p.ecosystem === 'Go' ? 'v' : ''), package: { name: p.name, ecosystem: p.ecosystem } })
+/** What OSV.dev lists for the version an install would bring. It lists a Go vulnerability in full under the module alone. */
+async function osvCheck($: EngineInterface, p: Install, info: Info): Promise<Reason | undefined> {
+  const version = targetVersion(p, info)
+  const name = info.module ?? p.name
+  const body = JSON.stringify({ version: version.replace(/^v(?=\d)/, p.ecosystem === 'Go' ? 'v' : ''), package: { name, ecosystem: p.ecosystem } })
   const r = await $.http.fetch('https://api.osv.dev/v1/query', { method: 'POST', headers: { ...HEADERS, 'Content-Type': 'application/json' }, body })
   if (!r.ok) throw new Error(`api.osv.dev answered HTTP ${r.status}`)
-  return vulnParts(p, version, osvVulns(JSON.parse(r.text)))
+  return vulnParts(p, version, osvVulns(JSON.parse(r.text), name))
 }
 
 async function checkOne($: EngineInterface, p: Install, now: number): Promise<Outcome> {
@@ -184,7 +188,7 @@ async function checkOne($: EngineInterface, p: Install, now: number): Promise<Ou
     const info = await lookUp($, p)
     // A package of the registry the command names is private to it: the public one has nothing to say about it.
     if (info === undefined) return { reasons: p.elsewhere === true ? [] : [missingReason(p)] }
-    const vuln = await osvCheck($, p, targetVersion(p, info))
+    const vuln = await osvCheck($, p, info)
     return { reasons: [...registryReasonParts(p, info, now), ...(vuln === undefined ? [] : [vuln])] }
   } catch (err) {
     return { reasons: [], failure: { name: p.name, why: errorText(err) } }
