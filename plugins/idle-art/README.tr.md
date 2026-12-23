@@ -20,26 +20,26 @@ Uzun bir turn'de rastgele başka bir sahneye geçilir. Modla gelen bir sahne 20 
      :  +;*:+**o*;;;;*+**:,*:;;***o:,::;;
     :,::;oOoO*ooOOO#oO*o*O*o**OOOoOo;+;,
 
-| Sahne | Ne hareket eder |
-|---|---|
-| `matrix` | Yarım genişlikte katakana ve rakamlardan oluşan akışlar yeşil renkte düşer. Her akışın parlak bir başı ve solan bir kuyruğu vardır. Kuyruğun altındaki karakterler titrer. |
-| `fire` | Isı, band'in altındaki gizli bir satırdan yükselir ve yukarı çıktıkça soğur. Ateş `.` ile `@` arasındaki karakterlerle, koyu kırmızıdan açık sarıya kadar çizilir. |
-| `aquarium` | Dört farklı şekilde bir balık sürüsü iki yönde de geçer. Balıklardan ve kumdan çıkan kabarcıklar yükseldikçe büyür. Kumun üstünde uzun yosunlar sallanır. En üst satırda su yüzeyi dalgalanır. |
-| `cat` | Bir bahçe: iki yavru kedi çimenin üstünde, biri sağda biri solda, bir o yana bir bu yana oynar. Ayaklarının dibinde bir yün yumağı yuvarlanır, üstlerinde bir kelebek uçar. Büyük bir kedi, başı önde, yavaşça yürüyerek ortaya gelir, oturur, göz kırpar ve `meow` der. Ardından her turda farklı bir sırayla numaralarını yapar: yerde bir o yana bir bu yana yuvarlanır, üç kez zıplar, başından bir kalp yükselirken mırlar, sağa ve sola bakar. Sonra `MEOW!` der, sağa doğru yavaşça yürüyerek sahneden çıkar ve yeniden gelir. Her söz, başının üstündeki bir konuşma balonunda görünür. Bir tur yaklaşık 38 saniye sürer. `random`, başka bir sahneye geçmeden önce kedinin sahneden çıkmasını bekler. |
+| Sahne      | Ne hareket eder                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+|------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `matrix`   | Yarım genişlikte katakana ve rakamlardan oluşan akışlar yeşil renkte düşer. Her akışın parlak bir başı ve solan bir kuyruğu vardır. Kuyruğun altındaki karakterler titrer.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `fire`     | Isı, band'in altındaki gizli bir satırdan yükselir ve yukarı çıktıkça soğur. Ateş `.` ile `@` arasındaki karakterlerle, koyu kırmızıdan açık sarıya kadar çizilir.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `aquarium` | Dört farklı şekilde bir balık sürüsü iki yönde de geçer. Balıklardan ve kumdan çıkan kabarcıklar yükseldikçe büyür. Kumun üstünde uzun yosunlar sallanır. En üst satırda su yüzeyi dalgalanır.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `cat`      | Bir bahçe: iki yavru kedi çimenin üstünde, biri sağda biri solda, bir o yana bir bu yana oynar. Ayaklarının dibinde bir yün yumağı yuvarlanır, üstlerinde bir kelebek uçar. Büyük bir kedi, başı önde, yavaşça yürüyerek ortaya gelir, oturur, göz kırpar ve `meow` der. Ardından her turda farklı bir sırayla numaralarını yapar: yerde bir o yana bir bu yana yuvarlanır, üç kez zıplar, başından bir kalp yükselirken mırlar, sağa ve sola bakar. Sonra `MEOW!` der, sağa doğru yavaşça yürüyerek sahneden çıkar ve yeniden gelir. Her söz, başının üstündeki bir konuşma balonunda görünür. Terminal genişledikçe yürüyüş uzar: bir tur 80 sütunda yaklaşık 40 saniye, 200 sütunda yaklaşık bir dakika sürer. `random`, başka bir sahneye geçmeden önce kedinin sahneden çıkmasını bekler. |
 
     ● Brewing… (8s)
-                     .------.
-                    ( meow )
-                     '------'
-                    /
-               /\_/\
-              ( o.o )
-               > ^ <
-               (_|_)~
+                                             .------.
+                                            ( meow )
+                                /\_____/\    '------'
+                   /\_/\       (  o   o  )  /     /\_/\
+                __( o.o )      (  = ^ =  )       ( o.o )__
+               ~(      )        )       (         (      )~
+                 /\  /\        (__(_|_)__)~        /\@~~\
+    __,__,,__"___,_.____"_"_._._,__,___,."__""_,".,,,"_.",__,..__.___"
 
 Band en fazla 8 satır kaplar ve terminalin bütün genişliğini kullanır. Terminalde daha az yer varsa band daha alçak çizilir. Bir klip band'in ortasında gösterilir. 3 satırdan kısa bir band'e hiçbir şey çizilmez. Mod sadece terminalde çizer ve açık bir anket varsa çizimi durdurur.
 
-Sahneler saniyede yaklaşık 60 kare çizilir. Her sahne, geçen süreye göre ilerler. Böylece yağmur, balıklar ve kedi her karede bir adım kayar. Ateşin ısısı saniyede on kez değişir. Bir klip ise kendi kare sürelerine göre değişir.
+Sahneler saniyede yaklaşık 60 kez ilerler. Her sahne, geçen süreye göre ilerler. Böylece yağmur, balıklar ve kedi akıcı bir şekilde kayar. Bir kare, sadece bir önceki kareden farklıysa çizilir. Ateşin ısısı saniyede on kez değişir. Bir klip ise kendi kare sürelerine göre değişir.
 
 ## Kendi GIF'leriniz
 
@@ -47,7 +47,7 @@ Sahneler saniyede yaklaşık 60 kare çizilir. Her sahne, geçen süreye göre i
 
 Mod GIF'i okur ve her kareyi kendi süresi ve şeffaflığıyla çözer. Ardından her kareyi karakterlere çevirir:
 
-- Her hücre, kapladığı piksellerin ortalama rengini alır.
+- Her hücre, kapladığı piksellerin ortalama rengini alır. Daha çok piksel kaplayan bir hücrede, hücreye eşit dağılmış 16'ya 32 pikselin ortalaması alınır.
 - Renk, her kanal için altı seviyeye yuvarlanır. Böylece komşu hücreler aynı rengi paylaşır.
 - Hücrenin karakteri, parlaklığına göre `.:-=+*#%@` dizisinden seçilir. Parlaklık, klibin en koyu ve en parlak hücresi arasına dağıtılır.
 - Büyük kısmı şeffaf olan bir hücre boş kalır.
@@ -70,7 +70,7 @@ Klipler modun store'unda saklanır. Store toplam 4 MiB veri tutar. Bu, yaklaşı
 
 Klip adı küçük harf, rakam ve tire içerir, bir harf ya da rakamla başlar ve en fazla 24 karakterdir. Büyük harfle yazılan bir ad küçük harfe çevrilir. Ad, modla gelen bir sahnenin adı ya da komutun okuduğu bir kelime olamaz. Kayıtlı bir adla yeniden import yapmak o klibi değiştirir.
 
-`~` ile başlayan bir path, ev dizininizin altındadır. Göreli bir path, session'ın dizinine göre çözülür. Path boşluk içerebilir: son kelime klibin adıdır.
+`~` ile başlayan bir path, ev dizininizin altındadır. Göreli bir path, session'ın dizinine göre çözülür. Path boşluk içerebilir: son kelime klibin adıdır. Path'i elle yazın ya da komutun tamamını tek seferde yapıştırın. Prompt'a sadece bir GIF'in path'ini yapıştırır ya da sürüklerseniz Claude Code oraya resmi `[Image #1]` olarak koyar ve komutun okuyacağı bir path kalmaz.
 
 ## Komut
 
@@ -88,7 +88,7 @@ Ayarlar ve klipler modun store'unda saklanır. Store bütün projelerde ve büt�
 
 ## Nasıl çizer
 
-`AbovePrompt` için bir `ui.render` hook'u, `isWorking` değeri true olduğu sürece bir `Client` element'i mount eder. `Client`, `hooks/scene.tsx` modülünü çizim thread'inde çalıştırır. 16 ms'lik bir `surface.every` tick'i sahneyi 16 ms ilerletir ve sonraki kareyi ister. Bu yüzden her kare için hiçbir hook çalışmaz. Ölçüme göre kare saati bu hızı korur: saniyede 5 hücre yürüyen kedi, çalışan bir band'de her saniye 5 hücre ilerledi.
+`AbovePrompt` için bir `ui.render` hook'u, `isWorking` değeri true olduğu sürece bir `Client` element'i mount eder. `Client`, `hooks/scene.tsx` modülünü çizim thread'inde çalıştırır. 16 ms'lik bir `surface.every` tick'i sahneyi 16 ms ilerletir ve kare değiştiyse yeniden çizim ister. Bu yüzden her kare için hiçbir hook çalışmaz. Ölçüme göre kare saati bu hızı korur: saniyede 5 hücre yürüyen kedi, çalışan bir band'de her saniye 5 hücre ilerledi.
 
 Modla gelen her sahne, `hooks/art/` altında saf bir modüldür ve bir hücre grid'i döndürür. Kayıtlı bir klip, çizim thread'ine `Client`'ın props değeriyle ulaşır ve `hooks/clip.ts` ile oynatılır. Bir satırdaki aynı renkli ardışık hücreler tek bir `Text` olarak çizilir.
 
@@ -120,7 +120,7 @@ Claude Code'u yeniden başlatın ya da açık bir session'da `/reload-plugins` k
 `claude plugin validate` ile doğrulandı:
 
     ❯ ./register.tsx hooks: session.start, ui.render{component=AbovePrompt} (default matcher key: plugin), ui.message, turn.start, turn.complete, command.run{command=idle-art}
-    ❯ ./register.tsx calls: $.clock.after (via beginTurn), $.clock.every (via beginTurn), $.clock.now (via sceneFor), $.command.register, $.env.get (via resolvePath), $.fs.exists (via readGifBytes), $.fs.read (via readGifBytes), $.fs.stat (via readGifBytes), $.process.spawn (via streamedStdout), $.session.cwd (via resolvePath), $.store.delete (via removeClip), $.store.get (via clipsMark, loadClips, loadConfig, writeClipNames), $.store.set (via importGif, removeClip, setting, writeClipNames), $.ui.invalidate (via beginTurn, setting, sync), $.ui.log (via rereadOrStop), $.ui.resolve
+    ❯ ./register.tsx calls: $.clock.after (via beginTurn), $.clock.every (via beginTurn), $.clock.now (via convert, sceneFor), $.command.register, $.env.get (via resolvePath), $.fs.exists (via readGifBytes), $.fs.read (via readGifBytes), $.fs.stat (via readGifBytes), $.process.spawn (via streamedStdout), $.session.cwd (via resolvePath), $.store.delete (via importGif, removeClip), $.store.get (via clipsMark, loadClips, loadConfig, removeClip, writeClipNames), $.store.set (via importGif, removeClip, setting, stampClips, writeClipNames), $.ui.invalidate (via beginTurn, setting, stampClips, sync), $.ui.log (via rereadOrStop), $.ui.resolve
     ❯ ./register.tsx env writes: nothing
     ❯ ./register.tsx env reads: HOME
     ❯ ./register.tsx surface modules: hooks/scene.tsx
@@ -131,13 +131,14 @@ Reach L2: mod 4 MiB'tan büyük bir GIF'i okumak için `base64` çalıştırır.
     2. Çalıştırır:   4 MiB'tan büyük bir GIF için her import'ta bir kez base64 -i <path>; fork yok; her turn için gecikme timer'ı; bir turn çalışırken ayarları 2 saniyede bir okuyan bir timer; band görünürken çizim thread'inin 16 ms'lik tick'i
     3. Gönderir:     hiçbir şey; network çağrısı yapılmaz ve modele hiçbir şey gönderilmez
     4. Saklar:       modun store'unda açık/kapalı durumunu, stili, gecikmeyi, import edilen her klibi ve son import ya da remove işleminin damgasını
-    5. Düşman girdi: bir GIF güvenilmeyen byte'lardır: decoder her okumayı dosyanın uzunluğuyla sınırlar, bozuk bir kod akışını ya da eksik bir color table'ı reddeder ve 500 karede durur; başarısız bir import hiçbir şey saklamaz; yanlış biçimde kaydedilmiş bir klip yüklenirken atlanır; komut sadece sabit bir kelime listesini, 0 ile 60 arası bir tam sayıyı ve küçük harf, rakam ve tireden oluşan bir klip adını kabul eder
+    5. Düşman girdi: bir GIF güvenilmeyen byte'lardır: decoder her okumayı dosyanın uzunluğuyla sınırlar, bozuk bir kod akışını, eksik bir color table'ı ya da 50 milyon pikselden büyük bir resmi reddeder, 500 karede durur, kareler arasında ve uzun bir karenin içinde ara verir; başarısız bir import klip saklamaz; yanlış biçimde kaydedilmiş bir klip yüklenirken atlanır ve /idle-art remove onu siler; komut sadece sabit bir kelime listesini, 0 ile 60 arası bir tam sayıyı ve küçük harf, rakam ve tireden oluşan bir klip adını kabul eder
 
 ## Sınırlar
 
 - 8 satır küçük bir alandır: bir GIF, yaygın 2:1 oranda yaklaşık 30 sütun ve 8 satır olur. Bu bir siluet ya da hareket için yeterlidir, ancak ayrıntı için yeterli değildir.
 - 4 MiB'a kadar bir GIF `$.fs.read` ile okunur. 32 MiB'a kadar daha büyük bir GIF, `base64 -i <path>` ile parça parça okunur. Bunun nedeni, `$.fs.read`'in 4 MiB'tan büyük bir dosyayı reddetmesi ve `$.process.run`'ın çıktısını 4 MiB'ta kesmesidir (ölçüldü). Dönen byte'lar dosyanın boyutuyla aynı olmalıdır. Aynı değilse import reddedilir.
 - Her kare, çözüldüğü anda hücrelerine indirgenir. Böylece büyük bir GIF bellekte aynı anda sadece bir karenin piksellerini tutar. Bir GIF'ten en fazla 500 kare okunur.
+- Büyük bir GIF'in import edilmesi birkaç saniye sürer: 1280'e 720 boyutunda 210 karelik, 7,6 MB'lık bir GIF yaklaşık 6 saniye sürdü (ölçüldü). Claude Code bir komutu, komutun kendi işi 40 saniyeyi geçince durdurur. Orada kesilen bir import hiçbir şey saklamaz.
 - Uzun bir GIF, 90.000 karakter sınırı yüzünden kare kaybeder. Hareketin süresi aynı kalır, ancak daha kaba adımlarla ilerler.
 - Renkleri terminal kendi paletiyle çizer. True color desteklemeyen bir terminal, 256 rengi içinden en yakın olanı gösterir.
 - `matrix` yarım genişlikte katakana çizer. Bu karakterleri içermeyen bir font, bunların yerine yedek bir karakter çizer.
