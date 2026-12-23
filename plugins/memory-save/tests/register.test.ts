@@ -145,7 +145,7 @@ function world(on: On, files: Record<string, string> = {}): World {
     return { value: undefined }
   })
   on('fs.list', (_, e) => ({
-    value: [...w.files.keys()].filter(p => p.startsWith(`${e.path}/`)).map(p => ({ name: p.slice(e.path.length + 1), kind: 'file' as const, size: 0, mtimeMs: 0, isLink: false })),
+    value: [...w.files.keys()].filter(p => p.startsWith(`${e.path}/`)).map(p => ({ name: p.slice(e.path.length + 1), kind: w.links.includes(p) ? 'other' as const : 'file' as const, size: 0, mtimeMs: 0, isLink: w.links.includes(p) })),
   }))
   on('classic.SessionStart', () => ({}))
   // A fork takes one second of the mock clock, so a test can end turns while it runs.
@@ -422,6 +422,13 @@ describe('memory-save', () => {
     await settled(w, 1)
     expect(w.files.get(FILE)).toContain('- Use pnpm.')
     expect([...w.files.keys()]).toEqual([FILE])
+  })
+
+  test('a topic file that is a link is named to the session like any other', async ($, on) => {
+    const w = world(on, { [FILE]: OLD, [`${DIR}/api.md`]: 'a', [`${DIR}/history.md`]: 'h' })
+    w.links.push(`${DIR}/history.md`)
+    await $.session.start(session)
+    expect(JSON.stringify(await started($, 'startup'))).toContain(`Topic files in ${DIR}: api.md, history.md`)
   })
 
   test('leaves an unreadable reply to the next turn: no state line, one transcript line', async ($, on) => {

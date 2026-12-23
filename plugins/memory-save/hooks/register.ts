@@ -312,7 +312,8 @@ async function memoryContext($: EngineInterface, state: State): Promise<string |
   const { text: memory, isRepaired } = await templated($, place)
   if (isRepaired) later($, NEW_TRANSCRIPT_MS, () => logEvent($, state, REPAIRED))
   if (memory === undefined) return undefined
-  const files = (await $.fs.list(dir)).filter(f => f.kind === 'file').map(f => f.name)
+  // The list gives a link no kind of its own, so a topic file the person keeps elsewhere is told by isLink.
+  const files = (await $.fs.list(dir)).filter(f => f.kind === 'file' || f.isLink).map(f => f.name)
   return contextText(project, dir, memory, topicFiles(files))
 }
 
