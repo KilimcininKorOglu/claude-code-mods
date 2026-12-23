@@ -583,6 +583,22 @@ describe('limit-watch', () => {
     expect((await $.tool.call({ tool: TOOL } as never)).result).toContain('limit-watch is off')
   })
 
+  // Rule 10.
+  test('the tool is declared only while the watcher is on, once, at the start or at the next turn', async ($, on) => {
+    const w = world(on, { enabled: false })
+    on('turn.start', (_, e) => ({ turnId: e.turnId }))
+    const start = async (agentId?: string) => $.turn.start({ text: 'x', turnId: 't1', agentId } as never)
+    await $.session.start(session)
+    await start()
+    expect(w.tools).toEqual([])
+    w.store.enabled = true
+    await start('a1')
+    expect(w.tools).toEqual([])
+    await start()
+    await start()
+    expect(w.tools).toEqual(['limits'])
+  })
+
   test('a subscription session shows the per-model weekly limit the usage endpoint reports', async ($, on) => {
     const w = world(on)
     w.auth = { handle: 'h1', kind: 'bearer' }

@@ -97,6 +97,8 @@ type State = {
   pending: Record<string, number>
   /** Whether session.start ran, so the stored settings and samples are read. */
   started: boolean
+  /** Whether the tool is declared. */
+  declared: boolean
 }
 
 /** Logs each threshold the last sample passed for the first time in its cycle, and marks it. */
@@ -341,6 +343,13 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
   return 'pane open. /limit-watch closes it.'
 }
 
+/** Declares the tool once, and only while the watcher is on, because a declared tool cannot be taken back. */
+async function declareTool($: EngineInterface, state: State): Promise<void> {
+  if (state.declared || !state.enabled) return
+  state.declared = true
+  await $.tool.register({ name: TOOL_NAME, description: TOOL_DESCRIPTION, inputSchema: { type: 'object', properties: {} } })
+}
+
 /**
  * The tool's answer: a new sample, so the model reads the limits as they stand now. The usage endpoint
  * keeps the account's interval here too, and a reading kept through a failed read names its time. A
@@ -356,7 +365,7 @@ async function serveTool($: EngineInterface, state: State): Promise<string> {
 }
 
 export const register: Register = on => {
-  const state: State = { limits: [], tracks: {}, enabled: true, drawn: false, scoped: [], noted: {}, pending: {}, started: false }
+  const state: State = { limits: [], tracks: {}, enabled: true, drawn: false, scoped: [], noted: {}, pending: {}, started: false, declared: false }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
@@ -371,7 +380,7 @@ export const register: Register = on => {
       immediate: true,
     })
     // Declared at the start, so the tool list the prompt cache holds does not change mid-session.
-    await $.tool.register({ name: TOOL_NAME, description: TOOL_DESCRIPTION, inputSchema: { type: 'object', properties: {} } })
+    await declareTool($, state)
     // A -p run draws nothing, so only an interactive session samples on a timer. The timer is armed
     // before the first read, so a first read that fails does not leave the session without one. The
     // idle timer never reads the usage endpoint; only a session's own activity does.
@@ -379,6 +388,15 @@ export const register: Register = on => {
     if (state.enabled) await sampleOrLog($, state, 'due')
     state.started = true
     return r
+  })
+
+  // A watcher turned on after the start, here or in another window, declares its tool with the next turn.
+  on('turn.start', async ($, e, next) => {
+    if (!state.declared && e.agentId === undefined) {
+      await readSettings($, state)
+      await declareTool($, state)
+    }
+    return next(e)
   })
 
   on('turn.complete', async ($, e, next) => {
