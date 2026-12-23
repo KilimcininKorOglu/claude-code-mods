@@ -2821,9 +2821,12 @@ export const register: Register = on => {
 
   // Each turn follows an on or off another window stored, before it would recall anything.
   on('turn.start', async ($, e, next) => {
-    state.tasks = undefined
-    state.turn = emptyEvidence()
-    state.turnMid = false
+    // A subagent's turn starts inside the main loop's, whose evidence and tasks stay.
+    if (e.agentId === undefined) {
+      state.tasks = undefined
+      state.turn = emptyEvidence()
+      state.turnMid = false
+    }
     await follow($, state)
     await declareTools($, state)
     return next(e)

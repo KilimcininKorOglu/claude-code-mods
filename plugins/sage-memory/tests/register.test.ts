@@ -3215,3 +3215,15 @@ describe('the prompts that carry the rules', () => {
     })
   }
 })
+
+withSidebar("a subagent's turn leaves the main loop's evidence in place", async ($, on) => {
+  const w = readyWorld(on)
+  w.modelText = '{"candidates":[]}'
+  await $.session.start(START)
+  await $.prompt.submit(typed('why does the daemon close?'))
+  await $.classic.PostToolBatch(readOf('/src/my app/daemon/server.ts'))
+  await $.turn.start({ text: 'x', turnId: 't2', agentId: 'agent-7' } as never)
+  await $.turn.complete(answered('The daemon closes itself five minutes after its last request.'))
+  await settled(w)
+  expect(w.asked[0]?.prompt).toContain('daemon/server.ts')
+})
