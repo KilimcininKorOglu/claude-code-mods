@@ -35,6 +35,7 @@ function world($: Engine, on: On): { w: World; clock: ReturnType<typeof mock.clo
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('classic.SessionStart', () => ({}))
   on('classic.Stop', () => ({}))
+  on('tool.call', { tool: 'Bash' }, (_, e) => ({ result: { stdout: '', stderr: '', interrupted: false, backgroundTaskId: e.command } }))
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('command.register', (_, e) => { w.commands.push(e.name); return { value: { command: e.name } } })
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
@@ -76,6 +77,11 @@ const turn = (reason: 'answer' | 'aborted' | 'error', agentId?: string): TurnCom
 async function turnWith($: Engine, tasks: string[], reason: 'answer' | 'aborted' = 'answer'): Promise<void> {
   await $.classic.Stop({ background_tasks: tasks.map(id => ({ id, type: 'shell', status: 'running', description: `run ${id}` })) } as never)
   await $.turn.complete(turn(reason))
+}
+
+/** The model starts a shell in the background, which the engine names by `id`. */
+async function inBackground($: Engine, id: string): Promise<void> {
+  await $.tool.call({ tool: 'Bash', command: id, run_in_background: true })
 }
 
 const started = ($: Engine) => $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
@@ -340,9 +346,12 @@ describe('slash-chain', () => {
   test('a step that left background work running is done once that work ended', async ($, on) => {
     const { w, clock } = world($, on)
     await started($)
-    // A dev server from before the chain is not the step's work.
-    await turnWith($, ['server'])
+    // A dev server from before the chain is not the step's work, also when no Stop told it: Esc ended its turn.
+    await inBackground($, 'server')
+    await $.turn.complete(turn('aborted'))
     await $.command.run(typed('tiny', '&& /exit'))
+    await inBackground($, 'tests')
+    await inBackground($, 'lint')
     await turnWith($, ['server', 'tests', 'lint'])
     await settle(clock)
     expect(w.ran).toEqual(['tiny'])
@@ -362,9 +371,11 @@ describe('slash-chain', () => {
     await started($)
     await $.command.run(typed('context', '&& /tiny'))
     await settle(clock)
+    await inBackground($, 'server')
     await turnWith($, ['server'])
     expect(w.logs.at(-1)).toBe('all 2 command(s) ran')
     await $.command.run(typed('tiny', '&& /cost'))
+    await inBackground($, 'tests')
     await turnWith($, ['server', 'tests'])
     await turnWith($, ['server', 'tests'], 'aborted')
     await settle(clock)

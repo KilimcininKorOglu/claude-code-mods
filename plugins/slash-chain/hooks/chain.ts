@@ -24,6 +24,16 @@ export function parseChain(args: string): Chain {
   return { head: args.slice(0, first.index).trim(), rest }
 }
 
+/** The result fields that name work a tool left running: a shell, a monitor or a workflow, a subagent started or resumed. */
+const WORK_FIELDS = ['backgroundTaskId', 'taskId', 'agentId', 'resumedAgentId'] as const
+
+/** The ids by which a tool's result names background work, as the engine's list of running tasks names it. */
+export function workIds(result: unknown): string[] {
+  if (typeof result !== 'object' || result === null) return []
+  const fields = result as Record<string, unknown>
+  return WORK_FIELDS.map(name => fields[name]).filter((id): id is string => typeof id === 'string')
+}
+
 /** The most characters of a text from outside that a line quotes. */
 const QUOTE_LIMIT = 300
 

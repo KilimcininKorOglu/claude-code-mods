@@ -1,5 +1,5 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
-import { cancelledText, droppedWhy, failedWhy, parseChain, statusText, stepText, stoppedText, thrownWhy, workText } from '../hooks/chain'
+import { cancelledText, droppedWhy, failedWhy, parseChain, statusText, stepText, stoppedText, thrownWhy, workIds, workText } from '../hooks/chain'
 
 tier('user')
 
@@ -16,6 +16,17 @@ describe('parseChain', () => {
     expect(parseChain('build && test')).toEqual({ head: 'build && test', rest: [] })
     expect(parseChain('a&&/b')).toEqual({ head: 'a&&/b', rest: [] })
     expect(parseChain('')).toEqual({ head: '', rest: [] })
+  })
+})
+
+describe('workIds', () => {
+  test('names the work of every tool that can leave some running, and nothing in another result', () => {
+    // The results Claude Code answered with for Bash, Monitor, Agent and SendMessage.
+    expect(workIds({ stdout: '', stderr: '', interrupted: false, backgroundTaskId: 'b48dljh6l' })).toEqual(['b48dljh6l'])
+    expect(workIds({ taskId: 'bvwi0qy12', timeoutMs: 30000, persistent: false })).toEqual(['bvwi0qy12'])
+    expect(workIds({ isAsync: true, status: 'async_launched', agentId: 'af9e7172e39d99a43' })).toEqual(['af9e7172e39d99a43'])
+    expect(workIds({ success: true, message: 'Resuming agent af9e717', resumedAgentId: 'af9e7172e39d99a43' })).toEqual(['af9e7172e39d99a43'])
+    for (const other of [undefined, null, 'b48dljh6l', { stdout: 'x' }, { taskId: 7 }]) expect(workIds(other)).toEqual([])
   })
 })
 

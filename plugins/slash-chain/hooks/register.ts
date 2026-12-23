@@ -1,5 +1,5 @@
 import type { CommandRunInput, CommandRunResult, EngineInterface, PromptSubmitInput, Register, SkillPromptInput, ToolCallInput, ToolCallResult } from 'claude-code'
-import { busyText, cancelledText, doneText, droppedWhy, FAIL_DESCRIPTION, FAIL_SCHEMA, FAIL_TOOL, failedWhy, failNote, parseChain, reasonOf, statusText, stepText, stoppedText, thrownWhy, turnWhy, workText, type Step, type Wait } from './chain'
+import { busyText, cancelledText, doneText, droppedWhy, FAIL_DESCRIPTION, FAIL_SCHEMA, FAIL_TOOL, failedWhy, failNote, parseChain, reasonOf, statusText, stepText, stoppedText, thrownWhy, turnWhy, workIds, workText, type Step, type Wait } from './chain'
 
 const ENABLED_KEY = 'enabled'
 const COMMAND = 'slash-chain'
@@ -33,8 +33,8 @@ const PERSON: ReadonlySet<string> = new Set(['composer', 'bridge', 'sdk'])
  * handed the model a prompt waits for its turn; one that opened a focused pane waits for that pane to close.
  * `before` is the command of the step before it. `isSent` is set once the step's command is with the engine.
  * `submitted` is the prompt command's name as the engine resolved it, set when its line is submitted.
- * `earlier` holds the background tasks that ran before the step, and `work` names the ones the step started that
- * still run. `turnEnded` and `paneClosed` hold an end that came before the step's run resolved.
+ * `started` holds the ids of the background work its tools started, and `work` names what of it still ran when the
+ * main loop last stopped. `turnEnded` and `paneClosed` hold an end that came before the step's run resolved.
  */
 type Running = {
   step: Step
@@ -49,17 +49,16 @@ type Running = {
   turnEnded?: string
   pane?: string
   paneClosed: boolean
-  earlier: ReadonlySet<string>
+  started: Set<string>
   work: string[]
 }
 
-/** `tasks` are the background tasks that ran when the main loop last stopped. */
-type State = { enabled: boolean; hasTool: boolean; isHeadless: boolean; tasks: ReadonlySet<string>; running?: Running }
+type State = { enabled: boolean; hasTool: boolean; isHeadless: boolean; running?: Running }
 
 type Next = (e: CommandRunInput) => Promise<CommandRunResult>
 
 function startStep(state: State, step: Step, left: Step[], index: number, total: number): Running {
-  const running: Running = { step, left, index, total, wait: 'run', isSent: false, sawPrompt: false, paneClosed: false, earlier: state.tasks, work: [] }
+  const running: Running = { step, left, index, total, wait: 'run', isSent: false, sawPrompt: false, paneClosed: false, started: new Set(), work: [] }
   state.running = running
   return running
 }
@@ -256,7 +255,7 @@ function isFork(e: SkillPromptInput): boolean {
 }
 
 export const register: Register = on => {
-  const state: State = { enabled: true, hasTool: false, isHeadless: false, tasks: new Set() }
+  const state: State = { enabled: true, hasTool: false, isHeadless: false }
 
   on('session.start', async ($, e, next) => {
     state.isHeadless = !e.isInteractive
@@ -325,12 +324,19 @@ export const register: Register = on => {
     return next(e)
   })
 
+  // The work a step starts is told by its tools' results. The list of running tasks cannot tell it from older
+  // work: a turn stopped with Esc raises no Stop, so what it left running shows first at the step's own end.
+  on('tool.call', { tool: /^(?:Bash|PowerShell|Agent|SendMessage|Monitor|Workflow)$/ }, async (_, e, next) => {
+    const result = await next(e)
+    const r = state.running
+    if (r?.sawPrompt === true) for (const id of workIds(result.result)) r.started.add(id)
+    return result
+  })
+
   // The engine tells the background tasks here, just before the turn completes; a subagent stops with SubagentStop.
   on('classic.Stop', async (_, e, next) => {
-    const tasks = e.background_tasks ?? []
     const r = state.running
-    if (r?.sawPrompt === true) r.work = tasks.filter(t => !r.earlier.has(t.id)).map(t => t.description)
-    state.tasks = new Set(tasks.map(t => t.id))
+    if (r?.sawPrompt === true) r.work = (e.background_tasks ?? []).filter(t => r.started.has(t.id)).map(t => t.description)
     return next(e)
   })
 
