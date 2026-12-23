@@ -304,6 +304,16 @@ async function setMode($: EngineInterface, state: State, arg: string): Promise<s
     : 'mode note: nothing is stopped, the finding reaches the model as a note'
 }
 
+const NOT_YOURS_TEXT = 'ignored: only an off or a mode you run yourself works, not one from another plugin or an automated caller'
+
+/**
+ * Whether a run of the command would switch the gate off or change its mode without the person: the model runs
+ * commands through other plugins, and the gate holds the model.
+ */
+function isRefused(args: string, originKind: string): boolean {
+  return /^(?:off|mode(?:\s.*)?)$/s.test(args.trim()) && originKind !== 'composer' && originKind !== 'bridge'
+}
+
 async function runCommand($: EngineInterface, state: State, args: string): Promise<string> {
   // Every word after `mode` is the mode, so `mode deny now` is no mode rather than deny.
   const [head = '', ...rest] = args.trim().split(/\s+/)
@@ -330,7 +340,10 @@ export const register: Register = on => {
   }).catch(($, e, next) => goOn($, state, 'session start', `the session start step failed, ${failureText(next.error)}`, () => next(e)))
 
   // The engine prints the plugin name in front of command text and log lines, so the texts do not repeat it.
-  on('command.run', { command: 'config-parse' }, async ($, e) => ({ text: await runCommand($, state, String(e.args ?? '')) }))
+  on('command.run', { command: 'config-parse' }, async ($, e) => {
+    const args = String(e.args ?? '')
+    return { text: isRefused(args, e.origin.kind) ? NOT_YOURS_TEXT : await runCommand($, state, args) }
+  })
 
   // An edit the tool made stands when its check fails; the person reads that it was not checked.
   on('tool.call', { tool: 'Edit' }, async ($, e, next) => afterEdit($, state, e.file_path, await next(e)))
