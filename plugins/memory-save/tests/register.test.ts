@@ -73,6 +73,10 @@ type World = {
   gitCut?: string
   /** When set, a plugin beneath stops every prompt. */
   drops?: boolean
+  /** The paths that are symbolic links, which the engine renames nothing over. */
+  links: string[]
+  /** When set, every rename is refused, as on a full or read-only disk. */
+  isRenameRefused?: boolean
 }
 
 /** A state line ends with the clock; an event line does not. */
@@ -92,7 +96,7 @@ function gitAnswer(w: World, argv: readonly string[], dir: string) {
 
 function world(on: On, files: Record<string, string> = {}): World {
   const clock = mock.clock(on, { now: Date.parse('2026-09-18T12:00:00Z') })
-  const w: World = { files: new Map(Object.entries(files)), replies: [], prompts: [], logs: [], lines: [], clock }
+  const w: World = { files: new Map(Object.entries(files)), replies: [], prompts: [], logs: [], lines: [], links: [], clock }
   mock.env(on, { HOME: '/Users/u' })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.root', () => ({ value: w.root ?? session.cwd }))
@@ -110,6 +114,17 @@ function world(on: On, files: Record<string, string> = {}): World {
   })
   on('fs.write', (_, e) => {
     w.files.set(e.path, e.text)
+    return { value: undefined }
+  })
+  on('fs.stat', (_, e) => ({ value: { kind: 'file' as const, size: 0, mtimeMs: 0, isLink: w.links.includes(e.path) } }))
+  on('fs.rename', (_, e) => {
+    if (w.isRenameRefused === true || w.links.includes(e.to)) return { deny: 'refused' }
+    w.files.set(e.to, w.files.get(e.from) ?? '')
+    w.files.delete(e.from)
+    return { value: undefined }
+  })
+  on('fs.remove', (_, e) => {
+    w.files.delete(e.path)
     return { value: undefined }
   })
   on('fs.list', (_, e) => ({
@@ -334,6 +349,28 @@ describe('memory-save', () => {
     await settled(w, 1)
     expect(w.files.get(`${DIR}/history.md`)).toBe('# app: history\n\n- Moved the API.\n')
     expect(w.files.get(FILE)).toContain('## Topic Files\n\n- `history.md`.\n')
+  })
+
+  test('a write that fails half way leaves the old file whole, no stray file, and an error', async ($, on) => {
+    const w = world(on, { [FILE]: OLD })
+    w.isRenameRefused = true
+    w.replies.push('{"ops":[{"op":"add","section":"CRITICAL RULES","text":"- Use pnpm."}]}')
+    await $.session.start(session)
+    await spoken($)
+    await settled(w, 1)
+    expect([...w.files]).toEqual([[FILE, OLD]])
+    expect(w.lines.at(-1)).toMatch(/^error: .*refused/)
+  })
+
+  test('a MEMORY.md that is a link is written through it', async ($, on) => {
+    const w = world(on, { [FILE]: OLD })
+    w.links.push(FILE)
+    w.replies.push('{"ops":[{"op":"add","section":"CRITICAL RULES","text":"- Use pnpm."}]}')
+    await $.session.start(session)
+    await spoken($)
+    await settled(w, 1)
+    expect(w.files.get(FILE)).toContain('- Use pnpm.')
+    expect([...w.files.keys()]).toEqual([FILE])
   })
 
   test('leaves an unreadable reply to the next turn: no state line, one transcript line', async ($, on) => {

@@ -129,6 +129,23 @@ async function readFile($: EngineInterface, path: string): Promise<string | unde
 }
 
 /**
+ * Writes a file whole: under a temporary name beside it, then renamed over it in one step, so a write that
+ * fails leaves the old file, and another window never reads it empty or part written.
+ */
+async function writeWhole($: EngineInterface, path: string, text: string): Promise<void> {
+  // The engine renames nothing over a link; a file the person keeps elsewhere is written through its link.
+  if ((await $.fs.exists(path)) && (await $.fs.stat(path)).isLink) return $.fs.write(path, text)
+  const temp = `${path}.${crypto.randomUUID()}.tmp`
+  await $.fs.write(temp, text)
+  try {
+    await $.fs.rename(temp, path)
+  } catch (err) {
+    await $.fs.remove(temp).catch((left: unknown) => { throw new Error(`${message(err)}; ${temp} stayed: ${message(left)}`) })
+    throw err
+  }
+}
+
+/**
  * Returns MEMORY.md, first put into the template when it is not: the old file
  * is kept as the backup and one line in the transcript says so. Undefined when
  * the file does not exist.
@@ -138,8 +155,8 @@ async function templated($: EngineInterface, state: State, project: string, dir:
   const current = await readFile($, file)
   if (current === undefined || inspect(current).inFormat) return current
   const repaired = repairSections(project, current)
-  await $.fs.write(`${dir}/${BACKUP}`, current)
-  await $.fs.write(file, repaired)
+  await writeWhole($, `${dir}/${BACKUP}`, current)
+  await writeWhole($, file, repaired)
   logEvent($, state, `MEMORY.md: put into the four sections (old copy: ${BACKUP})`)
   return repaired
 }
@@ -147,7 +164,7 @@ async function templated($: EngineInterface, state: State, project: string, dir:
 async function writeTopics($: EngineInterface, project: string, dir: string, topics: TopicAppend[]): Promise<void> {
   for (const t of topics) {
     const path = `${dir}/${t.file}`
-    await $.fs.write(path, appendTopic(project, t.file, await readFile($, path), t.append))
+    await writeWhole($, path, appendTopic(project, t.file, await readFile($, path), t.append))
   }
 }
 
@@ -223,7 +240,7 @@ async function ask($: EngineInterface, state: State, project: string, dir: strin
   if (parsed.ok) return parsed.reply
   // A reply the parser cannot read is left to the next turn: the evidence is kept and the person reads
   // one transcript line, because a save the fork repeats every turn is no reason for an error state.
-  await $.fs.write(`${dir}/${FAILED_REPLY}`, reply.text)
+  await writeWhole($, `${dir}/${FAILED_REPLY}`, reply.text)
   logEvent($, state, `MEMORY.md: this turn's reply was not read (${parsed.error}); ${u.output_tokens} output tokens, kept in ${FAILED_REPLY}`)
   return undefined
 }
@@ -253,7 +270,7 @@ async function save($: EngineInterface, state: State): Promise<void> {
   state.refused = result.changes.refused
   if ((await readFile($, file)) !== current) throw new Error('not written: MEMORY.md changed during the save')
   await writeTopics($, project, dir, result.topics)
-  await $.fs.write(file, result.text)
+  await writeWhole($, file, result.text)
   logEvent($, state, changeText(result.changes, result.topics))
   await report($, state, changeParts(result.changes, result.topics), 'changed', true)
 }
