@@ -114,6 +114,30 @@ describe('anchor checks', () => {
     w.close()
   })
 
+  test('a git anchor names a branch, a tag or a commit too, at every depth, and nothing else passes for one', async () => {
+    const w = world()
+    const names = ['trunk', 'feature/login', 'v1.2.0', 'gone-branch', '--all', 'trunk..v1.2.0']
+    const git = (...args: string[]): string => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'core.hooksPath=/dev/null', ...args], { cwd: w.root, encoding: 'utf8' }).trim()
+    git('init', '-q', '-b', 'trunk')
+    git('commit', '-q', '--allow-empty', '-m', 'start')
+    git('branch', 'feature/login')
+    git('tag', '-a', 'v1.2.0', '-m', 'first')
+    const memory = await anchored(w, [...names, git('rev-parse', '--short', 'HEAD'), 'src'].map(path => ({ type: 'git', path })))
+    for (const depth of ['existence', 'git'] as const) {
+      assert.deepEqual((await verdicts(w, memory.id, depth)).map(([status]) => status), ['verified', 'verified', 'verified', 'stale', 'stale', 'stale', 'verified', 'verified'], depth)
+    }
+    w.close()
+  })
+
+  test('a git anchor git cannot look up is left unknown', async () => {
+    const w = world()
+    const memory = await anchored(w, [{ type: 'git', path: 'feature/login' }])
+    const [verdict] = await verdicts(w, memory.id)
+    assert.equal(verdict?.[0], 'unknown')
+    assert.match(verdict?.[1] ?? '', /^git could not look it up: git cat-file failed: .*not a git repository/)
+    w.close()
+  })
+
   test('a command anchor is looked up on PATH or at its path, past a wrapper, and never run', async () => {
     const w = world()
     const bin = tempDir()

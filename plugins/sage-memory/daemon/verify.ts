@@ -5,7 +5,7 @@ import { resolve } from 'node:path'
 import type { Anchor, AnchorVerification, Memory, MemoryVerification, Status, VerificationStatus, VerifyDepth } from '../hooks/shared/model.ts'
 import { agentNames, verifyAgent, type AgentNames } from './agents.ts'
 import { isCheckable } from './anchors.ts'
-import { gitBlobs, type Blobs } from './blobs.ts'
+import { gitBlobs, gitCommits, type Blobs, type Commits } from './blobs.ts'
 import { verifyCommand, type Verdict } from './commands.ts'
 import { unlessMissingAsync } from './files.ts'
 import { messageOf } from './log.ts'
@@ -24,7 +24,7 @@ export type VerifyScope = { root: string | undefined; agentDirs: readonly string
 /** One memory's check, with the status and anchors the check saw. */
 export type Checked = { result: MemoryVerification; status: Status; anchors: readonly Anchor[] }
 
-type Context = { root: string | undefined; realRoot: string | undefined; depth: VerifyDepth; agents: AgentNames; blobs: Blobs }
+type Context = { root: string | undefined; realRoot: string | undefined; depth: VerifyDepth; agents: AgentNames; blobs: Blobs; commits: Commits }
 
 const DIRECTORY_TYPES: ReadonlySet<string> = new Set(['directory', 'package'])
 
@@ -70,6 +70,12 @@ async function blobsFor(scope: VerifyScope, realRoot: string | undefined, anchor
   return gitBlobs(scope.root, realRoot, blobPaths(scope.root, anchors))
 }
 
+/** The branches, tags and commits the git anchors name; git is asked only when there is such an anchor. */
+async function commitsFor(root: string | undefined, realRoot: string | undefined, anchors: readonly Anchor[]): Promise<Commits> {
+  if (root === undefined || realRoot === undefined) return { found: new Map() }
+  return gitCommits(root, anchors.flatMap(anchor => (anchor.type === 'git' && anchor.path !== undefined ? [anchor.path] : [])))
+}
+
 async function agentsFor(scope: VerifyScope, anchors: readonly Anchor[], depth: VerifyDepth): Promise<AgentNames> {
   if (depth === 'existence' || !anchors.some(anchor => anchor.type === 'agent')) return { names: new Set() }
   return agentNames(scope.agentDirs)
@@ -79,7 +85,7 @@ async function contextFor(scope: VerifyScope, memories: readonly Memory[], depth
   const root = scope.root
   const realRoot = root === undefined ? undefined : ((await unlessMissingAsync(() => realpath(root))) ?? resolve(root))
   const anchors = memories.flatMap(memory => memory.anchors)
-  return { root, realRoot, depth, agents: await agentsFor(scope, anchors, depth), blobs: await blobsFor(scope, realRoot, anchors, depth) }
+  return { root, realRoot, depth, agents: await agentsFor(scope, anchors, depth), blobs: await blobsFor(scope, realRoot, anchors, depth), commits: await commitsFor(root, realRoot, anchors) }
 }
 
 /** A command or agent anchor: whether what it names is still there. */
@@ -91,6 +97,14 @@ async function targetVerdict(context: Context, anchor: Anchor): Promise<Verdict>
 
 type Found = { absolute: string; real: string; info: Stats }
 
+/** What no file at the anchored path means: a git anchor can name a branch, a tag or a commit instead. */
+function missingVerdict(context: Context, anchor: Anchor): Verdict {
+  const found = anchor.type === 'git' ? context.commits.found.get(anchor.path ?? '') : false
+  if (found === true) return verified('the branch, tag or commit exists')
+  if (found === undefined && context.commits.error !== undefined) return unknown(`git could not look it up: ${context.commits.error}`)
+  return stale(anchor.type === 'git' ? 'the anchor names no file, branch, tag or commit' : 'the anchored path no longer exists')
+}
+
 /** Where a path anchor leads inside the project, or the verdict that it leads nowhere there. */
 async function located(context: Context, anchor: Anchor): Promise<{ verdict: Verdict } | Found> {
   if (anchor.path === undefined) return { verdict: unknown('the anchor has no path') }
@@ -98,7 +112,7 @@ async function located(context: Context, anchor: Anchor): Promise<{ verdict: Ver
   const absolute = resolve(context.root, anchor.path)
   if (!isInside(context.root, absolute)) return { verdict: stale('the anchor resolves outside the project root') }
   const real = await unlessMissingAsync(() => realpath(absolute))
-  if (real === undefined) return { verdict: stale('the anchored path no longer exists') }
+  if (real === undefined) return { verdict: missingVerdict(context, anchor) }
   if (!isInside(context.realRoot, real)) return { verdict: stale('the anchor resolves through a link outside the project root') }
   return { absolute, real, info: await stat(real) }
 }
@@ -139,7 +153,8 @@ async function contentVerification(context: Context, anchor: Anchor, found: Foun
 async function pathVerification(context: Context, anchor: Anchor): Promise<AnchorVerification> {
   const found = await located(context, anchor)
   if ('verdict' in found) return { anchor, ...found.verdict }
-  if (DIRECTORY_TYPES.has(anchor.type)) return { anchor, ...directoryVerdict(anchor, found.info) }
+  // A git anchor names a branch at times, whose name a directory of the project can have too.
+  if (DIRECTORY_TYPES.has(anchor.type) || (anchor.type === 'git' && found.info.isDirectory())) return { anchor, ...directoryVerdict(anchor, found.info) }
   if (!found.info.isFile()) return { anchor, ...stale(`the ${anchor.type} anchor points to a non-file`) }
   if (context.depth === 'existence') return { anchor, ...existenceVerdict(anchor) }
   return contentVerification(context, anchor, found)
