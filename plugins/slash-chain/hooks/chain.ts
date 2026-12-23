@@ -24,9 +24,19 @@ export function parseChain(args: string): Chain {
   return { head: args.slice(0, first.index).trim(), rest }
 }
 
+/** The most characters of a text from outside that a line quotes. */
+const QUOTE_LIMIT = 300
+
+/** A text from outside as one line of bounded length: arguments can be a pasted file, a reason a whole log. */
+function quoted(text: string): string {
+  const line = text.replace(/[\p{Cc}\s]+/gu, ' ').trim()
+  const chars = [...line]
+  return chars.length <= QUOTE_LIMIT ? line : `${chars.slice(0, QUOTE_LIMIT).join('')}…`
+}
+
 /** How a step reads in the transcript: `/name args`. */
 export function stepName(step: Step): string {
-  return step.args === '' ? `/${step.command}` : `/${step.command} ${step.args}`
+  return step.args === '' ? `/${step.command}` : `/${step.command} ${quoted(step.args)}`
 }
 
 /** `; not run: /b, /c`, or nothing after the last step. */
@@ -41,7 +51,7 @@ export function stepText(index: number, total: number, step: Step): string {
 
 /** The line once a step's turn ended and left work running; a server never ends, so it names the way out. */
 export function workText(index: number, total: number, step: Step, work: readonly string[]): string {
-  return `${index}/${total}: /${step.command} left background work, the next step waits for it: ${work.join(', ')} (/slash-chain stop ends the chain)`
+  return `${index}/${total}: /${step.command} left background work, the next step waits for it: ${quoted(work.join(', '))} (/slash-chain stop ends the chain)`
 }
 
 export function doneText(total: number): string {
@@ -52,7 +62,7 @@ export function doneText(total: number): string {
 export function thrownWhy(err: unknown): string {
   // The engine names the calling plugin in front of its error, and it names the plugin in front of the line again.
   const message = (err instanceof Error ? err.message : String(err)).replace(/^slash-chain: /, '')
-  return `it failed: ${message}`
+  return `it failed: ${quoted(message)}`
 }
 
 export function turnWhy(reason: string): string {
@@ -60,11 +70,11 @@ export function turnWhy(reason: string): string {
 }
 
 export function droppedWhy(reason: string): string {
-  return `its prompt was dropped: ${reason}`
+  return `its prompt was dropped: ${quoted(reason)}`
 }
 
 export function failedWhy(reason: string): string {
-  return `the model reported it failed: ${reason}`
+  return `the model reported it failed: ${quoted(reason)}`
 }
 
 /**
