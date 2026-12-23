@@ -202,20 +202,16 @@ const UNSORTED = '### Unsorted: '
  */
 export function repairSections(project: string, text: string): string {
   const { head, sections } = splitSections(text)
-  const bodies = new Map<Section, string[]>()
+  // The blocks of a section are collected and joined once, so a file of many headings is not copied for each.
+  const blocks = new Map<Section, string[]>(SECTIONS.map(s => [s, []]))
   for (const [heading, body] of sections) {
     const section = sectionOf(heading)
-    const lines = section === undefined ? [`${UNSORTED}${heading}`, '', ...trimBlank(body), ''] : trimBlank(body)
-    const home = section ?? UNSORTED_HOME
-    const before = bodies.get(home) ?? []
-    bodies.set(home, trimBlank([...before, ...(before.length > 0 ? [''] : []), ...lines]))
+    const home = blocks.get(section ?? UNSORTED_HOME)
+    if (section === undefined) home?.push(`${UNSORTED}${heading}`)
+    home?.push(trimBlank(body).join('\n'))
   }
-  const title = trimBlank(head)
-  const parts = [title.length > 0 ? title.join('\n') : `# ${project}`]
-  for (const section of SECTIONS) {
-    const body = bodies.get(section) ?? []
-    parts.push(`## ${section}\n\n${body.length > 0 ? body.join('\n') : EMPTY_SECTION}`)
-  }
+  const parts = [trimBlank(head).join('\n') || `# ${project}`]
+  for (const [section, texts] of blocks) parts.push(`## ${section}\n\n${texts.filter(t => t !== '').join('\n\n') || EMPTY_SECTION}`)
   return `${parts.join('\n\n')}\n`
 }
 

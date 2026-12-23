@@ -401,6 +401,12 @@ describe('repairSections', () => {
     expect(validate(sorted.text, sorted.newBullets)).toEqual([])
   })
 
+  test('puts a file of 20,000 headings into the template without holding the session', () => {
+    const r = repairSections('demo', Array.from({ length: 20_000 }, (_, i) => `## h${i}\n- x\n`).join(''))
+    expect(inspect(r).inFormat).toBe(true)
+    expect(r).toContain('### Unsorted: h19998\n\n- x\n\n### Unsorted: h19999\n\n- x\n\n## Active Warnings')
+  })
+
   test('gives a file without a title the project title, and every result passes the section check', async () => {
     for (const text of ['', '- stray\n', FILE, `${FILE}\n## Notes\n\n- n\n`, '## Active Warnings\n\n- w\n']) {
       const r = repairSections('demo', text)
