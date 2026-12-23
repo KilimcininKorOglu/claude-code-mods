@@ -7,6 +7,11 @@ const USAGE = 'expects nothing (the status), on or off'
 
 const INSTALL_HINT = 'mmdc is not installed, so mermaid blocks stay text: npm i -g @mermaid-js/mermaid-cli'
 
+const BROWSER_HINT = 'mmdc cannot start a browser, so mermaid blocks stay text: set PUPPETEER_EXECUTABLE_PATH to an installed Chrome and restart Claude Code'
+
+/** Puppeteer's words for a browser that is not there or does not start. */
+const NO_BROWSER = /Could not find chrome|Browser was not found|Failed to launch the browser/i
+
 /** mmdc starts a headless browser; a large diagram takes seconds. */
 const RENDER_TIMEOUT_MS = 60_000
 
@@ -23,7 +28,7 @@ type State = {
   ready: Map<string, { png: string; size: Size }>
   failed: Set<string>
   busy: boolean
-  mmdc?: 'found' | 'missing'
+  mmdc?: 'found' | 'missing' | 'without a browser'
   unanswered?: string
   dir?: string
 }
@@ -69,10 +74,17 @@ async function mmdcReady($: EngineInterface, state: State): Promise<boolean> {
 }
 
 /** Ends the renders of this session, says why, and lets the waiting blocks go. */
-function stop($: EngineInterface, state: State, mmdc: 'missing', why: string): void {
+function stop($: EngineInterface, state: State, mmdc: 'missing' | 'without a browser', why: string): void {
   state.mmdc = mmdc
   state.wanted.clear()
   $.ui.log(why)
+}
+
+/** A render that failed: a browser that cannot start fails every block, anything else is the block's own. */
+function refused($: EngineInterface, state: State, hash: string, reason: string): void {
+  if (NO_BROWSER.test(reason)) return stop($, state, 'without a browser', `${BROWSER_HINT} (${reason})`)
+  state.failed.add(hash)
+  $.ui.log(`a diagram was not rendered: ${reason}`)
 }
 
 async function workDir($: EngineInterface, state: State): Promise<string> {
@@ -107,7 +119,7 @@ async function drain($: EngineInterface, state: State): Promise<void> {
       state.wanted.delete(hash)
       await renderOne($, state, hash, source).then(
         picture => { state.ready.set(hash, picture); $.ui.invalidate('ui.render') },
-        (err: unknown) => { state.failed.add(hash); $.ui.log(`a diagram was not rendered: ${errorText(err)}`) },
+        (err: unknown) => refused($, state, hash, errorText(err)),
       )
     }
   } finally {

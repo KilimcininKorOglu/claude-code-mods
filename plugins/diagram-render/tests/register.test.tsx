@@ -14,6 +14,7 @@ const run = (args: string): CommandRunInput => ({
 })
 
 const GOOD = '```mermaid\ngraph TD\n  A-->B\n```'
+const OTHER = '```mermaid\ngraph TD\n  C-->D\n```'
 const BAD = '```mermaid\ngraph TD\n  A-->\n```'
 
 const turn = (answer: string): TurnCompleteInput => ({ answer, durationMs: 10, isAborted: false, turnId: 't1', reason: 'answer' })
@@ -23,7 +24,7 @@ const turn = (answer: string): TurnCompleteInput => ({ answer, durationMs: 10, i
  * meets: `slow` is one the engine cut at its time limit; `store` is the store every window shares, which a
  * test writes as another window.
  */
-type World = { argv: string[]; cwds: (string | undefined)[]; written: Map<string, string>; logs: string[]; mmdc: 'found' | 'missing' | 'slow'; clock: MockClock; store: Map<string, unknown> }
+type World = { argv: string[]; cwds: (string | undefined)[]; written: Map<string, string>; logs: string[]; mmdc: 'found' | 'missing' | 'slow'; browser?: 'none'; clock: MockClock; store: Map<string, unknown> }
 
 function world(on: On): World {
   const w: World = { argv: [], cwds: [], written: new Map(), logs: [], mmdc: 'found', clock: mock.clock(on, { now: 0 }), store: new Map() }
@@ -43,6 +44,7 @@ function world(on: On): World {
     w.argv.push(e.argv.join(' '))
     w.cwds.push(e.init?.cwd)
     if (w.mmdc !== 'found') return { deny: w.mmdc === 'missing' ? 'failed to start: ENOENT: Executable not found in $PATH: "mmdc"' : 'aborted: still running after 20000ms' }
+    if (w.browser === 'none' && e.argv.includes('-i')) return { value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 1, stdout: '', stderr: '\nError: Could not find chrome-headless-shell (ver. 158.0.8127.88). This can occur if either\n 1. you did not perform an installation' } }
     const bad = e.argv.includes('-i') && (w.written.get(e.argv[2] ?? '') ?? '').trimEnd().endsWith('-->')
     return { value: bad ? { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 1, stdout: '', stderr: 'Error: Parse error on line 2:' } : { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: '11.4.0', stderr: '' } }
   })
@@ -142,6 +144,21 @@ describe('diagram-render', () => {
     expect((await $.command.run(run(''))).text).toBe('on; mmdc found; 1 rendered, 0 failed this session')
     expect((await $.command.run(run('off'))).text).toBe('off: mermaid blocks stay text')
     expect((await $.command.run(run('x'))).text).toBe('expects nothing (the status), on or off')
+  })
+
+  test('an mmdc without a browser is told once with the fix, not once per diagram', async ($, on) => {
+    const w = world(on)
+    w.browser = 'none'
+    await started($)
+    await $.turn.complete(turn(`${GOOD}\n\n${OTHER}`))
+    await w.clock.settle()
+    await $.turn.complete(turn(OTHER))
+    await w.clock.settle()
+    expect(w.logs).toHaveLength(1)
+    expect(w.logs[0]).toContain('PUPPETEER_EXECUTABLE_PATH')
+    expect(w.argv.filter(a => a.includes(' -i '))).toHaveLength(1)
+    // The blocks themselves are not at fault.
+    expect((await $.command.run(run(''))).text).toBe('on; mmdc without a browser; 0 rendered, 0 failed this session')
   })
 
   test('an mmdc cut at its time limit is not called missing, and the diagram comes at the next turn end', async ($, on) => {
