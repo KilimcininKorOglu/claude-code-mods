@@ -8,37 +8,60 @@ export type Install = { ecosystem: Ecosystem; name: string; version?: string; ex
 /** What a command installs; `skipped` when it carries the DEP_SENTINEL_SKIP=1 prefix. */
 export type Plan = { skipped: boolean; installs: Install[] }
 
-/** A redirection (`2>&1`, `>log`, `&>all`, `<in`); a bare operator (`>`, `2>`) takes the next word as its target. */
-const REDIRECT = /^(?:\d*|&)[<>]/
-const BARE_REDIRECT = /^(?:\d*|&)[<>]+$/
+/** One piece of a shell word: a quoted run, an escaped character or plain characters. */
+const PIECE = String.raw`(?:"(?:\\[\s\S]|[^"\\])*"|'[^']*'|\\[\s\S]|[^\s"'\\;|&<>()]+)`
 
 /**
- * The shell words of a command, quotes removed; a separator (`&&`, `;`, `|`, a newline) is its own word.
- * A redirection stays one word (`2>&1`), so `commands` can drop it with its target.
+ * What a command line is read as, in this order: a heredoc with its end word (1), any other redirection
+ * with its target, a comment, what ends a simple command (2), and a word (3). A redirection and a comment
+ * are in no group, so they are dropped. `1<<2` is arithmetic, so an end word does not begin with a digit.
  */
-export function words(command: string): string[] {
-  const out: string[] = []
-  const re = /"([^"]*)"|'([^']*)'|(&&|\|\||[;|\n])|((?:\d*|&)[<>]+&?[^\s"';|&<>]*)|([^\s"';|&]+)/g
-  for (const m of command.matchAll(re)) out.push(m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5] ?? '')
+const TOKEN = String.raw`\d*<<-?(?!<)[ \t]*(?!\d)(${PIECE}+)|(?:\d+|&)?[<>]+[&|]?[ \t]*${PIECE}*|#[^\n]*|(\n|;+|&&?|\|[|&]?|[()])|(${PIECE}+)`
+
+/** A word with its quotes and backslashes removed, as bash hands it to the program. */
+function unquoted(word: string): string {
+  return word.replace(/"((?:\\[\s\S]|[^"\\])*)"|'([^']*)'|\\([\s\S])/g, (_run: string, double?: string, single?: string, escaped?: string) =>
+    double?.replace(/\\(["\\$`])/g, '$1') ?? single ?? escaped ?? '')
+}
+
+/** Where the text goes on after the heredoc bodies that begin at `from`, one for each end word. */
+function afterBodies(text: string, from: number, ends: readonly string[]): number {
+  let at = from
+  for (const end of ends) {
+    let line: string | undefined
+    while (line !== end && at < text.length) {
+      const stop = text.indexOf('\n', at)
+      const next = stop === -1 ? text.length : stop + 1
+      line = text.slice(at, next).replace(/^\t+/, '').replace(/\n$/, '')
+      at = next
+    }
+  }
+  return at
+}
+
+/** The words of each simple command of a command line. A heredoc's body is text, so it holds no command. */
+function simpleCommands(command: string): string[][] {
+  const text = command.replace(/\\\n/g, '')
+  const re = new RegExp(TOKEN, 'g')
+  const out: string[][] = [[]]
+  let ends: string[] = []
+  for (let m = re.exec(text); m !== null; m = re.exec(text)) {
+    if (m[1] !== undefined) ends.push(unquoted(m[1]))
+    if (m[3] !== undefined) out.at(-1)?.push(unquoted(m[3]))
+    if (m[2] !== undefined) out.push([])
+    if (m[2] !== '\n') continue
+    re.lastIndex = afterBodies(text, re.lastIndex, ends)
+    ends = []
+  }
   return out
 }
 
-const SEPARATOR = new Set(['&&', '||', ';', '|', '\n'])
-
-/** The simple commands of a command line, each without its leading `VAR=value` words and its redirections. */
-export function commands(command: string): { env: string[]; argv: string[] }[] {
-  const out: { env: string[]; argv: string[] }[] = [{ env: [], argv: [] }]
-  const all = words(command)
-  for (let i = 0; i < all.length; i++) {
-    const w = all[i] ?? ''
-    const cur = out[out.length - 1]
-    if (cur === undefined) break
-    if (REDIRECT.test(w)) i += BARE_REDIRECT.test(w) ? 1 : 0
-    else if (SEPARATOR.has(w)) out.push({ env: [], argv: [] })
-    else if (cur.argv.length === 0 && /^[A-Za-z_]\w*=/.test(w)) cur.env.push(w)
-    else cur.argv.push(w)
-  }
-  return out.filter(c => c.argv.length > 0)
+/** The simple commands of a command line, each without its leading `VAR=value` words. */
+function commands(command: string): { env: string[]; argv: string[] }[] {
+  return simpleCommands(command).map(all => {
+    const first = all.findIndex(w => !/^[A-Za-z_]\w*=/.test(w))
+    return first === -1 ? { env: all, argv: [] } : { env: all.slice(0, first), argv: all.slice(first) }
+  }).filter(c => c.argv.length > 0)
 }
 
 const EXACT = /^v?\d+\.\d+\.\d+([-+][\w.]+)?$/

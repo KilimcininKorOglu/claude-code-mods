@@ -42,4 +42,23 @@ describe('parse', () => {
     expect(names('npm i left-pad > log 2> err &>all <in')).toEqual(['npm:left-pad'])
     expect(names('pip install httpx >/dev/null 2>&- && npm i a &')).toEqual(['PyPI:httpx', 'npm:a'])
   })
+
+  // bash(1): a backslash and a newline join two lines, `&` ends a command, `( )` runs its list in a subshell,
+  // and quoted and plain parts that touch are one word.
+  test('splits a command as bash does: joined lines, a lone &, a subshell and a partly quoted word', () => {
+    expect(names('npm install \\\n  lodash \\\n  react')).toEqual(['npm:lodash', 'npm:react'])
+    expect(names('npm i a & npm i b')).toEqual(['npm:a', 'npm:b'])
+    expect(names('(cd web && npm i foo)')).toEqual(['npm:foo'])
+    expect(names('pip install "foo"==1.0')).toEqual(['PyPI:foo@1.0!'])
+  })
+
+  // bash(1): a word that begins with `#` starts a comment, and the lines up to a heredoc's end word are its text.
+  test('a comment and the text of a heredoc install nothing', () => {
+    expect(names('npm i foo # the lodahs one')).toEqual(['npm:foo'])
+    expect(names("cat > README.md <<'EOF'\nnpm install my-own-pkg\nEOF\nnpm i foo")).toEqual(['npm:foo'])
+    expect(names('cat <<-END >notes\n\tnpm install one\n\tEND\npip install two')).toEqual(['PyPI:two'])
+    // `<<<` hands one word over and `1<<2` is arithmetic: neither has a body.
+    expect(names('cat <<< "x"\nnpm i foo')).toEqual(['npm:foo'])
+    expect(names('echo $((1<<2))\nnpm i foo')).toEqual(['npm:foo'])
+  })
 })
