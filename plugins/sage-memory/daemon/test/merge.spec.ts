@@ -6,7 +6,7 @@ import type { ProjectRef } from '../../hooks/shared/protocol.ts'
 import { ownerOf } from '../merge.ts'
 import { canonical, projectRefs } from '../nested.ts'
 import { readMemory, selectMemories } from '../rows.ts'
-import type { Store } from '../stores.ts'
+import { serial, type Store } from '../stores.ts'
 import { cleanUp } from './support.ts'
 import { world, type World } from './world.ts'
 
@@ -144,6 +144,26 @@ describe('one project folder in two stores', () => {
     assert.equal(existsSync(oldDir), false)
     const merged = store.db.prepare("SELECT detail FROM audit_log WHERE action = 'store.merged'").all() as Array<{ detail: string }>
     assert.deepEqual(merged.map(row => JSON.parse(row.detail) as unknown), [{ from: 'repo-0000aaaa', root: w.root, copied: 1 }])
+    w.close()
+  })
+
+  test('a store with a write under way is taken in at a later request, once the write is done', async () => {
+    const w = world()
+    const note = (await w.remember({ text: 'Deploys go through staging before production.', tags: ['deploy'] })).memory
+    const oldDir = dirname(w.project.file)
+    let release = (): void => undefined
+    const gate = new Promise<void>(resolve => { release = resolve })
+    const write = serial(w.project, async () => {
+      await gate
+      return readMemory(w.project.db, note.id)?.id
+    })
+    const gitRef: ProjectRef = { key: 'repo-1111bbbb', name: 'repo', root: w.root, commonDir: `${w.root}/.git` }
+    assert.equal(readMemory(w.stores.project(gitRef).db, note.id), undefined)
+    assert.equal(existsSync(oldDir), true)
+    release()
+    assert.equal(await write, note.id, 'the write found its store open')
+    assert.equal(readMemory(w.stores.project(gitRef).db, note.id)?.text, note.text)
+    assert.equal(existsSync(oldDir), false)
     w.close()
   })
 

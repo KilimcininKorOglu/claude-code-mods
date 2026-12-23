@@ -132,7 +132,9 @@ export function createStores(dir: string): Stores {
     if (roots.get(ref.key) !== ref.root) {
       recordProject(dir, ref)
       roots.set(ref.key, ref.root)
-      mergeInto(dir, ref, projectRefs(dir), store, close)
+      const isBusy = (key: string): boolean => (open.get(key)?.pending ?? 0) > 0
+      // A store left for later is tried again at the project's next request.
+      if (mergeInto(dir, ref, projectRefs(dir), store, { isBusy, close })) roots.delete(ref.key)
       listed = { at: 0, refs: [] }
     }
     return store

@@ -96,11 +96,23 @@ export function takeIn(target: Store, file: string, from: string, to: string, no
   }
 }
 
-/** Takes every store `takenIn` names into `target` and removes their directories, each kept as a copy first. */
-export function mergeInto(dir: string, ref: ProjectRef, refs: readonly ProjectRef[], target: Store, close: (key: string) => void): void {
+/** What a merge asks of the open stores: whether one still has a write or a job under way, and to close one. */
+export type OpenStores = { isBusy: (key: string) => boolean; close: (key: string) => void }
+
+/**
+ * Takes every store `takenIn` names into `target` and removes their directories, each kept as a copy
+ * first. A store with work under way is left for a later try, because closing it would fail that work;
+ * answers whether one was left.
+ */
+export function mergeInto(dir: string, ref: ProjectRef, refs: readonly ProjectRef[], target: Store, stores: OpenStores): boolean {
+  let left = false
   for (const other of takenIn(ref, refs)) {
+    if (stores.isBusy(other.key)) {
+      left = true
+      continue
+    }
     const otherDir = projectDirOf(dir, other.key)
-    close(other.key)
+    stores.close(other.key)
     const now = new Date().toISOString()
     // The copy comes before the source is opened again, which would migrate it.
     const kept = keepCopy(dir, other.key, now)
@@ -116,4 +128,5 @@ export function mergeInto(dir: string, ref: ProjectRef, refs: readonly ProjectRe
     rmSync(otherDir, { recursive: true, force: true })
     log(`${ref.key}: took in the store ${other.key} (${other.root}) and removed it; its copy is ${kept}`)
   }
+  return left
 }
