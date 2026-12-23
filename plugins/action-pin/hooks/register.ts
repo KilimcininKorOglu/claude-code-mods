@@ -385,7 +385,8 @@ export const register: Register = on => {
       return next(e)
     }
     const r = await next({ ...e, context: [...(e.context ?? []), openNote(state.owed)] })
-    // Only a prompt that went through carried the note: one that failed beneath leaves it owed.
+    // Only a prompt that went through carried the note: one that failed or was dropped beneath leaves it owed.
+    if (r.drop !== undefined) return r
     state.owed = []
     return r
   }).catch(($, e, next) => goOn($, state, 'prompt', `the prompt step failed, ${failureText(next.error)}`, () => next(e)))
