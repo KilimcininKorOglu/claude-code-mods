@@ -204,17 +204,13 @@ async function labelOf($: EngineInterface, state: State, root: string, reference
 
 /**
  * The repository the session started in, so a session opened in a subdirectory still names its own reference
- * file bare; the session's own directory where git does not answer.
+ * file bare; the session's own directory where that is in no repository. A git that does not run throws, and the
+ * repository then counts as the session's when it holds the session's directory.
  */
 async function homeRootOf($: EngineInterface, start: string): Promise<string> {
-  try {
-    const top = await $.process.run(['git', 'rev-parse', '--show-toplevel'], { cwd: start, timeoutMs: 10_000 })
-    const root = top.stdout.trim()
-    return top.exitCode === 0 && root !== '' ? root : start
-  } catch {
-    // No git here, or the command did not run: only the session's own directory counts as its repository.
-    return start
-  }
+  const top = await $.process.run(['git', 'rev-parse', '--show-toplevel'], { cwd: start, timeoutMs: 10_000 })
+  const root = top.stdout.trim()
+  return top.exitCode === 0 && root !== '' ? root : start
 }
 
 /**

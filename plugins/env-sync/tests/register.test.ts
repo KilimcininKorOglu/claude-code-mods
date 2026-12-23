@@ -812,6 +812,17 @@ describe('env-sync', () => {
     expect(w.logs.at(-1)).toBe('the session start step failed, no implementation for command.register; no implementation for store.get')
   })
 
+  // AGENTS.md rule 8: a root lookup that fails is said once and falls back. The session started in ROOT/src, so
+  // the repository at ROOT is still its own and its reference file is named bare.
+  test('git that does not run at the session start is said, and the session own reference file stays bare', async ($, on) => {
+    const w = world(on)
+    w.gitFailsBefore.add(`${ROOT}/src`)
+    await $.session.start({ surface: null, isInteractive: true, cwd: `${ROOT}/src` })
+    expect(w.logs).toEqual(['the session start step failed, no implementation for process.run'])
+    w.gitFailsBefore.clear()
+    expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m pay' })).context).toEqual([NOTE])
+  })
+
   test('a turn end whose step fails keeps its answer and says so once', async ($, on) => {
     const w = world(on)
     on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
