@@ -359,6 +359,14 @@ describe('the message', () => {
     expect((await bash($, 'git log -1 --format=%B > msg.txt; git commit -F msg.txt')).context?.[0]).toContain('the message file msg.txt was not read')
   })
 
+  test('a commit in a repository the command does not name is still held to the rules that need no history', async ($, on) => {
+    world(on)
+    await started($)
+    await openSkill($)
+    expect((await bash($, `cd "$D" && git commit -m "fix: ${'x'.repeat(80)}"`)).deny).toContain('the skill\'s limit is 72')
+    expect((await bash($, 'cd "$D" && git commit -m "Any style"')).context?.[0]).toContain('The mod did not measure what the commit holds: the command does not say which repository it runs in.')
+  })
+
   test('a message the command does not say runs with a note', async ($, on) => {
     world(on)
     await started($)
