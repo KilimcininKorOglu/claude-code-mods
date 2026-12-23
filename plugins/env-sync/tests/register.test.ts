@@ -175,14 +175,15 @@ function world(on: On): World {
   on('tool.call', { tool: 'Bash' }, (_, e) => {
     if (w.bashFails === true) throw new Error('the command failed beneath')
     w.ran.push(e.command)
-    if (w.commitFails) return { result: 'Error: Exit code 1', text: 'Exit code 1', isError: true } as never
+    const failed = { result: 'Error: Exit code 1', text: 'Exit code 1', isError: true } as never
+    if (w.commitFails) return failed
     if (/git (init|clone)/.test(e.command)) w.notRepo = false
     if (e.command.includes('mkdir')) w.outside.clear()
     if (e.command.includes('commit')) {
       commitMoves(w)
       w.committed = true
     }
-    return { result: 'ok' } as never
+    return e.command.endsWith('&& false') ? failed : { result: 'ok' } as never
   })
   return w
 }
@@ -283,6 +284,14 @@ describe('env-sync', () => {
     w.next = 'yyy'
     w.moveLog = 'yyy pull: Fast-forward\nzzz checkout: moving from main to other\n'
     expect((await $.tool.call({ tool: 'Bash', command: 'git pull && git commit -m none; true' })).context).toBe(undefined)
+  })
+
+  // README item 1: every commit is checked, and a push or a test that fails after it leaves the commit in place.
+  test('a commit whose command fails afterwards gets its note beside the error', async ($, on) => {
+    world(on)
+    const r = await $.tool.call({ tool: 'Bash', command: 'git commit -m pay && false' })
+    expect(r.isError).toBe(true)
+    expect(r.context).toEqual([NOTE])
   })
 
   // Measured with `core.logAllRefUpdates=false`: git reflog exits 0 and prints nothing.

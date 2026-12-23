@@ -375,8 +375,12 @@ async function noteIn($: EngineInterface, state: State, made: Made): Promise<{ o
   }
 }
 
+/**
+ * The command's result with the notes of its commits. A command that failed may have committed first (`git commit
+ * && npm test`), so HEAD says it and not the exit code.
+ */
 async function afterCommit($: EngineInterface, state: State, before: Before, r: ToolCallResult): Promise<ToolCallResult> {
-  if (r.deny !== undefined || r.isError === true) return r
+  if (r.deny !== undefined) return r
   const notes: string[] = []
   const committed = await committedRoots($, state, before)
   let ok = committed.ok
