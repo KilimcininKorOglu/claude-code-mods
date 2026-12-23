@@ -201,17 +201,20 @@ const pluginName = (id: string): string => id.split('@')[0] ?? id
 
 /**
  * The consumers whose plugin is off: every `enabledPlugins` key of their name is false, and no command
- * of the session comes from them. A consumer no key names, such as a plugin loaded with `--plugin-dir`
- * or a name that is not a plugin's, is never off, and neither is a folder copy of a disabled plugin,
- * because its own command is listed.
+ * of the session comes from them. A consumer no key names is off once a command of it was listed and is no
+ * more, as after an uninstall; one that never had a command, such as a name that is not a plugin's, is never
+ * off, and neither is a folder copy of a disabled plugin, because its own command is listed. `known` holds
+ * the plugins that had a command in this session, and this call adds the ones listed now.
  */
-export function offConsumers(board: Board, enabledPlugins: unknown, commandPlugins: readonly string[]): Set<string> {
+export function offConsumers(board: Board, enabledPlugins: unknown, commandPlugins: readonly string[], known: Set<string> = new Set()): Set<string> {
   const keys = typeof enabledPlugins === 'object' && enabledPlugins !== null ? Object.entries(enabledPlugins) : []
   const live = new Set(commandPlugins.map(pluginName))
+  for (const name of live) known.add(name)
   const off = new Set<string>()
   for (const { consumer } of board.values()) {
     const own = keys.filter(([key]) => pluginName(key) === consumer)
-    if (own.length > 0 && own.every(([, on]) => on === false) && !live.has(consumer)) off.add(consumer)
+    const isOff = own.length > 0 ? own.every(([, on]) => on === false) : known.has(consumer)
+    if (isOff && !live.has(consumer)) off.add(consumer)
   }
   return off
 }

@@ -167,6 +167,13 @@ describe('board', () => {
     expect(offConsumers(board, undefined, [])).toEqual(new Set())
   })
 
+  test('the section of a plugin uninstalled in this session goes; one whose name never had a command stays', () => {
+    const board = boardOf(section({ consumer: 'gone-mod', until: 'session' }), section({ consumer: 'not-a-plugin', until: 'session' }))
+    const known = new Set<string>()
+    expect(offConsumers(board, { 'gone-mod@a': true }, ['gone-mod@a'], known)).toEqual(new Set())
+    expect(offConsumers(board, {}, [], known)).toEqual(new Set(['gone-mod']))
+  })
+
   test('cuts a line to the width', () => {
     expect(cut('abcdefghij', 40)).toBe('abcdefghij')
     expect(cut('abcdefghij', 5)).toBe('abcdefg…')

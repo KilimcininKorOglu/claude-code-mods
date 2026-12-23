@@ -52,6 +52,8 @@ export type State = {
   open: boolean
   /** Whether this session wants the pane; one wanted and not `open` waits, undrawn, for a wider terminal. */
   wanted: boolean
+  /** The plugins that had a command in this session. */
+  known: Set<string>
   /** Whether the read tool is declared; a tool once declared stays. */
   hasTool: boolean
   /** Whether the engine was asked for the fullscreen layout. */
@@ -70,7 +72,7 @@ export type State = {
 }
 
 export function emptyState(): State {
-  return { board: new Map(), stream: [], skip: 0, written: 0, open: false, wanted: false, hasTool: false, asked: false, undrawn: new Set(), told: new Set(), choice: false, dir: '', root: '', project: '' }
+  return { board: new Map(), stream: [], skip: 0, written: 0, open: false, wanted: false, known: new Set(), hasTool: false, asked: false, undrawn: new Set(), told: new Set(), choice: false, dir: '', root: '', project: '' }
 }
 
 /** Takes down every section and stream entry, because a closed sidebar keeps nothing. */
@@ -320,7 +322,7 @@ async function restoreLog($: EngineInterface, state: State): Promise<void> {
 }
 
 /**
- * Drops the standing sections of the plugins turned off since they wrote them. `/reload-plugins` keeps
+ * Drops the standing sections of the plugins turned off or uninstalled since they wrote them. `/reload-plugins` keeps
  * this module and its board when the module did not change, and a plugin that is no longer loaded never
  * clears its own section. The stream keeps their entries as history.
  */
@@ -328,7 +330,7 @@ async function dropOff($: EngineInterface, state: State): Promise<void> {
   if (state.board.size === 0) return
   const { enabledPlugins } = await $.settings.read()
   const plugins = (await $.command.list()).flatMap(c => (c.plugin === undefined ? [] : [c.plugin]))
-  if (dropConsumers(state.board, offConsumers(state.board, enabledPlugins, plugins))) $.ui.invalidate('ui.render')
+  if (dropConsumers(state.board, offConsumers(state.board, enabledPlugins, plugins, state.known))) $.ui.invalidate('ui.render')
 }
 
 /**
