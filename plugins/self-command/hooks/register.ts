@@ -102,6 +102,8 @@ export const register: Register = on => {
   on('tool.describe', { tool: /^mcp__self-command__run$/ }, async (_, e, next) => ({ ...(await next(e)), isDeferred: false }))
 
   on('tool.call', { tool: /^mcp__self-command__run$/ }, async ($, e) => {
+    // A command runs at the end of the main loop's turn and reports there, so a subagent would wait for nothing.
+    if (e.agentId !== undefined) return { deny: 'only the main conversation can run a command: name the command in your report instead' }
     const known = (await $.command.list()).map(c => c.name)
     const request = requestOf(e as Record<string, unknown>, known)
     if (typeof request === 'string') return { deny: request }

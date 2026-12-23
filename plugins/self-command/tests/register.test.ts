@@ -172,6 +172,16 @@ describe('self-command', () => {
     expect(w.ran).toHaveLength(4)
   })
 
+  test('a subagent is refused, because the command and its output belong to the main loop', async ($, on) => {
+    const w = world(on)
+    await $.session.start(start)
+    const r = await $.tool.call({ tool: 'mcp__self-command__run', command: 'reload-plugins', agentId: 'a1' } as never)
+    expect(r.deny).toContain('only the main conversation can run a command')
+    await $.turn.complete(mainEnd)
+    await settled(w)
+    expect(w.ran).toEqual([])
+  })
+
   test('a new conversation gets neither the commands nor the output the one before it asked for, and a compaction keeps both', async ($, on) => {
     const w = world(on)
     const begin = (source: 'clear' | 'resume' | 'fork' | 'compact') =>
