@@ -193,6 +193,7 @@ After a minute the sidebar section, or `/cache-warm status`, should read `last p
 
 - After its module loads or the conversation changes, the mod takes the cache lifetime as one hour or as it last was, until the next request names it. Under the 5-minute lifetime one ping can therefore go out and find the cache gone.
 - A warm ping only proves the cache was warm at that moment. A model or effort switch, an edited CLAUDE.md or a changed tool list breaks the prefix no matter the time, and your next message pays.
+- A ping always runs on the session's model, the one `/model` shows. While [plan-split](../plan-split) sends the main loop to another model, a ping keeps the session model's cache warm and not the one the main loop reads, so it costs money and saves nothing. Turn one of the two off, or choose the model you work in most with `/model`.
 - A ping's output cannot be capped; a model at high effort may think before it answers. The `last ping` part prices what the ping really billed.
 - The resume logic is covered by hook tests that raise `classic.SessionStart` with the resume fields, and by a live check of a resumed interactive session in tmux. Whether a resume keeps the whole prefix is out of the mod's hands: it re-wrote 42k of 116k tokens in one measured session and 4k in another.
 - The cold-write tally is per session and lives in memory. `/clear`, `/resume` and `/branch` empty it.
