@@ -5,7 +5,7 @@ import { isOwnSwitch, requestOf } from '../hooks/commands'
 
 tier('user')
 
-const KNOWN = ['reload-plugins', 'sage-memory', 'clear', 'model']
+const KNOWN = ['reload-plugins', 'sage-memory', 'clear', 'model', 'branch', 'teleport', 'restart', 'background', 'desktop']
 
 /**
  * `ran` holds, in order, each command the engine ran with its arguments and each prompt that entered:
@@ -59,8 +59,10 @@ describe('requests', () => {
     expect(requestOf({ command: 'sage-memory import "a  b.md"' }, KNOWN)).toEqual({ command: 'sage-memory', args: 'import "a  b.md"' })
   })
 
-  test('a command that clears, ends or swaps the session, an unknown one and none at all are refused', () => {
-    expect(requestOf({ command: 'clear' }, KNOWN)).toBe('/clear clears, ends or swaps the session, so it is not run for the model')
+  test('a command that clears, ends, moves or swaps the session, an unknown one and none at all are refused', () => {
+    for (const command of ['clear', 'branch', 'teleport', 'restart', 'background', 'desktop']) {
+      expect(requestOf({ command }, KNOWN)).toBe(`/${command} clears, ends, moves or swaps the session, so it is not run for the model`)
+    }
     expect(requestOf({ command: 'reset' }, KNOWN)).toBe('/reset is not a command of this session')
     expect(requestOf({}, KNOWN)).toBe('command is required: the command name without its slash')
   })
