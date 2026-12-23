@@ -11,7 +11,7 @@ tier('user')
  * queue. `forked` is a skill that runs as a fork: its text is computed and no line is submitted.
  * `switched` is a command that changes the conversation before it returns.
  */
-type World = { ran: string[]; logs: string[]; prompts: string[]; tools: string[]; store: Map<string, unknown>; drop?: string; queued?: () => Promise<void>; switched?: string }
+type World = { ran: string[]; logs: string[]; prompts: string[]; tools: string[]; store: Map<string, unknown>; drop?: string; queued?: () => Promise<void>; switched?: string; commands: string[]; isStoreDown?: boolean }
 
 /** What the engine does with a prompt command: it submits the typed line, and computes the text when no hook dropped it. */
 async function handPrompt($: Engine, w: World, e: CommandRunInput): Promise<void> {
@@ -21,9 +21,12 @@ async function handPrompt($: Engine, w: World, e: CommandRunInput): Promise<void
 }
 
 function world($: Engine, on: On): { w: World; clock: ReturnType<typeof mock.clock> } {
-  const w: World = { ran: [], logs: [], prompts: [], tools: [], store: new Map() }
+  const w: World = { ran: [], logs: [], prompts: [], tools: [], store: new Map(), commands: [] }
   on('tool.register', (_, e) => { w.tools.push(e.name); return { value: { tool: `mcp__slash-chain__${e.name}` } } })
-  on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
+  on('store.get', (_, e) => {
+    if (w.isStoreDown === true) throw new Error('the store is locked')
+    return { value: w.store.get(e.key) }
+  })
   on('store.set', (_, e) => {
     w.store.set(e.key, e.value)
     return { value: undefined }
@@ -33,7 +36,7 @@ function world($: Engine, on: On): { w: World; clock: ReturnType<typeof mock.clo
   on('classic.SessionStart', () => ({}))
   on('classic.Stop', () => ({}))
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
-  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('command.register', (_, e) => { w.commands.push(e.name); return { value: { command: e.name } } })
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
   on('prompt.submit', (_, e) => (w.drop === undefined ? { text: e.text } : { drop: w.drop }))
@@ -411,6 +414,17 @@ describe('slash-chain', () => {
     await $.turn.complete(turn('answer'))
     await settle(clock)
     expect(w.ran).toEqual(['tiny', 'context'])
+  })
+
+  test('a store that cannot be read at the start leaves the command, and the tool follows with the next turn', async ($, on) => {
+    const { w } = world($, on)
+    w.isStoreDown = true
+    await started($)
+    expect(w.commands).toEqual(['slash-chain'])
+    expect(w.tools).toEqual([])
+    w.isStoreDown = false
+    await $.turn.start({ text: 'x', turnId: 't1' })
+    expect(w.tools).toEqual(['fail'])
   })
 
   test('a setting another window stored applies here at the next hook that acts on it', async ($, on) => {

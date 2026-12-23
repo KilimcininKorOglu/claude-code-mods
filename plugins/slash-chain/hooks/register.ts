@@ -261,8 +261,8 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     state.isHeadless = !e.isInteractive
     const r = await next(e)
-    await readSettings($, state)
     await $.command.register({ name: COMMAND, description: 'Runs /a && /b one after another: status, stop, on, off (slash-chain)', argumentHint: '[stop | on | off]', immediate: true })
+    await readSettings($, state)
     await declareTool($, state)
     return r
   })
