@@ -29,6 +29,7 @@ function world(on: On): World {
   })
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('classic.SessionStart', () => ({}))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('prompt.submit', (_, e) => (w.drop === undefined ? { text: e.text } : { drop: w.drop }))
   on('turn.complete', (_, e) => ({ text: e.answer }))
@@ -414,6 +415,20 @@ withSidebar('a turn that ends after another window turned the mod off clears the
     'this turn max · session high | allowed low · medium · high · xhigh · max',
   ])
   expect(cleared).toEqual([{ consumer: 'effort-auto', key: 'effort' }])
+})
+
+withSidebar('a new conversation takes the last turn of the one before off the section, a compaction does not', async ($, on) => {
+  world(on)
+  const sections: { lines: { text: string }[] }[] = []
+  on('sidebar.set', (_, e) => { sections.push(e as never); return { value: true } })
+  await started($)
+  await prompt($, 'hard work')
+  await step($)
+  await turnEnds($)
+  await $.classic.SessionStart({ source: 'compact', session_id: 's1' } as never)
+  expect(sections.at(-1)?.lines[0]?.text).toBe('last turn max · session high')
+  await $.classic.SessionStart({ source: 'clear', session_id: 's2' } as never)
+  expect(sections.at(-1)?.lines[0]?.text).toBe('session high')
 })
 
 withSidebar("a store read that fails at a turn's end still frees the section for the next turn", async ($, on) => {

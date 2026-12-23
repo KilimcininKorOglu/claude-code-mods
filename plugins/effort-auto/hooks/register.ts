@@ -7,6 +7,9 @@ const LEVELS_KEY = 'levels'
 
 const USAGE = 'expects nothing (the status), on, off, or levels all | <level ...>'
 
+/** The `classic.SessionStart` sources that put another conversation in this window. */
+const NEW_CONVERSATION: readonly string[] = ['clear', 'resume', 'fork']
+
 /** A subagent started in a rated turn: that turn's level, and whether its first request was checked. */
 type Pin = { level: Level; checked: boolean }
 
@@ -195,6 +198,19 @@ export const register: Register = on => {
     const r = await next(e)
     await $.command.register({ name: 'effort-auto', description: "Run each turn at the effort its prompt needs: status, on, off, levels (effort-auto)", argumentHint: '[on | off | levels all | levels <level ...>]' })
     await readSettings($, state)
+    return r
+  })
+
+  // /clear, a resume and a fork arrive only here. The last turn belongs to the conversation left behind; a
+  // subagent of it that still runs keeps its level.
+  on('classic.SessionStart', async ($, e, next) => {
+    const r = await next(e)
+    if (e.agent_id !== undefined || !NEW_CONVERSATION.includes(e.source)) return r
+    state.rating = undefined
+    state.current = undefined
+    state.last = undefined
+    await readSettings($, state)
+    if (state.enabled && state.inSidebar) await drawLine($, state, false)
     return r
   })
 
