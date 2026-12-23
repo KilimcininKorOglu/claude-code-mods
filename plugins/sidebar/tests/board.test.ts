@@ -429,6 +429,18 @@ describe('the log', () => {
     expect(tailText('/l.log', [])).toBe('/l.log: no entry yet')
   })
 
+  test("a full log gives up the busiest mod's oldest entry, never another mod's finding or a clear line", () => {
+    const at = (consumer: string, title: string) => logLineOf({ ...kept(section({ until: 'stream', consumer, title })), at: AT })
+    const finding = at('env-sync', 'missing variable')
+    const clear = clearLineOf('dep-sentinel', 'note', AT)
+    const day = [clear, finding, ...Array.from({ length: 498 }, (_, i) => at('sage-memory', `reminder ${i}`))]
+    const after = logKept(day, at('sage-memory', 'reminder new'))
+    expect(after).toHaveLength(500)
+    expect(after.slice(0, 2)).toEqual([clear, finding])
+    expect(readLog(after.join('\n')).map(one => one.section.title)).not.toContain('reminder 0')
+    expect(readLog(after.at(-1) ?? '')[0]?.section.title).toBe('reminder new')
+  })
+
   test('a write reads the file again, so the lines another session wrote stay', async () => {
     const files = new Map<string, string>()
     const disk = memoryFs(files)

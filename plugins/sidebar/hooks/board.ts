@@ -685,9 +685,28 @@ export function logLines(text: string): string[] {
   return text.split('\n').filter(line => line.trim() !== '')
 }
 
+/** The consumer of a log line, or an empty name for a clear line and a line of another shape. */
+const writerOf = (line: string): string => (line.includes('"cleared":') ? '' : (/"consumer":"([^"]+)"/.exec(line)?.[1] ?? ''))
+
+/**
+ * The line a full file gives up: the oldest entry of the consumer that wrote the most, so a talkative mod
+ * never pushes another mod's finding out of the log. A clear line stays while an entry can go, because the
+ * entry it took down may stand in an older day's file and would come back.
+ */
+function lineToDrop(lines: readonly string[]): number {
+  const writers = lines.map(writerOf)
+  const count = new Map<string, number>()
+  for (const writer of writers) if (writer !== '') count.set(writer, (count.get(writer) ?? 0) + 1)
+  const most = Math.max(0, ...count.values())
+  const at = writers.findIndex(writer => count.get(writer) === most)
+  return at === -1 ? 0 : at
+}
+
 /** The log's own lines, newest last, cut to what one file keeps. */
 export function logKept(lines: readonly string[], line: string): string[] {
-  return [...lines, line].slice(-LOG_MAX)
+  const out = [...lines, line]
+  while (out.length > LOG_MAX) out.splice(lineToDrop(out), 1)
+  return out
 }
 
 /**
