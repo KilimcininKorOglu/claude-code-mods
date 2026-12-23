@@ -28,19 +28,21 @@ Bir cevapla ya da bir kesintiyle biten ve fork'a okuyacak yeni bir şey veren he
 1. Mod `~/.cli-tweaks/memory/<project>/MEMORY.md` dosyasını, varsa, okur.
 2. Mod `$.model.fork`'a tek bir mesaj gönderir. Fork bütün session transcript'ini görür ve aynı prompt cache'i kullanır, ancak tool'u yoktur. Mesaj mevcut dosyayı, yazma kurallarını ve cevap biçimini içerir. Yazma kuralları, template ve MIGRATION, OFFLOAD ve BULLET SPLIT notları, klasik memory-save Stop hook'unun metinleriyle kelimesi kelimesine aynıdır. Sadece turn'ü durdurmakla ilgili kısımlar çıkarılır, çünkü fork turn'ü durdurmaz. OFFLOAD notunda bir cümle fazladır: bu cümle fork'tan bir `## CRITICAL RULES` maddesini dosyanın dışına taşımamasını ister.
 3. Fork JSON ile cevap verir: eklenecek, kaldırılacak ya da değiştirilecek maddeler ve `history.md` gibi topic dosyalarına eklenecek metin.
-4. Mod cevabı uygular, sonucu kontrol eder ve dosyaları yazar.
+4. Mod cevabı uygular, sonucu kontrol eder ve dosyaları yazar. Her dosya önce aynı dizinde geçici bir adla yazılır, sonra asıl adını alır. Bu yüzden yarıda kalan bir yazma eski dosyayı bozmaz. Link olan bir dosya, link'in gösterdiği yere yazılır.
 
 Kayıt arka planda çalışır. Fork çalışırken bir sonraki prompt bekletilmez. Aynı anda sadece bir kayıt çalışır. Bir kayıt sürerken biten bir turn, bu kayıttan sonra bir kayıt daha ister.
 
 ### Yeni bir şey olmayan turn'ü atlar
 
-Son kayıttan sonra bir prompt gönderdiyseniz ya da turn'de bir ana loop tool'u çalıştıysa turn kaydedilir. Bir plugin prompt'unun (örneğin bir `task-poke` devam prompt'unun) ya da bir arka plan işinin bildiriminin başlattığı ve modelin sadece sözle cevap verdiği bir turn kaydedilmez ve hiçbir şey göstermez. Bir subagent'ın tool'ları sayılmaz, çünkü ana loop sadece beklerken bir arka plan agent'ı çalışmaya devam eder.
+Son kayıttan sonra bir prompt gönderdiyseniz ya da turn'de bir ana loop tool'u çalıştıysa turn kaydedilir. Terminalden, Remote Control'den, session'ı yöneten bir uygulamadan ya da Slack'ten gelen prompt sizin prompt'unuz sayılır. Başka bir plugin'in durdurduğu prompt sayılmaz. Bir plugin prompt'unun (örneğin bir `task-poke` devam prompt'unun) ya da bir arka plan işinin bildiriminin başlattığı ve modelin sadece sözle cevap verdiği bir turn kaydedilmez ve hiçbir şey göstermez. Bir subagent'ın tool'ları sayılmaz, çünkü ana loop sadece beklerken bir arka plan agent'ı çalışmaya devam eder.
 
 Hiçbir şey kaybolmaz: fork bütün konuşmayı okur. Bu yüzden bir sonraki kayıt atlanan turn'ü de görür. Bu kuralın kapsamadığı tek durum, böyle bir turn'den hemen sonra kapanan bir session'dır.
 
 Bu kontrol eklenmeden önce ölçüldü: iki arka plan agent'ını bekleyen bir session art arda üç devam prompt'u aldı ve her birine tek bir cümleyle cevap verdi. Her biri için bir kayıt çalıştı. Bu kayıtlardan biri MEMORY.md dosyasından beş maddeyi dışarı taşıdı.
 
-Proje adı, bir git worktree içinde de birincil repository'nin adıdır. Bu yoksa git top level dizinidir, o da yoksa session'ın başladığı dizindir. Git'e bu dizinden sorulur. Bu yüzden Bash'te çalışan bir `cd` komutu ve ondan sonraki bir yeniden yükleme adı değiştirmez.
+Proje adı, bir git worktree içinde de birincil repository'nin adıdır. Bu yoksa git top level dizinidir (bir submodule kendi adını alır), o da yoksa session'ın başladığı dizindir. Git'e bu dizinden sorulur. Bu yüzden Bash'te çalışan bir `cd` komutu ve ondan sonraki bir yeniden yükleme adı değiştirmez.
+
+Git 10 saniye içinde cevap vermezse mod bir ad tahmin etmez. Hiçbir şey yüklemez ve kaydetmez, hatayı gösterir ve sonraki yüklemede ya da kayıtta git'e yeniden sorar.
 
 ## Ne gösterir
 
@@ -57,14 +59,14 @@ Proje adı, bir git worktree içinde de birincil repository'nin adıdır. Bu yok
 - `error:` kısmı kırmızı ve mesaj varsayılan renkte,
 - `saving…`, `no change` ve saat gri.
 
-İkinci satır gri renktedir: son transcript satırı, baştaki `MEMORY.md:` olmadan. Durum satırı kaydın hangi aşamada olduğunu, ikinci satır ise kaydın ne yaptığını gösterir.
+İkinci satır gri renktedir: son olay satırı (aşağıda), baştaki `MEMORY.md:` olmadan. Durum satırı kaydın hangi aşamada olduğunu, ikinci satır ise kaydın ne yaptığını gösterir.
 
-Sidebar kapalıysa ya da yüklü değilse durum transcript'e yazılır, ama yalnızca değiştiğinde. Bir `no change` ya da `error:` durumu bir kez yazılır. Sonraki bir kayıt başka bir durumla biterse yeniden yazılır. `/clear`, resume ya da fork'tan sonraki ilk kayıt durumunu yeniden yazar. Compaction aynı transcript'te kalır, bu yüzden yeniden yazmaz. `saving…` satır yazmaz. Kendi transcript satırını (aşağıda) yazan bir kayıt da durum satırı yazmaz, çünkü o satır kaydın ne yaptığını zaten söyler:
+Sidebar kapalıysa ya da yüklü değilse durum transcript'e yazılır, ama yalnızca değiştiğinde. Bir `no change` ya da `error:` durumu bir kez yazılır. Sonraki bir kayıt başka bir durumla biterse yeniden yazılır. `/clear`, resume ya da fork'tan sonraki ilk kayıt durumunu yeniden yazar. Compaction aynı transcript'te kalır, bu yüzden yeniden yazmaz. `saving…` satır yazmaz. Kendi olay satırını yazan bir kayıt da durum satırı yazmaz, çünkü o satır kaydın ne yaptığını zaten söyler:
 
     memory-save: no change · 14:32
     memory-save: error: the fork got an API error, 529 (overloaded) · 14:40
 
-**Transcript'te bir satır.** Bir kayıt bir dosyayı değiştirdiğinde transcript'e bir satır yazılır. Bu satır modele gönderilmez:
+**Bir olay satırı.** Bir kayıt bir dosyayı değiştirdiğinde, bir şeyi atladığında ya da reddettiğinde ya da cevabı okuyamadığında bir satır yazılır. Satır sidebar'ın akışına gider. Sidebar satırı almıyorsa transcript'e yazılır. Bu satır modele gönderilmez:
 
     memory-save: MEMORY.md: 2 added, 1 removed; appended to history.md
 
@@ -79,7 +81,7 @@ Template hiçbir zaman bozulmaz. Her yüklemede (session başı, resume, `/clear
 - Eksik bir section `- None yet.` olarak eklenir.
 - Diğer her `## ` section'ı, `## Architecture & Config Facts` section'ının sonuna bir `### Unsorted: <heading>` satırı altında taşınır.
 
-Hiçbir satır silinmez. Sonraki kayıt, fork'tan sıralanmamış her maddeyi ait olduğu section'a ya da geçmişle ilgili bilgileri bir topic dosyasına taşımasını ister. Ayrıca `### Unsorted:` satırını, altı boşaldığında kaldırmasını ister. Eski dosya yanında `MEMORY.pre-migration.md` olarak saklanır (sonraki bir onarım bu kopyanın üzerine yazar). Transcript'te bir satır bunu gösterir:
+Hiçbir satır silinmez. Sonraki kayıt, fork'tan sıralanmamış her maddeyi ait olduğu section'a ya da geçmişle ilgili bilgileri bir topic dosyasına taşımasını ister. Ayrıca `### Unsorted:` satırını, altı boşaldığında kaldırmasını ister. Eski dosya yanında `MEMORY.pre-migration.md` olarak saklanır (sonraki bir onarım bu kopyanın üzerine yazar). Bir olay satırı bunu gösterir:
 
     memory-save: MEMORY.md: put into the four sections (old copy: MEMORY.pre-migration.md)
 
@@ -87,31 +89,32 @@ Sonucu template'e uymayan bir kayıt hiçbir zaman yazılmaz.
 
 ## Yazmadan önce ne kontrol edilir
 
-- Cevap tek bir JSON object'idir. Parser'ın okuyamadığı bir cevap bir sonraki turn'e bırakılır: hiçbir şey yazılmaz, cevap kanıt olarak saklanır, bir transcript satırı bunu gösterir ve durum silinir. Başka biçimdeki bir op ya da topic tek başına reddedilir ve cevabın geri kalanı yazılır. Durum reddedilenleri sayar (`+2 1 refused`), transcript satırı onları adlandırır ve sonraki kayıt fork'a neyin reddedildiğini söyler. Böylece tek bir bozuk op artık bütün kaydı kaybettirmez.
+- Cevap, `ops` ya da `topics` alanı olan tek bir JSON object'idir. Parser'ın okuyamadığı bir cevap, yarıda kesilen cevap da dahil, bir sonraki turn'e bırakılır: hiçbir şey yazılmaz, cevap kanıt olarak saklanır, bir olay satırı bunu gösterir ve durum silinir. Başka biçimdeki bir op ya da topic tek başına reddedilir ve cevabın geri kalanı yazılır. Durum reddedilenleri sayar (`+2 1 refused`), olay satırı onları adlandırır ve sonraki kayıt fork'a neyin reddedildiğini söyler. Böylece tek bir bozuk op artık bütün kaydı kaybettirmez.
+- Yeni bir madde tek satırdır. Metninde gizli bir satır sonu ya da başka bir kontrol karakteri olan bir `add` ya da `replace` tek başına reddedilir. Tab karakterine izin verilir.
 - Bir `add` op'u, dosyada zaten bulunan bir başlığın adını verir: dört section'dan biri ya da onun bir `### ` alt başlığı, büyük/küçük harf fark etmez. Madde, o başlığın kendi bloğunun sonuna eklenir. Bu yüzden bir section'a yapılan ekleme, section'ın ilk alt başlığından önce yer alır. Başlığı dosyada olmayan bir ekleme tek başına reddedilir.
-- Kaldırılan ya da değiştirilen bir satır dosyada tam olarak bulunur ya da tek bir satırdan sadece baştaki bir liste işaretiyle farklıdır. Fork her girdiyi bir madde olarak yazar, dosyada düz bir paragraf satırı olarak duran girdiyi de. Satırı dosyada olmayan bir remove ya da replace atlanır ve diğer op'lar yazılır. Durum atlananları sayar (`+1 1 skipped`), transcript satırı onları adlandırır ve sonraki kayıt fork'tan böyle bir satırı markup'ıyla birlikte tam olarak kopyalamasını ister. Daha önce yanlış alıntılanmış bir satır (örneğin fork bir satırın çevresine `**` eklemişse) bütün kaydı durduruyordu.
-- Bir topic dosyasının adı küçük harflidir, `.md` ile biter, dizin kısmı içermez ve `memory.md` değildir.
+- Kaldırılan ya da değiştirilen bir satır dosyada tam olarak bulunur ya da tek bir satırdan sadece baştaki bir liste işaretiyle farklıdır. Fork her girdiyi bir madde olarak yazar, dosyada düz bir paragraf satırı olarak duran girdiyi de. Satırı dosyada olmayan bir remove ya da replace atlanır ve diğer op'lar yazılır. Durum atlananları sayar (`+1 1 skipped`), olay satırı onları adlandırır ve sonraki kayıt fork'tan böyle bir satırı markup'ıyla birlikte tam olarak kopyalamasını ister. Daha önce yanlış alıntılanmış bir satır (örneğin fork bir satırın çevresine `**` eklemişse) bütün kaydı durduruyordu.
+- Bir topic dosyasının adı küçük harflidir, `.md` ile biter, dizin kısmı içermez ve en fazla 100 karakterdir. Ad `memory.md` ya da eski kopyanın adı (`memory.pre-migration.md`) olamaz.
 - Sonuç dört section'ı sırayla içerir, 200 satırdan ve 50000 karakterden azdır.
   - Zaten bir sınırda ya da sınırın üstünde olan bir dosya (örneğin bu kontroller eklenmeden önce yazılmış bir dosya) bu kuralın istisnasıdır: dosyayı iki ölçüde de küçülten bir kayıt yazılır. Böylece her kayıt başarısız olmak yerine dosya adım adım sınırların altına iner.
-  - Bir sınırı aşan bir sonuç da kaybolmaz: eklemeler ve topic append'leri çıkarılır, sadece kaldırmalar yazılır ve çıkarılan kısım reddedilmiş sayılır.
+  - Bir sınırı aşan bir sonuç da kaybolmaz: eklemeler çıkarılır, topic append'leri dahil geri kalan her şey yazılır ve çıkarılan kısım reddedilmiş sayılır. Aynı cevabın kaldırdığı bir maddenin eklenmesi çıkarılmaz, çünkü bu ekleme maddeyi sadece başka bir section'a taşır.
   - Başlığı ya da dört `## ` section satırından birini kaldıracak bir remove ya da replace tek başına reddedilir. Böylece template bozulamaz. Bir `### ` alt başlığı ise kaldırılabilir.
 - Dosya 160 satıra ya da 42000 karaktere ulaştığında fork'a bu kaydın kaç satır ve karakter kaldırması gerektiği söylenir. Bir sınırın üstünde not, kaydı sadece küçültmeye yönelik bir kayda çevirir: yeni madde eklenmez, girdiler sadece bir topic dosyasına taşınır.
 - Bu not altında çalışan bir kayıt bir `## CRITICAL RULES` maddesini kaldırmaz. Böyle bir remove tek başına reddedilir ve fork'tan maddeyi bunun yerine bir replace op'u ile kısaltması istenir.
 
-  160 satırın ve 42000 karakterin altındaki bir kayıt bir CRITICAL RULES maddesini kaldırabilir, çünkü fork bu durumda maddeyi sadece konuşma kuralın artık geçerli olmadığını gösterdiğinde kaldırır. Kaldırılan madde `history.md` dosyasına `## Retired CRITICAL RULES` başlığı altında yazılır. Transcript satırı maddeyi adlandırır (`retired from CRITICAL RULES, kept in history.md: ...`) ve durum sarıya döner (`1 rule(s) retired`). Böylece fork'un yanlışlıkla kaldırdığı bir kuralı geri koyabilirsiniz.
+  160 satırın ve 42000 karakterin altındaki bir kayıt bir CRITICAL RULES maddesini kaldırabilir, çünkü fork bu durumda maddeyi sadece konuşma kuralın artık geçerli olmadığını gösterdiğinde kaldırır. Kaldırılan madde `history.md` dosyasına `## Retired CRITICAL RULES` başlığı altında yazılır. Olay satırı maddeyi adlandırır (`retired from CRITICAL RULES, kept in history.md: ...`) ve durum sarıya döner (`1 rule(s) retired`). Böylece fork'un yanlışlıkla kaldırdığı bir kuralı geri koyabilirsiniz.
 
   Bu kontrol eklenmeden önce ölçüldü: 160 satırlık bir projede kullanıcının seçtiği bir kural kayboldu, çünkü OFFLOAD notu fork'a dışarı taşınacak maddeleri seçtirdi.
-- Hiçbir yeni madde 600 karakterden uzun değildir. Maddesi daha uzun olan bir `add` ya da `replace` tek başına reddedilir: diğer op'lar yazılır, durum reddedileni sayar (`+1 1 refused`), transcript satırı onu adlandırır ve sonraki kayıt fork'tan böyle bir maddeyi bölmesini ya da ayrıntısını bir topic dosyasına taşımasını ister.
+- Hiçbir yeni madde 600 karakterden uzun değildir. Maddesi daha uzun olan bir `add` ya da `replace` tek başına reddedilir: diğer op'lar yazılır, durum reddedileni sayar (`+1 1 refused`), olay satırı onu adlandırır ve sonraki kayıt fork'tan böyle bir maddeyi bölmesini ya da ayrıntısını bir topic dosyasına taşımasını ister.
 - Fork çalışırken `MEMORY.md` değişmedi.
 
 İki durumda hiçbir şey yazılmaz ve kaydın durumu bir hata gösterir:
 
-- Fork okunacak bir metin döndürmedi: henüz fork edilecek bir şey yok, status ve türüyle bir API hatası, metin içermeyen bir cevap ya da kesilen bir çağrı.
+- Fork okunacak bir metin döndürmedi: status ve türüyle bir API hatası, metin içermeyen bir cevap ya da kesilen bir çağrı.
 - Fork çalışırken `MEMORY.md` değişti.
 
 Cevaptaki JSON object'i, son `}` işaretinden geriye doğru, adlandırılmış alanlardan oluşan bir object açan ve parse edilebilen ilk `{` işaretine kadar okunur. JSON'dan önce bir cümle yazan bir cevap da okunur. Cümlesi kendi süslü parantezlerini içeren bir cevap da okunur, örneğin bir `{ tool: 'Edit' }` matcher'ı.
 
-Bu biçimde bir JSON object'i içermeyen bir cevap, memory dizinindeki `memory-save.failed-reply.txt` dosyasına yazılır. Bir transcript satırı nedeni ve output token sayısını gösterir:
+Bu biçimde bir JSON object'i içermeyen bir cevap, memory dizinindeki `memory-save.failed-reply.txt` dosyasına yazılır. Bir olay satırı nedeni ve output token sayısını gösterir:
 
     memory-save: MEMORY.md: this turn's reply was not read (reply is not valid JSON (JSON Parse error: Expected '}')); 1840 output tokens, kept in memory-save.failed-reply.txt
 
@@ -140,15 +143,15 @@ Modun bir komutu yoktur. Kayıtları durdurmak için modu devre dışı bırakı
 
 `claude plugin validate` ile doğrulandı:
 
-    ❯ ./register.ts hooks: session.start, classic.SessionStart, prompt.submit, tool.call, turn.complete
-    ❯ ./register.ts calls: $.clock.after, $.clock.now (via report), $.env.get (via locate), $.fs.exists (via readFile), $.fs.list (via memoryContext), $.fs.read (via readFile), $.fs.write (via ask, save, templated, writeTopics), $.model.fork (via ask), $.process.run (via git), $.session.root (via locate), $.sidebar.clear (via clearReport), $.sidebar.set (via report), $.ui.log (via ask, git, logChange, logEvent)
+    ❯ ./register.ts hooks: classic.SessionStart, prompt.submit, tool.call, turn.complete
+    ❯ ./register.ts calls: $.clock.after (via later), $.clock.now (via report), $.env.get (via locate), $.fs.exists (via readFile, writeWhole), $.fs.list (via memoryContext), $.fs.read (via readFile), $.fs.remove (via writeWhole), $.fs.rename (via writeWhole), $.fs.stat (via writeWhole), $.fs.write (via writeWhole), $.model.fork (via ask), $.process.run (via git), $.session.root (via locate), $.sidebar.clear (via clearReport), $.sidebar.set (via report, toStream), $.ui.log (via ask, later, logChange, logEvent)
     ❯ ./register.ts env writes: nothing
     ❯ ./register.ts env reads: HOME
 
 Reach L2: mod dosya yazar, git çalıştırır ve Claude'a bir fork mesajı gönderir.
 
     1. Okur:         HOME; ~/.cli-tweaks/memory/<project>/ altındaki MEMORY.md'yi, topic dosyalarını ve dizin listesini; fork ile session transcript'ini; her prompt'un kaynağını ve bir ana loop tool'unun çalışıp çalışmadığını (prompt metnini ve tool input'unu hiçbir zaman okumaz)
-    2. Çalıştırır:   projeyi adlandırmak için her session'da iki kez git rev-parse; her ana loop turn'ü için tool'suz bir $.model.fork
+    2. Çalıştırır:   projeyi adlandırmak için her session'da bir ya da iki kez git rev-parse; her kayıt için tool'suz bir $.model.fork
     3. Gönderir:     MEMORY.md dosyasını session başında, resume sırasında, /clear ve compaction'da session context'i olarak; fork mesajını (yazma kuralları ve mevcut MEMORY.md) session'ın transcript'inin üstüne, session'ın kendi API client'ına
     4. Saklar:       ~/.cli-tweaks/memory/<project>/ altında MEMORY.md, MEMORY.pre-migration.md, topic dosyalarını ve okunamayan son fork cevabını (memory-save.failed-reply.txt)
     5. Düşman girdi: fork'un cevabı güvenilmez bir metindir; sadece belgelenmiş JSON biçimi uygulanır, topic dosyalarının adları kontrol edilir ve sonuç yazılmadan önce her kontrolden geçmek zorundadır
@@ -157,9 +160,13 @@ Reach L2: mod dosya yazar, git çalıştırır ve Claude'a bir fork mesajı gön
 
 - Fork'un tool'u yoktur. Fork sadece transcript'i ve mevcut dosyayı bilir.
 - Session ortasında yüklenen bir mod (`/reload-plugins`, bir enable) memory'yi bir sonraki `/clear`, compaction ya da session'da yükler.
-- Her ana loop turn'ü bir fork gerektirir: transcript cache read olarak, mevcut dosya ve kurallar input olarak, cevap output olarak sayılır.
+- Her kayıt bir fork gerektirir: transcript cache read olarak, mevcut dosya ve kurallar input olarak, cevap output olarak sayılır.
 - Başarısız bir kayıt yeniden denenmez. Bir sonraki turn yeniden kaydeder.
-- Bir fork metin olmadan dönebilir: konuşmanın ilk cevabından önce, bir API hatasında ya da bir abort ile kesildiğinde. Bu durumda durum satırı nedeni gösterir.
+- Bir fork metin olmadan dönebilir: bir API hatasında ya da bir abort ile kesildiğinde. Bu durumda durum satırı nedeni gösterir.
+- `claude -p` ile çalışan bir komut memory'yi yükler ama hiçbir şey kaydetmez, çünkü fork başlamadan biter.
+- Bir turn sürerken gönderdiğiniz bir prompt fazladan bir kayda neden olabilir. Mod, prompt'un o turn'e mi katıldığını yoksa kendi turn'ünü mü başlattığını göremez.
+- Memory sadece projenin adıyla bulunur. Aynı adı taşıyan iki repository tek bir memory'yi paylaşır.
+- `## ` ile başlayan bir satır, bir kod bloğunun içinde de section olarak okunur.
 
 ## Geliştirme
 
