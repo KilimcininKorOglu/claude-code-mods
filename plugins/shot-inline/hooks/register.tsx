@@ -15,6 +15,9 @@ const SCREENSHOT_TOOL = /^mcp__(plugin_playwright_)?playwright__browser_take_scr
 /** `$.fs.read` refuses a larger file, so a larger PNG is measured with sips. */
 const MAX_READ_BYTES = 4 * 1024 * 1024
 
+/** How far a file's time may lie before the command that wrote it: some file systems keep whole seconds. */
+const MTIME_SLACK_MS = 1000
+
 /** The newest pictures kept; an older row draws without its picture. */
 const MAX_SHOTS = 200
 
@@ -74,11 +77,11 @@ async function pngCopy($: EngineInterface, path: string, mtimeMs: number): Promi
   return out
 }
 
-/** The picture for an image file, or undefined when the path is not a file. */
-async function prepare($: EngineInterface, path: string): Promise<Shot | undefined> {
+/** The picture for an image file, or undefined when the path is not a file or was last written before `since`. */
+async function prepare($: EngineInterface, path: string, since: number): Promise<Shot | undefined> {
   if (!(await $.fs.exists(path))) return undefined
   const st = await $.fs.stat(path)
-  if (st.kind !== 'file') return undefined
+  if (st.kind !== 'file' || st.mtimeMs < since) return undefined
   const size = await measure($, path, st.size ?? 0)
   const png = isPng(path) ? path : await pngCopy($, path, st.mtimeMs)
   return { png, size, source: path, stamp: st.mtimeMs }
@@ -121,12 +124,12 @@ async function gridFor($: EngineInterface, state: State, id: string, shot: Shot,
 
 /**
  * Keeps the picture for a tool row and redraws the rows. A relative path is read against `base`: the
- * directory the tool itself ran in.
+ * directory the tool itself ran in. A file last written before `since` is passed over.
  */
-async function remember($: EngineInterface, state: State, id: string, paths: readonly string[], base: string): Promise<void> {
+async function remember($: EngineInterface, state: State, id: string, paths: readonly string[], base: string, since = 0): Promise<void> {
   try {
     for (const path of paths) {
-      const shot = await prepare($, absolute(path, base))
+      const shot = await prepare($, absolute(path, base), since)
       if (shot === undefined) continue
       state.shots.set(id, shot)
       if (state.shots.size > MAX_SHOTS) {
@@ -207,11 +210,14 @@ export const register: Register = on => {
   })
 
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
+    const paths = commandImagePaths(e.command)
+    if (paths.length === 0) return next(e)
+    // The model sees no picture a command only names (`ls`, `rm`, `git add`), so one the command wrote is drawn.
+    const startedAt = await $.clock.now()
     const r = await next(e)
-    const paths = answered(r) ? commandImagePaths(e.command) : []
-    if (paths.length === 0 || !(await readSettings($, state))) return r
+    if (!answered(r) || !(await readSettings($, state))) return r
     // A Bash command runs where its shell stands, which a `cd` moves, so its paths read against that.
-    await remember($, state, e.tool_use_id, paths, await $.session.cwd())
+    await remember($, state, e.tool_use_id, paths, await $.session.cwd(), startedAt - MTIME_SLACK_MS)
     return r
   })
 

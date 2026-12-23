@@ -1,4 +1,4 @@
-import { describe, expect, test, tier, type Engine } from 'claude-code/testing'
+import { describe, expect, mock, test, tier, type Engine } from 'claude-code/testing'
 import type { CommandRunInput, On, RenderPropsOf } from 'claude-code'
 
 tier('user')
@@ -38,13 +38,17 @@ function bmp24(width: number, height: number): string {
  * Files on a fake disk, the commands run, the lines logged, and the store every window shares, which a
  * test writes as another window.
  */
-type World = { files: Map<string, { base64: string; size: number }>; argv: string[]; logs: string[]; failNext: boolean; reads: string[]; cwd: string; store: Map<string, unknown> }
+type World = { files: Map<string, { base64: string; size: number; mtimeMs?: number }>; argv: string[]; clock: ReturnType<typeof mock.clock>; logs: string[]; failNext: boolean; reads: string[]; cwd: string; store: Map<string, unknown> }
+
+/** The time in every test world. */
+const NOW = 1_800_000_000_000
 
 /** The picture is drawn as pixels when the terminal takes the kitty graphics protocol. */
 function world(on: On, graphics = true): World {
   const w: World = {
     files: new Map([[`${ROOT}/.playwright-mcp/shot.png`, { base64: pngHead(1200, 1047), size: 19541 }], [`${ROOT}/photo.jpg`, { base64: '', size: 5000 }]]),
     argv: [],
+    clock: mock.clock(on, { now: NOW }),
     logs: [],
     failNext: false,
     reads: [],
@@ -65,7 +69,7 @@ function world(on: On, graphics = true): World {
   const env: Record<string, string> = { TMPDIR: '/tmp/t/', KITTY_WINDOW_ID: '3', TERM: graphics ? 'xterm-kitty' : 'xterm-256color' }
   on('env.get', (_, e) => ({ value: env[e.name] }))
   on('fs.exists', (_, e) => ({ value: w.files.has(e.path) }))
-  on('fs.stat', (_, e) => ({ value: { kind: 'file' as const, size: w.files.get(e.path)?.size ?? 0, mtimeMs: 7, isLink: false } }))
+  on('fs.stat', (_, e) => ({ value: { kind: 'file' as const, size: w.files.get(e.path)?.size ?? 0, mtimeMs: w.files.get(e.path)?.mtimeMs ?? NOW - 60_000, isLink: false } }))
   on('fs.read', (_, e) => {
     w.reads.push(e.path)
     return { value: { base64: w.files.get(e.path)?.base64 ?? '' } } as never
@@ -127,7 +131,7 @@ describe('shot-inline', () => {
     await $.tool.call({ tool: 'Bash', command: 'rm gone.png', tool_use_id: 't4' } as never)
     expect(await (await row($, 't4')).find({ type: 'Image' })).toBe(undefined)
     w.failNext = true
-    w.files.set(`${ROOT}/b.jpg`, { base64: '', size: 9 })
+    w.files.set(`${ROOT}/b.jpg`, { base64: '', size: 9, mtimeMs: NOW + 5 })
     await $.tool.call({ tool: 'Bash', command: 'cp a b.jpg', tool_use_id: 't5' } as never)
     await $.tool.call({ tool: 'Bash', command: 'cp a b.jpg', tool_use_id: 't6' } as never)
     expect(w.logs).toEqual(['a picture was not drawn: sips failed: sips: not found'])
@@ -135,6 +139,16 @@ describe('shot-inline', () => {
     await $.tool.call({ tool: 'Read', file_path: `${ROOT}/.playwright-mcp/shot.png`, tool_use_id: 't7' } as never)
     expect(await (await row($, 't7')).find({ type: 'Image' })).toBe(undefined)
     expect((await $.command.run(run('x'))).text).toBe('expects nothing (the status), on, off, or glyphs half | quadrant')
+  })
+
+  test('a Bash command draws the picture it wrote, not one it only names', async ($, on) => {
+    const w = world(on)
+    w.files.set(`${ROOT}/new.png`, { base64: pngHead(16, 16), size: 90, mtimeMs: NOW + 40 })
+    await started($)
+    await $.tool.call({ tool: 'Bash', command: 'ls -l .playwright-mcp/shot.png', tool_use_id: 'b1' } as never)
+    expect(await (await row($, 'b1')).find({ type: 'Image' })).toBe(undefined)
+    await $.tool.call({ tool: 'Bash', command: 'screencapture new.png; ls .playwright-mcp/shot.png', tool_use_id: 'b2' } as never)
+    expect((await (await row($, 'b2')).find({ type: 'Image' }))?.props.alt).toBe(`picture: ${ROOT}/new.png`)
   })
 
   test('a terminal without the kitty protocol draws the picture as quadrant cells, made once per box', async ($, on) => {
