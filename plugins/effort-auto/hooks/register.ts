@@ -13,9 +13,8 @@ type Pin = { level: Level; checked: boolean }
 /**
  * The on/off setting and the allowed levels as the store held them at the last read, the rating of the
  * person's last prompt, the effort of the running and of the last ended main-loop turn, the session's
- * effort as the last main-loop request carried it, whether the sidebar holds the section now, the model
- * of the last main-loop request, unknown until the first one, and the level of each subagent a rated
- * turn started.
+ * effort as the last main-loop request carried it, whether the sidebar holds the section now, and the
+ * level of each subagent a rated turn started.
  */
 type State = {
   enabled: boolean
@@ -25,7 +24,6 @@ type State = {
   last?: TurnEffort
   session?: string | number
   inSidebar: boolean
-  model?: string
   pins: Map<string, Pin>
 }
 
@@ -193,13 +191,13 @@ export const register: Register = on => {
 
   // Only the person's own prompt, typed while the session is idle, is rated: a prompt typed over a running
   // turn, a task notification or a plugin's prompt leaves the next turn at the session's effort. So is a
-  // prompt of a session whose model would lose its cache, as the last main-loop request named it. Every
-  // prompt reads the settings, so the turn it starts runs as the store says; turn.step, which runs at each
-  // model request, does not read the store.
+  // prompt of a session whose model, asked at each prompt because /model changes it, would lose its cache.
+  // Every prompt reads the settings, so the turn it starts runs as the store says; turn.step, which runs at
+  // each model request, does not read the store.
   on('prompt.submit', async ($, e, next) => {
     await readSettings($, state)
     const typed = e.origin.kind === 'composer' || e.origin.kind === 'bridge'
-    const cacheSafe = state.model === undefined || keepsCacheAcrossEffort(state.model)
+    const cacheSafe = keepsCacheAcrossEffort(await $.session.model())
     // A fresh prompt's rating replaces the last one, so a prompt that is not rated (a notification, a
     // prompt on a cache-losing model) clears a rating a dropped prompt left behind. A prompt over a
     // running turn keeps it, because that turn's requests read it.
@@ -216,7 +214,6 @@ export const register: Register = on => {
   on('turn.step', async function* ($, e, next) {
     if (!state.enabled) return yield* next(e)
     if (e.agentId !== undefined) return yield* next(subagentStep(state, e, e.agentId))
-    state.model = e.model
     state.session = e.effort
     const rating = keepsCacheAcrossEffort(e.model) ? state.rating : undefined
     if (state.current === undefined) {

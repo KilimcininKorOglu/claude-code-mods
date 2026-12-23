@@ -14,12 +14,13 @@ const USAGE = { input_tokens: 90, output_tokens: 2, cache_read_input_tokens: 0, 
 /**
  * `reply` is the rater's answer, or null for a rater that fails; `asked` holds each rating request;
  * `sent` holds the effort each model request went out with; `logs` holds the transcript lines; `store`
- * is the store every window shares, which a test writes as another window.
+ * is the store every window shares, which a test writes as another window; `model` is the session's model.
  */
-type World = { reply: string | null; refused: boolean; drop?: string; storeFails: boolean; asked: { model: string; effort?: string; system?: string; prompt: string }[]; sent: (string | number | undefined)[]; logs: string[]; store: Map<string, unknown> }
+type World = { model: string; reply: string | null; refused: boolean; drop?: string; storeFails: boolean; asked: { model: string; effort?: string; system?: string; prompt: string }[]; sent: (string | number | undefined)[]; logs: string[]; store: Map<string, unknown> }
 
 function world(on: On): World {
-  const w: World = { reply: 'max', refused: false, storeFails: false, asked: [], sent: [], logs: [], store: new Map() }
+  const w: World = { model: 'claude-opus-5-5', reply: 'max', refused: false, storeFails: false, asked: [], sent: [], logs: [], store: new Map() }
+  on('session.model', () => ({ value: w.model }))
   on('store.get', (_, e) => (w.storeFails ? { deny: 'the store cannot be read' } as never : { value: w.store.get(e.key) }))
   on('store.set', (_, e) => {
     w.store.set(e.key, e.value)
@@ -290,6 +291,21 @@ describe('effort-auto', () => {
     await prompt($, 'task done', 'task-notification')
     await step($)
     expect(w.sent).toEqual(['high'])
+  })
+
+  test('the first prompt on a model that would lose its cache is not rated, and the first one after /model names a safe model is', async ($, on) => {
+    const w = world(on)
+    w.model = 'claude-sonnet-5'
+    await started($)
+    await prompt($, 'hard work')
+    await step($, 'claude-sonnet-5')
+    await turnEnds($)
+    expect(w.asked).toEqual([])
+    w.model = 'claude-opus-5-6'
+    await prompt($, 'hard work')
+    await step($, 'claude-opus-5-6')
+    expect(w.asked).toHaveLength(1)
+    expect(w.sent).toEqual(['high', 'max'])
   })
 })
 
