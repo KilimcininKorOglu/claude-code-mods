@@ -10,9 +10,10 @@ const KNOWN = ['reload-plugins', 'sage-memory', 'clear', 'model', 'branch', 'tel
 /**
  * `ran` holds, in order, each command the engine ran with its arguments and each prompt that entered:
  * `prompt <text>` for one sent as the person's own words, `plain <text>` for one with the plugin frame.
- * `failing` names a command the engine refuses; `drop` makes the engine drop every prompt with that reason.
+ * `failing` names a command the engine refuses; `drop` makes the engine drop every prompt with that reason;
+ * `held` keeps every command from ending until it settles.
  */
-type World = { clock: MockClock; ran: string[]; tools: string[]; logs: string[]; failing?: string; drop?: string }
+type World = { clock: MockClock; ran: string[]; tools: string[]; logs: string[]; failing?: string; drop?: string; held?: Promise<void> }
 
 function world(on: On): World {
   const w: World = { clock: mock.clock(on), ran: [], tools: [], logs: [] }
@@ -22,9 +23,10 @@ function world(on: On): World {
     return { value: { tool: `mcp__self-command__${e.name}` } }
   })
   on('command.list', () => ({ value: KNOWN.map(name => ({ name, description: name, source: 'builtin' as const })) }))
-  on('command.run', (_, e) => {
+  on('command.run', async (_, e) => {
     if (e.command === w.failing) throw new Error('the command failed')
     w.ran.push(`${e.command} ${e.args}`.trim())
+    await w.held
     return e.command === 'reload-plugins' ? { text: 'Reloaded: 12 plugins' } : {}
   })
   on('prompt.submit', (_, e) => {
@@ -45,6 +47,11 @@ function world(on: On): World {
 
 const start = { surface: null, isInteractive: true, cwd: '/repo' } as const
 const mainEnd = { answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as const
+
+/** Lets the work a timer started come to its end. */
+async function settled(w: World): Promise<void> {
+  for (let i = 0; i < 20; i++) await w.clock.advance(1)
+}
 
 describe('requests', () => {
   test('a name loses its slash, and one written with its arguments is split when args is left out', () => {
@@ -162,5 +169,22 @@ describe('self-command', () => {
     await $.turn.complete(mainEnd)
     await w.clock.settle()
     expect(w.ran).toHaveLength(4)
+  })
+
+  test('a command queued while another still runs waits for it, so their runs never overlap', async ($, on) => {
+    const w = world(on)
+    let release = (): void => undefined
+    w.held = new Promise(resolve => (release = resolve))
+    await $.session.start(start)
+    await $.tool.call({ tool: 'mcp__self-command__run', command: 'sage-memory', args: 'triage' })
+    await $.turn.complete(mainEnd)
+    await w.clock.advance(0)
+    await $.tool.call({ tool: 'mcp__self-command__run', command: 'reload-plugins' })
+    await $.turn.complete({ ...mainEnd, turnId: 't2' })
+    await w.clock.advance(0)
+    expect(w.ran).toEqual(['sage-memory triage'])
+    release()
+    await settled(w)
+    expect(w.ran.filter(line => !line.startsWith('prompt'))).toEqual(['sage-memory triage', 'reload-plugins'])
   })
 })

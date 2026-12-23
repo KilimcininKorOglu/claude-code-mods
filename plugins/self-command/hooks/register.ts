@@ -1,8 +1,14 @@
 import type { EngineInterface, Register } from 'claude-code'
 import { INPUT_SCHEMA, isOwnSwitch, queuedText, reportText, requestOf, TOOL_DESCRIPTION, TOOL_NAME, type Request } from './commands'
 
-/** The command the mod is running now, so the PreModelSwitch hook knows a switch is its own. */
-type State = { running?: Request }
+type State = {
+  /** The commands the model asked for that have not started. */
+  queue: Request[]
+  /** The command the mod is running now, so the PreModelSwitch hook knows a switch is its own. */
+  running?: Request
+  /** Whether a timer works through the queue, so two turns' commands never run at once. */
+  isWorking: boolean
+}
 
 const messageOf = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
@@ -38,21 +44,21 @@ async function runAndReport($: EngineInterface, state: State, request: Request):
  * timer to the hook that set it and refuses a command from one a tool.call hook set ("run it from a later
  * event (turn.complete)"), so the tool only queues.
  */
-function runQueued($: EngineInterface, state: State, queue: Request[]): void {
-  if (queue.length === 0) return
-  const requests = queue.splice(0)
+function runQueued($: EngineInterface, state: State): void {
+  if (state.isWorking || state.queue.length === 0) return
+  state.isWorking = true
   $.clock.after(0, async () => {
-    for (const request of requests) await runAndReport($, state, request)
+    for (let request = state.queue.shift(); request !== undefined; request = state.queue.shift()) await runAndReport($, state, request)
+    state.isWorking = false
   })
 }
 
 export const register: Register = on => {
-  const queue: Request[] = []
-  const state: State = {}
+  const state: State = { queue: [], isWorking: false }
 
   on('turn.complete', async ($, e, next) => {
     const r = await next(e)
-    if (e.agentId === undefined) runQueued($, state, queue)
+    if (e.agentId === undefined) runQueued($, state)
     return r
   })
 
@@ -78,7 +84,7 @@ export const register: Register = on => {
     const known = (await $.command.list()).map(c => c.name)
     const request = requestOf(e as Record<string, unknown>, known)
     if (typeof request === 'string') return { deny: request }
-    queue.push(request)
+    state.queue.push(request)
     return { result: queuedText(request) }
   })
 }
