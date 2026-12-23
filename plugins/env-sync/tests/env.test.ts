@@ -17,6 +17,13 @@ describe('env reads', () => {
     expect(lineReads('import.meta.env.SITE_KEY; process.env.BASE_URL')).toEqual(expect.arrayContaining(['SITE_KEY', 'BASE_URL']))
   })
 
+  // environ(7), the Windows variables (a real finding named COMPUTERNAME) and GitHub's "Default environment
+  // variables". GITHUB_TOKEN is not among them: a workflow passes it, and an app that reads it documents it.
+  test('a variable the OS or the CI sets is no env read, and one that only looks like it is', () => {
+    expect(lineReads('env::var("COMPUTERNAME"); os.Getenv("USERPROFILE"); os.getenv("LC_ALL"); process.env.GITHUB_SHA; process.env.RUNNER_TEMP')).toEqual([])
+    expect(lineReads('process.env.GITHUB_TOKEN; process.env.TZ')).toEqual(['GITHUB_TOKEN', 'TZ'])
+  })
+
   test('reads every language form and skips system and request names', () => {
     const lines = [
       'const a = process.env.STRIPE_KEY; const b = process.env["DB_URL"]; import.meta.env.VITE_API',
