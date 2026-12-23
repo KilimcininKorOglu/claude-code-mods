@@ -243,13 +243,14 @@ export const register: Register = on => {
   on('turn.step', async function* ($, e, next) {
     if (!state.enabled) return yield* next(e)
     if (e.agentId !== undefined) return yield* next(subagentStep(state, e, e.agentId))
-    state.session = e.effort
     const rating = keepsCacheAcrossEffort(e.model) ? state.rating : undefined
     if (state.current === undefined) {
+      state.session = e.effort
       state.current = rating === undefined ? { rated: false, value: e.effort } : { rated: true, level: rating.level, named: rating.named }
       await drawLine($, state, rating !== undefined)
     }
-    return yield* next(rating === undefined ? e : { ...e, effort: rating.level })
+    // A later request at another effort: a skill the model ran names its own, and keeps it.
+    return yield* next(rating === undefined || e.effort !== state.session ? e : { ...e, effort: rating.level })
   })
 
   // A subagent started while a rated turn runs, directly or by one of its subagents, takes that level.

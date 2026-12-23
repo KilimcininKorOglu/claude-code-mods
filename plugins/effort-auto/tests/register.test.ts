@@ -441,6 +441,20 @@ withSidebar('off takes down a section drawn before a hooks reload', async ($, on
   expect(cleared).toEqual([{ consumer: 'effort-auto', key: 'effort' }])
 })
 
+withSidebar('a skill the model runs in a rated turn keeps its own effort, which is not read as the session\'s', async ($, on) => {
+  const w = world(on)
+  const sections: { lines: { text: string }[] }[] = []
+  on('sidebar.set', (_, e) => { sections.push(e as never); return { value: true } })
+  await started($)
+  await prompt($, 'hard work')
+  await step($)
+  // The skill's definition says `effort: low`: the engine sends the rest of the turn at that effort.
+  await step($, 'claude-opus-5-5', undefined, 'low')
+  await turnEnds($)
+  expect(w.sent).toEqual(['max', 'low'])
+  expect(sections.at(-1)?.lines[0]?.text).toBe('last turn max · session high')
+})
+
 withSidebar("a store read that fails at a turn's end still frees the section for the next turn", async ($, on) => {
   const w = world(on)
   const sections: { lines: { text: string }[] }[] = []
