@@ -79,20 +79,22 @@ async function countUse($: EngineInterface, state: State, text: string): Promise
   await saveCounts($, state, record(stored, text, await $.clock.now()))
 }
 
+/** What the press is, in words for the engine, so the turn it starts counts as the person's own. */
+const CONSENT = 'The person pressed this prompt in the band above the prompt box'
+
 /**
  * Sends a pressed prompt as the person's own words (`asUser`), so the model reads the text alone, without
- * the `The prompt-deck plugin sent a message:` frame. It waits for the session to be idle, so it goes out
- * from a timer, which outlives the press's dispatch. A dropped or failed submit is logged.
+ * the `The prompt-deck plugin sent a message:` frame. The engine takes the consent only from a call made
+ * inside the press, never from a timer. The call waits for the session to be idle and outlives the press,
+ * so the press does not await it. A dropped or failed submit is logged.
  */
 function sendPrompt($: EngineInterface, text: string): void {
-  $.clock.after(0, () => {
-    $.prompt.submit({ text, asUser: true }).then(
-      res => {
-        if (res.drop !== undefined) $.ui.log(`the prompt was dropped: ${res.drop}`)
-      },
-      (err: unknown) => $.ui.log(`the prompt was not sent: ${String(err)}`),
-    )
-  })
+  $.prompt.submit({ text, asUser: true, consent: CONSENT }).then(
+    res => {
+      if (res.drop !== undefined) $.ui.log(`the prompt was dropped: ${res.drop}`)
+    },
+    (err: unknown) => $.ui.log(`the prompt was not sent: ${String(err)}`),
+  )
 }
 
 /**
@@ -101,15 +103,15 @@ function sendPrompt($: EngineInterface, text: string): void {
  * counts nothing, and the band goes.
  */
 async function sendPressed($: EngineInterface, state: State, text: string): Promise<void> {
+  sendPrompt($, text)
   try {
     await loadDeck($, state)
     if (state.enabled) await countUse($, state, text)
     else $.ui.invalidate('ui.render')
   } catch (err) {
-    // Counting is secondary: a failed count is reported, and the pressed prompt still goes out.
+    // Counting is secondary: a failed count is reported, and the pressed prompt has gone out.
     $.ui.log(`the press was not counted: ${String(err)}`)
   }
-  sendPrompt($, text)
 }
 
 async function setEnabled($: EngineInterface, state: State, on: boolean): Promise<string> {
@@ -149,7 +151,7 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
   return word === '' || word === 'list' ? statusText(state) : USAGE
 }
 
-function bandTree(els: Elements, prompts: readonly string[], columns: number, onPick: (text: string) => void) {
+function bandTree(els: Elements, prompts: readonly string[], columns: number, onPick: (text: string) => Promise<void>) {
   const { Box, Button } = els
   return (
     <Box flexDirection="row" gap={2} marginTop={1}>
@@ -199,6 +201,6 @@ export const register: Register = on => {
     const prompts = state.enabled ? band(state.counts, state.pins) : []
     const p = e.props
     if (prompts.length === 0 || p.hasSurvey || p.isWorking || p.view.agentId !== undefined) return next(e)
-    return bandTree($.ui.resolve(e), prompts, p.bodyColumns, text => void sendPressed($, state, text))
+    return bandTree($.ui.resolve(e), prompts, p.bodyColumns, text => sendPressed($, state, text))
   })
 }

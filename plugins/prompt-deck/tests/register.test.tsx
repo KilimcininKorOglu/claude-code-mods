@@ -93,6 +93,16 @@ describe('prompt-deck', () => {
     expect((await $.command.run(run('list'))).text).toBe('on · project app\n1. commitle (4)')
   })
 
+  test('a press sends inside its own dispatch, where the engine takes the person\'s consent', async ($, on) => {
+    const w = world(on, { 'pins:/Users/u/app': ['commitle'] })
+    await started($)
+    // No timer runs here: the engine honours the consent only of a call made before the press returns.
+    await (await band($)).press({ key: 'deck:1' })
+    expect(w.entered.map(p => p.text)).toEqual(['commitle'])
+    await w.clock.settle()
+    expect(w.entered).toHaveLength(1)
+  })
+
   test('the band yields to a survey, a running turn and an agent view', async ($, on) => {
     world(on)
     await started($)
