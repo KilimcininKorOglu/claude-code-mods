@@ -340,8 +340,8 @@ describe('plan-split', () => {
     expect(w.logs.length).toBe(1)
   })
 
-  withSidebar('an off that lands while the section is drawn leaves no section behind', async ($, on) => {
-    world(on)
+  withSidebar('an off that lands while the section is drawn leaves no section behind and no routed request', async ($, on) => {
+    const w = world(on)
     const p = pane(on)
     let isTurnedOff = false
     p.onSet = async () => {
@@ -354,6 +354,7 @@ describe('plan-split', () => {
     // The pane took the section after the off cleared it, so it is cleared once more.
     expect(p.sections.length).toBe(1)
     expect(p.cleared).toEqual(['models', 'models'])
+    expect(w.sent).toEqual(['claude-opus-5-5'])
   })
 })
 

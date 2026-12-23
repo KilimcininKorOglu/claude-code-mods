@@ -228,6 +228,7 @@ export const register: Register = on => {
       state.model = model
       await draw($, state, switchText(mode, model))
     }
-    return yield* next(model === e.model ? e : { ...e, model })
+    // An off that landed while the pane drew leaves this request on the session's model.
+    return yield* next(!state.enabled || model === e.model ? e : { ...e, model })
   })
 }
