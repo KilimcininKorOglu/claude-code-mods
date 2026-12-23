@@ -75,6 +75,13 @@ function gitRun(w: World, env: Readonly<Record<string, string | undefined>> | un
 const response = (id: string | undefined, input: number, output: number, thinking?: number): string =>
   JSON.stringify({ type: 'assistant', message: { ...(id === undefined ? {} : { id }), role: 'assistant', usage: { input_tokens: input, output_tokens: output, cache_read_input_tokens: 100, cache_creation_input_tokens: 10, ...(thinking === undefined ? {} : { output_tokens_details: { thinking_tokens: thinking } }) } } })
 
+/** The entries of a directory: a file by its name, a directory once. */
+function listOf(w: World, dir: string) {
+  const names = [...w.files.keys()].filter(k => k.startsWith(`${dir}/`)).map(k => k.slice(dir.length + 1))
+  const kinds = new Map(names.map(n => [n.split('/')[0] ?? n, n.includes('/') ? 'dir' as const : 'file' as const]))
+  return [...kinds].map(([name, kind]) => ({ name, kind, size: 0, mtimeMs: 1, isLink: false }))
+}
+
 /** A file's text, or the range of it that was asked for; a file that is gone, or what `tailFail` gained, cannot be read. */
 function readOf(w: World, e: { path: string; offset?: number; length?: number }) {
   const { path, offset = 0, length = Infinity } = e
@@ -90,7 +97,7 @@ function world(on: On, store: Record<string, unknown> = {}): World {
   on('store.set', (_, e) => { w.store[e.key] = e.value; w.kept.push(e.value as Record<string, { input: number }>); return { value: undefined } })
   on('store.delete', (_, e) => { delete w.store[e.key]; return { value: undefined } })
   on('fs.exists', (_, e) => ({ value: (w.files.has(e.path) && e.path !== w.ended) || [...w.files.keys()].some(k => k.startsWith(`${e.path}/`)) }))
-  on('fs.list', (_, e) => ({ value: [...w.files.keys()].filter(k => k.startsWith(`${e.path}/`)).map(k => ({ name: k.slice(e.path.length + 1), kind: 'file' as const, size: 0, mtimeMs: 1, isLink: false })) }))
+  on('fs.list', (_, e) => ({ value: listOf(w, e.path) }))
   on('fs.stat', (_, e) => ({ value: { kind: 'file', size: w.files.get(e.path)?.length ?? 0, mtimeMs: 1, isLink: false } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.root', () => ({ value: '/work' }))
@@ -248,6 +255,14 @@ describe('session-watch', () => {
     w.dir = '/Users/u/.claude/projects/-work-cut-short-abgqhj'
     w.files.set(`${w.dir}/${SID}.jsonl`, `${response('msg_1', 3, 40)}\n`)
     w.files.set(`${w.dir}/${SID}/subagents/agent-a1.jsonl`, `${response('sub_1', 7, 7)}\n`)
+    await started($, w)
+    expect(w.store.totals).toEqual({ [SID]: { input: 10, output: 47, cacheRead: 200, cacheWrite: 20, thinking: 0 } })
+  })
+
+  test('a workflow\'s subagents, whose transcripts lie a directory deeper, count too', async ($, on) => {
+    const w = world(on)
+    w.files.set(MAIN, `${response('msg_1', 3, 40)}\n`)
+    w.files.set(`${DIR}/${SID}/subagents/workflows/wf_1/agent-b1.jsonl`, `${response('sub_1', 7, 7)}\n`)
     await started($, w)
     expect(w.store.totals).toEqual({ [SID]: { input: 10, output: 47, cacheRead: 200, cacheWrite: 20, thinking: 0 } })
   })

@@ -108,6 +108,16 @@ async function configDirOf($: EngineInterface): Promise<string> {
   return (await $.env.get('CLAUDE_CONFIG_DIR')) || `${(await $.env.get('HOME')) ?? ''}/.claude`
 }
 
+/** The transcripts under a directory of subagents; a workflow's lie in directories of their own there. */
+async function transcriptsUnder($: EngineInterface, dir: string): Promise<string[]> {
+  const found: string[] = []
+  for (const f of await $.fs.list(dir)) {
+    if (f.kind === 'dir') found.push(...(await transcriptsUnder($, `${dir}/${f.name}`)))
+    else if (f.kind === 'file' && f.name.endsWith('.jsonl')) found.push(`${dir}/${f.name}`)
+  }
+  return found
+}
+
 /**
  * The session's transcripts and their sizes now: the main loop's and each subagent's. The engine names the
  * main one, because the directory it lies in is cut and hashed for a long start directory; a session that
@@ -117,9 +127,7 @@ async function transcriptsOf($: EngineInterface, state: State): Promise<Transcri
   if (state.path === '') return []
   const subs = `${state.path.replace(/\.jsonl$/, '')}/subagents`
   const paths = (await $.fs.exists(state.path)) ? [state.path] : []
-  if (await $.fs.exists(subs)) {
-    for (const f of await $.fs.list(subs)) if (f.kind === 'file' && f.name.endsWith('.jsonl')) paths.push(`${subs}/${f.name}`)
-  }
+  if (await $.fs.exists(subs)) paths.push(...(await transcriptsUnder($, subs)))
   return Promise.all(paths.map(async path => ({ path, size: (await $.fs.stat(path)).size })))
 }
 
