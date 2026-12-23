@@ -44,11 +44,12 @@ async function runCommand($: EngineInterface, state: State, action: Action, orig
 }
 
 /**
- * The notes of the conversation that starts. /clear starts a new session and the notes of the one left go
- * with it; any other start takes the notes stored under its own id.
+ * The notes of the conversation that starts. /clear and /branch start a new session and the notes of the one
+ * left go with it; any other start takes the notes stored under its own id. A process started with
+ * --fork-session names no parent, so it has nothing to take.
  */
 async function pinsAt($: EngineInterface, left: string | undefined, sessionId: string, source: string): Promise<string[]> {
-  if (left === undefined || left === sessionId || source !== 'clear') return loadPins($, sessionId)
+  if (left === undefined || left === sessionId || (source !== 'clear' && source !== 'fork')) return loadPins($, sessionId)
   const pins = await loadPins($, left)
   await $.store.set(pinsKey(sessionId), pins)
   return pins

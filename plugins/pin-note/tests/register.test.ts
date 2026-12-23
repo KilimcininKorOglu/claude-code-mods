@@ -29,7 +29,7 @@ function world(on: On, store: Record<string, unknown> = {}): World {
 
 const started = ($: Engine) => $.session.start({ surface: null, isInteractive: true, cwd: '/w' })
 const command = async ($: Engine, args: string, origin?: CommandRunInput['origin']): Promise<string> => (await $.command.run(run(args, origin))).text ?? ''
-const restart = ($: Engine, source: 'startup' | 'resume' | 'clear' | 'compact', sessionId = 's1') =>
+const restart = ($: Engine, source: 'startup' | 'resume' | 'clear' | 'compact' | 'fork', sessionId = 's1') =>
   $.classic.SessionStart({ source, session_id: sessionId } as never) as Promise<{ additionalContext?: string[] }>
 
 describe('arguments', () => {
@@ -130,6 +130,18 @@ describe('pin-note', () => {
     w.isDown = false
     expect(await command($, 'pinned later')).toContain('pinned note 2, kept for this session')
     expect((await restart($, 'compact')).additionalContext?.[0]).toContain('1. from before\n2. pinned later')
+  })
+
+  test('a /branch takes the notes along: nothing is sent at once, and its first compaction sends them', async ($, on) => {
+    const w = world(on, { enabled: true, 'pins:s1': ['kept'] })
+    await started($)
+    expect((await restart($, 'fork', 's2')).additionalContext).toBeUndefined()
+    expect(await command($, '')).toBe('on · 1 pinned note(s):\n1. kept')
+    expect((await restart($, 'compact', 's2')).additionalContext?.[0]).toContain('1. kept')
+    // A note of the branch stays in the branch.
+    await command($, 'branch only')
+    expect(w.store['pins:s1']).toEqual(['kept'])
+    expect(w.store['pins:s2']).toEqual(['kept', 'branch only'])
   })
 
   test('off keeps the notes but sends none', async ($, on) => {
