@@ -29,11 +29,23 @@ import {
 } from './shared/model'
 import { cutAt } from './shared/text'
 
+/** One word of an argument: `value` without its quotes, and `raw` as it was typed, with the space before it. */
+export type Word = { value: string; raw: string }
+
 /** Splits an argument into words; a word in double or single quotes keeps its spaces. */
+export function typedWords(args: string): Word[] {
+  return [...args.matchAll(/\s*(?:"([^"]*)"|'([^']*)'|(\S+))/g)].map(match => ({ value: match[1] ?? match[2] ?? match[3] ?? '', raw: match[0] }))
+}
+
+/** The words of an argument without their quotes. */
 export function wordsOf(args: string): string[] {
-  const words: string[] = []
-  for (const match of args.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)) words.push(match[1] ?? match[2] ?? match[3] ?? '')
-  return words
+  return typedWords(args).map(word => word.value)
+}
+
+/** The text a run of words makes: as it was typed, quotes included, or without them when the whole text is one quoted word. */
+function textOf(words: readonly Word[]): string {
+  const [first, ...rest] = words
+  return (rest.length === 0 ? (first?.value ?? '') : words.map(word => word.raw).join('')).trim()
 }
 
 /** What the flags of `remember` and `update` say; `errors` names each flag it could not read. */
@@ -129,17 +141,24 @@ function readerOf(name: string): ((flags: Flags, value: string) => void) | undef
 }
 
 /** Reads `--flag value` pairs; every other word is text, and a lone `--` makes every word after it text, so a text can hold `--word`. */
-export function flagsOf(words: readonly string[]): Flags {
+export function flagsOf(words: readonly Word[]): Flags {
+  const { flags, text } = readFlags(words)
+  return { ...flags, text: textOf(text) }
+}
+
+function readFlags(words: readonly Word[]): { flags: Flags; text: Word[] } {
   const flags: Flags = { text: '', errors: [] }
-  const text: string[] = []
-  for (let i = 0; i < words.length; i += 1) {
-    const word = words[i] ?? ''
+  const text: Word[] = []
+  let next = 0
+  for (const [i, typed] of words.entries()) {
+    if (i < next) continue
+    const word = typed.raw.trim()
     if (word === '--') {
       text.push(...words.slice(i + 1))
       break
     }
     if (!word.startsWith('--')) {
-      text.push(word)
+      text.push(typed)
       continue
     }
     const name = word.slice(2).toLowerCase()
@@ -150,14 +169,13 @@ export function flagsOf(words: readonly string[]): Flags {
     const reader = readerOf(name)
     const value = words[i + 1]
     if (reader === undefined) flags.errors.push(`unknown flag ${word} (a text that holds it goes after --)`)
-    else if (value === undefined || value.startsWith('--')) flags.errors.push(`${word} needs a value`)
+    else if (value === undefined || value.raw.trim().startsWith('--')) flags.errors.push(`${word} needs a value`)
     else {
-      reader(flags, value)
-      i += 1
+      reader(flags, value.value)
+      next = i + 2
     }
   }
-  flags.text = text.join(' ').trim()
-  return flags
+  return { flags, text }
 }
 
 function audienceOf(flags: Flags): RememberInput['audience'] {
@@ -360,24 +378,22 @@ export const IMPORT_CONFIDENCE = 0.9
 /** The flags of `import`: the file, the section, and what every imported memory becomes. */
 export type ImportFlags = Pick<Flags, 'kind' | 'contextPolicy' | 'tags' | 'importance' | 'confidence'> & { path: string; section?: string; scope: 'project' | 'global'; errors: string[] }
 
-function importErrors(words: readonly string[], at: number, flags: Flags, path: string): string[] {
-  const section = words[at + 1]
+function importErrors(section: string | undefined, at: number, flags: Flags, path: string): string[] {
   const errors = [...flags.errors]
   if (at !== -1 && (section === undefined || section.startsWith('--'))) errors.push('--section needs a heading')
   if (flags.scope !== undefined && flags.scope !== 'project' && flags.scope !== 'global') errors.push('--scope must be project or global')
-  if (path === '') errors.push('import needs a file path')
+  if (path === '') errors.push('import takes one file path, in quotes when it holds a space')
   return errors
 }
 
 /** Takes `--section <heading>` out of the words; the rest are the path and the flags every imported memory takes. */
-export function importFlagsOf(words: readonly string[]): ImportFlags {
-  const at = words.indexOf('--section')
-  const rest = words.filter((_, i) => at === -1 || (i !== at && i !== at + 1))
-  const flags = flagsOf(rest)
-  const path = flags.text.split(' ')[0] ?? ''
-  const section = at === -1 ? undefined : words[at + 1]
+export function importFlagsOf(words: readonly Word[]): ImportFlags {
+  const at = words.findIndex(word => word.value === '--section')
+  const { flags, text: paths } = readFlags(words.filter((_, i) => at === -1 || (i !== at && i !== at + 1)))
+  const path = paths.length === 1 ? (paths[0]?.value ?? '') : ''
+  const section = at === -1 ? undefined : words[at + 1]?.value
   const { kind, contextPolicy, tags, importance, confidence } = flags
-  return { path, section, kind, contextPolicy, tags, importance, confidence, scope: flags.scope === 'global' ? 'global' : 'project', errors: importErrors(words, at, flags, path) }
+  return { path, section, kind, contextPolicy, tags, importance, confidence, scope: flags.scope === 'global' ? 'global' : 'project', errors: importErrors(section, at, flags, path) }
 }
 
 /** One imported bullet as a memory, with the file as its source. */

@@ -102,6 +102,7 @@ import {
   importInput,
   importReport,
   tallySettled,
+  typedWords,
   type ImportTally,
   listText,
   patchOf as flagPatchOf,
@@ -747,7 +748,7 @@ function distinctHinted(settled: Settled): string {
 }
 
 async function rememberCommand($: EngineInterface, state: State, rest: string): Promise<string> {
-  const flags = flagsOf(wordsOf(rest))
+  const flags = flagsOf(typedWords(rest))
   if (flags.errors.length > 0 || flags.text === '') return [...flags.errors, flags.text === '' ? 'expects remember [flags] [--] <text>' : ''].filter(line => line !== '').join('\n')
   const input = rememberInputOf(flags, await $.session.id())
   const result = await ask<RememberResult>($, state, '/memory/remember', { input })
@@ -756,12 +757,12 @@ async function rememberCommand($: EngineInterface, state: State, rest: string): 
 }
 
 async function updateCommand($: EngineInterface, state: State, rest: string): Promise<string> {
-  const [id = '', ...words] = wordsOf(rest)
+  const [id, ...words] = typedWords(rest)
   const flags = flagsOf(words)
   const patch = flagPatchOf(flags)
-  if (id === '' || Object.keys(patch).length === 0) return 'expects update <id> and at least one flag or a new text'
+  if (id === undefined || Object.keys(patch).length === 0) return 'expects update <id> and at least one flag or a new text'
   if (flags.errors.length > 0) return flags.errors.join('\n')
-  const result = await ask<{ memory: Memory }>($, state, '/memory/update', { id, patch })
+  const result = await ask<{ memory: Memory }>($, state, '/memory/update', { id: id.value, patch })
   return `updated ${detailText(result.memory)}`
 }
 
@@ -775,7 +776,7 @@ async function deleteCommand($: EngineInterface, state: State, rest: string): Pr
 
 /** A forget deletes with force, so a flag it cannot read or does not use refuses it rather than widening the deletion. */
 async function forgetCommand($: EngineInterface, state: State, rest: string): Promise<string> {
-  const flags = flagsOf(wordsOf(rest))
+  const flags = flagsOf(typedWords(rest))
   if (flags.errors.length > 0) return flags.errors.join('\n')
   if (Object.keys(flags).some(key => key !== 'text' && key !== 'errors' && key !== 'scope')) return 'forget takes no flag but --scope'
   if (flags.text.length < 3) return 'expects forget <query of at least 3 characters> [--scope project|global|session]'
@@ -804,17 +805,17 @@ async function transferAudience($: EngineInterface, state: State, from: string, 
 
 async function audienceCommand($: EngineInterface, state: State, rest: string): Promise<string> {
   const [sub = '', ...words] = wordsOf(rest)
-  if (sub === 'remember') return audienceRemember($, state, words, rest)
+  if (sub === 'remember') return audienceRemember($, state, rest.replace(/^\s*remember\s*/, ''))
   if (sub === 'clear' && words[0] !== undefined) return updateAudience($, state, words[0])
   if (sub === 'transfer' && words.length === 2) return transferAudience($, state, words[0] ?? '', words[1] ?? '')
   return 'expects audience remember --role <type> <text> | clear <id> | transfer <from-type> <to-type>'
 }
 
 /** A memory for a subagent type or a permission mode; one of the two is required. */
-async function audienceRemember($: EngineInterface, state: State, words: readonly string[], rest: string): Promise<string> {
-  const flags = flagsOf(words)
+async function audienceRemember($: EngineInterface, state: State, rest: string): Promise<string> {
+  const flags = flagsOf(typedWords(rest))
   if (flags.roles === undefined && flags.modes === undefined) return 'expects audience remember --role <type> [--mode <mode>] <text>'
-  return rememberCommand($, state, rest.replace(/^\s*remember\s*/, ''))
+  return rememberCommand($, state, rest)
 }
 
 async function updateAudience($: EngineInterface, state: State, id: string): Promise<string> {
@@ -889,7 +890,7 @@ async function importOne($: EngineInterface, state: State, input: RememberInput,
 
 /** Writes each bullet of a markdown file, or of one section of it, as a memory. */
 async function importCommand($: EngineInterface, state: State, rest: string): Promise<string> {
-  const flags = importFlagsOf(wordsOf(rest))
+  const flags = importFlagsOf(typedWords(rest))
   if (flags.errors.length > 0) return [...flags.errors, IMPORT_USAGE].join('\n')
   const bullets = bulletsOf(await $.fs.read(flags.path), flags.section)
   if (bullets === undefined) return `${flags.path} has no heading "${flags.section ?? ''}"`
@@ -973,16 +974,20 @@ function isRefused(args: string, originKind: string): boolean {
   return word === 'off' || (SETTING_WORDS.has(word) && rest.some(value => value === 'on' || value === 'off'))
 }
 
+function stateText(state: State): string {
+  return statusText(state.enabled, state.link, state.project?.name ?? '')
+}
+
 async function runCommand($: EngineInterface, state: State, args: string): Promise<string> {
   await follow($, state)
   await linked($, state)
-  const [first = '', ...rest] = args.trim().split(/\s+/)
+  const [, first = '', rest = ''] = /^(\S*)\s*(.*)$/s.exec(args.trim()) ?? []
   const word = first.toLowerCase()
-  if (word === '') return statusText(state.enabled, state.link, state.project?.name ?? '')
+  if (word === '') return stateText(state)
   if (word === 'on' || word === 'off') return setEnabled($, state, word === 'on')
   if (word === 'setup') return setup($, state)
   if (word === 'webui') return openWebUi($, state)
-  return jobCommand($, state, word, rest.join(' '))
+  return jobCommand($, state, word, rest)
 }
 
 /**

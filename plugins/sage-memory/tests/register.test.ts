@@ -3257,3 +3257,25 @@ withSidebar('only the person turns the mod off or changes a setting; another cal
   expect(await from({ kind: 'bridge' }, 'remind guard off')).toBe('the glob rules check before an edit off')
   expect(await from({ kind: 'plugin', name: 'slash-chain' }, 'on')).toMatch(/^on · daemon ready/)
 })
+
+withSidebar('a typed text keeps its quotes, and an import path in quotes keeps its spaces', async ($, on) => {
+  const w = readyWorld(on)
+  w.routes.set('/memory/remember', { memory: PNPM, outcome: 'added' })
+  w.routes.set('/memory/update', { memory: PNPM, superseded: [] })
+  w.files.set('/Users/k/my notes/rules.md', '- Use pnpm here')
+  await $.session.start(START)
+  const text = async (args: string) => {
+    await $.command.run(run(args))
+    return (bodiesOf(w, '/memory/remember').at(-1)?.input as { text: string }).text
+  }
+  expect(await text(`remember --tag build The flag is "--if-present", not '--silent'`)).toBe(`The flag is "--if-present", not '--silent'`)
+  expect(await text('remember Set {"type":"module"} in package.json')).toBe('Set {"type":"module"} in package.json')
+  expect(await text('remember "Use pnpm here"')).toBe('Use pnpm here')
+  expect(await text('audience remember --role Explore Read "AGENTS.md" first')).toBe('Read "AGENTS.md" first')
+  await $.command.run(run('update m1 Run "make check" first'))
+  expect(bodiesOf(w, '/memory/update')[0]).toMatchObject({ id: 'm1', patch: { text: 'Run "make check" first' } })
+  expect(await text('import "/Users/k/my notes/rules.md" --kind convention')).toBe('Use pnpm here')
+  const written = bodiesOf(w, '/memory/remember').length
+  for (const args of ['import /Users/k/my notes/rules.md', 'import /Users/k/a.md "b"', 'import']) expect(String((await $.command.run(run(args))).text)).toContain('import takes one file path, in quotes when it holds a space')
+  expect(bodiesOf(w, '/memory/remember')).toHaveLength(written)
+})
