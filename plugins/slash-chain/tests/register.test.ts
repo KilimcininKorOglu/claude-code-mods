@@ -368,6 +368,23 @@ describe('slash-chain', () => {
     expect(w.ran).toEqual(['context', 'tiny', 'tiny'])
   })
 
+  test('a headless run hands the next step over before the turn\'s end is through, because the process ends with it', async ($, on) => {
+    const { w, clock } = world($, on)
+    await $.session.start({ surface: null, isInteractive: false, cwd: '/work' })
+    await $.command.run(typed('tiny', '&& /context && /cost', 'sdk'))
+    let atEnd: string[] = []
+    const end = $.turn.complete(turn('answer')).then(() => { atEnd = [...w.ran] })
+    await settle(clock)
+    await end
+    expect(atEnd).toEqual(['tiny', 'context', 'cost'])
+    expect(w.logs.at(-1)).toBe('all 3 command(s) ran')
+    // A local first command returns at once: the engine refuses the next step while its hook runs.
+    await $.command.run(typed('context', '&& /cost', 'sdk'))
+    expect(w.ran.length).toBe(4)
+    await settle(clock)
+    expect(w.ran.slice(3)).toEqual(['context', 'cost'])
+  })
+
   test('a setting another window stored applies here at the next hook that acts on it', async ($, on) => {
     const { w, clock } = world($, on)
     await started($)

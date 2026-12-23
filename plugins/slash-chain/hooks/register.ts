@@ -12,14 +12,21 @@ const USAGE = 'expects nothing (the status), stop, on or off'
  */
 const STEP_GAP_MS = 300
 
+/**
+ * How long a headless turn's end is held after the timer for the next step was set, so the step is in the queue
+ * when it is through: `claude -p` ends with the first turn that leaves the queue empty. A command's own end is
+ * not held, because the engine refuses a command while another's hook runs.
+ */
+const HEADLESS_HOLD_MS = 50
+
 /** A `/resume` and a `/branch` draw the new transcript after their hook, and a line written before it is lost. */
 const NEW_TRANSCRIPT_MS = 1000
 
 /** The engine's commands that change the conversation, by every name they are typed with. */
 const SWITCHES: ReadonlySet<string> = new Set(['clear', 'reset', 'new', 'resume', 'continue', 'branch', 'fork'])
 
-/** The person's own input: the prompt's Enter or the bridge. */
-const PERSON: ReadonlySet<string> = new Set(['composer', 'bridge'])
+/** The person's own input: the prompt's Enter, the bridge, or the prompt of a headless run. */
+const PERSON: ReadonlySet<string> = new Set(['composer', 'bridge', 'sdk'])
 
 /**
  * The running chain: the step that runs, the steps after it, and what the step waits for. A step that
@@ -47,7 +54,7 @@ type Running = {
 }
 
 /** `tasks` are the background tasks that ran when the main loop last stopped. */
-type State = { enabled: boolean; tasks: ReadonlySet<string>; running?: Running }
+type State = { enabled: boolean; isHeadless: boolean; tasks: ReadonlySet<string>; running?: Running }
 
 type Next = (e: CommandRunInput) => Promise<CommandRunResult>
 
@@ -135,13 +142,13 @@ async function runSteps($: EngineInterface, state: State, first: Running): Promi
       return
     }
     r = afterRun($, state, r)
-    if (r !== undefined) await $.clock.sleep(STEP_GAP_MS)
+    if (r !== undefined && !state.isHeadless) await $.clock.sleep(STEP_GAP_MS)
   }
 }
 
 /** Runs the next step from a timer, because a command does not run from inside another's hook. */
 function follow($: EngineInterface, state: State, next: Running | undefined): void {
-  if (next !== undefined) $.clock.after(STEP_GAP_MS, () => void runSteps($, state, next))
+  if (next !== undefined) $.clock.after(state.isHeadless ? 0 : STEP_GAP_MS, () => void runSteps($, state, next))
 }
 
 /**
@@ -229,9 +236,10 @@ function isFork(e: SkillPromptInput): boolean {
 }
 
 export const register: Register = on => {
-  const state: State = { enabled: true, tasks: new Set() }
+  const state: State = { enabled: true, isHeadless: false, tasks: new Set() }
 
   on('session.start', async ($, e, next) => {
+    state.isHeadless = !e.isInteractive
     const r = await next(e)
     await readSettings($, state)
     await $.command.register({ name: COMMAND, description: 'Runs /a && /b one after another: status, stop, on, off (slash-chain)', argumentHint: '[stop | on | off]', immediate: true })
@@ -308,8 +316,13 @@ export const register: Register = on => {
     const r = state.running
     // A subagent's turn ends inside the step's own; only the main loop's end is the step's.
     if (r === undefined || !r.sawPrompt || e.agentId !== undefined) return result
-    if (r.wait === 'run') r.turnEnded = e.reason
-    else follow($, state, endTurn($, state, r, e.reason))
+    if (r.wait === 'run') {
+      r.turnEnded = e.reason
+      return result
+    }
+    const step = endTurn($, state, r, e.reason)
+    follow($, state, step)
+    if (step !== undefined && state.isHeadless) await $.clock.sleep(HEADLESS_HOLD_MS)
     return result
   })
 
