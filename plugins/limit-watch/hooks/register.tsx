@@ -329,7 +329,8 @@ async function sample($: EngineInterface, state: State, read: ScopedRead): Promi
   if (!state.enabled) return
   state.scoped = scoped
   const perModel = scoped?.limits ?? []
-  const tracks = joinTracks([...usage.rateLimits, ...perModel], state.tracks, stored)
+  // The stored track of an ended limit can be the new cycle of the windows that read it, so it stays as it is.
+  const tracks = joinTracks([...usage.rateLimits, ...perModel].filter(l => !isEnded(l, now)), state.tracks, stored)
   // The per-model limits come from a record every window shares already.
   const own = usage.rateLimits.map(l => newestReading(l, isNewReading(l, state.seen, tracks[l.kind], now), tracks[l.kind]))
   state.seen = Object.fromEntries(usage.rateLimits.map(l => [l.kind, l.percentUsed]))

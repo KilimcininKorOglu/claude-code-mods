@@ -274,6 +274,19 @@ describe('limit-watch', () => {
     expect(await reading()).toContain('5-hour limit: 27% used')
   })
 
+  test('a window that waits past the reset leaves the samples of the new cycle to the others', async ($, on) => {
+    const w = world(on)
+    await $.session.start(session)
+    w.setLimits([fiveHour(60)])
+    await $.turn.complete(turn())
+    await w.clock.advance(6 * 3_600_000)
+    const now = T0 + 6 * 3_600_000
+    const next = { resetsAt: new Date(now + 4 * 3_600_000).toISOString(), samples: [{ at: now - 30_000, percent: 82 }], warned: [80] }
+    w.store.tracks = { five_hour: next }
+    expect(String((await $.tool.call({ tool: 'mcp__limit-watch__limits' } as never)).result)).toContain('5-hour limit: reset at')
+    expect(w.store.tracks).toEqual({ five_hour: next })
+  })
+
   test('a window of another account keeps its own reading: its reset time is another one', async ($, on) => {
     const w = world(on)
     await $.session.start(session)
