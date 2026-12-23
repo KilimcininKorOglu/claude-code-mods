@@ -27,14 +27,32 @@ function exactAnchorValue(anchor: Anchor): string | undefined {
   if (!value) return undefined
   const normalized = value.normalize('NFKC').toLowerCase().replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '')
   if (normalized === '.' || normalized.length < 4) return undefined
-  // A directory right under the project root is one word, which a file tool's query spells for every path below it.
-  return anchor.type === 'directory' && !normalized.includes('/') ? undefined : normalized
+  return isCommonWord(anchor, normalized) ? undefined : normalized
+}
+
+/**
+ * A directory right under the project root is one word, which a file tool's query spells for every path
+ * below it; a branch named by one word, such as `main`, is a word of many prompts that do not mean it.
+ */
+function isCommonWord(anchor: Anchor, value: string): boolean {
+  if (value.includes('/')) return false
+  return anchor.type === 'directory' || (anchor.type === 'git' && /^\p{L}+$/u.test(value))
+}
+
+const WORD_CHARACTER = /[\p{L}\p{N}_$]/u
+
+/** Whether the query spells the value out as a whole: `src/a.ts` is no part of `src/a.tsx`, nor `run` of `prune`. */
+function spelledOut(query: string, value: string): boolean {
+  for (let at = query.indexOf(value); at !== -1; at = query.indexOf(value, at + 1)) {
+    if (!WORD_CHARACTER.test(query.charAt(at - 1)) && !WORD_CHARACTER.test(query.charAt(at + value.length))) return true
+  }
+  return false
 }
 
 function exactAnchorMatch(memory: Memory, normalizedQuery: string): Relevance | undefined {
   for (const anchor of memory.anchors) {
     const exact = exactAnchorValue(anchor)
-    if (exact && normalizedQuery.includes(exact)) {
+    if (exact && spelledOut(normalizedQuery, exact)) {
       return { strength: anchor.type === 'symbol' || anchor.type === 'command' ? 0.98 : 0.96, reasons: [`query:exact-${anchor.type}`] }
     }
   }

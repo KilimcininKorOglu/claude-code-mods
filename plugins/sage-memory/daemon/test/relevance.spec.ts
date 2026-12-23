@@ -33,6 +33,17 @@ describe('what a query says about a memory', () => {
     assert.equal(memoryQueryRelevance(file, 'read src/db.ts').strength, 0.96)
   })
 
+  test('an anchor value counts only where the query spells it as a whole, and a one-word branch never does', () => {
+    const file = memoryOf({ anchors: [{ type: 'file', path: 'src/db.ts' }] })
+    assert.equal(memoryQueryRelevance(file, 'read src/db.tsx').strength, 0)
+    assert.equal(memoryQueryRelevance(file, 'read xsrc/db.ts').strength, 0)
+    assert.equal(memoryQueryRelevance(file, 'compare xsrc/db.ts with /repo/src/db.ts.').strength, 0.96, 'a later place counts')
+    assert.equal(memoryQueryRelevance(memoryOf({ anchors: [{ type: 'symbol', path: 'src/db.ts', symbol: 'pool' }] }), 'the poolSize option').strength, 0)
+    assert.equal(memoryQueryRelevance(memoryOf({ anchors: [{ type: 'command', command: 'make' }] }), 'use the makefile').strength, 0)
+    assert.equal(memoryQueryRelevance(memoryOf({ anchors: [{ type: 'git', path: 'main' }] }), 'the main loop is slow').strength, 0)
+    assert.equal(memoryQueryRelevance(memoryOf({ anchors: [{ type: 'git', path: 'release/2.4' }] }), 'what is on release/2.4?').strength, 0.96)
+  })
+
   test('shared words, tags and anchor words alone are no evidence of a memory: the store weighs them', () => {
     assert.equal(memoryQueryRelevance(memoryOf({ text: 'Fix the test file before you run the code' }), 'fix test file code').strength, 0)
     assert.equal(memoryQueryRelevance(memoryOf({ anchors: [{ type: 'command', command: 'pnpm migrate:deploy' }] }), 'pnpm migrate').strength, 0)
