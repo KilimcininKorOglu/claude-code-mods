@@ -518,9 +518,9 @@ export const register: Register = on => {
     // A failure after the command ran keeps its result.
     .catch(($, e, next) => (next.called ? next(e) : gateFailed($, state, e.command, next.error, () => next(e))))
 
-  // What the person asked for and the skill opened belong to the conversation they left; a compaction keeps them.
+  // What the person asked for and the skill opened belong to the conversation they left; a compaction and a subagent's own start keep them.
   on('classic.SessionStart', async (_, e, next) => {
-    if (NEW_CONVERSATION.has(e.source)) {
+    if (e.agent_id === undefined && NEW_CONVERSATION.has(e.source)) {
       state.loops.clear()
       state.typed = undefined
       state.lastPrompt = ''

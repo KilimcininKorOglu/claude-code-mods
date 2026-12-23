@@ -286,11 +286,12 @@ describe('the skill gate', () => {
   test('a new conversation asks for the skill and the push again, and a compaction does not', async ($, on) => {
     world(on)
     await started($)
-    const change = (source: string) => $.classic.SessionStart({ hook_event_name: 'SessionStart', source, session_id: 's2', transcript_path: '/Users/u/s2.jsonl', cwd: ROOT } as never)
+    const change = (source: string, agent_id?: string) => $.classic.SessionStart({ hook_event_name: 'SessionStart', source, session_id: 's2', transcript_path: '/Users/u/s2.jsonl', cwd: ROOT, ...(agent_id === undefined ? {} : { agent_id }) } as never)
     for (const source of ['clear', 'resume', 'fork']) {
       await say($, 'commit and push')
       await openSkill($)
       await change('compact')
+      await change(source, 'agent-1')
       expect((await bash($, `${COMMIT} && git push`)).result, source).toBe('ok')
       await change(source)
       expect((await bash($, COMMIT)).deny, source).toContain('skill was opened in this turn')
