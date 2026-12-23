@@ -4,7 +4,6 @@ import {
   DEFAULT_CODE,
   DEFAULT_PLAN,
   PLAN_NOTE,
-  mainLoopMode,
   parseModel,
   planTriggerText,
   resolved,
@@ -26,11 +25,10 @@ const USAGE = 'expects nothing (the status), on, off, plan <model> or code <mode
 const SECTION = { consumer: 'plan-split', key: 'models' }
 
 /**
- * The on/off setting and the route as the store and the environment held them at the last read, the
- * main loop's permission mode as the last classic hook or plan-mode tool call told it, the model the
- * last routed main-loop request went to, and whether the sidebar holds the section now.
+ * The on/off setting and the route as the store and the environment held them at the last read, the mode
+ * and the model of the last routed main-loop request, and whether the sidebar holds the section now.
  */
-type State = { enabled: boolean; route: Route; mode?: string; model?: string; inSidebar: boolean; entered: boolean; started: boolean }
+type State = { enabled: boolean; route: Route; mode?: string; model?: string; inSidebar: boolean }
 
 /** How long the trigger waits for EnterPlanMode before it counts the entry as failed. */
 const ENTER_TIMEOUT_MS = 10_000
@@ -69,10 +67,10 @@ async function dropSection($: EngineInterface, state: State): Promise<void> {
   }
 }
 
-/** Seeds the main loop's permission mode from the engine, so a mod turned on names and routes its mode at once. */
-async function seedMode($: EngineInterface, state: State): Promise<void> {
-  const mode = (await $.state.get({ plugin: 'engine', key: 'mode' })).value
-  if (typeof mode === 'string') state.mode = mode
+/** The main loop's permission mode now; undefined where the host serves none. */
+async function modeNow($: EngineInterface): Promise<string | undefined> {
+  const { value } = await $.state.get({ plugin: 'engine', key: 'mode' })
+  return typeof value === 'string' ? value : undefined
 }
 
 /** The model ids Claude Code's own aliases stand for in this environment. */
@@ -98,10 +96,6 @@ async function readSettings($: EngineInterface, state: State): Promise<void> {
   const code = storedModel(await $.store.get(CODE_KEY), DEFAULT_CODE)
   state.route = { plan, code, env: await aliasEnv($) }
   if (was && !state.enabled) return dropSection($, state)
-  // A window that learns "on" from the store seeds the mode, as `/plan-split on` typed here would, so its
-  // status names the mode at once. Not on the first read: a session starts with no known mode until its
-  // first prompt, and that read only learns the stored setting.
-  if (!was && state.enabled && state.started) return seedMode($, state)
   // A model another window set reaches the open section here, as `/plan-split plan|code` would redraw it.
   if (state.enabled && state.inSidebar && (plan !== hadPlan || code !== hadCode)) await draw($, state)
 }
@@ -115,7 +109,6 @@ async function switchTo($: EngineInterface, state: State, on: boolean): Promise<
     await dropSection($, state)
     return 'off: the main loop keeps the session model'
   }
-  await seedMode($, state)
   await draw($, state)
   return `on: ${sidesText(state.route)}`
 }
@@ -129,9 +122,10 @@ async function setModel($: EngineInterface, state: State, side: 'plan' | 'code',
   return `${side}: ${resolved(parsed.model, state.route.env)}`
 }
 
-function statusText(state: State): string {
-  const now = state.mode === undefined ? '' : ` · mode now ${state.mode}`
-  return `${state.enabled ? 'on' : 'off'}: ${sidesText(state.route)}${now}`
+async function statusText($: EngineInterface, state: State): Promise<string> {
+  if (!state.enabled) return `off: ${sidesText(state.route)}`
+  const mode = await modeNow($)
+  return `on: ${sidesText(state.route)}${mode === undefined ? '' : ` · mode now ${mode}`}`
 }
 
 async function runCommand($: EngineInterface, state: State, args: string): Promise<string> {
@@ -140,7 +134,7 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
   if (text === 'on' || text === 'off') return switchTo($, state, text === 'on')
   const [word, ...rest] = text.split(/\s+/)
   if (word === 'plan' || word === 'code') return setModel($, state, word, rest.join(' '))
-  return text === '' ? statusText(state) : USAGE
+  return text === '' ? statusText($, state) : USAGE
 }
 
 /** Whether a prompt is one the trigger acts on: plan-split is on, the prompt starts a turn and starts with `planla`. */
@@ -153,7 +147,7 @@ function startsTrigger(state: State, e: Submit): boolean {
 /** Enters plan mode through the engine, unless it is on already. A refusal, an error, a throw or no answer in time is a failure. */
 async function enterPlanMode($: EngineInterface): Promise<Entry> {
   try {
-    if ((await $.state.get({ plugin: 'engine', key: 'mode' })).value === 'plan') return { kind: 'already' }
+    if (await modeNow($) === 'plan') return { kind: 'already' }
     const timer = $.clock.sleep(ENTER_TIMEOUT_MS).then(() => 'timeout' as const)
     const r = await Promise.race([$.tool.call({ tool: 'EnterPlanMode' } as never), timer])
     if (r === 'timeout') return { kind: 'failed', reason: `no answer within ${ENTER_TIMEOUT_MS / 1000} s` }
@@ -178,13 +172,11 @@ async function planTrigger($: EngineInterface, state: State, e: Submit): Promise
     $.ui.log(text)
     return { drop: text }
   }
-  state.mode = 'plan'
-  state.entered = true
   return 'noted'
 }
 
 export const register: Register = on => {
-  const state: State = { enabled: false, route: { plan: DEFAULT_PLAN, code: DEFAULT_CODE, env: {} }, inSidebar: false, entered: false, started: false }
+  const state: State = { enabled: false, route: { plan: DEFAULT_PLAN, code: DEFAULT_CODE, env: {} }, inSidebar: false }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
@@ -194,18 +186,14 @@ export const register: Register = on => {
       argumentHint: '[on | off | plan <model> | code <model>]',
     })
     await readSettings($, state)
-    state.started = true
     return r
   })
 
-  // A /clear, a resume or a fork begins a new conversation: the old mode, model and section belong to the one
+  // A /clear, a resume or a fork begins a new conversation: the old model and section belong to the one
   // before and must not reach the new one. A compaction is the same conversation, so it keeps them. A hooks
   // reload arrives as a fresh module with a fresh state, so it needs no reset here.
   on('classic.SessionStart', async ($, e, next) => {
-    if (e.source === 'clear' || e.source === 'resume' || e.source === 'fork') {
-      await dropSection($, state)
-      state.entered = false
-    }
+    if (e.source === 'clear' || e.source === 'resume' || e.source === 'fork') await dropSection($, state)
     return next(e)
   })
 
@@ -222,44 +210,19 @@ export const register: Register = on => {
     return next({ ...e, context: [...(e.context ?? []), PLAN_NOTE] })
   })
 
-  // The permission mode reaches a function hook only through the classic hooks: a prompt's carries the mode
-  // its turn starts in, a tool's the mode after it, so a Shift+Tab between two tool calls applies at the next.
-  // The prompt hook of a `planla` prompt entered plan mode itself, and its classic event can carry the mode
-  // from before that entry, so that one event keeps `plan`.
-  on('classic.UserPromptSubmit', async (_, e, next) => {
-    if (state.enabled) {
-      state.mode = state.entered ? 'plan' : (mainLoopMode(e) ?? state.mode)
-      state.entered = false
-    }
-    return next(e)
-  })
-  on('classic.PostToolUse', async (_, e, next) => {
-    if (state.enabled) {
-      state.mode = mainLoopMode(e) ?? state.mode
-      state.entered = false
-    }
-    return next(e)
-  })
-
-  // An accepted EnterPlanMode or ExitPlanMode moves the mode at once, so the request right after it routes
-  // to the new side. ExitPlanMode can land in default, acceptEdits or auto; all of them are the code side,
-  // and the tool's classic PostToolUse names the exact one.
-  // The generated tool-name union lacks both tools in a headless session, so the name is compared as text.
-  on('tool.call', { tool: /^(EnterPlanMode|ExitPlanMode)$/ }, async (_, e, next) => {
-    const r = await next(e)
-    if (state.enabled && e.agentId === undefined && r.deny === undefined && r.isError !== true) state.mode = String(e.tool) === 'EnterPlanMode' ? 'plan' : 'default'
-    return r
-  })
-
-  // A main-loop request goes to its mode's model. A subagent keeps its own, and a request with no known mode
-  // keeps the session's. Each change of model is drawn, or logged while the sidebar is closed.
+  // A main-loop request goes to the model of the mode the engine holds as it is sent, so a Shift+Tab during a
+  // turn applies at the next request whatever the tool call between them answered. A subagent keeps its own
+  // model, and a request with no known mode the session's. Each change of model is drawn, or logged while the
+  // sidebar is closed.
   on('turn.step', async function* ($, e, next) {
     if (!state.enabled || e.agentId !== undefined) return yield* next(e)
-    const model = routeFor(state.mode, state.route)
-    if (model === undefined) return yield* next(e)
+    const mode = await modeNow($)
+    const model = routeFor(mode, state.route)
+    if (mode === undefined || model === undefined) return yield* next(e)
+    state.mode = mode
     if (model !== state.model) {
       state.model = model
-      await draw($, state, switchText(state.mode ?? '', model))
+      await draw($, state, switchText(mode, model))
     }
     return yield* next(model === e.model ? e : { ...e, model })
   })

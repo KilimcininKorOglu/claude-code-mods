@@ -1,7 +1,7 @@
 import { describe, expect, mock, test, tier, type Engine, type Plugin, type TestBody } from 'claude-code/testing'
 import type { CommandRunInput, On } from 'claude-code'
 
-import { PLAN_NOTE, mainLoopMode, parseModel, planTriggerText, resolved, routeFor, sectionLines, startsWithPlanla, storedModel, type Route } from '../hooks/split'
+import { PLAN_NOTE, parseModel, planTriggerText, resolved, routeFor, sectionLines, startsWithPlanla, storedModel, type Route } from '../hooks/split'
 
 tier('user')
 
@@ -27,11 +27,21 @@ type World = {
   calls: string[]
   /** What each prompt that reached the engine carried: its text and the context blocks beside it. */
   submits: { text: string; context?: readonly string[] }[]
-  /** The permission mode the engine reports, as `$.state.get` reads it. */
-  engineMode: string
+  /** The permission mode the engine holds now, as `$.state.get` reads it; undefined where the host serves none. */
+  engineMode: string | undefined
   /** `deny` answers a tool call with a refusal; `hang` never answers it. */
   toolBehavior: 'answer' | 'deny' | 'hang'
   clock: ReturnType<typeof mock.clock>
+}
+
+/** What the engine does with an accepted EnterPlanMode, and with one that is refused, fails or hangs. */
+function answerTool(w: World, tool: string): unknown {
+  w.calls.push(tool)
+  if (w.toolBehavior === 'hang') return new Promise<never>(() => undefined)
+  if (w.toolBehavior === 'deny') return { deny: 'refused by the test world' }
+  if (w.toolFails) return { result: 'The user rejected the plan', isError: true }
+  if (tool === 'EnterPlanMode') w.engineMode = 'plan'
+  return { result: 'ok' }
 }
 
 function world(on: On, store: Record<string, unknown> = { enabled: true }): World {
@@ -48,17 +58,13 @@ function world(on: On, store: Record<string, unknown> = { enabled: true }): Worl
   })
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('classic.SessionStart', () => ({}))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('prompt.submit', (_, e) => {
     w.submits.push({ text: e.text, context: e.context })
     return { text: e.text }
   })
-  on('tool.call', (_, e) => {
-    w.calls.push(String(e.tool))
-    if (w.toolBehavior === 'hang') return new Promise<never>(() => undefined)
-    if (w.toolBehavior === 'deny') return { deny: 'refused by the test world' } as never
-    return (w.toolFails ? { result: 'The user rejected the plan', isError: true } : { result: 'ok' }) as never
-  })
+  on('tool.call', (_, e) => answerTool(w, String(e.tool)) as never)
   on('turn.step', async function* (_, e) {
     w.sent.push(e.model)
     return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: null, usage: { ...USAGE, model: e.model } }
@@ -76,8 +82,11 @@ async function step($: Engine, agentId?: string): Promise<void> {
   for await (const chunk of stream) void chunk
 }
 
-const planTool = ($: Engine, tool: 'EnterPlanMode' | 'ExitPlanMode', agentId?: string) =>
-  $.tool.call({ tool, input: {}, toolUseId: `u-${tool}`, ...(agentId === undefined ? {} : { agentId }) } as never)
+const submit = ($: Engine, text: string, extra: Record<string, unknown> = {}) =>
+  $.prompt.submit({ text, wait: false, origin: { kind: 'composer' }, ...extra } as never)
+
+/** A new conversation, or the same one after a compaction. */
+const restart = ($: Engine, source: 'clear' | 'resume' | 'fork' | 'compact') => $.classic.SessionStart({ source, session_id: 's2' } as never)
 
 /** sidebar as an inline plugin: it adds `$.sidebar`, whose calls the world hooks of the test answer. */
 const SIDEBAR: Plugin = {
@@ -88,6 +97,24 @@ const SIDEBAR: Plugin = {
   },
 }
 const withSidebar = (name: string, body: TestBody) => test(name, { plugins: [SIDEBAR] }, body)
+
+/** The pane: the lines of each section it took, the keys cleared, and whether it is open. */
+type Pane = { sections: string[][]; cleared: string[]; isOpen: boolean; onSet?: () => Promise<void> }
+
+function pane(on: On): Pane {
+  const p: Pane = { sections: [], cleared: [], isOpen: true }
+  on('sidebar.set', async (_, e) => {
+    if (!p.isOpen) return { value: false }
+    await p.onSet?.()
+    p.sections.push((e as unknown as { lines: { text: string }[] }).lines.map(l => l.text))
+    return { value: true }
+  })
+  on('sidebar.clear', (_, e) => {
+    p.cleared.push((e as unknown as { key: string }).key)
+    return { value: undefined }
+  })
+  return p
+}
 
 describe('split', () => {
   const route: Route = { plan: 'fable', code: 'opus', env: ENV }
@@ -102,7 +129,7 @@ describe('split', () => {
 
   test('an alias reads as its environment variable, a bare alias goes as written, and a model id stays', () => {
     expect(resolved('Fable', ENV)).toBe('claude-fable-5-1[1m]')
-    // Measured on 2.1.322: the engine takes a bare alias and answers on the newest model of it.
+    // The engine takes a bare alias and answers on the newest model of it.
     expect(resolved('sonnet', ENV)).toBe('sonnet')
     expect(resolved('claude-sonnet-5-5', ENV)).toBe('claude-sonnet-5-5')
   })
@@ -126,12 +153,6 @@ describe('split', () => {
     expect(storedModel('sonnet', 'opus')).toBe('sonnet')
   })
 
-  test('only the main loop carries a mode; a subagent hook input names none', () => {
-    expect(mainLoopMode({ permission_mode: 'plan' })).toBe('plan')
-    expect(mainLoopMode({ permission_mode: 'plan', agent_id: 'a1' })).toBe(undefined)
-    expect(mainLoopMode({})).toBe(undefined)
-  })
-
   test('the section names the side and model in use, and both settings under it', () => {
     expect(sectionLines(route, undefined, undefined)).toEqual([
       { text: 'waiting for the first prompt', kind: 'dim' },
@@ -145,46 +166,59 @@ describe('split', () => {
 })
 
 describe('plan-split', () => {
-  test('is off after an install, tracks no mode from any of its three writers, and leaves every request on the session model', async ($, on) => {
+  test('is off after an install, and leaves every request on the session model in every mode', async ($, on) => {
     const w = world(on, {})
-    on('classic.UserPromptSubmit', () => ({}))
-    on('classic.PostToolUse', () => ({}))
+    w.engineMode = 'plan'
     await started($)
-    // Each of the three mode writers fires while off; none may record a mode (rule 1 measures nothing).
-    await planTool($, 'EnterPlanMode')
-    await ($ as unknown as { classic: { UserPromptSubmit: (i: unknown) => Promise<unknown> } }).classic.UserPromptSubmit({ permission_mode: 'plan', prompt: 'x', cwd: '/w' })
-    await ($ as unknown as { classic: { PostToolUse: (i: unknown) => Promise<unknown> } }).classic.PostToolUse({ permission_mode: 'plan', tool_name: 'Read', cwd: '/w' })
     await step($)
     expect(w.sent).toEqual(['claude-opus-5-5'])
     expect((await $.command.run(run(''))).text).toBe('off: plan mode on claude-fable-5-1[1m], every other mode on claude-opus-5-5[1m]')
   })
 
-  test('turning on seeds the mode from the engine, so the status names it at once', async ($, on) => {
+  test('the status names the mode the main loop is in now, at once after a switch', async ($, on) => {
     const w = world(on, {})
     w.engineMode = 'plan'
     await started($)
     expect((await $.command.run(run('on'))).text).toBe('on: plan mode on claude-fable-5-1[1m], every other mode on claude-opus-5-5[1m]')
     expect((await $.command.run(run(''))).text).toBe('on: plan mode on claude-fable-5-1[1m], every other mode on claude-opus-5-5[1m] · mode now plan')
+    w.engineMode = 'acceptEdits'
+    expect((await $.command.run(run(''))).text).toBe('on: plan mode on claude-fable-5-1[1m], every other mode on claude-opus-5-5[1m] · mode now acceptEdits')
   })
 
-  test('a window that learns on from the store seeds the mode, so its status names it at once', async ($, on) => {
+  test('a window that learns on from the store names the mode in its status at once', async ($, on) => {
     const w = world(on, {})
     w.engineMode = 'plan'
     await started($)
-    // Another window turns the mod on; this window learns it at the next read and seeds the mode as `on` would.
     w.store.set('enabled', true)
     expect((await $.command.run(run(''))).text).toBe('on: plan mode on claude-fable-5-1[1m], every other mode on claude-opus-5-5[1m] · mode now plan')
   })
 
-  test('a /clear drops the old conversation mode and model, so the next request announces its model again', async ($, on) => {
+  test('each request goes to the model of the mode it is sent in, however the mode changed', async ($, on) => {
     const w = world(on)
-    on('classic.SessionStart', () => ({}))
     await started($)
-    await planTool($, 'EnterPlanMode')
+    await submit($, 'go')
+    await step($)
+    // Shift+Tab while a command runs that then fails: no tool hook names the new mode, the engine holds it.
+    w.engineMode = 'plan'
+    await step($)
+    // An approved plan can land in auto, acceptEdits or default; all of them are the code side.
+    w.engineMode = 'auto'
+    await step($)
+    expect(w.sent).toEqual(['claude-opus-5-5[1m]', 'claude-fable-5-1[1m]', 'claude-opus-5-5[1m]'])
+    expect(w.logs).toEqual([
+      'default mode: the main loop runs on claude-opus-5-5[1m]',
+      'plan mode: the main loop runs on claude-fable-5-1[1m]',
+      'auto mode: the main loop runs on claude-opus-5-5[1m]',
+    ])
+  })
+
+  test('a /clear drops the old conversation model, so the next request announces its model again', async ($, on) => {
+    const w = world(on)
+    w.engineMode = 'plan'
+    await started($)
     await step($)
     expect(w.logs).toEqual(['plan mode: the main loop runs on claude-fable-5-1[1m]'])
-    await ($ as unknown as { classic: { SessionStart: (i: unknown) => Promise<unknown> } }).classic.SessionStart({ source: 'clear', surface: null, isInteractive: true, cwd: '/w' })
-    await planTool($, 'EnterPlanMode')
+    await restart($, 'clear')
     await step($)
     // Without the reset the stale model would equal the route and suppress the second announcement.
     expect(w.logs).toEqual([
@@ -193,43 +227,29 @@ describe('plan-split', () => {
     ])
   })
 
-  test('a compaction keeps the mode, so a mid-turn request still routes to its side', async ($, on) => {
+  test('a compaction keeps the route and announces nothing again', async ($, on) => {
     const w = world(on)
-    on('classic.SessionStart', () => ({}))
+    w.engineMode = 'plan'
     await started($)
-    await planTool($, 'EnterPlanMode')
     await step($)
-    await ($ as unknown as { classic: { SessionStart: (i: unknown) => Promise<unknown> } }).classic.SessionStart({ source: 'compact', surface: null, isInteractive: true, cwd: '/w' })
+    await restart($, 'compact')
     await step($)
-    // Compaction is the same conversation: the plan mode and model stay, so the request keeps routing to the plan model.
     expect(w.sent).toEqual(['claude-fable-5-1[1m]', 'claude-fable-5-1[1m]'])
+    expect(w.logs).toEqual(['plan mode: the main loop runs on claude-fable-5-1[1m]'])
   })
 
   test('a request with no known mode keeps the session model', async ($, on) => {
     const w = world(on)
+    w.engineMode = undefined
     await started($)
     await step($)
     expect(w.sent).toEqual(['claude-opus-5-5'])
   })
 
-  test('EnterPlanMode routes the next request to the plan model and an accepted ExitPlanMode back to the code model', async ($, on) => {
+  test('a subagent keeps its own model', async ($, on) => {
     const w = world(on)
+    w.engineMode = 'plan'
     await started($)
-    await planTool($, 'EnterPlanMode')
-    await step($)
-    await planTool($, 'ExitPlanMode')
-    await step($)
-    expect(w.sent).toEqual(['claude-fable-5-1[1m]', 'claude-opus-5-5[1m]'])
-    expect(w.logs).toEqual(['plan mode: the main loop runs on claude-fable-5-1[1m]', 'default mode: the main loop runs on claude-opus-5-5[1m]'])
-  })
-
-  test('a rejected ExitPlanMode keeps plan mode, and a subagent keeps its own model', async ($, on) => {
-    const w = world(on)
-    await started($)
-    await planTool($, 'EnterPlanMode')
-    w.toolFails = true
-    await planTool($, 'ExitPlanMode')
-    await planTool($, 'ExitPlanMode', 'a1')
     await step($)
     await step($, 'a1')
     expect(w.sent).toEqual(['claude-fable-5-1[1m]', 'claude-opus-5-5'])
@@ -240,11 +260,11 @@ describe('plan-split', () => {
     await started($)
     expect((await $.command.run(run('code sonnet'))).text).toBe('code: sonnet')
     expect(w.store.get('code')).toBe('sonnet')
-    await planTool($, 'ExitPlanMode')
     await step($)
     expect(w.sent).toEqual(['sonnet'])
     expect((await $.command.run(run('plan'))).text).toBe('expects a model: an alias (fable, opus, sonnet, haiku) or a model id')
     expect((await $.command.run(run('maybe'))).text).toBe('expects nothing (the status), on, off, plan <model> or code <model>')
+    expect(Object.fromEntries(w.store)).toEqual({ enabled: true, code: 'sonnet' })
     expect((await $.command.run(run('off'))).text).toBe('off: the main loop keeps the session model')
     await step($)
     expect(w.sent).toEqual(['sonnet', 'claude-opus-5-5'])
@@ -253,66 +273,53 @@ describe('plan-split', () => {
 
   test('a setting another window stored applies here at the next hook that acts on it', async ($, on) => {
     const w = world(on)
+    w.engineMode = 'plan'
     await started($)
-    await planTool($, 'EnterPlanMode')
     w.store.set('plan', 'haiku')
-    await $.prompt.submit({ text: 'go', wait: false, origin: { kind: 'composer' } } as never)
+    await submit($, 'go')
     await step($)
     w.store.set('enabled', false)
-    await $.prompt.submit({ text: 'go', wait: false, origin: { kind: 'composer' } } as never)
+    await submit($, 'go')
     await step($)
     expect(w.sent).toEqual(['haiku', 'claude-opus-5-5'])
   })
 
   withSidebar('an open sidebar takes the section, and off drops it', async ($, on) => {
     const w = world(on)
-    const sections: { text: string }[][] = []
-    const cleared: string[] = []
-    on('sidebar.set', (_, e) => {
-      sections.push((e as unknown as { lines: { text: string }[] }).lines)
-      return { value: true }
-    })
-    on('sidebar.clear', (_, e) => {
-      cleared.push((e as unknown as { key: string }).key)
-      return { value: undefined }
-    })
+    const p = pane(on)
+    w.engineMode = 'plan'
     await started($)
-    await planTool($, 'EnterPlanMode')
     await step($)
-    expect(sections.at(-1)?.map(l => l.text)).toEqual(['plan · claude-fable-5-1[1m]', 'plan fable · code opus'])
+    expect(p.sections.at(-1)).toEqual(['plan · claude-fable-5-1[1m]', 'plan fable · code opus'])
     expect(w.logs).toEqual([])
     await $.command.run(run('off'))
-    expect(cleared).toEqual(['models'])
+    expect(p.cleared).toEqual(['models'])
   })
 
   withSidebar('a plan model another window changed redraws the open section at the next read', async ($, on) => {
     const w = world(on)
-    const sections: { text: string }[][] = []
-    on('sidebar.set', (_, e) => {
-      sections.push((e as unknown as { lines: { text: string }[] }).lines)
-      return { value: true }
-    })
-    on('sidebar.clear', () => ({ value: undefined }))
+    const p = pane(on)
+    w.engineMode = 'plan'
     await started($)
-    await planTool($, 'EnterPlanMode')
     await step($)
-    expect(sections.at(-1)?.map(l => l.text)).toEqual(['plan · claude-fable-5-1[1m]', 'plan fable · code opus'])
+    expect(p.sections.at(-1)).toEqual(['plan · claude-fable-5-1[1m]', 'plan fable · code opus'])
     // Another window changes the plan model; this window reads it at its next command.
     w.store.set('plan', 'haiku')
     await $.command.run(run(''))
-    expect(sections.at(-1)?.map(l => l.text)).toEqual(['plan · claude-fable-5-1[1m]', 'plan haiku · code opus'])
+    expect(p.sections.at(-1)).toEqual(['plan · claude-fable-5-1[1m]', 'plan haiku · code opus'])
   })
 })
 
 describe('the planla trigger (a prompt that starts with the word planla enters plan mode)', () => {
   const ENTER = ['EnterPlanMode']
-  const submit = ($: Engine, text: string, extra: Record<string, unknown> = {}) =>
-    $.prompt.submit({ text, wait: false, origin: { kind: 'composer' }, ...extra } as never)
 
   test('start of a prompt, any case, with or without a colon, enters plan mode once and hands the model the note', async ($, on) => {
     const w = world(on)
     await started($)
-    for (const text of ['planla: README.md başlığı ekle', 'Planla bunu', '  PLANLA', 'planla']) await submit($, text)
+    for (const text of ['planla: README.md başlığı ekle', 'Planla bunu', '  PLANLA', 'planla']) {
+      w.engineMode = 'default'
+      await submit($, text)
+    }
     expect(w.calls).toEqual([...ENTER, ...ENTER, ...ENTER, ...ENTER])
     expect(w.submits.map(s => s.context)).toEqual([[PLAN_NOTE], [PLAN_NOTE], [PLAN_NOTE], [PLAN_NOTE]])
     await step($)
@@ -334,7 +341,7 @@ describe('the planla trigger (a prompt that starts with the word planla enters p
     expect(w.calls).toEqual([])
     expect(w.submits.map(s => s.context)).toEqual(texts.map(() => undefined))
     await step($)
-    expect(w.sent).toEqual(['claude-opus-5-5'])
+    expect(w.sent).toEqual(['claude-opus-5-5[1m]'])
   })
 
   test('a very long prompt that starts with planla still enters plan mode once', async ($, on) => {
@@ -390,14 +397,14 @@ describe('the planla trigger (a prompt that starts with the word planla enters p
     expect(w.calls).toEqual(ENTER)
   })
 
-  /** A failed entry stops the prompt, writes one line, and leaves the mode unknown. */
+  /** A failed entry stops the prompt, writes one line, and leaves the mode. */
   async function expectStopped($: Engine, w: World, reason: string): Promise<void> {
     const r = await submit($, 'planla x')
     expect(r).toEqual({ drop: `plan mode could not be entered: ${reason}` })
     expect(w.logs).toEqual([`plan mode could not be entered: ${reason}`])
     expect(w.submits).toEqual([])
     await step($)
-    expect(w.sent).toEqual(['claude-opus-5-5'])
+    expect(w.sent).toEqual(['claude-opus-5-5[1m]'])
   }
 
   test('an error result on entry stops the prompt', async ($, on) => {

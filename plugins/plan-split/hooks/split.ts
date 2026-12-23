@@ -73,11 +73,6 @@ export function planTriggerText(text: string, command: { name: string; args: str
 /** Whether a text starts with the word `planla`, any case, after leading space. */
 export const startsWithPlanla = (text: string): boolean => PLAN_WORD.test(text)
 
-/** The permission mode a classic hook input carries for the main loop; a subagent's input names none. */
-export function mainLoopMode(input: { permission_mode?: string; agent_id?: string }): string | undefined {
-  return input.agent_id === undefined ? input.permission_mode : undefined
-}
-
 /** How the sidebar colours a line or a part of one. */
 type Tone = 'ok' | 'warn' | 'error' | 'dim'
 export type Part = { text: string; kind?: Tone }
