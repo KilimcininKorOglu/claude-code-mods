@@ -35,6 +35,11 @@ export function isPersonOrigin(origin: { kind?: string; name?: string } | undefi
   return PERSON_KINDS.includes(origin.kind)
 }
 
+/** Whether a prompt is cache-warm's, which keeps the cache alive after a resume and tells the model to do no work. */
+export function isKeepWarmOrigin(origin: { kind?: string; name?: string } | undefined): boolean {
+  return origin?.kind === 'plugin' && origin.name === 'cache-warm'
+}
+
 /**
  * Whether the turn's end asks for a continue prompt. Only `error` counts: the engine reports a turn the
  * user interrupted as `aborted` and a model refusal as `refusal`, and neither is a failure to retry.

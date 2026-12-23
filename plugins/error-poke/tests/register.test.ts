@@ -235,6 +235,20 @@ describe('error-poke', () => {
     expect((await $.command.run(run(''))).text).toContain('last turn: aborted')
   })
 
+  test("a keep-warm turn of cache-warm that dies is not continued, a turn after it is", async ($, on) => {
+    const w = world(on)
+    await started($)
+    await $.prompt.submit({ text: 'Answer with one word.', wait: false, origin: { kind: 'plugin', name: 'cache-warm' } })
+    await $.turn.start({ text: 'Answer with one word.', turnId: 't1' })
+    await fails($)
+    await w.clock.advance(MAX_DELAY_MS)
+    expect(w.sent).toEqual(['Answer with one word.'])
+    await $.turn.start({ text: 'a background task ended', turnId: 't2' })
+    await fails($)
+    await w.clock.advance(MAX_DELAY_MS)
+    expect(w.sent).toEqual(['Answer with one word.', POKE_TEXT])
+  })
+
   test('a turn the person interrupts cancels the waiting continue prompt', async ($, on) => {
     const w = world(on)
     await started($)

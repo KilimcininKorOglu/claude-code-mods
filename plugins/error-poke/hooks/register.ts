@@ -1,6 +1,6 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register, Timer } from 'claude-code'
-import { DEFAULT_MAX_POKES, decide, eventLines, isPersonOrigin, limitLines, limitOf, limitText, limitWait, limitWaitLines, POKE_TEXT, pokeDelay, pokeLines, statusText, type LimitWait, type Line } from './poke'
+import { DEFAULT_MAX_POKES, decide, eventLines, isKeepWarmOrigin, isPersonOrigin, limitLines, limitOf, limitText, limitWait, limitWaitLines, POKE_TEXT, pokeDelay, pokeLines, statusText, type LimitWait, type Line } from './poke'
 
 const ENABLED_KEY = 'enabled'
 const LIMIT_KEY = 'limit'
@@ -12,7 +12,8 @@ const USAGE = 'expects nothing (the status), on, off or limit <n>'
  * ended, and the continue prompt waiting on its timer, so a prompt of the person or `off` can cancel it.
  * `epoch` counts what ended a stretch: work still in flight then belongs to a stretch that is over.
  * `queued` holds what the person sent while the running turn was still at work, and `failure` the kind and
- * the text of the error that just ended a turn, because `turn.complete` names neither.
+ * the text of the error that just ended a turn, because `turn.complete` names neither. `keepWarm` is the
+ * text of cache-warm's prompt until its turn starts, and `isKeepWarm` whether the running turn is that one.
  */
 type State = {
   enabled: boolean
@@ -24,6 +25,8 @@ type State = {
   epoch: number
   queued: string[]
   failure?: Failure
+  keepWarm?: string
+  isKeepWarm: boolean
 }
 
 type Failure = { error: string; text: string }
@@ -158,7 +161,7 @@ async function readSettings($: EngineInterface, state: State): Promise<void> {
 }
 
 export const register: Register = on => {
-  const state: State = { enabled: true, max: DEFAULT_MAX_POKES, pokes: 0, limitLogged: false, epoch: 0, queued: [] }
+  const state: State = { enabled: true, max: DEFAULT_MAX_POKES, pokes: 0, limitLogged: false, epoch: 0, queued: [], isKeepWarm: false }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
@@ -195,10 +198,12 @@ export const register: Register = on => {
   // does not name is left alone, so a missing origin cannot fail this hook and swallow the submit's answer.
   // The count starts again before the prompt goes on, so a waiting continue prompt cannot overtake it.
   on('prompt.submit', async (_, e, next) => {
-    if (isPersonOrigin(e.origin as { kind?: string; name?: string } | undefined)) {
+    const origin = e.origin as { kind?: string; name?: string } | undefined
+    if (isPersonOrigin(origin)) {
       resetCount(state)
       if (e.turnId !== undefined) state.queued.push(e.text)
     }
+    if (isKeepWarmOrigin(origin)) state.keepWarm = e.text
     return next(e)
   })
 
@@ -209,6 +214,8 @@ export const register: Register = on => {
     if (e.agentId === undefined) {
       if (state.pending !== undefined && state.queued.some(q => e.text === q || (q !== '' && e.text.includes(q)))) resetCount(state)
       state.queued = []
+      state.isKeepWarm = e.text === state.keepWarm
+      state.keepWarm = undefined
     }
     return next(e)
   })
@@ -236,7 +243,10 @@ export const register: Register = on => {
     state.failure = undefined
     state.lastReason = e.reason
     await readSettings($, state)
-    if (state.enabled) await afterTurn($, state, e.reason, failure)
+    // cache-warm's own turn did no work, so there is nothing to continue: the prompt would start old work.
+    const hasNoWork = state.isKeepWarm && e.reason === 'error'
+    state.isKeepWarm = false
+    if (state.enabled && !hasNoWork) await afterTurn($, state, e.reason, failure)
     return r
   })
 }
