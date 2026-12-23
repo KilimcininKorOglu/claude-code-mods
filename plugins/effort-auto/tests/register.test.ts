@@ -114,6 +114,8 @@ describe('effort', () => {
   test('only the models whose cache survives an effort change are changed', () => {
     expect(keepsCacheAcrossEffort('claude-opus-5-5')).toBe(true)
     expect(keepsCacheAcrossEffort('claude-opus-5-5[1m]')).toBe(true)
+    expect(keepsCacheAcrossEffort('claude-opus-5-6')).toBe(true)
+    expect(keepsCacheAcrossEffort('claude-sonnet-5-6')).toBe(true)
     expect(keepsCacheAcrossEffort('claude-fable-5-1')).toBe(true)
     expect(keepsCacheAcrossEffort('claude-fable-5-2[1m]')).toBe(true)
     expect(keepsCacheAcrossEffort('claude-haiku-5-5')).toBe(true)

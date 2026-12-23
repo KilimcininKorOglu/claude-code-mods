@@ -21,8 +21,10 @@ const MAX_PROMPT_CHARS = 4000
  * Sonnet 5.5 keeps it as Opus 5.5 does. Fable 5.1 keeps it since 2.1.260, as the Claude Code docs say.
  * Measured on 2.1.325 with headless turns that changed `--effort` between low and high: Fable 5.2 read
  * 35,127 tokens and wrote 14 after a change, Haiku 5.5 read 34,522 and wrote 63, as at the same effort.
+ * Measured on 2.1.356 with a turn.step rewrite from low to high, max and back: Opus 5.6 read 99,971 to
+ * 100,033 tokens and wrote 31, Sonnet 5.6 read 100,350 to 100,421 and wrote 31 to 40.
  */
-const CACHE_SAFE = /opus-5-5|fable-5-1|fable-5-2|sonnet-5-5|haiku-5-5/
+const CACHE_SAFE = /opus-5-5|opus-5-6|fable-5-1|fable-5-2|sonnet-5-5|sonnet-5-6|haiku-5-5/
 
 export function keepsCacheAcrossEffort(model: string): boolean {
   return CACHE_SAFE.test(model)
