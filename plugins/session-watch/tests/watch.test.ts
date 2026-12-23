@@ -1,7 +1,7 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 
 import {
-  addSplit, bareError, cacheHit, gonePids, otherSessionOf, sessionsLines, cacheHitTone, contextTone, effortTone, endFile, failedGit, fmtTok, gitLine, modelTone, NO_SPLIT, parseStatus, scanUsage, sentEffort, settingsEffort, lastEffortOf, lastSplitOf, sidebarLines, statusText, storedSplits, transcriptDir, usageScannerOf, usageTotal, withSplit,
+  addSplit, bareError, cacheHit, gonePids, otherSessionOf, sessionsLines, cacheHitTone, contextTone, effortTone, endFile, failedGit, fmtTok, gitLine, modelTone, NO_SPLIT, parseStatus, scanUsage, sentEffort, settingsEffort, lastEffortOf, lastSplitOf, sidebarLines, statusText, storedSplits, usageScannerOf, usageTotal, withSplit,
   type Reading,
 } from '../hooks/watch'
 
@@ -187,10 +187,6 @@ describe('token totals', () => {
     expect([830, 245_400, 1_234_567, 3_240_000_000].map(fmtTok)).toEqual(['830', '245k', '1.2M', '3.2B'])
     // A count of another type from a transcript adds nothing.
     expect(addSplit(NO_SPLIT, { input_tokens: '5' as unknown as number, output_tokens: -1 })).toEqual(NO_SPLIT)
-  })
-
-  test('the transcripts lie under a directory named after the start directory', () => {
-    expect(transcriptDir('/Users/k/.claude', '/Users/k/my app.v2')).toBe('/Users/k/.claude/projects/-Users-k-my-app-v2')
   })
 
   test('a transcript read in pieces counts each response once, its last row, and a line cut between files alone', () => {

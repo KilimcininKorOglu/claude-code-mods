@@ -47,8 +47,11 @@ const SUB = `${DIR}/${SID}/subagents/agent-a1.jsonl`
 
 type Line = { text: string; kind?: string; parts?: { text: string; kind?: string }[] }
 
+/** The start of another conversation in the same window, as Claude Code raises it. */
+const begins = (source: string, sid: string) => ({ source, session_id: sid, transcript_path: `${DIR}/${sid}.jsonl` }) as never
+
 /** The world: what git prints, what the usage says, the files, the store, and what the person saw. */
-type World = { sid: string; live: number[]; killDown: boolean; killHeld: Promise<void> | null; killRuns: number; ended: string | null; tailFail: string | null; stepUsage: TurnUsage | null; git: { exitCode: number; stdout: string; stderr: string; isStdoutTruncated: false; isStderrTruncated: false }; gitRuns: number; locks: (string | undefined)[]; percent?: number; usageDown: boolean; settings: Record<string, unknown>; files: Map<string, string>; store: Record<string, unknown>; kept: Record<string, { input: number }>[]; statuses: (string | undefined)[]; logs: string[]; bar: { open: boolean; lines: Line[][]; stream: string[]; held: Promise<void> | null }; clock: MockClock }
+type World = { sid: string; dir: string; live: number[]; killDown: boolean; killHeld: Promise<void> | null; killRuns: number; ended: string | null; tailFail: string | null; stepUsage: TurnUsage | null; git: { exitCode: number; stdout: string; stderr: string; isStdoutTruncated: false; isStderrTruncated: false }; gitRuns: number; locks: (string | undefined)[]; percent?: number; usageDown: boolean; settings: Record<string, unknown>; files: Map<string, string>; store: Record<string, unknown>; kept: Record<string, { input: number }>[]; statuses: (string | undefined)[]; logs: string[]; bar: { open: boolean; lines: Line[][]; stream: string[]; held: Promise<void> | null }; clock: MockClock }
 
 /** `kill -0 <pids>`: names the pids that are gone, or a run that did not finish in time. */
 async function killRun(w: World, argv: readonly string[]) {
@@ -99,7 +102,7 @@ async function* spawnReply(w: World, argv: readonly string[]): AsyncGenerator<Sp
 }
 
 function world(on: On, store: Record<string, unknown> = {}): World {
-  const w: World = { sid: SID, live: [], killDown: false, killHeld: null, killRuns: 0, ended: null, tailFail: null, stepUsage: null, git: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: CLEAN, stderr: '' }, gitRuns: 0, locks: [], percent: 12, usageDown: false, settings: {}, files: new Map(), store: { ...store }, kept: [], statuses: [], logs: [], bar: { open: false, lines: [], stream: [], held: null }, clock: mock.clock(on, { now: T0 }) }
+  const w: World = { sid: SID, dir: DIR, live: [], killDown: false, killHeld: null, killRuns: 0, ended: null, tailFail: null, stepUsage: null, git: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: CLEAN, stderr: '' }, gitRuns: 0, locks: [], percent: 12, usageDown: false, settings: {}, files: new Map(), store: { ...store }, kept: [], statuses: [], logs: [], bar: { open: false, lines: [], stream: [], held: null }, clock: mock.clock(on, { now: T0 }) }
   mock.env(on, { HOME: '/Users/u' })
   on('store.get', (_, e) => ({ value: w.store[e.key] }))
   on('store.set', (_, e) => { w.store[e.key] = e.value; w.kept.push(e.value as Record<string, { input: number }>); return { value: undefined } })
@@ -112,6 +115,7 @@ function world(on: On, store: Record<string, unknown> = {}): World {
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.root', () => ({ value: '/work' }))
   on('session.id', () => ({ value: w.sid }))
+  on('session.info', () => ({ value: { transcriptPath: `${w.dir}/${w.sid}.jsonl` } }))
   // /clear, resume and fork arrive here; the body passes, the mod's own hook acts.
   on('classic.SessionStart', () => ({}))
   on('session.version', () => ({ value: { version: '2.1.282', base: '2.1.282' } }))
@@ -263,6 +267,15 @@ describe('session-watch', () => {
     await w.clock.advance(0)
     expect(w.store.totals).toEqual({ [SID]: { input: 1012, output: 607, cacheRead: 8300, cacheWrite: 530, thinking: 0 } })
     expect(failures(w)).toEqual([])
+  })
+
+  test('a session whose start directory is too long for its folder name reads the transcript the engine names', async ($, on) => {
+    const w = world(on)
+    w.dir = '/Users/u/.claude/projects/-work-cut-short-abgqhj'
+    w.files.set(`${w.dir}/${SID}.jsonl`, `${response('msg_1', 3, 40)}\n`)
+    w.files.set(`${w.dir}/${SID}/subagents/agent-a1.jsonl`, `${response('sub_1', 7, 7)}\n`)
+    await started($, w)
+    expect(w.store.totals).toEqual({ [SID]: { input: 10, output: 47, cacheRead: 200, cacheWrite: 20, thinking: 0 } })
   })
 
   withSidebar('the thinking tokens come from the transcripts: the reading, what they gain after it, a response straddling two reads once', async ($, on) => {
@@ -527,7 +540,7 @@ describe('session-watch', () => {
     // /clear begins a new conversation; Claude Code gives it a new id and rewrites the registry file to it.
     w.sid = 's-new'
     w.files.set(`${reg}/100.json`, JSON.stringify({ pid: 100, sessionId: 's-new', status: 'busy', cwd: '/work' }))
-    await $.classic.SessionStart({ source: 'clear', session_id: 's-new' } as never)
+    await $.classic.SessionStart(begins('clear', 's-new'))
     await w.clock.advance(0)
     // The command lists no other session: the own file now carries this session's new id.
     const lines = (await $.command.run(run)).text?.split('\n') ?? []
@@ -543,7 +556,7 @@ describe('session-watch', () => {
     await started($, w)
     w.files.set(`${DIR}/s-new.jsonl`, `${response('msg_1', 100, 200)}\n`)
     const before = w.logs.length
-    await $.classic.SessionStart({ source: 'fork', session_id: 's-new' } as never)
+    await $.classic.SessionStart(begins('fork', 's-new'))
     await w.clock.advance(0)
     expect(w.logs).toHaveLength(before)
     await w.clock.advance(1000)
@@ -561,7 +574,7 @@ describe('session-watch', () => {
     w.bar.held = new Promise(resolve => { release = resolve })
     await w.clock.advance(0)
     w.files.set(`${DIR}/s-new.jsonl`, `${response('msg_1', 100, 200)}\n`)
-    await $.classic.SessionStart({ source: 'clear', session_id: 's-new' } as never)
+    await $.classic.SessionStart(begins('clear', 's-new'))
     w.bar.held = null
     release()
     await w.clock.advance(0)
@@ -573,7 +586,7 @@ describe('session-watch', () => {
     w.files.set(MAIN, `${response('msg_1', 100, 200)}\n`)
     // On a startup the classic event can arrive before session.start; seeding then would read from an unset
     // root and pin the totals at zero, so it waits for the start.
-    await $.classic.SessionStart({ source: 'startup', session_id: SID } as never)
+    await $.classic.SessionStart(begins('startup', SID))
     await $.session.start({ surface: null, isInteractive: false, cwd: '/work' })
     await w.clock.advance(0)
     expect(w.store.totals).toEqual({ [SID]: { input: 100, output: 200, cacheRead: 100, cacheWrite: 10, thinking: 0 } })
@@ -585,7 +598,7 @@ describe('session-watch', () => {
     await $.session.start({ surface: null, isInteractive: false, cwd: '/work' })
     // Before the reading's timer runs, a /clear begins a new conversation.
     w.sid = 's-new'
-    await $.classic.SessionStart({ source: 'clear', session_id: 's-new' } as never)
+    await $.classic.SessionStart(begins('clear', 's-new'))
     await w.clock.advance(0)
     await ended($, w)
     const totals = w.store.totals as Record<string, { input: number }>

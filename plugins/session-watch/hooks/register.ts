@@ -1,7 +1,7 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register } from 'claude-code'
 import {
-  addSplit, bareError, endFile, failedGit, gonePids, logKey, otherSessionOf, thinkingOf, usageOf, valueOf, NO_SPLIT, parseStatus, scanUsage, sentEffort, settingsEffort, lastEffortOf, lastSplitOf, sidebarLines, statusText, storedSplits, sumSplits, transcriptDir, usageScannerOf, usageTotal, withSplit,
+  addSplit, bareError, endFile, failedGit, gonePids, logKey, otherSessionOf, thinkingOf, usageOf, valueOf, NO_SPLIT, parseStatus, scanUsage, sentEffort, settingsEffort, lastEffortOf, lastSplitOf, sidebarLines, statusText, storedSplits, sumSplits, usageScannerOf, usageTotal, withSplit,
   type Effort, type GitState, type OtherSession, type Reading, type Split, type Usage, type UsageScanner,
 } from './watch'
 
@@ -15,10 +15,10 @@ const NEW_TRANSCRIPT_MS = 1000
 const GIT_COMMAND = /\bgit\b/
 
 /**
- * What the hooks share: the repository the session started in, the session id, the token totals, the main
+ * What the hooks share: the repository the session started in, the session id, its transcript, the token totals, the main
  * loop's last effort setting and the effort that request went out with, the engine's version, the last git state, and the last line each failing step wrote.
  */
-type State = { root: string; sid: string; split: Split; seeding: boolean; effort: Effort; sent?: Effort; last?: Split; version: string; git?: GitState; lastErrors: Map<string, string>; others?: OtherSession[]; follow: Map<string, Follow>; logged?: string; started?: boolean; drawing: boolean; redrawAsked: boolean; screensDue: number; gen: number }
+type State = { root: string; sid: string; path: string; split: Split; seeding: boolean; effort: Effort; sent?: Effort; last?: Split; version: string; git?: GitState; lastErrors: Map<string, string>; others?: OtherSession[]; follow: Map<string, Follow>; logged?: string; started?: boolean; drawing: boolean; redrawAsked: boolean; screensDue: number; gen: number }
 
 /** A transcript and its size when the reading began. */
 type Transcript = { path: string; size: number }
@@ -87,9 +87,8 @@ async function followThinking($: EngineInterface, state: State, main: boolean): 
   const gen = state.gen
   const before = followedThinking(state)
   const files = await transcriptsOf($, state)
-  const mainPath = files.find(f => f.path.endsWith(`/${state.sid}.jsonl`))?.path
   try {
-    for (const f of files) if (!main || f.path === mainPath) await followOne($, state, f)
+    for (const f of files) if (!main || f.path === state.path) await followOne($, state, f)
   } finally {
     // A file that failed leaves the scanners that already read it advanced, so what they gained is added
     // even then and not lost; a conversation begun mid-read drops it, its tokens being the old one's.
@@ -110,12 +109,15 @@ async function configDirOf($: EngineInterface): Promise<string> {
   return (await $.env.get('CLAUDE_CONFIG_DIR')) || `${(await $.env.get('HOME')) ?? ''}/.claude`
 }
 
-/** The session's transcripts and their sizes now: the main loop's and each subagent's. */
+/**
+ * The session's transcripts and their sizes now: the main loop's and each subagent's. The engine names the
+ * main one, because the directory it lies in is cut and hashed for a long start directory; a session that
+ * keeps none has the empty path.
+ */
 async function transcriptsOf($: EngineInterface, state: State): Promise<Transcript[]> {
-  const dir = transcriptDir(await configDirOf($), state.root)
-  const main = `${dir}/${state.sid}.jsonl`
-  const subs = `${dir}/${state.sid}/subagents`
-  const paths = (await $.fs.exists(main)) ? [main] : []
+  if (state.path === '') return []
+  const subs = `${state.path.replace(/\.jsonl$/, '')}/subagents`
+  const paths = (await $.fs.exists(state.path)) ? [state.path] : []
   if (await $.fs.exists(subs)) {
     for (const f of await $.fs.list(subs)) if (f.kind === 'file' && f.name.endsWith('.jsonl')) paths.push(`${subs}/${f.name}`)
   }
@@ -193,12 +195,13 @@ async function startTotals($: EngineInterface, state: State): Promise<void> {
  * conversation state, so a refresh re-reads them. A reload's second start names the same id and changes
  * nothing.
  */
-async function beginConversation($: EngineInterface, state: State, sid: string): Promise<void> {
+async function beginConversation($: EngineInterface, state: State, sid: string, path: string): Promise<void> {
   if (state.sid === sid) return
   // Keep the old conversation's totals only when there is one and they are whole; a switch mid-seed would
   // store a partial count its own timer then drops on the generation check, leaving the id stuck with it.
   if (state.sid !== '' && !state.seeding) await keepTotals($, state)
   state.sid = sid
+  state.path = path
   state.gen += 1
   state.last = undefined
   state.sent = undefined
@@ -225,8 +228,7 @@ type Tail = { effort?: string | number; last?: Split }
  * settings name.
  */
 async function readTail($: EngineInterface, state: State): Promise<Tail> {
-  const main = `${transcriptDir(await configDirOf($), state.root)}/${state.sid}.jsonl`
-  const tail = (await $.fs.exists(main)) ? await tailWithResponse($, main) : ''
+  const tail = state.path !== '' && (await $.fs.exists(state.path)) ? await tailWithResponse($, state.path) : ''
   const recorded = lastEffortOf(tail)
   const env = await $.env.get('CLAUDE_CODE_EFFORT_LEVEL')
   const effort = recorded ?? (env !== undefined && env !== '' ? env : settingsEffort(await $.settings.read()))
@@ -406,7 +408,7 @@ async function commandText($: EngineInterface, state: State): Promise<string> {
 }
 
 export const register: Register = on => {
-  const state: State = { root: '', sid: '', split: NO_SPLIT, seeding: false, effort: undefined, version: '', follow: new Map(), lastErrors: new Map(), drawing: false, redrawAsked: false, screensDue: 0, gen: 0 }
+  const state: State = { root: '', sid: '', path: '', split: NO_SPLIT, seeding: false, effort: undefined, version: '', follow: new Map(), lastErrors: new Map(), drawing: false, redrawAsked: false, screensDue: 0, gen: 0 }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
@@ -414,7 +416,7 @@ export const register: Register = on => {
     state.version = (await $.session.version()).version
     // A reload runs session.start again; beginConversation seeds only for a new id, so a reload of the
     // same conversation keeps the totals it holds and reads no transcript again.
-    await beginConversation($, state, await $.session.id())
+    await beginConversation($, state, await $.session.id(), (await $.session.info()).transcriptPath)
     // The command and the timer are re-declared each start, as the other state mods do, so a reload that
     // dropped them restores them; `started` lets classic.SessionStart seed only after this ran.
     state.started = true
@@ -426,7 +428,7 @@ export const register: Register = on => {
   })
 
   // /clear, resume and fork begin a new conversation, delivered only here (AGENTS.md rule 13); on a new id
-  // the totals switch to it. The id comes from the event, the authoritative new session id. It runs
+  // the totals switch to it. The id and the transcript come from the event, the authoritative new ones. It runs
   // only after session.start set the root, because the two settle in no fixed order.
   on('classic.SessionStart', async ($, e, next) => {
     const r = await next(e)
@@ -436,7 +438,7 @@ export const register: Register = on => {
       state.screensDue -= 1
       void draw($, state)
     })
-    await beginConversation($, state, e.session_id)
+    await beginConversation($, state, e.session_id, e.transcript_path)
     return r
   })
 

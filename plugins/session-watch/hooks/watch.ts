@@ -79,15 +79,6 @@ export function fmtTok(n: number): string {
 }
 
 /**
- * The directory of a session's transcripts: under `projects/`, named after the session's start directory
- * with every character but a letter or a digit turned into `-` (measured on 2.1.280). It holds
- * `<session id>.jsonl` and, for a session that ran subagents, `<session id>/subagents/*.jsonl`.
- */
-export function transcriptDir(configDir: string, root: string): string {
-  return `${configDir}/projects/${root.replace(/[^A-Za-z0-9]/g, '-')}`
-}
-
-/**
  * A transcript read piece by piece: the usage of each model response, by message id. The engine writes
  * one line per content block of a response, each with the response's usage, so a response counts once;
  * its last line wins, because a streamed response's earlier lines can carry a smaller output count.
