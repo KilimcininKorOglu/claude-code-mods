@@ -14,13 +14,14 @@ export function formatSent(at: Date, now: Date): string {
 }
 
 export interface TranscriptIndex {
-  /** The time of each user and assistant row, in epoch milliseconds, by the row's uuid. */
+  /** The time of each message row, in epoch milliseconds, by the row's uuid. */
   times: Map<string, number>
   /** Lines that are not JSON; a transcript being written can end in a partial one. */
   broken: number
 }
 
-const MESSAGE_TYPES = new Set(['user', 'assistant'])
+/** `attachment` holds a message that was queued while a turn ran. */
+const MESSAGE_TYPES = new Set(['user', 'assistant', 'attachment'])
 
 function rowTime(row: unknown): [string, number] | null {
   if (typeof row !== 'object' || row === null) return null
@@ -30,7 +31,7 @@ function rowTime(row: unknown): [string, number] | null {
   return Number.isNaN(at) ? null : [uuid, at]
 }
 
-/** Maps the uuid of every user and assistant row of a session transcript (JSONL) to its timestamp. */
+/** Maps the uuid of every message row of a session transcript (JSONL) to its timestamp. */
 export function indexTranscript(jsonl: string): TranscriptIndex {
   const times = new Map<string, number>()
   let broken = 0

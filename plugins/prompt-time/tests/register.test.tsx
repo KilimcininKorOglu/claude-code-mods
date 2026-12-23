@@ -92,6 +92,10 @@ async function timeUnder(ui: Awaited<ReturnType<typeof draw | typeof reply>>): P
   return found?.text
 }
 
+const row = (type: string, uuid: string, at: number, more: object = {}): string => JSON.stringify({ type, uuid, timestamp: new Date(at).toISOString(), ...more })
+
+const start = ($: Engine, source: string) => $.classic.SessionStart({ source, session_id: 's1', transcript_path: PATH, cwd: '/Users/u/p' } as never)
+
 describe('prompt-time', () => {
   test('draws the send time under a message just submitted', async ($, on) => {
     world(on)
@@ -192,5 +196,18 @@ describe('prompt-time', () => {
     on('turn.start', (_, e) => ({ turnId: e.turnId }))
     await $.turn.start({ text: 'hello', turnId: 't1' })
     expect(await timeUnder(await reply($, 'a0', 'old reply'))).toBe(undefined)
+  })
+})
+
+describe('the transcript', () => {
+  test('a resumed session shows the times of its old messages, queued ones too', async ($, on) => {
+    const at = START - 30 * MINUTE
+    const queued = { attachment: { type: 'queued_command', prompt: 'and this' } }
+    const { clock } = world(on, { file: `${row('user', 'u1', at)}\n${row('attachment', 'q1', at + MINUTE, queued)}\n${row('assistant', 'a1', at + 2 * MINUTE)}\n` })
+    await start($, 'resume')
+    await clock.settle()
+    expect(await timeUnder(await draw($, 'u1', 'do it'))).toBe(label(at))
+    expect(await timeUnder(await draw($, 'q1', 'and this'))).toBe(label(at + MINUTE))
+    expect(await timeUnder(await reply($, 'a1', 'done'))).toBe(label(at + 2 * MINUTE))
   })
 })
