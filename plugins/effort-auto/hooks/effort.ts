@@ -71,19 +71,26 @@ export function raterPrompt(text: string): string {
 /** What the rater answered: a level, and whether the request named it itself. */
 export type Rating = { level: Level; named: boolean }
 
-/**
- * The rating the last line of a rater's reply holds, or undefined when it names no level: Haiku 5.5 writes
- * its reasons first for some requests, such as "use maximum effort". A `named` answer stands only
- * when the request holds that level's word; else the level is read as a rating, because the rater also
- * answers `named` for a request that only calls the work hard.
- */
-export function ratingOf(reply: string, request: string): Rating | undefined {
-  const answer = reply.trim().split('\n').at(-1) ?? ''
-  const words = answer.toLowerCase().match(/[a-z]+/g) ?? []
+/** The answer a line of the rater's reply opens with: a level, or `named` and a level. */
+function answerOf(line: string): Rating | undefined {
+  const words = line.toLowerCase().match(/[a-z]+/g) ?? []
   const named = words[0] === 'named'
   const level = LEVELS.find(l => l === words[named ? 1 : 0])
-  if (level === undefined) return undefined
-  return { level, named: named && new RegExp(`\\b${level}\\b`, 'i').test(request) }
+  return level === undefined ? undefined : { level, named }
+}
+
+/**
+ * The rating a rater's reply holds, or undefined when it names no level. The last line comes first, because
+ * Haiku 5.5 writes its reasons before the level for some requests, such as "use maximum effort"; the first
+ * line answers when the reasons follow it. A `named` answer stands only when the request holds that level's
+ * word; else the level is read as a rating, because the rater also answers `named` for a request that only
+ * calls the work hard.
+ */
+export function ratingOf(reply: string, request: string): Rating | undefined {
+  const lines = reply.trim().split('\n')
+  const answer = answerOf(lines.at(-1) ?? '') ?? answerOf(lines[0] ?? '')
+  if (answer === undefined) return undefined
+  return { level: answer.level, named: answer.named && new RegExp(`\\b${answer.level}\\b`, 'i').test(request) }
 }
 
 /**

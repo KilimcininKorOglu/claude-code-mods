@@ -84,6 +84,8 @@ describe('effort', () => {
     expect(ratingOf(`${reasons}\n\nhigh`, 'maximum effort ile bu testi düzelt')).toEqual({ level: 'high', named: false })
     expect(ratingOf(`${reasons}\n\nnamed max\n`, 'bunu max ile çöz')).toEqual({ level: 'max', named: true })
     expect(ratingOf(reasons, 'maximum effort ile bu testi düzelt')).toBe(undefined)
+    // Reasons may follow the level too.
+    expect(ratingOf('high\n\nThe place of the bug is known.', 'fix it')).toEqual({ level: 'high', named: false })
   })
 
   test('a level the rater calls named that the request does not hold as a word is read as a rating', () => {
