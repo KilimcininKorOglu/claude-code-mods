@@ -13,6 +13,8 @@ const GIT_MS = 10_000
 const PIECE_BYTES = 4 * 1024 * 1024
 /** An in-process resume or /branch puts its transcript on the screen after the hook; a line written before that is lost. */
 const NEW_TRANSCRIPT_MS = 1000
+/** A response's row reaches the transcript up to this long after its turn ended (measured: after 100 ms). */
+const ROW_MS = 1000
 /** A Bash command that may move the branch or the working tree. */
 const GIT_COMMAND = /\bgit\b/
 
@@ -20,7 +22,7 @@ const GIT_COMMAND = /\bgit\b/
  * What the hooks share: the repository the session started in, the session id, its transcript, the token totals, the main
  * loop's last effort setting and the effort that request went out with, the engine's version, the last git state, and the last line each failing step wrote.
  */
-type State = { root: string; sid: string; path: string; split: Split; seeding: boolean; effort: Effort; sent?: Effort; last?: Split; version: string; git?: GitState; lastErrors: Map<string, string>; others?: OtherSession[]; follow: Map<string, Follow>; logged?: string; started?: boolean; drawing: boolean; redrawAsked: boolean; screensDue: number; gen: number }
+type State = { root: string; sid: string; path: string; split: Split; seeding: boolean; effort: Effort; sent?: Effort; last?: Split; version: string; git?: GitState; lastErrors: Map<string, string>; others?: OtherSession[]; follow: Map<string, Follow>; following?: Promise<void>; logged?: string; started?: boolean; drawing: boolean; redrawAsked: boolean; screensDue: number; gen: number }
 
 /** A transcript and its size when the reading began. */
 type Transcript = { path: string; size: number }
@@ -78,27 +80,29 @@ async function followOne($: EngineInterface, state: State, f: Transcript): Promi
 
 const followedThinking = (state: State): number => [...state.follow.values()].reduce((a, f) => a + thinkingOf(f.scan), 0)
 
-/**
- * Adds the thinking tokens the transcripts gained. `main` alone reads the main loop's transcript, as after
- * each of its requests; the turn's end reads every transcript, the subagents' too.
- */
-async function followThinking($: EngineInterface, state: State, main: boolean): Promise<void> {
+/** Adds the thinking tokens the transcripts gained since the last read. */
+async function followThinking($: EngineInterface, state: State): Promise<void> {
   const gen = state.gen
   const before = followedThinking(state)
   const files = await transcriptsOf($, state)
   try {
-    for (const f of files) if (!main || f.path === state.path) await followOne($, state, f)
+    for (const f of files) if (state.gen === gen) await followOne($, state, f)
   } finally {
     // A file that failed leaves the scanners that already read it advanced, so what they gained is added
     // even then and not lost; a conversation begun mid-read drops it, its tokens being the old one's.
     if (state.gen === gen) state.split = { ...state.split, thinking: state.split.thinking + followedThinking(state) - before }
   }
+  if (state.gen === gen && !state.seeding && followedThinking(state) > before) await keepTotals($, state)
 }
 
-/** Follows the transcripts, and says a failed read once instead of failing the hook. */
-async function tryFollow($: EngineInterface, state: State, main: boolean): Promise<void> {
+/**
+ * Follows the transcripts, and says a failed read once. Two reads at a time would count what a transcript
+ * gained twice, so the second one waits for the first.
+ */
+async function tryFollow($: EngineInterface, state: State): Promise<void> {
+  state.following ??= followThinking($, state).finally(() => { state.following = undefined })
   try {
-    await followThinking($, state, main)
+    await state.following
   } catch (err) {
     await logOnce($, state, 'follow', `the thinking tokens were not read: ${errorText(err)}`)
   }
@@ -352,6 +356,7 @@ async function show($: EngineInterface, state: State, reading: Reading): Promise
 async function refresh($: EngineInterface, state: State): Promise<void> {
   // A resumed session's transcript is written after session.start, so its last split is read again until found.
   if (state.last === undefined) await seedFromTail($, state)
+  await tryFollow($, state)
   try {
     await show($, state, await readNow($, state))
   } catch (err) {
@@ -404,6 +409,7 @@ async function countCall($: EngineInterface, state: State, usage: Usage | undefi
 
 /** The `/session-watch` answer: the reading as the section's lines. */
 async function commandText($: EngineInterface, state: State): Promise<string> {
+  await tryFollow($, state)
   const reading = await readNow($, state)
   await show($, state, reading)
   return sidebarLines(reading).map(l => l.text).join('\n')
@@ -457,10 +463,7 @@ export const register: Register = on => {
     // A hook beneath this one may have sent the request at another effort; the chain's trace says which.
     if (e.agentId === undefined) state.sent = sentEffort(next.trace, e.effort)
     // The main loop's last request holds the context window, so its split is the window's own.
-    if (e.agentId === undefined && r.usage) {
-      state.last = addSplit(NO_SPLIT, r.usage)
-      await tryFollow($, state, true)
-    }
+    if (e.agentId === undefined && r.usage) state.last = addSplit(NO_SPLIT, r.usage)
     return r
   })
 
@@ -471,9 +474,8 @@ export const register: Register = on => {
     if (e.agentId !== undefined) return r
     // A changed effort lasts one turn at most (effort-auto), so the line goes back to the session's setting.
     state.sent = undefined
-    await tryFollow($, state, false)
-    if (!state.seeding) await keepTotals($, state)
     redrawLater($, state)
+    $.clock.after(ROW_MS, () => void draw($, state))
     return r
   })
 

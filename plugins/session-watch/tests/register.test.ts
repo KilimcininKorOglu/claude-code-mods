@@ -501,6 +501,18 @@ describe('session-watch', () => {
     expect(failures(w).filter(l => l.startsWith('the thinking tokens were not read'))).toHaveLength(1)
   })
 
+  withSidebar('the thinking of a response whose row is written after its turn ended is shown a second later, not a turn later', async ($, on) => {
+    const w = world(on)
+    seatSidebar(on, w)
+    w.bar.open = true
+    await started($, w)
+    await ended($, w)
+    w.files.set(MAIN, `${response('msg_1', 2, 90, 87)}\n`)
+    await w.clock.advance(1000)
+    expect((w.bar.lines.at(-1) ?? [])[1]?.text).toContain('· TH 87 ·')
+    expect(w.store.totals).toMatchObject({ [SID]: { thinking: 87 } })
+  })
+
   withSidebar('a transcript whose tail fails keeps the thinking the ones read before it gained', async ($, on) => {
     const w = world(on)
     seatSidebar(on, w)

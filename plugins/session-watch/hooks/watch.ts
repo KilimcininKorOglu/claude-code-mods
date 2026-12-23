@@ -10,7 +10,7 @@ export const NO_SPLIT: Split = { input: 0, output: 0, cacheRead: 0, cacheWrite: 
 
 /**
  * The token counts one turn carries, as `turn.complete` names them. A transcript line also carries
- * `output_tokens_details.thinking_tokens`, which no hook's usage holds (measured on 2.1.283).
+ * `output_tokens_details.thinking_tokens`, which no hook's usage holds.
  */
 export type Usage = {
   input_tokens?: number
