@@ -1,14 +1,20 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
-import { bareError, commitDirs, denyText, diffReads, doneLines, doneLog, doneTitle, errorText, failsClosed, fileReads, isCommit, isGuarded, isHomeRoot, listedNames, logText, modeOf, noteText, openNote, openReads, REFERENCE_FILES, referenceLabel, repoOf, rootKey, sidebarLines, type Line, type Mode, type Open, type Repo } from './env'
+import { bareError, commitDirs, denyText, diffReads, doneLines, doneLog, doneTitle, errorText, failsClosed, fileReads, isCommit, isGuarded, isHomeRoot, listedNames, logText, modeOf, noteText, openNote, openReads, REFERENCE_FILES, referenceLabel, repoOf, rootKey, sidebarLines, type EnvRead, type Line, type Mode, type Open, type Repo } from './env'
 
 const ENABLED_KEY = 'enabled'
 const MODE_KEY = 'mode'
 
 const USAGE = 'expects nothing (the status), on, off or mode note | deny'
 
-/** The git call that prints a commit's added lines; a name outside ASCII stays as it is on disk. */
-const SHOW = ['-c', 'core.quotePath=false', 'show', '--format=', '--unified=0', '--no-color', '--no-ext-diff']
+/**
+ * The git call that prints a commit's added lines. A name outside ASCII stays as it is on disk, a renamed file
+ * is shown with every line it holds, and no diff or log setting of the person's changes the output.
+ */
+const SHOW = [
+  '-c', 'core.quotePath=false', 'show', '--root', '--no-renames', '--src-prefix=a/', '--dst-prefix=b/', '--format=', '--unified=0',
+  '--inter-hunk-context=0', '--no-color', '--no-ext-diff', '--no-textconv',
+]
 
 /** The sidebar section of a commit the mod could not check, apart from every repository's finding. */
 const UNCHECKED_KEY = 'unchecked'
@@ -309,15 +315,28 @@ async function committedRoots($: EngineInterface, state: State, before: Before):
   return { ok, roots }
 }
 
+/**
+ * Moves an open variable to the file a new commit reads it in once its own file reads it no more: a renamed file
+ * or a moved line leaves the variable read, so the finding stands and nothing says the code dropped it.
+ */
+async function followReads($: EngineInterface, root: string, open: readonly Open[], reads: readonly EnvRead[]): Promise<void> {
+  for (const o of open) {
+    const read = reads.find(r => r.name === o.name)
+    if (read !== undefined && !(await stillRead($, root, o))) o.file = read.file
+  }
+}
+
 /** The note for the commit the command made in this repository, or undefined when it reads no variable the reference file lacks. */
 async function commitNote($: EngineInterface, state: State, root: string): Promise<string | undefined> {
   const reference = await referenceFile($, root)
   if (reference === undefined) return undefined
   const diff = await git($, root, [...SHOW, 'HEAD'])
   if (!diff.ok) throw new Error('git show HEAD failed')
+  const reads = diffReads(diff.out)
+  await followReads($, root, state.findings.get(root)?.open ?? [], reads)
   await measure($, state, root)
   const listed = listedNames(await $.fs.read(`${root}/${reference}`))
-  const missing = diffReads(diff.out).filter(r => !listed.has(r.name))
+  const missing = reads.filter(r => !listed.has(r.name))
   if (missing.length === 0) return undefined
   state.findings.set(root, { reference, open: openReads(state.findings.get(root)?.open ?? [], missing) })
   const label = await labelOf($, state, root, reference)

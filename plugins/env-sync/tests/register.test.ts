@@ -42,6 +42,12 @@ const run = (args: string): CommandRunInput => ({
 
 const DIFF = '+++ b/src/pay.ts\n@@ -0,0 +1,2 @@\n+const k = process.env.STRIPE_KEY\n+const d = process.env.DB_URL\n'
 
+/**
+ * The diff call up to the commits. Measured with git: without `--root` and with `log.showRoot=false` a first
+ * commit prints nothing, without `--no-renames` a rename prints no line, and `diff.noprefix` drops the `b/`.
+ */
+const SHOW = 'git -c core.quotePath=false show --root --no-renames --src-prefix=a/ --dst-prefix=b/ --format= --unified=0 --inter-hunk-context=0 --no-color --no-ext-diff --no-textconv'
+
 /** The committed file as it sits on disk, the source every finding is measured against. */
 const PAY = `${ROOT}/src/pay.ts`
 const SOURCE = 'const k = process.env.STRIPE_KEY\nconst d = process.env.DB_URL\n'
@@ -70,6 +76,15 @@ type World = {
   /** Directories where git cannot start until the commit ran, read as `gitFailsAfter` is. */
   gitFailsBefore: Set<string>
   committed: boolean
+  /** What git show prints for a commit, by its HEAD; `DIFF` for one that is not here. */
+  diffs: Map<string, string>
+}
+
+/** What git show prints: each named commit's diff, `HEAD` read as the one HEAD is at. */
+function showAnswer(w: World, argv: readonly string[]) {
+  if (w.showFails) return answer(128, '')
+  const commits = argv.slice(argv.indexOf('--no-ext-diff') + 1).filter(a => !a.startsWith('-'))
+  return answer(0, commits.map(c => w.diffs.get(c === 'HEAD' ? w.head : c) ?? DIFF).join(''))
 }
 
 function answer(exitCode: number, stdout: string) {
@@ -107,7 +122,7 @@ function world(on: On): World {
   const w: World = {
     head: 'aaa', next: 'bbb', files: new Map([[`${ROOT}/.env.example`, 'DB_URL=postgres://localhost/app\n'], [PAY, SOURCE]]),
     argv: [], ran: [], logs: [], commitFails: false, showFails: false, notRepo: false, reflog: 'commit: pay', store: new Map(), top: ROOT,
-    outside: new Set(), moves: new Set(), readFails: new Set(), gitFailsAfter: new Set(), gitFailsBefore: new Set(), committed: false,
+    outside: new Set(), moves: new Set(), readFails: new Set(), gitFailsAfter: new Set(), gitFailsBefore: new Set(), committed: false, diffs: new Map(),
   }
   on('store.get', (_, e) => {
     if (w.storeFails === true) throw new Error('the store file is locked')
@@ -142,7 +157,7 @@ function world(on: On): World {
     if (cmd.endsWith(' rev-parse --show-toplevel --verify -q HEAD')) return repoAnswer(w, e.argv[2] ?? '')
     if (cmd === 'git reflog -1 --format=%gs') return answer(0, `${w.reflog}\n`)
     if (cmd === 'git rev-parse --show-toplevel') return { value: w.notRepo ? { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 128, stdout: '', stderr: 'not a git repository' } : { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: `${w.top}\n`, stderr: '' } }
-    return { value: w.showFails ? { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 128, stdout: '', stderr: 'bad' } : { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: DIFF, stderr: '' } }
+    return showAnswer(w, e.argv)
   })
   on('tool.call', { tool: 'Bash' }, (_, e) => {
     if (w.bashFails === true) throw new Error('the command failed beneath')
@@ -183,7 +198,7 @@ describe('env-sync', () => {
     expect(w.argv).toEqual([
       `git -C ${ROOT}/src rev-parse --show-toplevel --verify -q HEAD`,
       `git -C ${ROOT}/src rev-parse --show-toplevel --verify -q HEAD`,
-      'git -c core.quotePath=false show --format= --unified=0 --no-color --no-ext-diff HEAD',
+      `${SHOW} HEAD`,
     ])
     expect(w.logs).toEqual(['env variables .env.example lacks: STRIPE_KEY (src/pay.ts:1)'])
   })
@@ -226,6 +241,23 @@ describe('env-sync', () => {
     await $.tool.call({ tool: 'Bash', command: 'git commit -m rest' })
     // The closing line names what was left, because a variable the file gained earlier already left the finding.
     expect(w.logs[2]).toBe('.env.example now lists the variables it lacked: DB_URL')
+  })
+
+  // README item 8: a finding closes only when the code stops reading the variable, and a renamed file reads it still.
+  test('a commit that renames the file keeps the finding and never says the code dropped the read', async ($, on) => {
+    const w = world(on)
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m pay' })
+    w.files.delete(PAY)
+    w.files.set(`${ROOT}/src/bill.ts`, SOURCE)
+    w.next = 'ccc'
+    w.diffs.set('ccc', '+++ b/src/bill.ts\n@@ -0,0 +1,2 @@\n+const k = process.env.STRIPE_KEY\n+const d = process.env.DB_URL\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-const k = process.env.STRIPE_KEY\n-const d = process.env.DB_URL\n')
+    await $.tool.call({ tool: 'Bash', command: 'git mv src/pay.ts src/bill.ts && git commit -m move' })
+    expect(w.logs).toEqual(['env variables .env.example lacks: STRIPE_KEY (src/pay.ts:1)', 'env variables .env.example lacks: STRIPE_KEY (src/bill.ts:1)'])
+    // The finding is measured in the new file from here on.
+    w.files.set(`${ROOT}/src/bill.ts`, '')
+    await $.command.run(run('mode deny'))
+    expect((await $.tool.call({ tool: 'Bash', command: 'git push' })).result).toBe('ok')
+    expect(w.logs.at(-1)).toBe('the code no longer reads: STRIPE_KEY')
   })
 
   test('the first commit of a repository is checked, and .env.sample is read when .env.example is missing', async ($, on) => {
