@@ -203,7 +203,7 @@ async function readGifBytes($: EngineInterface, path: string): Promise<Uint8Arra
 
 /**
  * A command's whole stdout, read piece by piece: `$.process.run` cuts stdout at
- * 4 MiB (measured on 2.1.283), and a large GIF's base64 is longer.
+ * 4 MiB (measured), and a large GIF's base64 is longer.
  */
 async function streamedStdout($: EngineInterface, argv: string[]): Promise<string> {
   const parts: string[] = []

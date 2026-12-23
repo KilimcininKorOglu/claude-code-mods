@@ -260,7 +260,7 @@ export function* gifFrames(bytes: Uint8Array, keptOf: (size: Size) => Size): Gen
   const s = readScreen(r, keptOf)
   let count = 0
   let ctl: Control = { delayMs: DEFAULT_DELAY_MS, transparent: -1, disposal: 0 }
-  // A file that ends after a whole image lacks only its trailer; browsers show it.
+  // A file that ends after a whole image lacks only its trailer; ImageMagick and ffmpeg read it too.
   while (count < MAX_FRAMES && !(count > 0 && r.isAtEnd())) {
     const kind = r.byte()
     if (kind === 0x3b) break

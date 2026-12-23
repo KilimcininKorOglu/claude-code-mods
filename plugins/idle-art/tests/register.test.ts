@@ -255,7 +255,7 @@ describe('register', () => {
   test('a GIF without its trailer imports, a huge screen costs nothing, and a huge image is refused', async ($, on) => {
     const w = world(on)
     const gif = bytesIn(TWO_FRAMES)
-    // Browsers show a GIF whose last byte, the trailer, is missing.
+    // ImageMagick and ffmpeg read both frames of a GIF whose last byte, the trailer, is missing.
     w.files.set('/work/no-trailer.gif', base64Of(gif.slice(0, -1)))
     // The logical screen's width and height stand in bytes 6 to 9: 65,535 by 65,535, which is 17 GB of pixels.
     w.files.set('/work/screen.gif', base64Of(gif.map((b, i) => (i >= 6 && i < 10 ? 255 : b))))
