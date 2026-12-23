@@ -7,23 +7,37 @@ tier('user')
 const T0 = Date.parse('2026-09-26T12:00:00Z')
 
 /**
- * The world: the store, the clock, the files by path (base64), whether the store refuses a write as full,
- * how many store reads the mod made, and what another window does while a GIF is read.
+ * The world: the store, the clock, the files by path (base64), whether the store refuses a write as full (every
+ * one, or those of the named keys), whether it refuses a read, how many store reads the mod made, the lines the
+ * mod wrote and the commands it registered, and what another window does while a GIF is read.
  */
-type World = { store: Record<string, unknown>; clock: MockClock; files: Map<string, string>; sizes: Map<string, number>; full: boolean; reads: number; duringRead?: () => void }
+type World = {
+  store: Record<string, unknown>
+  clock: MockClock
+  files: Map<string, string>
+  sizes: Map<string, number>
+  full: boolean | string[]
+  broken: boolean
+  reads: number
+  lines: string[]
+  commands: string[]
+  duringRead?: () => void
+}
 
 /** A clip of one frame, two cells wide, as another window's import leaves it in the store. */
 const WINK = { width: 2, height: 1, delays: [100], frames: [[[['ab', '#ffffff']]]] }
 
 function world(on: On, store: Record<string, unknown> = {}): World {
-  const w: World = { store: { ...store }, clock: mock.clock(on, { now: T0 }), files: new Map(), sizes: new Map(), full: false, reads: 0 }
+  const w: World = { store: { ...store }, clock: mock.clock(on, { now: T0 }), files: new Map(), sizes: new Map(), full: false, broken: false, reads: 0, lines: [], commands: [] }
   mock.env(on, { HOME: '/Users/u' })
+  on('ui.log', (_, e) => { w.lines.push(e.text); return { value: undefined } })
   on('store.get', (_, e) => {
     w.reads += 1
+    if (w.broken) throw new Error('the store cannot be read')
     return { value: w.store[e.key] }
   })
   on('store.set', (_, e) => {
-    if (w.full) throw new Error('the store is over 4 MiB')
+    if (w.full === true || (Array.isArray(w.full) && w.full.includes(e.key))) throw new Error('the store is over 4 MiB')
     w.store[e.key] = e.value
     return { value: undefined }
   })
@@ -47,7 +61,7 @@ function world(on: On, store: Record<string, unknown> = {}): World {
     w.duringRead?.()
     return { value: { base64: w.files.get(e.path) ?? '' } } as never
   })
-  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('command.register', (_, e) => { w.commands.push(e.name); return { value: { command: e.name } } })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   // The engine's own band: an empty box.
   on('ui.render', { component: 'AbovePrompt' }, ($, e) => $.ui.resolve(e).Box({}))
@@ -229,6 +243,15 @@ describe('register', () => {
     expect((await $.command.run(run('import ok.gif a'))).text).toMatch(/^cannot save a: .+ The store holds 4 MiB in all; \/idle-art remove <name> frees room\.$/)
     expect(w.store.clips).toBeUndefined()
     expect((await $.command.run(run('list'))).text).toContain('saved clips: none')
+  })
+
+  test('a word every object answers to is a scene name like any other', async ($, on) => {
+    const w = world(on)
+    w.files.set('/work/a.gif', TWO_FRAMES)
+    await $.session.start(start)
+    for (const word of ['constructor', '__proto__']) expect((await $.command.run(run(word))).text).toContain(`unknown scene: ${word}`)
+    await $.command.run(run('import a.gif constructor'))
+    expect((await $.command.run(run('constructor'))).text).toBe('on · style constructor · shows 3s into a turn')
   })
 
   test('the command stores each setting and answers with the state', async ($, on) => {

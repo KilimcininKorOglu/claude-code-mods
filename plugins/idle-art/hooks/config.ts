@@ -105,21 +105,19 @@ function removeAction(rest: string[]): Action {
   return { kind: 'remove', name: (rest[0] as string).toLowerCase() }
 }
 
-const WITH_VALUE: Record<string, (rest: string[]) => Action> = { delay: delayAction, import: importAction, remove: removeAction }
+// Maps, because a plain object answers `constructor` too, which is a clip name a person may take.
+const WITH_VALUE = new Map<string, (rest: string[], args: string) => Action>([['delay', delayAction], ['import', importAction], ['remove', removeAction]])
+const FIXED = new Map<string, Action>([['', { kind: 'status' }], ['help', { kind: 'help' }], ['list', { kind: 'list' }], ['on', { kind: 'enable', enabled: true }], ['off', { kind: 'enable', enabled: false }]])
 
 /** What a `/idle-art` argument asks for. The keyword reads case-blind; a path keeps its case. */
 export function parseArgs(args: string): Action {
   const [first = '', ...rest] = args.trim().split(/\s+/)
   const word = first.toLowerCase()
-  const withValue = WITH_VALUE[word]
-  if (withValue !== undefined) return withValue(rest)
-  return rest.length > 0 ? tooMany : wordAction(word)
-}
-
-/** What a single-word argument asks for; a word the command does not know names a scene or a clip. */
-function wordAction(word: string): Action {
-  const fixed: Record<string, Action> = { '': { kind: 'status' }, help: { kind: 'help' }, list: { kind: 'list' }, on: { kind: 'enable', enabled: true }, off: { kind: 'enable', enabled: false } }
-  return fixed[word] ?? { kind: 'style', style: word }
+  const withValue = WITH_VALUE.get(word)
+  if (withValue !== undefined) return withValue(rest, args.trim())
+  if (rest.length > 0) return tooMany
+  // A word the command does not know names a scene or a clip.
+  return FIXED.get(word) ?? { kind: 'style', style: word }
 }
 
 export function unknownText(word: string, clips: readonly string[]): string {
