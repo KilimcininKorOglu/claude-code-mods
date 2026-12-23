@@ -16,6 +16,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -238,8 +239,8 @@ def run_steps(session: str, args: argparse.Namespace) -> list[str]:
     return []
 
 
-def start_session(workdir: Path, args: argparse.Namespace) -> None:
-    """Starts claude in tmux, by argv and with no shell."""
+def start_session(workdir: Path, args: argparse.Namespace) -> int:
+    """Starts claude in tmux, by argv and with no shell; answers its process id."""
     command = ["env", *(word for name in PARENT_ENV for word in ("-u", name))]
     if "CLAUDE_CONFIG_DIR" in os.environ:
         # A tmux server that already runs gives the pane its own environment, not this one.
@@ -251,7 +252,14 @@ def start_session(workdir: Path, args: argparse.Namespace) -> None:
     for d in args.plugin_dir:
         command += ["--plugin-dir", d]
     session = workdir.name
-    tmux("new-session", "-d", "-s", session, "-x", "200", "-y", "50", "-c", str(workdir), *command, ";", "set-option", "-t", session, "remain-on-exit", "on")
+    r = subprocess.run(
+        ["tmux", "new-session", "-d", "-s", session, "-x", "200", "-y", "50", "-c", str(workdir), *command, ";", "set-option", "-t", session, "remain-on-exit", "on"],
+        capture_output=True, text=True, check=False,
+    )
+    pid = tmux("display-message", "-p", "-t", session, "#{pane_pid}").strip()
+    if r.returncode != 0 or not pid.isdigit():
+        raise RuntimeError(f"tmux did not start the session: {r.stderr.strip()}")
+    return int(pid)
 
 
 def stopped(signum: int, _frame: object) -> None:
@@ -288,7 +296,14 @@ def main() -> None:
     parser.add_argument("--plugin-dir", action="append", default=[], required=True)
     parser.add_argument("--step", action="append", default=[], required=True)
     parser.add_argument("--step-timeout", type=float, default=300)
-    print(run(parser.parse_args()))
+    args = parser.parse_args()
+    missing = [tool for tool in ("tmux", "git", "claude") if shutil.which(tool) is None]
+    if missing:
+        sys.exit(f"not on PATH: {', '.join(missing)}")
+    try:
+        print(run(args))
+    except RuntimeError as err:
+        sys.exit(str(err))
 
 
 if __name__ == "__main__":

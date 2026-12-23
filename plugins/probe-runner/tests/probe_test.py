@@ -119,6 +119,10 @@ class ProbeTest(unittest.TestCase):
         self.assertIn("goodbye", world.out)
         self.assertLess(world.took, 45)
 
+    def test_a_missing_program_is_named_before_anything_starts(self) -> None:
+        r = subprocess.run([sys.executable, "-B", str(PROBE), "--plugin-dir", "/nowhere", "--step=x"], env={"PATH": "/nowhere", "HOME": "/nowhere"}, capture_output=True, text=True, timeout=30)
+        self.assertEqual((r.returncode, r.stdout, r.stderr.strip()), (1, "", "not on PATH: tmux, git, claude"))
+
 
 if __name__ == "__main__":
     unittest.main()
