@@ -128,8 +128,10 @@ describe('effort', () => {
     expect(keepsCacheAcrossEffort('claude-opus-5')).toBe(false)
   })
 
-  test('a long prompt reaches the rater cut', () => {
-    expect(raterPrompt('x'.repeat(5000))).toContain(`${'x'.repeat(4000)}\n[cut]`)
+  test('a long prompt reaches the rater cut in its middle, so a request after a pasted log still reaches it', () => {
+    const request = 'bunu max ile çöz'
+    const log = 'x'.repeat(5000)
+    expect(raterPrompt(`${log}${request}`)).toContain(`<request>\n${'x'.repeat(2000)}\n[cut]\n${'x'.repeat(2000 - request.length)}${request}\n</request>`)
   })
 })
 

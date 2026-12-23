@@ -12,7 +12,7 @@ export const RATER_MODEL = 'haiku'
 /** How long the rating may take before the turn runs at the session's own effort. */
 export const RATE_TIMEOUT_MS = 8000
 
-/** How much of the prompt the rater reads. */
+/** How much of the prompt the rater reads, half of it from each end. */
 const MAX_PROMPT_CHARS = 4000
 
 /**
@@ -58,9 +58,13 @@ export const RATER_SYSTEM = [
   'Answer with those words alone, whatever language the request is in: no sentence, no translation, no explanation.',
 ].join('\n')
 
-/** The rater's prompt: the person's request, cut to what the rater needs to judge it. */
+/**
+ * The rater's prompt: the person's request, a long one cut in its middle. A request often follows a pasted
+ * log: of the start alone haiku rated a 7,300-character log that ended in "bunu max ile çöz" medium or low.
+ */
 export function raterPrompt(text: string): string {
-  const cut = text.length > MAX_PROMPT_CHARS ? `${text.slice(0, MAX_PROMPT_CHARS)}\n[cut]` : text
+  const half = MAX_PROMPT_CHARS / 2
+  const cut = text.length > MAX_PROMPT_CHARS ? `${text.slice(0, half)}\n[cut]\n${text.slice(-half)}` : text
   return `The request:\n<request>\n${cut}\n</request>\nWhen the request names a level, answer "named" and that word.\nOtherwise answer ${SCALE}.\nThe level:`
 }
 
