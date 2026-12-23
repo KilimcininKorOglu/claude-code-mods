@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -71,8 +72,18 @@ class Probe:
         return {p.name: p.read_text() for p in self.store.iterdir()}
 
 
+def wait_until(check: object, seconds: float) -> bool:
+    end = time.time() + seconds
+    while time.time() < end:
+        if check():  # type: ignore[operator]
+            return True
+        time.sleep(0.2)
+    return False
+
+
 class ProbeTest(unittest.TestCase):
     worlds: dict[str, Probe]
+    refused: subprocess.CompletedProcess[str]
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -80,11 +91,24 @@ class ProbeTest(unittest.TestCase):
             "plain": Probe("merhaba", LONG, store={"mod_inline-stub.json": "mine", "other_inline-1.json": "of another session"}),
             "question": Probe("ask", "after it"),
             "exit": Probe("/exit", "after it"),
+            "killed": Probe("merhaba", "merhaba", "merhaba", store={"mod_inline-stub.json": "mine"}),
+            "crashed": Probe("merhaba", store={"mod_inline-stub.json": "of the killed probe", "mod_inline-stub.json.probe": "mine"}),
             "purge fails": Probe("merhaba", env={"STUB_PURGE_FAILS": "1"}),
         }
         cls.addClassCleanup(cls.end)
+        cls.kill_and_refuse(cls.worlds["killed"])
         for world in cls.worlds.values():
             world.finish()
+
+    @classmethod
+    def kill_and_refuse(cls, world: Probe) -> None:
+        """Starts a second probe of the same plugin while the first runs, then ends the first the way the engine does."""
+        if not wait_until(lambda: any("argv" in e for e in world.log()), 40):
+            raise AssertionError("the probe to kill never started its session")
+        cls.refused = subprocess.run([sys.executable, "-B", str(PROBE), "--step-timeout", "20", "--plugin-dir", str(world.home / "mod"), "--step=x"], env=world.env, capture_output=True, text=True, timeout=120)
+        world.process.send_signal(signal.SIGTERM)
+        time.sleep(1.5)
+        world.process.kill()
 
     @classmethod
     def end(cls) -> None:
@@ -101,6 +125,11 @@ class ProbeTest(unittest.TestCase):
         self.assertEqual(world.left(), [])
         self.assertFalse(Path(world.workdir()).exists())
         self.assertTrue((world.config / "plans" / "mine.md").exists())
+
+    def test_the_stored_settings_stay_out_of_the_probe_and_come_back(self) -> None:
+        world = self.worlds["plain"]
+        self.assertFalse(world.log()[0]["store"], "the probe saw the settings stored before it")
+        self.assertEqual(world.stores(), {"mod_inline-stub.json": "mine", "other_inline-1.json": "of another session"})
 
     def test_an_answer_that_quotes_the_busy_text_does_not_hold_the_step(self) -> None:
         self.assertNotIn("note:", self.worlds["plain"].out)
@@ -126,6 +155,14 @@ class ProbeTest(unittest.TestCase):
         self.assertIn("note: claude ended in the step: /exit", world.out)
         self.assertIn("goodbye", world.out)
         self.assertLess(world.took, 45)
+
+    def test_a_second_probe_of_the_same_plugin_is_refused(self) -> None:
+        self.assertEqual((self.refused.returncode, self.refused.stdout), (1, ""))
+        self.assertIn("another probe of mod is running", self.refused.stderr)
+        self.assertEqual(sum("argv" in e for e in self.worlds["killed"].log()), 1)
+
+    def test_settings_a_crashed_probe_set_aside_come_back(self) -> None:
+        self.assertEqual(self.worlds["crashed"].stores(), {"mod_inline-stub.json": "mine"})
 
     def test_a_purge_that_fails_is_reported(self) -> None:
         self.assertIn("failed (exit 1): the config file is locked", self.worlds["purge fails"].out)

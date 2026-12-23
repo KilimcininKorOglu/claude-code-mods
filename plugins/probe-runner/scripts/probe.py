@@ -10,6 +10,8 @@ session's transcript condensed, and what was deleted.
 from __future__ import annotations
 
 import argparse
+import fcntl
+import glob
 import json
 import os
 import re
@@ -20,10 +22,11 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import Iterator
+from typing import IO, Iterator
 
 CONFIG = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
 PROJECTS = CONFIG / "projects"
+STORE = CONFIG / "plugins" / "store"
 
 
 def temp_base() -> Path:
@@ -222,6 +225,49 @@ def stop_session(session: str) -> None:
         time.sleep(0.5)
 
 
+def plugin_name(directory: str) -> str:
+    try:
+        return str(json.loads((Path(directory) / ".claude-plugin" / "plugin.json").read_text())["name"])
+    except (OSError, ValueError, KeyError, TypeError) as err:
+        raise RuntimeError(f"no plugin name in {directory}/.claude-plugin/plugin.json: {err!r}") from err
+
+
+def store_files(name: str, suffix: str = "") -> list[Path]:
+    return list(STORE.glob(f"{glob.escape(name)}_inline-*.json{suffix}"))
+
+
+def put_back(name: str) -> list[str]:
+    """Deletes the store file the probe wrote and gives the one set aside its name back."""
+    lines = [delete(f) for f in store_files(name)]
+    for f in store_files(name, ".probe"):
+        f.rename(f.with_suffix(""))
+    return lines
+
+
+def lock_store(name: str) -> IO[str]:
+    """Takes a plugin's store for this probe: every `--plugin-dir` session of a plugin shares one file."""
+    STORE.mkdir(parents=True, exist_ok=True)
+    path = STORE / f"{name}.probe-lock"
+    while True:
+        lock = path.open("w")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as err:
+            raise RuntimeError(f"another probe of {name} is running; run this one when it has ended") from err
+        # The probe before this one deletes the file as it lets go, so the lock may be on a deleted file.
+        if path.exists() and path.stat().st_ino == os.fstat(lock.fileno()).st_ino:
+            return lock
+
+
+def set_aside(name: str) -> None:
+    """Lets the probe start with no stored settings, and keeps the ones there are for `put_back`."""
+    if store_files(name, ".probe"):
+        # A probe that was killed before its cleanup left them.
+        put_back(name)
+    for f in store_files(name):
+        f.rename(f"{f}.probe")
+
+
 def delete(path: Path) -> str:
     try:
         if path.is_dir() and not path.is_symlink():
@@ -259,12 +305,16 @@ def left_paths(name: str, encoded: str) -> list[Path]:
     ]
 
 
-def clean(workdir: Path) -> list[str]:
+def clean(workdir: Path, names: list[str]) -> list[str]:
     """Removes what the session left; answers a line for each thing removed or not removed."""
     encoded = encoded_path(workdir)
     lines = [delete(p) for p in [workdir, *left_paths(workdir.name, encoded)]]
     lines.append(purge(str(workdir)))
-    return lines + [delete(p) for p in PROJECTS.glob(f"{encoded}*")]
+    lines += [delete(p) for p in PROJECTS.glob(f"{encoded}*")]
+    for name in names:
+        lines += put_back(name)
+        (STORE / f"{name}.probe-lock").unlink(missing_ok=True)
+    return lines
 
 
 def encoded_path(workdir: Path) -> str:
@@ -286,14 +336,14 @@ def run_steps(session: str, args: argparse.Namespace) -> list[str]:
     return []
 
 
-def start_session(workdir: Path, args: argparse.Namespace) -> int:
+def start_session(workdir: Path, args: argparse.Namespace, names: list[str]) -> int:
     """Starts claude in tmux, by argv and with no shell; answers its process id."""
     command = ["env", *(word for name in PARENT_ENV for word in ("-u", name))]
     if "CLAUDE_CONFIG_DIR" in os.environ:
         # A tmux server that already runs gives the pane its own environment, not this one.
         command.append(f"CLAUDE_CONFIG_DIR={os.environ['CLAUDE_CONFIG_DIR']}")
     command += ["claude", "--setting-sources", "project", "--model", args.model]
-    if any(Path(d).name == "sidebar" for d in args.plugin_dir):
+    if "sidebar" in names:
         # The pane needs the fullscreen renderer, and a session with restricted settings refuses `/tui fullscreen`.
         command += ["--settings", '{"tui":"fullscreen"}']
     for d in args.plugin_dir:
@@ -316,18 +366,24 @@ def stopped(signum: int, _frame: object) -> None:
 
 def run(args: argparse.Namespace) -> str:
     started = time.time()
+    names = sorted({plugin_name(d) for d in args.plugin_dir})
+    locks = [lock_store(name) for name in names]
     workdir = Path(tempfile.mkdtemp(prefix="probe-runner-", dir=temp_base()))
     session = workdir.name
     try:
+        for name in names:
+            set_aside(name)
         subprocess.run(["git", "init", "-q"], cwd=workdir, check=True)
-        start_session(workdir, args)
+        start_session(workdir, args, names)
         notes = run_steps(session, args)
         pane = pane_text(capture(session, 3000))
         stop_session(session)
         transcript = transcript_text(encoded_path(workdir))
     finally:
         stop_session(session)
-        removed = clean(workdir)
+        removed = clean(workdir, names)
+        for lock in locks:
+            lock.close()
     parts = [f"# probe {session} · {args.model} · {time.time() - started:.0f}s"]
     parts += [f"note: {n}" for n in notes]
     parts += ["## pane", pane, "## transcript", transcript, "## deleted", "\n".join(removed)]
