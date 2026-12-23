@@ -80,6 +80,16 @@ type World = {
   diffs: Map<string, string>
   /** Set when the engine cuts git show's output, as it does past 4 MiB. */
   showCut?: true
+  /** The whole reflog git prints, for a command that moves HEAD more than once; empty for a repository that keeps none. */
+  moveLog?: string
+}
+
+const REFLOG = 'git reflog -n 100 --format=%H %gs'
+
+/** The moves of HEAD in the repository the call runs in, newest first: those a test sets, else the last one alone. */
+function reflogAnswer(w: World, cwd: string | undefined) {
+  const head = w.repos?.find(r => r.root === cwd)?.head ?? w.head
+  return answer(0, w.moveLog ?? `${head} ${w.reflog}\n`)
 }
 
 /** What git show prints: each named commit's diff, `HEAD` read as the one HEAD is at. */
@@ -158,7 +168,7 @@ function world(on: On): World {
     const failing = w.committed ? w.gitFailsAfter : w.gitFailsBefore
     if (failing.has(gitDir(e.argv, e.init?.cwd))) throw new Error('git could not start')
     if (cmd.endsWith(' rev-parse --show-toplevel --verify -q HEAD')) return repoAnswer(w, e.argv[2] ?? '')
-    if (cmd === 'git reflog -1 --format=%gs') return answer(0, `${w.reflog}\n`)
+    if (cmd === REFLOG) return reflogAnswer(w, e.init?.cwd)
     if (cmd === 'git rev-parse --show-toplevel') return { value: w.notRepo ? { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 128, stdout: '', stderr: 'not a git repository' } : { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: `${w.top}\n`, stderr: '' } }
     return showAnswer(w, e.argv)
   })
@@ -197,11 +207,12 @@ describe('env-sync', () => {
     const w = world(on)
     const r = await $.tool.call({ tool: 'Bash', command: 'git add src/pay.ts && git commit -m pay' })
     expect(r.context).toEqual([NOTE])
-    // One git call names the repository and its HEAD before the commit, one after it, and one reads the diff.
+    // One git call names the repository and its HEAD before the commit, one after it, one its commits, one their diff.
     expect(w.argv).toEqual([
       `git -C ${ROOT}/src rev-parse --show-toplevel --verify -q HEAD`,
       `git -C ${ROOT}/src rev-parse --show-toplevel --verify -q HEAD`,
-      `${SHOW} HEAD`,
+      REFLOG,
+      `${SHOW} bbb`,
     ])
     expect(w.logs).toEqual(['env variables .env.example lacks: STRIPE_KEY (src/pay.ts:1)'])
   })
@@ -244,6 +255,41 @@ describe('env-sync', () => {
     await $.tool.call({ tool: 'Bash', command: 'git commit -m rest' })
     // The closing line names what was left, because a variable the file gained earlier already left the finding.
     expect(w.logs[2]).toBe('.env.example now lists the variables it lacked: DB_URL')
+  })
+
+  // README item 1: every commit the model runs is checked, so the first of two in one command is too.
+  test('each commit of one command is checked, and a read the later one took away is not named', async ($, on) => {
+    const w = world(on)
+    w.files.set(`${ROOT}/src/mail.ts`, 'const m = process.env.MAIL_KEY\n')
+    w.next = 'ccc'
+    w.moveLog = 'ccc commit: mail\nbbb commit: pay\naaa commit: old\n'
+    w.diffs.set('ccc', '+++ b/src/mail.ts\n@@ -0,0 +1 @@\n+const m = process.env.MAIL_KEY\n')
+    w.diffs.set('bbb', '+++ b/src/pay.ts\n@@ -0,0 +1,3 @@\n+const k = process.env.STRIPE_KEY\n+const d = process.env.DB_URL\n+const g = process.env.GONE_KEY\n')
+    w.diffs.set('aaa', '+++ b/src/pay.ts\n@@ -0,0 +1 @@\n+const o = process.env.OLD_KEY\n')
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m pay && git add src/mail.ts && git commit -m mail' })
+    expect(w.logs).toEqual(['env variables .env.example lacks: MAIL_KEY (src/mail.ts:1) · STRIPE_KEY (src/pay.ts:1)'])
+  })
+
+  // git's reflog: a checkout moves HEAD to a commit the command did not make.
+  test('a checkout after the commit leaves the commit checked, not the one it moved to', async ($, on) => {
+    const w = world(on)
+    w.next = 'zzz'
+    w.moveLog = 'zzz checkout: moving from main to other\nbbb commit: pay\naaa commit: old\n'
+    w.diffs.set('zzz', '+++ b/src/pay.ts\n@@ -0,0 +1 @@\n+const d = process.env.OTHER_KEY\n')
+    w.files.set(PAY, `${SOURCE}const o = process.env.OTHER_KEY\n`)
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m pay && git checkout other' })
+    expect(w.logs).toEqual(['env variables .env.example lacks: STRIPE_KEY (src/pay.ts:1)'])
+    // A pull alone makes no commit of its own.
+    w.next = 'yyy'
+    w.moveLog = 'yyy pull: Fast-forward\nzzz checkout: moving from main to other\n'
+    expect((await $.tool.call({ tool: 'Bash', command: 'git pull && git commit -m none; true' })).context).toBe(undefined)
+  })
+
+  // Measured with `core.logAllRefUpdates=false`: git reflog exits 0 and prints nothing.
+  test('a repository that keeps no reflog has its moved HEAD checked', async ($, on) => {
+    const w = world(on)
+    w.moveLog = ''
+    expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m pay' })).context).toEqual([NOTE])
   })
 
   // README item 8: a finding closes only when the code stops reading the variable, and a renamed file reads it still.
@@ -351,7 +397,6 @@ describe('env-sync', () => {
     w.gitFailsBefore.add(`${ROOT}/src`)
     const r = await $.tool.call({ tool: 'Bash', command: 'git commit -m a; cd ../../other && git commit -m b' })
     expect(r.context).toEqual([OTHER_NOTE])
-    expect(w.argv).not.toContain('git reflog -1 --format=%gs')
     expect(w.logs.filter(l => l.startsWith("the commit's env reads were not checked"))).toHaveLength(1)
   })
 
@@ -384,7 +429,7 @@ describe('env-sync', () => {
     w.outside = new Set([ROOT, `${ROOT}/src`])
     w.gitFailsAfter.add(ROOT)
     const r = await $.tool.call({ tool: 'Bash', command: 'mkdir -p x; git commit -m a; cd ../../other && git commit -m b' })
-    expect(w.argv).toContain('git reflog -1 --format=%gs')
+    expect(w.argv).toContain(REFLOG)
     expect(r.context).toEqual([OTHER_NOTE])
     expect(w.logs.filter(l => l.startsWith("the commit's env reads were not checked"))).toHaveLength(1)
   })
@@ -687,7 +732,7 @@ describe('env-sync', () => {
     expect(await $.tool.call({ tool: 'Bash', command: 'git commit -m x' })).toEqual({ result: 'ok' })
     w.next = 'eee'
     await $.tool.call({ tool: 'Bash', command: 'git commit -m y' })
-    expect(w.logs).toEqual(["the commit's env reads were not checked: git show HEAD failed"])
+    expect(w.logs).toEqual(["the commit's env reads were not checked: git show failed"])
   })
 
   // The engine's contract: `isStdoutTruncated` says the output was cut, so the reads past the cut are unknown.

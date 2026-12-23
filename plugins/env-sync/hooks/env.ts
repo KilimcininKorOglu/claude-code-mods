@@ -282,6 +282,18 @@ export function repoOf(exitCode: number, stdout: string): Repo | undefined {
   return { root, head: exitCode === 0 ? head : '' }
 }
 
+/**
+ * The commits the command made, newest first, read from `git reflog --format='%H %gs'`: every move of HEAD made by
+ * a commit, down to the place HEAD had before the command. A checkout, a pull or a reset in the same command moves
+ * HEAD too and is none. A repository that keeps no reflog answers nothing, and then the HEAD that moved is taken.
+ */
+export function newCommits(reflog: string, before: string | undefined, head: string): string[] {
+  const moves = reflog.split('\n').filter(line => line !== '').map(line => ({ to: line.split(' ', 1)[0] ?? '', isCommit: /^\S+ commit[ :]/.test(line) }))
+  if (moves.length === 0) return before === undefined ? [] : [head]
+  const old = moves.findIndex(m => m.to === before)
+  return [...new Set((old < 0 ? moves : moves.slice(0, old)).filter(m => m.isCommit).map(m => m.to))]
+}
+
 /** The reference files, in the order they are looked for at the repository root. */
 export const REFERENCE_FILES = ['.env.example', '.env.sample', '.env.dist']
 

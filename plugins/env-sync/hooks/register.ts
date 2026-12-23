@@ -1,6 +1,6 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
-import { bareError, commitDirs, denyText, diffReads, doneLines, doneLog, doneTitle, errorText, failsClosed, fileReads, isCommit, isGuarded, isHomeRoot, listedNames, logText, modeOf, noteText, openNote, openReads, READ_HINT, REFERENCE_FILES, referenceLabel, repoOf, rootKey, sidebarLines, type EnvRead, type Line, type Mode, type Open, type Repo } from './env'
+import { bareError, commitDirs, denyText, diffReads, doneLines, doneLog, doneTitle, errorText, failsClosed, fileReads, isCommit, isGuarded, isHomeRoot, listedNames, logText, modeOf, newCommits, noteText, openNote, openReads, READ_HINT, REFERENCE_FILES, referenceLabel, repoOf, rootKey, sidebarLines, type EnvRead, type Line, type Mode, type Open, type Repo } from './env'
 
 const ENABLED_KEY = 'enabled'
 const MODE_KEY = 'mode'
@@ -49,6 +49,12 @@ async function readSettings($: EngineInterface, state: State): Promise<void> {
  * and the directories git could not read then.
  */
 type Before = { dirs: string[]; heads: Map<string, string>; unread: Set<string> }
+
+/** A repository and the commits one command made in it, newest first. */
+type Made = { root: string; commits: string[] }
+
+/** The most moves of HEAD read after a command. */
+const MAX_MOVES = 100
 
 /**
  * Writes a failure line only when it differs from the last one of the same step, so a failure that repeats
@@ -282,26 +288,23 @@ async function recheckNow($: EngineInterface, state: State): Promise<void> {
   }
 }
 
-/**
- * Whether the command left a new commit. In the repository it was in before, HEAD moved; in a repository it
- * reached anew (made, or cloned) HEAD says nothing, so the last move HEAD's reflog names must be a commit.
- */
-async function madeCommit($: EngineInterface, before: string | undefined, after: Repo): Promise<boolean> {
-  if (after.head === '') return false
-  if (before !== undefined) return before !== after.head
-  const last = await git($, after.root, ['reflog', '-1', '--format=%gs'])
-  return last.ok && last.out.startsWith('commit')
+/** The commits the command left in this repository, newest first; a HEAD that did not move left none. */
+async function commitsMade($: EngineInterface, before: string | undefined, after: Repo): Promise<string[]> {
+  if (after.head === '' || after.head === before) return []
+  const moves = await git($, after.root, ['reflog', '-n', String(MAX_MOVES), '--format=%H %gs'])
+  if (!moves.ok) throw new Error('git reflog failed')
+  return newCommits(moves.out, before, after.head)
 }
 
 /**
- * Each repository among the command's directories that holds a commit the command made, once. A directory
- * git cannot read is reported and leaves the other directories read, so their repositories still get notes.
+ * Each repository among the command's directories that holds a commit the command made, once, with those commits. A
+ * directory git cannot read is reported and leaves the other directories read, so their repositories still get notes.
  * A directory git could not read before the command is skipped: with no HEAD from before, the reflog would
  * name an older commit as this command's.
  */
-async function committedRoots($: EngineInterface, state: State, before: Before): Promise<{ ok: boolean; roots: string[] }> {
+async function committedRoots($: EngineInterface, state: State, before: Before): Promise<{ ok: boolean; made: Made[] }> {
   const seen = new Set<string>()
-  const roots: string[] = []
+  const made: Made[] = []
   let ok = before.unread.size === 0
   for (const dir of before.dirs) {
     if (before.unread.has(dir)) continue
@@ -309,13 +312,14 @@ async function committedRoots($: EngineInterface, state: State, before: Before):
       const repo = await repoAt($, dir)
       if (repo === undefined || seen.has(repo.root)) continue
       seen.add(repo.root)
-      if (await madeCommit($, before.heads.get(repo.root), repo)) roots.push(repo.root)
+      const commits = await commitsMade($, before.heads.get(repo.root), repo)
+      if (commits.length > 0) made.push({ root: repo.root, commits })
     } catch (err) {
       ok = false
       await report($, state, err)
     }
   }
-  return { ok, roots }
+  return { ok, made }
 }
 
 /**
@@ -329,17 +333,27 @@ async function followReads($: EngineInterface, root: string, open: readonly Open
   }
 }
 
-/** The note for the commit the command made in this repository, or undefined when it reads no variable the reference file lacks. */
-async function commitNote($: EngineInterface, state: State, root: string): Promise<string | undefined> {
+/**
+ * The reads the reference file does not list. A read its file no longer holds is left out: a later commit or a
+ * checkout of the same command took it away.
+ */
+async function missingReads($: EngineInterface, root: string, reads: readonly EnvRead[], listed: ReadonlySet<string>): Promise<EnvRead[]> {
+  const missing: EnvRead[] = []
+  for (const r of reads) if (!listed.has(r.name) && (await stillRead($, root, r))) missing.push(r)
+  return missing
+}
+
+/** The note for the commits the command made in this repository, or undefined when they read no variable the reference file lacks. */
+async function commitNote($: EngineInterface, state: State, { root, commits }: Made): Promise<string | undefined> {
   const reference = await referenceFile($, root)
   if (reference === undefined) return undefined
-  const diff = await git($, root, [...SHOW, 'HEAD'])
-  if (!diff.ok) throw new Error('git show HEAD failed')
+  const diff = await git($, root, [...SHOW, ...commits])
+  if (!diff.ok) throw new Error('git show failed')
   const reads = diffReads(diff.out)
   await followReads($, root, state.findings.get(root)?.open ?? [], reads)
   await measure($, state, root)
   const listed = listedNames(await $.fs.read(`${root}/${reference}`))
-  const missing = reads.filter(r => !listed.has(r.name))
+  const missing = await missingReads($, root, reads, listed)
   if (missing.length === 0) return undefined
   state.findings.set(root, { reference, open: openReads(state.findings.get(root)?.open ?? [], missing) })
   const label = await labelOf($, state, root, reference)
@@ -352,9 +366,9 @@ async function commitNote($: EngineInterface, state: State, root: string): Promi
  * One repository's commit note. A failure is reported and leaves the other repositories' notes standing,
  * because their findings already reached the person.
  */
-async function noteIn($: EngineInterface, state: State, root: string): Promise<{ ok: boolean; note?: string }> {
+async function noteIn($: EngineInterface, state: State, made: Made): Promise<{ ok: boolean; note?: string }> {
   try {
-    return { ok: true, note: await commitNote($, state, root) }
+    return { ok: true, note: await commitNote($, state, made) }
   } catch (err) {
     await report($, state, err)
     return { ok: false }
@@ -366,8 +380,8 @@ async function afterCommit($: EngineInterface, state: State, before: Before, r: 
   const notes: string[] = []
   const committed = await committedRoots($, state, before)
   let ok = committed.ok
-  for (const root of committed.roots) {
-    const done = await noteIn($, state, root)
+  for (const made of committed.made) {
+    const done = await noteIn($, state, made)
     ok &&= done.ok
     if (done.note !== undefined) notes.push(done.note)
   }
