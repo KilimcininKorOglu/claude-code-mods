@@ -95,8 +95,9 @@ export function stoppedText(step: Step, why: string, left: readonly Step[]): str
   return `stopped after /${step.command}: ${why}${notRun(left)}`
 }
 
-export function cancelledText(left: readonly Step[]): string {
-  return `cancelled${notRun(left)}`
+/** `after` is the step that runs on, because a command the engine has cannot be taken back. */
+export function cancelledText(left: readonly Step[], after?: Step): string {
+  return `cancelled${after === undefined ? '' : ` after /${after.command}`}${notRun(left)}`
 }
 
 /** What the chain waits for after its running step. */

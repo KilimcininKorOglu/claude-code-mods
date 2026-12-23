@@ -1,5 +1,5 @@
 import { describe, expect, mock, test, tier, type Engine, type Plugin } from 'claude-code/testing'
-import type { CommandRunInput, On, PromptOrigin, SkillPromptInput, TurnCompleteInput } from 'claude-code'
+import type { CommandRunInput, On, PromptOrigin, PromptSubmitInput, SkillPromptInput, TurnCompleteInput } from 'claude-code'
 
 tier('user')
 
@@ -59,6 +59,8 @@ const typed = (command: string, args: string, kind = 'composer'): CommandRunInpu
 
 const skill = (name: string, frontmatter: SkillPromptInput['frontmatter'] = {}): SkillPromptInput => ({ skill: name, text: 'answer in one word', frontmatter, source: 'userSettings' })
 
+const said = (text: string): PromptSubmitInput => ({ text, origin: { kind: 'composer' } as PromptOrigin, wait: false })
+
 let turns = 0
 const turn = (reason: 'answer' | 'aborted' | 'error', agentId?: string): TurnCompleteInput => ({ answer: 'ok', durationMs: 1, isAborted: reason === 'aborted', turnId: `t${++turns}`, reason, ...(agentId === undefined ? {} : { agentId }) })
 
@@ -67,7 +69,7 @@ const started = ($: Engine) => $.session.start({ surface: 'terminal', isInteract
 /** Lets the step timers run and the commands they start finish. */
 async function settle(clock: ReturnType<typeof mock.clock>): Promise<void> {
   for (let i = 0; i < 5; i += 1) {
-    await clock.advance(10)
+    await clock.advance(400)
     for (let j = 0; j < 50; j += 1) await Promise.resolve()
   }
 }
@@ -141,7 +143,7 @@ describe('slash-chain', () => {
     await $.command.run(typed('tiny', '&& /context'))
     expect(w.logs).toEqual(['1/2: /tiny'])
     await $.prompt.submit({ text: 'something else', origin: { kind: 'composer' } as PromptOrigin, wait: false })
-    expect(w.logs.at(-1)).toBe('cancelled; not run: /context')
+    expect(w.logs.at(-1)).toBe('cancelled after /tiny; not run: /context')
     await $.turn.complete(turn('answer'))
     await settle(clock)
     expect(w.ran).toEqual(['tiny'])
@@ -165,7 +167,7 @@ describe('slash-chain', () => {
     await $.command.run(typed('tiny', '&& /context'))
     await $.command.run(typed('cost', '&& /review'))
     await settle(clock)
-    expect(w.logs.slice(0, 3)).toEqual(['1/2: /tiny', 'cancelled; not run: /context', '1/2: /cost'])
+    expect(w.logs.slice(0, 3)).toEqual(['1/2: /tiny', 'cancelled after /tiny; not run: /context', '1/2: /cost'])
     expect(w.ran).toEqual(['tiny', 'cost', 'review'])
     expect(w.logs.at(-1)).toBe('all 2 command(s) ran')
   })
@@ -255,6 +257,38 @@ describe('slash-chain', () => {
     await $.turn.complete(turn('answer'))
     await settle(clock)
     expect(w.ran).toEqual(['forked', 'context'])
+  })
+
+  test('what the person typed during the turn goes before the next step, which a cancel then keeps from running', async ($, on) => {
+    const { w, clock } = world($, on)
+    await started($)
+    await $.command.run(typed('tiny', '&& /context'))
+    await $.turn.complete(turn('answer'))
+    await clock.advance(100)
+    await $.prompt.submit(said('something else'))
+    await settle(clock)
+    expect(w.ran).toEqual(['tiny'])
+    expect(w.logs).toEqual(['1/2: /tiny', 'cancelled; not run: /context'])
+  })
+
+  test('a prompt typed while the last step runs cancels nothing, because nothing is left to cancel', async ($, on) => {
+    const { w, clock } = world($, on)
+    await started($)
+    await $.command.run(typed('context', '&& /tiny'))
+    await settle(clock)
+    await $.prompt.submit(said('and one more thing'))
+    await $.turn.complete(turn('answer'))
+    expect(w.logs).toEqual(['1/2: /context', '2/2: /tiny', 'all 2 command(s) ran'])
+  })
+
+  test('stop and off answer with what they ended, once', async ($, on) => {
+    const { w } = world($, on)
+    await started($)
+    await $.command.run(typed('tiny', '&& /context'))
+    expect((await $.command.run(typed('slash-chain', 'stop'))).text).toBe('cancelled after /tiny; not run: /context')
+    await $.command.run(typed('tiny', '&& /cost'))
+    expect((await $.command.run(typed('slash-chain', 'off'))).text).toBe('off: the engine runs the first command alone, as it does without the mod; cancelled after /tiny; not run: /cost')
+    expect(w.logs).toEqual(['1/2: /tiny', '1/2: /tiny'])
   })
 
   test('a setting another window stored applies here at the next hook that acts on it', async ($, on) => {

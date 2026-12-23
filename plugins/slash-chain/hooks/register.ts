@@ -5,13 +5,21 @@ const ENABLED_KEY = 'enabled'
 const COMMAND = 'slash-chain'
 const USAGE = 'expects nothing (the status), stop, on or off'
 
+/**
+ * How long a finished step waits before the next one is handed to the engine. The engine runs a handed command
+ * after everything in its queue and no call takes it back, so what the person typed during the turn goes first
+ * here, and a chain it cancels hands over nothing more.
+ */
+const STEP_GAP_MS = 300
+
 /** The person's own input: the prompt's Enter or the bridge. */
 const PERSON: ReadonlySet<string> = new Set(['composer', 'bridge'])
 
 /**
  * The running chain: the step that runs, the steps after it, and what the step waits for. A step that
  * handed the model a prompt waits for its turn; one that opened a focused pane waits for that pane to close.
- * `submitted` is the prompt command's name as the engine resolved it, set when its line is submitted.
+ * `isSent` is set once the step's command is with the engine. `submitted` is the prompt command's name as the
+ * engine resolved it, set when its line is submitted.
  * `turnEnded` and `paneClosed` hold an end that came before the step's run resolved.
  */
 type Running = {
@@ -20,6 +28,7 @@ type Running = {
   index: number
   total: number
   wait: Wait
+  isSent: boolean
   sawPrompt: boolean
   submitted?: string
   turnEnded?: string
@@ -32,7 +41,7 @@ type State = { enabled: boolean; running?: Running }
 type Next = (e: CommandRunInput) => Promise<CommandRunResult>
 
 function startStep(state: State, step: Step, left: Step[], index: number, total: number): Running {
-  const running: Running = { step, left, index, total, wait: 'run', sawPrompt: false, paneClosed: false }
+  const running: Running = { step, left, index, total, wait: 'run', isSent: false, sawPrompt: false, paneClosed: false }
   state.running = running
   return running
 }
@@ -44,58 +53,70 @@ function stop($: EngineInterface, state: State, why: string): void {
   $.ui.log(stoppedText(r.step, why, r.left))
 }
 
-function cancel($: EngineInterface, state: State): string {
+/** Ends the chain and says so; a step already with the engine runs to its end all the same. */
+function cancel(state: State): string {
   const r = state.running
   if (r === undefined) return 'no chain runs'
   state.running = undefined
-  const text = cancelledText(r.left)
-  $.ui.log(text)
-  return text
+  return r.isSent ? cancelledText(r.left, r.step) : cancelledText([r.step, ...r.left])
 }
 
-/** Runs the next step from a timer, because a command does not run from inside another's hook; the last one ends the chain. */
-function advance($: EngineInterface, state: State, r: Running): void {
+/** Whether a cancel would keep a step from running. */
+function hasMore(r: Running): boolean {
+  return !r.isSent || r.left.length > 0
+}
+
+/** Makes the next step the running one and hands it back; the last one ends the chain. */
+function advance($: EngineInterface, state: State, r: Running): Running | undefined {
   const [step, ...left] = r.left
-  if (step === undefined) {
-    state.running = undefined
-    $.ui.log(doneText(r.total))
-    return
-  }
-  const next = startStep(state, step, left, r.index + 1, r.total)
-  $.ui.log(stepText(next.index, next.total, step))
-  $.clock.after(0, () => void runStep($, state, next))
+  if (step !== undefined) return startStep(state, step, left, r.index + 1, r.total)
+  state.running = undefined
+  $.ui.log(doneText(r.total))
+  return undefined
 }
 
-function endTurn($: EngineInterface, state: State, r: Running, reason: string): void {
-  if (reason === 'answer') advance($, state, r)
-  else stop($, state, turnWhy(reason))
+function endTurn($: EngineInterface, state: State, r: Running, reason: string): Running | undefined {
+  if (reason === 'answer') return advance($, state, r)
+  stop($, state, turnWhy(reason))
+  return undefined
 }
 
-/** After a step's run resolved: wait for the turn it started or the pane it opened, else go on. */
-function afterRun($: EngineInterface, state: State, r: Running): void {
-  if (state.running !== r) return
+/** After a step's run resolved: wait for the turn it started or the pane it opened, else the next step. */
+function afterRun($: EngineInterface, state: State, r: Running): Running | undefined {
+  if (state.running !== r) return undefined
   if (r.sawPrompt) {
-    if (r.turnEnded === undefined) r.wait = 'turn'
-    else endTurn($, state, r, r.turnEnded)
-    return
+    if (r.turnEnded !== undefined) return endTurn($, state, r, r.turnEnded)
+    r.wait = 'turn'
+    return undefined
   }
-  if (r.pane !== undefined && !r.paneClosed) {
-    r.wait = 'pane'
-    return
-  }
-  advance($, state, r)
+  if (r.pane === undefined || r.paneClosed) return advance($, state, r)
+  r.wait = 'pane'
+  return undefined
 }
 
-/** A step after the first, run as a plugin: the engine answers it as it would the typed command. */
-async function runStep($: EngineInterface, state: State, r: Running): Promise<void> {
-  if (state.running !== r) return
-  try {
-    await $.command.run({ command: r.step.command, args: r.step.args })
-  } catch (err) {
-    if (state.running === r) stop($, state, thrownWhy(err))
-    return
+/**
+ * Runs a step after the first as a plugin, which the engine answers as it would the typed command, and the steps
+ * after it as long as each is done when its command returns.
+ */
+async function runSteps($: EngineInterface, state: State, first: Running): Promise<void> {
+  let r: Running | undefined = first
+  while (r !== undefined && state.running === r) {
+    $.ui.log(stepText(r.index, r.total, r.step))
+    r.isSent = true
+    try {
+      await $.command.run({ command: r.step.command, args: r.step.args })
+    } catch (err) {
+      if (state.running === r) stop($, state, thrownWhy(err))
+      return
+    }
+    r = afterRun($, state, r)
+    if (r !== undefined) await $.clock.sleep(STEP_GAP_MS)
   }
-  afterRun($, state, r)
+}
+
+/** Runs the next step from a timer, because a command does not run from inside another's hook. */
+function follow($: EngineInterface, state: State, next: Running | undefined): void {
+  if (next !== undefined) $.clock.after(STEP_GAP_MS, () => void runSteps($, state, next))
 }
 
 /**
@@ -114,6 +135,7 @@ async function runFirst($: EngineInterface, state: State, e: CommandRunInput, ne
   if (!state.enabled) return next(e)
   const step = { command: e.command, args: chain.head }
   const r = startStep(state, step, chain.rest, 1, chain.rest.length + 1)
+  r.isSent = true
   $.ui.log(stepText(1, r.total, step))
   let result: CommandRunResult
   try {
@@ -122,21 +144,22 @@ async function runFirst($: EngineInterface, state: State, e: CommandRunInput, ne
     if (state.running === r) stop($, state, thrownWhy(err))
     throw err
   }
-  afterRun($, state, r)
+  follow($, state, afterRun($, state, r))
   return result
 }
 
 async function setEnabled($: EngineInterface, state: State, on: boolean): Promise<string> {
   state.enabled = on
   await $.store.set(ENABLED_KEY, on)
-  if (!on && state.running !== undefined) cancel($, state)
-  return on ? 'on: /a && /b runs /b once /a ended well' : 'off: the engine runs the first command alone, as it does without the mod'
+  if (on) return 'on: /a && /b runs /b once /a ended well'
+  const ended = state.running === undefined ? '' : `; ${cancel(state)}`
+  return `off: the engine runs the first command alone, as it does without the mod${ended}`
 }
 
 async function runCommand($: EngineInterface, state: State, args: string): Promise<string> {
   const word = args.trim()
   if (word === 'on' || word === 'off') return setEnabled($, state, word === 'on')
-  if (word === 'stop') return cancel($, state)
+  if (word === 'stop') return cancel(state)
   if (word !== '') return USAGE
   await readSettings($, state)
   const r = state.running
@@ -205,7 +228,7 @@ export const register: Register = on => {
   // with any command (measured on 2.1.281). A literal, so `claude plugin validate` prints the pattern.
   on('command.run', { args: /(?:^|\s)&&\s*\/[A-Za-z0-9_:.-]+(?=\s|$)/ }, async ($, e, next) => {
     // A new chain the person types while one waits ends the waiting one, then starts its own.
-    if (state.running !== undefined && PERSON.has(e.origin.kind)) cancel($, state)
+    if (state.running !== undefined && PERSON.has(e.origin.kind)) $.ui.log(cancel(state))
     return runFirst($, state, e, next)
   })
 
@@ -229,7 +252,7 @@ export const register: Register = on => {
   on('ui.close', async ($, e, next) => {
     const r = state.running
     if (r !== undefined && r.pane === e.id) {
-      if (r.wait === 'pane') advance($, state, r)
+      if (r.wait === 'pane') follow($, state, advance($, state, r))
       else r.paneClosed = true
     }
     return next(e)
@@ -240,7 +263,7 @@ export const register: Register = on => {
     const r = state.running
     // A subagent's turn ends inside the step's own; only the main loop's end is the step's.
     if (r === undefined || !r.sawPrompt || e.agentId !== undefined) return result
-    if (r.wait === 'turn') endTurn($, state, r, e.reason)
+    if (r.wait === 'turn') follow($, state, endTurn($, state, r, e.reason))
     else if (r.wait === 'run') r.turnEnded = e.reason
     return result
   })
@@ -248,7 +271,7 @@ export const register: Register = on => {
   on('prompt.submit', async ($, e, next) => {
     const r = state.running
     if (r === undefined || !isOwnPrompt(e, r)) {
-      if (PERSON.has(e.origin.kind)) cancel($, state)
+      if (r !== undefined && PERSON.has(e.origin.kind) && hasMore(r)) $.ui.log(cancel(state))
       return next(e)
     }
     r.submitted = e.command?.name
