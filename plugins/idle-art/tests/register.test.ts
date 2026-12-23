@@ -311,6 +311,30 @@ describe('register', () => {
     expect(w.store.clips).toEqual(['spaces'])
   })
 
+  test('a clip whose name cannot be stored is not kept, and the reason is named', async ($, on) => {
+    const w = world(on)
+    w.files.set('/work/a.gif', TWO_FRAMES)
+    await $.session.start(start)
+    for (const key of ['clips', 'clip:a']) {
+      w.full = [key]
+      expect((await $.command.run(run('import a.gif a'))).text).toMatch(/^cannot save a: /)
+      expect(w.store).toEqual({})
+    }
+    // Where only the last write fails, the name is stored already, and the command takes it out.
+    w.full = ['clipsRev']
+    expect((await $.command.run(run('import a.gif a'))).text).toMatch(/^cannot save a: /)
+    expect(w.store).toEqual({ clips: ['a'] })
+    w.full = false
+    expect((await $.command.run(run('remove a'))).text).toBe('removed a')
+    expect(w.store.clips).toEqual([])
+    // A clip it could not replace stays as it was.
+    await $.command.run(run('import a.gif a'))
+    const before = { ...w.store }
+    w.full = ['clip:a']
+    expect((await $.command.run(run('import a.gif a'))).text).toMatch(/^cannot save a: /)
+    expect(w.store).toEqual(before)
+  })
+
   test('a stored clip with a broken frame is skipped, and can be removed', async ($, on) => {
     const w = world(on, { clips: ['bad', 'row', 'wink'], 'clip:bad': { ...WINK, frames: [5] }, 'clip:row': { ...WINK, frames: [[[['ab', 7]]]] }, 'clip:wink': WINK })
     await $.session.start(start)

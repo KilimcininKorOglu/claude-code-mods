@@ -206,10 +206,14 @@ async function streamedStdout($: EngineInterface, argv: string[]): Promise<strin
 
 /**
  * Adds one name to the stored clip names or takes it out, over what the store holds now, so a clip another
- * window saved meanwhile stays listed; the new stamp makes every window load the clips again, this one too.
+ * window saved meanwhile stays listed.
  */
-async function writeClipNames($: EngineInterface, state: State, name: string, keep: boolean): Promise<void> {
+async function writeClipNames($: EngineInterface, name: string, keep: boolean): Promise<void> {
   await $.store.set(CLIPS_KEY, editNames(clipNames(await $.store.get(CLIPS_KEY)), name, keep))
+}
+
+/** Writes a new stamp, which makes every window load the clips again, this one too. */
+async function stampClips($: EngineInterface, state: State): Promise<void> {
   await $.store.set(CLIPS_REV_KEY, Math.random().toString(36).slice(2))
   await refreshClips($, state)
 }
@@ -239,13 +243,16 @@ async function importGif($: EngineInterface, state: State, typed: string, name: 
   } catch (err) {
     return `cannot import ${typed}: ${errorText(err)}`
   }
+  const replaced = state.clips.has(name)
   try {
     await $.store.set(`${CLIP_PREFIX}${name}`, clip)
+    await writeClipNames($, name, true)
+    await stampClips($, state)
   } catch (err) {
+    // A clip without its name would take room in the store, and no command could remove it.
+    if (!replaced) await $.store.delete(`${CLIP_PREFIX}${name}`)
     return `cannot save ${name}: ${errorText(err)}. The store holds 4 MiB in all; /idle-art remove <name> frees room.`
   }
-  const replaced = state.clips.has(name)
-  await writeClipNames($, state, name, true)
   const kept = dropped > 0 ? `${clip.frames.length} of ${frames} frames (the rest dropped to fit)` : `${frames} frames`
   return `${replaced ? 'replaced' : 'saved'} ${name}: ${kept}, ${clip.width}×${clip.height} cells. Use it with /idle-art ${name}; random draws it too.`
 }
@@ -254,7 +261,8 @@ async function importGif($: EngineInterface, state: State, typed: string, name: 
 async function removeClip($: EngineInterface, state: State, name: string): Promise<string> {
   if (!clipNames(await $.store.get(CLIPS_KEY)).includes(name)) return `no saved clip is named ${name}`
   await $.store.delete(`${CLIP_PREFIX}${name}`)
-  await writeClipNames($, state, name, false)
+  await writeClipNames($, name, false)
+  await stampClips($, state)
   const wasChosen = state.cfg.style === name
   if (wasChosen) {
     state.cfg.style = 'random'
