@@ -2,8 +2,8 @@
 
 export const TOOL_NAME = 'run'
 
-/** The commands that clear, end, move or swap the session; the model may not run them. */
-export const BLOCKED: ReadonlySet<string> = new Set(['clear', 'exit', 'quit', 'logout', 'login', 'resume', 'rewind', 'branch', 'teleport', 'restart', 'background', 'desktop'])
+/** The commands that clear, end or swap the session; the model may not run them. */
+export const BLOCKED: ReadonlySet<string> = new Set(['clear', 'exit', 'quit', 'logout', 'login', 'resume', 'rewind'])
 
 export const TOOL_DESCRIPTION = `Run a slash command in this session as if the person typed it, such as /reload-plugins.
 It runs after your turn ends, and its output comes back as the next prompt, so call it last and end the turn.
@@ -30,7 +30,7 @@ const textOf = (value: unknown): string => (typeof value === 'string' ? value.tr
 export function requestOf(input: Record<string, unknown>, known: readonly string[]): Request | string {
   const [, name = '', rest = ''] = /^\/?(\S*)\s*(.*)$/s.exec(textOf(input.command)) ?? []
   if (name === '') return 'command is required: the command name without its slash'
-  if (BLOCKED.has(name)) return `/${name} clears, ends, moves or swaps the session, so it is not run for the model`
+  if (BLOCKED.has(name)) return `/${name} clears, ends or swaps the session, so it is not run for the model`
   if (!known.includes(name)) return `/${name} is not a command of this session`
   const args = [rest, textOf(input.args)].filter(part => part !== '').join(' ')
   // A bare /model opens a picker that waits for a person, so the queue would stall behind it.
