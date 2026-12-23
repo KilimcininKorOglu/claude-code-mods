@@ -200,10 +200,10 @@ async function subjectsOf($: EngineInterface, top: string): Promise<string[]> {
 }
 
 /** The message rules, measured against the repository's recent subjects; a note when the command does not say the message. */
-async function messageCheck($: EngineInterface, run: Run, c: Parsed, dir: string, top: string): Promise<Finding[]> {
+async function messageCheck($: EngineInterface, run: Run, call: GitCall, c: Parsed, dir: string, top: string): Promise<Finding[]> {
   const file = c.values.get('file')?.[0]
   const fileText = file === undefined || file === '-' ? undefined : await $.fs.read(joinPath(dir, file)).catch(() => undefined)
-  const message = messageOf(c, run.heredocs, run.used, fileText)
+  const message = messageOf(c, call.built, run.heredocs, run.used, fileText)
   if ('unknown' in message) return [unmeasured('the commit message', message.unknown)]
   return messageFindings(message.text, styleOf(await subjectsOf($, top)))
 }
@@ -273,7 +273,7 @@ async function judgeCommit($: EngineInterface, state: State, run: Run, call: Git
   const top = dir === undefined ? undefined : await topOf($, dir)
   if (dir === undefined || top === undefined) return [...out, unmeasured('the commit', 'the command does not say which repository it runs in')]
   const dirs = options?.has('all') === true ? [] : await directoryFindings($, c.operands, dir)
-  return [...out, ...dirs, ...(await messageCheck($, run, c, dir, top)), ...(await contentFindings($, run, c, dir, top))]
+  return [...out, ...dirs, ...(await messageCheck($, run, call, c, dir, top)), ...(await contentFindings($, run, c, dir, top))]
 }
 
 /** A `git checkout` that switches or creates a branch; a single operand that is an existing path is a file restore. */

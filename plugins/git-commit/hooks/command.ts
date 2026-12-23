@@ -58,12 +58,23 @@ function endSegment(s: Scan): void {
   s.tokens = []
 }
 
-/** A backslash and the character after it. One at the end of a line joins the next line to it and is no character. */
+/** What the scan writes for a `$` or a backquote the shell leaves alone, so a word keeps apart the ones it expands. */
+const LITERAL: Partial<Record<string, string>> = { $: '\uE000', '`': '\uE001' }
+
+/** A scanned word as the program receives it. */
+const plain = (word: string): string => word.replaceAll('\uE000', '$').replaceAll('\uE001', '`')
+
+/** Whether the shell builds a part of a scanned word when the command runs. */
+const isBuilt = (word: string): boolean => /\$[\w({@*#?!$-]|`/.test(word)
+
+/**
+ * A backslash and the character after it. One at the end of a line joins the next line to it and is no
+ * character; inside double quotes only `$`, a backquote, `"` and `\` lose theirs.
+ */
 function escaped(s: Scan, next: string): number {
-  if (next !== '\n') {
-    s.token += next
-    s.started = true
-  }
+  if (next === '\n') return 2
+  s.token += s.quote === '"' && !'$`"\\'.includes(next) ? `\\${next}` : (LITERAL[next] ?? next)
+  s.started = true
   return 2
 }
 
@@ -71,7 +82,7 @@ function escaped(s: Scan, next: string): number {
 function quoted(s: Scan, text: string, i: number): number {
   const c = text[i] ?? ''
   if (c === s.quote) s.quote = undefined
-  else s.token += c
+  else s.token += s.quote === "'" ? (LITERAL[c] ?? c) : c
   return 1
 }
 
@@ -131,10 +142,10 @@ const isParen = (words: readonly string[]): boolean => words.length === 1 && (wo
 
 /** The simple commands of a command line, each as its words with the quotes and redirections removed. */
 export function splitCommand(text: string): string[][] {
-  return segmentsOf(text).filter(words => !isParen(words))
+  return segmentsOf(text).filter(words => !isParen(words)).map(words => words.map(plain))
 }
 
-/** The simple commands and, each as a segment of its own, the parentheses between them. */
+/** The simple commands as scanned and, each as a segment of its own, the parentheses between them. */
 function segmentsOf(text: string): string[][] {
   const s: Scan = { segments: [], tokens: [], token: '', started: false, quote: undefined }
   const source = stripHeredocs(text)
@@ -146,10 +157,11 @@ function segmentsOf(text: string): string[][] {
 /**
  * One git call of a command. `where` is the directory it runs in, relative to the directory the command
  * starts in ('' for that directory itself) or absolute, and null when a `cd` went somewhere the command
- * text does not say (`cd -`, `cd $DIR`) or the call names its repository another way (`--git-dir`, `GIT_DIR=`). `fromXargs` marks a call whose last arguments `xargs` reads
- * when the command runs.
+ * text does not say (`cd -`, `cd $DIR`) or the call names its repository another way (`--git-dir`,
+ * `GIT_DIR=`). `built` holds the arguments the shell builds a part of (`$X`, `$(...)`), and `fromXargs`
+ * marks a call whose last arguments `xargs` reads, when the command runs.
  */
-export type GitCall = { env: string[]; configs: string[]; where: string | null; sub: string; args: string[]; fromXargs: boolean }
+export type GitCall = { env: string[]; configs: string[]; where: string | null; sub: string; args: string[]; built: string[]; fromXargs: boolean }
 
 /** Words that run the command after them, the shell's own keywords among them. */
 const WRAPPERS = new Set(['command', 'exec', 'time', 'nohup', 'env', 'if', 'then', 'elif', 'else', 'do', 'while', 'until', '!', '{', '}'])
@@ -193,9 +205,9 @@ const REPO_ENV = /^GIT_(?:DIR|WORK_TREE|INDEX_FILE)=/
  */
 function dirAfter(base: string | null, word: string, home: string | undefined): string | null {
   if (/^~(?:\/|$)/.test(word)) return home ? joinPath(home, word.slice(2)) : null
-  if (word === '-' || word.startsWith('~') || word.includes('$')) return null
-  if (word.startsWith('/')) return joinPath('', word)
-  return base === null ? null : joinPath(base, word)
+  if (word === '-' || word.startsWith('~') || isBuilt(word)) return null
+  if (word.startsWith('/')) return joinPath('', plain(word))
+  return base === null ? null : joinPath(base, plain(word))
 }
 
 type GitHead = { where: string | null; configs: string[]; at: number }
@@ -223,7 +235,8 @@ function gitCall(words: readonly string[], cwd: string | null, home: string | un
   const sub = words[head.at]
   if (sub === undefined) return undefined
   const where = env.some(v => REPO_ENV.test(v)) ? null : head.where
-  return { env, configs: head.configs, where, sub, args: words.slice(head.at + 1), fromXargs }
+  const args = words.slice(head.at + 1)
+  return { env: env.map(plain), configs: head.configs.map(plain), where, sub, args: args.map(plain), built: args.filter(isBuilt).map(plain), fromXargs }
 }
 
 /** The directory after a segment: a `cd` moves it (home when it names none), and a subshell's end brings back the one it started in. */

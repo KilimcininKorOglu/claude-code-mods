@@ -29,17 +29,20 @@ function stdinHeredoc(heredocs: readonly Heredoc[], used: Set<number>): string |
   return heredocs[at]?.body
 }
 
-/** One `-m` value as git receives it, or undefined when the shell builds it at run time. */
-function messagePart(value: string, heredocs: readonly Heredoc[], used: Set<number>): string | undefined {
-  if (value.includes('<<')) return heredocFor(value, heredocs, used)
-  return /\$[({A-Za-z_]|`/.test(value) ? undefined : value
+/**
+ * One `-m` value as git receives it, or undefined when the shell builds it at run time. `built` holds whole
+ * arguments, and a value is the end of its own one (`-mtext`, `--message=text`).
+ */
+function messagePart(value: string, built: readonly string[], heredocs: readonly Heredoc[], used: Set<number>): string | undefined {
+  if (!built.some(arg => arg.endsWith(value))) return value
+  return value.includes('<<') ? heredocFor(value, heredocs, used) : undefined
 }
 
 /** The text of the `-m` values, joined as git joins them, or why one of them cannot be read. */
-function fromMessages(values: readonly string[], heredocs: readonly Heredoc[], used: Set<number>): Message {
+function fromMessages(values: readonly string[], built: readonly string[], heredocs: readonly Heredoc[], used: Set<number>): Message {
   const parts: string[] = []
   for (const value of values) {
-    const part = messagePart(value, heredocs, used)
+    const part = messagePart(value, built, heredocs, used)
     if (part === undefined) return { unknown: 'the shell builds the message when the command runs' }
     parts.push(part.trim())
   }
@@ -54,15 +57,16 @@ function fromFile(file: string, heredocs: readonly Heredoc[], used: Set<number>,
 }
 
 /**
- * The message a commit records. `fileText` is the text of the `-F` file when the caller read it.
- * `--trailer` values join the text, since git appends them as trailer lines.
+ * The message a commit records. `built` is the call's arguments the shell builds a part of, and `fileText`
+ * the text of the `-F` file when the caller read it. `--trailer` values join the text, since git appends
+ * them as trailer lines.
  */
-export function messageOf(c: Parsed, heredocs: readonly Heredoc[], used: Set<number>, fileText?: string): Message {
+export function messageOf(c: Parsed, built: readonly string[], heredocs: readonly Heredoc[], used: Set<number>, fileText?: string): Message {
   if (['reuse', 'fixup', 'squash'].some(flag => c.flags.has(flag))) return { unknown: 'the message comes from another commit' }
   const messages = c.values.get('message') ?? []
   const file = c.values.get('file')?.[0]
   let found: Message = { unknown: c.flags.has('amend') ? 'the commit keeps the message of the commit it amends' : 'no message was given, so git opens an editor' }
-  if (messages.length > 0) found = fromMessages(messages, heredocs, used)
+  if (messages.length > 0) found = fromMessages(messages, built, heredocs, used)
   else if (file !== undefined) found = fromFile(file, heredocs, used, fileText)
   const trailers = c.values.get('trailer') ?? []
   if (!('text' in found) || trailers.length === 0) return found

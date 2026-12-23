@@ -9,7 +9,7 @@ tier('user')
 /** The message of the first commit in a command. */
 function messageIn(command: string, fileText?: string): Message {
   const call = gitCalls(command).find(c => c.sub === 'commit')
-  return messageOf(commitArgs(call?.args ?? []), heredocsOf(command), new Set(), fileText)
+  return messageOf(commitArgs(call?.args ?? []), call?.built ?? [], heredocsOf(command), new Set(), fileText)
 }
 
 const conventional = styleOf(['feat(a): add x', 'fix: stop y', 'docs(b): note z', 'chore: bump'])
@@ -37,6 +37,13 @@ describe('messageOf', () => {
 
   test('adds --trailer values, since git appends them to the message', async () => {
     expect(messageIn('git commit -m "fix: a" --trailer "Co-authored-by: Claude <x>"')).toEqual({ text: 'fix: a\n\nCo-authored-by: Claude <x>' })
+  })
+
+  test('reads a $ or a backquote the shell leaves alone as text, and not one it expands', async () => {
+    expect(messageIn('git commit -m "fix: read \\$HOME and \\`x\\`"')).toEqual({ text: 'fix: read $HOME and `x`' })
+    expect(messageIn("git commit -m 'fix: read $HOME, `x` and a << b'")).toEqual({ text: 'fix: read $HOME, `x` and a << b' })
+    expect(messageIn('git commit -m "fix: match \\d and a\\nb"')).toEqual({ text: 'fix: match \\d and a\\nb' })
+    for (const value of ['"$1"', '"fix: $@"', '"fix: `date`"', '"--message=$M"']) expect('unknown' in messageIn(`git commit -m ${value}`), value).toBe(true)
   })
 
   test('says why a message cannot be read', async () => {
