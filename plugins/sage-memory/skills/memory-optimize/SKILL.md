@@ -3,7 +3,7 @@ name: memory-optimize
 description: Consolidate, verify and prune sage-memory notes. Reads every active note of the chosen scope (global = rules for every project, project = the open session's project), merges notes on the same topic, anchors each rule to the moment it is needed (trigger, glob), names reminder hooks a note replaces, fixes notes that the disk disproves, deletes duplicates of CLAUDE.md, import junk and one-off incident logs, and asks about notes that contradict CLAUDE.md and, on the global scope, global notes that belong to one project or are a learned fact rather than a rule for every project.
 metadata:
   author: KilimcininKorOglu
-  version: "1.7.0"
+  version: "1.7.1"
   category: memory
 argument-hint: "[global | project | all]  (default: project)"
 disable-model-invocation: true
@@ -73,7 +73,7 @@ A note reaches the model only when something brings it. A `global` note without 
 | for every subagent | `{type: trigger, on: subagent}` |
 | once at each context start | `{type: trigger, on: session}` |
 
-- `tools`, `pattern` and `symbol` go only with `on: tool` or `on: tool_error`, and all conditions of one anchor must hold; several anchors on a note are alternatives.
+- `tools`, `pattern` and `symbol` go only with `on: tool` or `on: tool_error`, and all conditions of one anchor must hold; several anchors on a note are alternatives. A `tools` regex holds at most 4 repeats (`*`, `+`, `{n}`) and repeats no group; sage-memory refuses any other.
 - A triggered note comes at every match, outside every budget, and leaves the global block. Give a trigger to every rule that must hold at that moment every time; a fact the model looks up stays untriggered.
 - A `global` note already reaches the model in the global block: at each context start, after a compaction and in every subagent. Decide each note's trigger from its content, never from a count: a rule about every reply or every step (the reply language, the user's orders are final, never stop before the work is done) gets `on: prompt` alone, because a prompt trigger already rides every turn and adding `on: tool` repeats it after every tool call; a rule about one tool, command or file kind gets only that narrower trigger of the table (an `rg` rule: `on: tool, tools: 'Bash'`; a file-write rule: `tools: 'Write|Edit|MultiEdit'`); a rule about one topic or device (CallKit, Ghidra, a server) stays in the global block with no trigger. A note about one project does not belong in the global store at all (class 6 of step 3).
 - Write a decision line for every kept note into `/tmp/mo-anchors.txt` before you set anchors: `<id> <trigger kind or global or none> <one-line reason>`. Every kept note has exactly one line; step 8 checks the file.
