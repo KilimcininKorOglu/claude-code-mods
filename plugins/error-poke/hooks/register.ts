@@ -117,11 +117,11 @@ async function armPoke($: EngineInterface, state: State, failure: Failure | unde
   const wait = await readLimitWait($, failure, now)
   if (epoch !== state.epoch) return
   state.pending?.cancel()
-  state.pending = $.clock.after(wait === undefined ? pokeDelay(state.pokes) : wait.until - now, () => {
+  state.pending = $.clock.after(wait === undefined ? pokeDelay(state.pokes, failure?.text) : wait.until - now, () => {
     state.pending = undefined
     void pokeIfOn($, state)
   })
-  const lines = wait === undefined ? pokeLines(state.pokes, state.max) : limitWaitLines(wait, now, state.pokes, state.max)
+  const lines = wait === undefined ? pokeLines(state.pokes, state.max, failure?.text) : limitWaitLines(wait, now, state.pokes, state.max)
   await toPerson($, `poke-${state.pokes}`, 'turn continued after an API error', lines)
 }
 

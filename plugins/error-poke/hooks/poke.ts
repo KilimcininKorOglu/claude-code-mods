@@ -78,11 +78,22 @@ export const FIRST_DELAY_MS = 5_000
 export const MAX_DELAY_MS = 300_000
 
 /**
- * The wait before the `pokes`-th continue prompt: 5 s, then three times the last one, up to 5 minutes.
- * An overloaded API recovers in seconds, while one that is down for hours would otherwise spend the whole
- * limit of prompts back to back.
+ * The wait after a gateway passed on another provider's usage limit. The session holds no reading of that
+ * limit, and the reset time in the text names no time zone, so the mod tries again now and then instead:
+ * of 26 prompts sent 5 minutes apart after such an error, 23 only failed again.
  */
-export function pokeDelay(pokes: number): number {
+export const GATEWAY_LIMIT_DELAY_MS = 1_800_000
+
+/** Another provider's limit as a gateway passes it on: `[1308][Usage limit reached for 5 hour. ...]`. */
+const GATEWAY_LIMIT = /usage limit reached for \d+ hour/i
+
+/**
+ * The wait before the `pokes`-th continue prompt: 5 s, then three times the last one, up to 5 minutes, and
+ * half an hour each after a gateway's usage limit, which `lastText` names. An overloaded API recovers in
+ * seconds, while one that is down for hours would otherwise spend the whole limit of prompts back to back.
+ */
+export function pokeDelay(pokes: number, lastText = ''): number {
+  if (GATEWAY_LIMIT.test(lastText)) return GATEWAY_LIMIT_DELAY_MS
   return Math.min(FIRST_DELAY_MS * 3 ** Math.max(pokes - 1, 0), MAX_DELAY_MS)
 }
 
@@ -110,10 +121,11 @@ export const RESET_MARGIN_MS = 300_000
  * Claude Code's own text names, because another full one, such as one model's weekly limit, may not stop
  * this session, and when it names none, of a limit at 100% or more (the latest, when several are full). A
  * retry before the reset only fails again, so the backoff's prompts would all be spent on it. Undefined for
- * any other error, for a limit whose reset is not in the future, and for a named limit the session holds no
- * reading of: another limit's reset says nothing of it.
+ * any other error, for a limit whose reset is not in the future, and for a limit the session holds no
+ * reading of, one it names or a gateway's: another limit's reset says nothing of it.
  */
 export function limitWait(limits: readonly UsageLimit[], lastText: string, now: number): LimitWait | undefined {
+  if (GATEWAY_LIMIT.test(lastText)) return undefined
   const future = limits.flatMap(l => {
     const at = l.resetsAt === undefined ? NaN : Date.parse(l.resetsAt)
     return Number.isFinite(at) && at > now ? [{ limit: l, at }] : []
@@ -182,12 +194,12 @@ export function countTone(pokes: number, max: number): Tone {
   return pokes >= max * 0.9 ? 'warn' : 'dim'
 }
 
-/** `pokeLog` as a sidebar line: `API error` red, the count faint or yellow near the limit. */
-export function pokeLines(pokes: number, max: number): Line[] {
+/** `pokeLog` as a sidebar line, with the wait the error's text asks for: `API error` red, the count faint or yellow near the limit. */
+export function pokeLines(pokes: number, max: number, lastText = ''): Line[] {
   return [partsLine([
     part('the turn died on an ', undefined),
     part('API error', 'error'),
-    part(`, continuing in ${waitText(pokeDelay(pokes))} `, undefined),
+    part(`, continuing in ${waitText(pokeDelay(pokes, lastText))} `, undefined),
     part(`(${pokes}/${max})`, countTone(pokes, max)),
   ])]
 }

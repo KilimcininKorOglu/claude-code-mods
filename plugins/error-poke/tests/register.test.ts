@@ -172,6 +172,25 @@ describe('error-poke', () => {
     expect(w.sent).toEqual([POKE_TEXT])
   })
 
+  test("a gateway's usage limit is tried every half hour, also while a limit of the session reads full", async ($, on) => {
+    const w = world(on)
+    await started($)
+    // The session's own limit says nothing of the other provider's, so its reset is not waited for.
+    w.limits = [{ kind: 'seven_day', percentUsed: 100, resetsAt: new Date(w.clock.now() + 90 * 3_600_000).toISOString() }]
+    const text = 'API Error: Request rejected (429) · [1308][Usage limit reached for 5 hour. Your limit will reset at 2026-10-16 13:58:19][20261016095819]'
+    for (const n of [1, 2, 3]) {
+      await fails($, 'rate_limit', text)
+      expect(w.logs.at(-1)).toBe(`the turn died on an API error, continuing in 30 min (${n}/99)`)
+      await w.clock.advance(1_799_999)
+      expect(w.sent, String(n)).toHaveLength(n - 1)
+      await w.clock.advance(1)
+      expect(w.sent, String(n)).toHaveLength(n)
+    }
+    // Another failure in the same stretch goes back to the usual waits.
+    await fails($)
+    expect(w.logs.at(-1)).toBe('the turn died on an API error, continuing in 2 min (4/99)')
+  })
+
   test('an error another try does not fix gets one line and no prompt, a lost login is tried again', async ($, on) => {
     const w = world(on)
     await started($)
@@ -207,7 +226,7 @@ describe('error-poke', () => {
   })
 
   test('each continue prompt waits longer than the last, and a prompt of the person cancels the wait', async ($, on) => {
-    expect([1, 2, 3, 4, 5, 6].map(pokeDelay)).toEqual([5_000, 15_000, 45_000, 135_000, 300_000, 300_000])
+    expect([1, 2, 3, 4, 5, 6].map(n => pokeDelay(n))).toEqual([5_000, 15_000, 45_000, 135_000, 300_000, 300_000])
     expect(pokeLog(4, 99)).toBe('the turn died on an API error, continuing in 2 min (4/99)')
     const w = world(on)
     await started($)
