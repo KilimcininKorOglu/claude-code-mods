@@ -24,6 +24,14 @@ describe('env reads', () => {
     expect(lineReads('process.env.GITHUB_TOKEN; process.env.TZ')).toEqual(['GITHUB_TOKEN', 'TZ'])
   })
 
+  // Setting a variable needs nothing from the reference file; a test that prepares its environment does it.
+  test('a variable the code sets or deletes is not read there', () => {
+    const sets = ["process.env.KEY = 'x'", "process.env['KEY'] = 'x'", "os.environ['KEY'] = 'x'", "ENV['KEY'] = 'x'", "$_ENV['KEY'] = 'x';", "$_SERVER['KEY'] = 'x';", 'delete process.env.KEY']
+    for (const line of sets) expect(lineReads(line), line).toEqual([])
+    const reads = ["process.env.KEY === 'x'", "process.env.KEY ??= 'x'", "ENV['KEY'] ||= 'x'", "ENV['KEY'] =~ /x/", "os.environ['KEY'] == 'x'", 'process.env.A_COPY = process.env.KEY']
+    for (const line of reads) expect(lineReads(line), line).toEqual(['KEY'])
+  })
+
   test('reads every language form and skips system and request names', () => {
     const lines = [
       'const a = process.env.STRIPE_KEY; const b = process.env["DB_URL"]; import.meta.env.VITE_API',

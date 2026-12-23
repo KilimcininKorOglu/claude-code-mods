@@ -350,11 +350,27 @@ export type EnvRead = { name: string; file: string; line: number }
 export const READ_HINT = 'env|ENV|Env|_SERVER'
 const MAY_READ = new RegExp(READ_HINT)
 
+/**
+ * What follows a name the code sets: `=` after an optional `]`, and no `==`, `=>` or Ruby `=~`. An `||=` or `??=`
+ * reads it first.
+ */
+const SET_AFTER = /^[ \t]*(?:\][ \t]*)?=(?![=>~])/
+
+/** Whether the code sets or deletes the variable at this match instead of reading it. */
+function isWrite(text: string, m: RegExpExecArray): boolean {
+  return SET_AFTER.test(text.slice(m.index + m[0].length)) || /\bdelete $/.test(text.slice(Math.max(0, m.index - 8), m.index))
+}
+
+/** The names a pattern finds read in the text. */
+function namesRead(text: string, re: RegExp): string[] {
+  return [...text.matchAll(re)].filter(m => !isWrite(text, m)).map(m => m[1] ?? '')
+}
+
 /** The variables one line reads. */
 export function lineReads(text: string): string[] {
   if (!MAY_READ.test(text)) return []
-  const names = READS.flatMap(re => [...text.matchAll(re)].map(m => m[1] ?? ''))
-  const server = [...text.matchAll(SERVER_READ)].map(m => m[1] ?? '').filter(n => !SERVER_VALUE.test(n))
+  const names = READS.flatMap(re => namesRead(text, re))
+  const server = namesRead(text, SERVER_READ).filter(n => !SERVER_VALUE.test(n))
   return [...names, ...server].filter(n => n !== '' && !SYSTEM.has(n))
 }
 
