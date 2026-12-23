@@ -78,32 +78,31 @@ export type UsageLimit = { kind: string; percentUsed: number; resetsAt?: string 
 /** A continue prompt held back until a usage limit resets: which limit, and when to send. */
 export type LimitWait = { kind: string; until: number }
 
-/** Claude Code's own text of a turn a usage limit stopped: `You've hit your session limit · resets 3:40pm`. */
-const HIT_LIMIT = /hit your .*limit/i
+/** The limit Claude Code's own text names: `You've hit your session limit · resets 3:40pm`. */
+const NAMED_LIMITS: readonly [kind: string, text: RegExp][] = [
+  ['five_hour', /hit your (?:session|5-hour) limit/i],
+  ['seven_day', /hit your weekly limit/i],
+]
 
 /** Sent this long after the reset, so the first request does not race the limit's own clock. */
 export const RESET_MARGIN_MS = 60_000
 
 /**
- * Whether the turn died on a usage limit, and until when the continue prompt waits: a limit at 100% or
- * more waits for its reset (the latest, when several are full), and Claude Code's own limit text with no
- * limit at 100% waits for the fullest limit's reset. A retry before the reset only fails again, so the
- * backoff's prompts would all be spent on it. Undefined for any other error, and for a limit whose reset
- * is not in the future.
+ * Whether the turn died on a usage limit, and until when the continue prompt waits: the reset of the limit
+ * Claude Code's own text names, because another full one, such as one model's weekly limit, may not stop
+ * this session, or else of a limit at 100% or more (the latest, when several are full). A retry before the
+ * reset only fails again, so the backoff's prompts would all be spent on it. Undefined for any other error
+ * and for a limit whose reset is not in the future.
  */
 export function limitWait(limits: readonly UsageLimit[], lastText: string, now: number): LimitWait | undefined {
   const future = limits.flatMap(l => {
     const at = l.resetsAt === undefined ? NaN : Date.parse(l.resetsAt)
     return Number.isFinite(at) && at > now ? [{ limit: l, at }] : []
   })
-  const full = future.filter(x => x.limit.percentUsed >= 100)
-  if (full.length > 0) {
-    const last = full.reduce((a, b) => (b.at > a.at ? b : a))
-    return { kind: last.limit.kind, until: last.at + RESET_MARGIN_MS }
-  }
-  if (future.length === 0 || !HIT_LIMIT.test(lastText)) return undefined
-  const fullest = future.reduce((a, b) => (b.limit.percentUsed > a.limit.percentUsed ? b : a))
-  return { kind: fullest.limit.kind, until: fullest.at + RESET_MARGIN_MS }
+  const kind = NAMED_LIMITS.find(([, text]) => text.test(lastText))?.[0]
+  const full = future.filter(x => x.limit.percentUsed >= 100).sort((a, b) => b.at - a.at)
+  const holds = future.find(x => x.limit.kind === kind) ?? full[0]
+  return holds === undefined ? undefined : { kind: holds.limit.kind, until: holds.at + RESET_MARGIN_MS }
 }
 
 /** A limit's short name: `5h`, `7d`, `spend`, or the engine's own word. */

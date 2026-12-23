@@ -94,9 +94,20 @@ describe('usage limits', () => {
     expect(limitWait(limits, 'API Error: Request rejected (429)', NOW)).toEqual({ kind: 'seven_day', until: Date.parse(at(30)) + RESET_MARGIN_MS })
   })
 
-  test("Claude Code's own limit text waits for the fullest limit when none reads 100%", () => {
-    const limits = [{ kind: 'five_hour', percentUsed: 98, resetsAt: at(2) }, { kind: 'seven_day', percentUsed: 60, resetsAt: at(30) }]
-    expect(limitWait(limits, "You've hit your session limit · resets 2:00pm (Europe/Istanbul)", NOW)).toEqual({ kind: 'five_hour', until: Date.parse(at(2)) + RESET_MARGIN_MS })
+  test('the limit the error names is waited for, not another full one that resets days later', () => {
+    const limits = [{ kind: 'five_hour', percentUsed: 100, resetsAt: at(3) }, { kind: 'seven_day:Fable', percentUsed: 100, resetsAt: at(96) }]
+    expect(limitWait(limits, "You've hit your 5-hour limit · resets 6:00pm (Europe/Istanbul)", NOW)).toEqual({ kind: 'five_hour', until: Date.parse(at(3)) + RESET_MARGIN_MS })
+  })
+
+  test("Claude Code's own limit text waits for the limit it names when none reads 100%", () => {
+    const week = { kind: 'seven_day', percentUsed: 60, resetsAt: at(30) }
+    const limits = [{ kind: 'five_hour', percentUsed: 40, resetsAt: at(2) }, week]
+    for (const name of ['session', '5-hour']) {
+      expect(limitWait(limits, `You've hit your ${name} limit · resets 2:00pm (Europe/Istanbul)`, NOW), name).toEqual({ kind: 'five_hour', until: Date.parse(at(2)) + RESET_MARGIN_MS })
+    }
+    expect(limitWait(limits, "You've hit your weekly limit · resets 7am (Europe/Istanbul)", NOW)).toEqual({ kind: 'seven_day', until: Date.parse(at(30)) + RESET_MARGIN_MS })
+    // A reset just past leaves no reading of the limit, and the weekly one would hold the prompt for days.
+    expect(limitWait([week], "You've hit your 5-hour limit · resets 12:00pm (Europe/Istanbul)", NOW)).toBe(undefined)
   })
 
   test('another error, or a reset already past, keeps the usual backoff', () => {
