@@ -4,6 +4,9 @@ import { argvFor, askNotice, EVENTS, failNotice, NO_COMMAND_TEXT, planNotice, pl
 /** A notification command that runs longer than this is killed, so a hung daemon holds nothing up. */
 const NOTIFY_TIMEOUT_MS = 5_000
 
+/** A question or a plan that has waited this long is on the screen: a refused call comes back sooner. */
+const WAITING_MS = 1_000
+
 /**
  * The desktop and the project the notifications name, each undefined until it could be read, each event's
  * setting, the last failure of the notification command, and the last line each reading step wrote, so a
@@ -49,8 +52,21 @@ async function runNotice($: EngineInterface, argv: string[]): Promise<string | u
  * not in the calling dispatch: a process call still in flight when the dispatch closes is aborted, and a
  * turn's end notification would die that way. Every step catches its own failure, because nobody awaits it.
  */
-function notifyLater($: EngineInterface, state: State, event: Event, notice: (project: string) => Notice): void {
-  $.clock.after(0, () => void notify($, state, event, notice))
+function notifyLater($: EngineInterface, state: State, event: Event, notice: (project: string) => Notice, ms = 0): { cancel(): void } {
+  return $.clock.after(ms, () => void notify($, state, event, notice))
+}
+
+/**
+ * Runs a call that waits for the person, and sends its notification once it has waited WAITING_MS. A call a
+ * hook or the engine refuses comes back before that, so a question nobody sees is not announced.
+ */
+async function whileWaiting<R>($: EngineInterface, state: State, event: Event, notice: (project: string) => Notice, call: () => Promise<R>): Promise<R> {
+  const timer = notifyLater($, state, event, notice, WAITING_MS)
+  try {
+    return await call()
+  } finally {
+    timer.cancel()
+  }
 }
 
 async function notify($: EngineInterface, state: State, event: Event, notice: (project: string) => Notice): Promise<void> {
@@ -159,17 +175,11 @@ export const register: Register = on => {
   // The engine prints the plugin name in front of command text and log lines, so the texts do not repeat it.
   on('command.run', { command: 'desk-notify' }, async ($, e) => ({ text: await runCommand($, state, String(e.args ?? '')) }))
 
-  // The tool call runs before its question or approval blocks on the person, which is when the notice helps.
+  // The call blocks on the person until the question or the approval is answered.
   // RegExp literals, because a headless /plugin-types lists neither tool, so a string matcher does not type.
-  on('tool.call', { tool: /^AskUserQuestion$/ }, async ($, e, next) => {
-    notifyLater($, state, 'ask', askNotice)
-    return next(e)
-  })
+  on('tool.call', { tool: /^AskUserQuestion$/ }, ($, e, next) => whileWaiting($, state, 'ask', askNotice, () => next(e)))
 
-  on('tool.call', { tool: /^ExitPlanMode$/ }, async ($, e, next) => {
-    notifyLater($, state, 'plan', planNotice)
-    return next(e)
-  })
+  on('tool.call', { tool: /^ExitPlanMode$/ }, ($, e, next) => whileWaiting($, state, 'plan', planNotice, () => next(e)))
 
   // The main loop's end; a subagent's end is SubagentStop, so it never lands here.
   on('classic.Stop', async ($, e, next) => {

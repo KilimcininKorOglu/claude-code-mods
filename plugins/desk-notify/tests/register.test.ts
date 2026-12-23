@@ -33,6 +33,10 @@ type World = {
   failing?: 'store' | 'uname' | 'git'
   /** What happens while the notification command runs. */
   onNotify?: () => Promise<void>
+  /** Whether a hook beneath the mod refuses the question or the plan, so the person never sees it. */
+  isRefusing?: boolean
+  /** Answers the open question or plan. */
+  answer?: () => void
 }
 
 const START = '/Users/u/app/sub'
@@ -75,7 +79,11 @@ function world(on: On, env: Record<string, string> = {}, store: Record<string, u
     await w.onNotify?.()
     return answer(w.notifyExit, '', w.notifyExit === 0 ? '' : 'daemon down')
   })
-  on('tool.call', { tool: /^(AskUserQuestion|ExitPlanMode)$/ }, () => ({ result: 'answered' }) as never)
+  on('tool.call', { tool: /^(AskUserQuestion|ExitPlanMode)$/ }, async () => {
+    if (w.isRefusing === true) return { deny: 'not now' }
+    await new Promise<void>(resolve => { w.answer = resolve })
+    return { result: 'answered' } as never
+  })
   on('classic.Stop', () => (w.stopBlock === undefined ? {} : { block: w.stopBlock }))
   on('classic.StopFailure', () => ({}))
   return w
@@ -85,15 +93,24 @@ async function started($: Engine): Promise<void> {
   await $.session.start({ surface: 'terminal', isInteractive: true, cwd: START })
 }
 
-const ask = ($: Engine) => $.tool.call({ tool: 'AskUserQuestion', questions: [] } as never)
-const plan = ($: Engine) => $.tool.call({ tool: 'ExitPlanMode', plan: 'p' } as never)
+/** A call that stays open for a second, as one that waits for the person does, and is answered then. */
+async function waiting($: Engine, w: World, call: object): Promise<void> {
+  const answered = $.tool.call(call as never)
+  await w.clock.settle()
+  await w.clock.advance(1_000)
+  w.answer?.()
+  await answered
+}
+
+const ask = ($: Engine, w: World) => waiting($, w, { tool: 'AskUserQuestion', questions: [] })
+const plan = ($: Engine, w: World) => waiting($, w, { tool: 'ExitPlanMode', plan: 'p' })
 
 describe('desk-notify', () => {
   test('a question, a plan and a turn end each send one notification naming the project', async ($, on) => {
     const w = world(on)
     await started($)
-    await ask($)
-    await plan($)
+    await ask($, w)
+    await plan($, w)
     await $.classic.Stop({ stop_hook_active: false, last_assistant_message: 'done' })
     await w.clock.settle()
     expect(w.sent).toEqual([
@@ -101,6 +118,16 @@ describe('desk-notify', () => {
       ['osascript', '-e', 'display notification "app" with title "Plan awaiting your approval" subtitle "Claude Code"'],
       ['osascript', '-e', 'display notification "app" with title "Turn finished" subtitle "Claude Code"'],
     ])
+  })
+
+  test('a question or a plan that is refused before the person sees it is not announced', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.isRefusing = true
+    await ask($, w)
+    await plan($, w)
+    await w.clock.advance(5_000)
+    expect(w.sent).toEqual([])
   })
 
   test('a turn a Stop hook keeps going is announced once, when it ends', async ($, on) => {
@@ -126,7 +153,7 @@ describe('desk-notify', () => {
       w.cwd = cwd
       w.sent.length = 0
       await $.session.start({ surface: 'terminal', isInteractive: true, cwd })
-      await ask($)
+      await ask($, w)
       await w.clock.settle()
       expect(w.sent, cwd).toEqual([['osascript', '-e', 'display notification "app" with title "Question awaiting your answer" subtitle "Claude Code"']])
     }
@@ -138,7 +165,7 @@ describe('desk-notify', () => {
     w.tops = ['/Users/u/app']
     w.cwd = '/Users/u/app/src'
     await $.session.start({ surface: 'terminal', isInteractive: true, cwd: w.cwd })
-    await ask($)
+    await ask($, w)
     await w.clock.settle()
     expect(w.sent).toEqual([['osascript', '-e', 'display notification "notes" with title "Question awaiting your answer" subtitle "Claude Code"']])
   })
@@ -160,8 +187,8 @@ describe('desk-notify', () => {
       'notifications on darwin\nask off: a question waits for your answer\nplan on: a plan waits for your approval\nstop on: a turn ended or failed',
     )
     expect((await $.command.run(run('ask maybe'))).text).toBe('expects nothing (the status), or ask, plan or stop followed by on or off')
-    await ask($)
-    await plan($)
+    await ask($, w)
+    await plan($, w)
     await w.clock.settle()
     expect(w.sent.map(a => a[2])).toEqual(['display notification "app" with title "Plan awaiting your approval" subtitle "Claude Code"'])
   })
@@ -180,12 +207,12 @@ describe('desk-notify', () => {
     await started($)
     // Every window shares the store: another one turned the question notice off, and this one never ran the command.
     w.store.set('ask', false)
-    await ask($)
+    await ask($, w)
     await w.clock.settle()
     expect(w.sent).toEqual([])
     expect((await $.command.run(run(''))).text).toContain('ask off')
     w.store.set('ask', true)
-    await ask($)
+    await ask($, w)
     await w.clock.settle()
     expect(w.sent.map(a => a[2])).toEqual(['display notification "app" with title "Question awaiting your answer" subtitle "Claude Code"'])
   })
@@ -193,7 +220,7 @@ describe('desk-notify', () => {
   test('Windows is read from its OS variable and gets a PowerShell toast', async ($, on) => {
     const w = world(on, { OS: 'Windows_NT' })
     await started($)
-    await ask($)
+    await ask($, w)
     await w.clock.settle()
     expect(w.sent[0]?.[0]).toBe('powershell.exe')
     expect(w.sent[0]?.[3]).toBe('-EncodedCommand')
@@ -204,7 +231,7 @@ describe('desk-notify', () => {
     const w = world(on)
     w.uname = 'Linux'
     await started($)
-    await ask($)
+    await ask($, w)
     await w.clock.settle()
     expect(w.sent).toEqual([['notify-send', 'Question awaiting your answer', 'Claude Code\napp']])
   })
@@ -216,12 +243,12 @@ describe('desk-notify', () => {
       w.logs.length = 0
       w.sent.length = 0
       await started($)
-      await ask($)
+      await ask($, w)
       await w.clock.settle()
       expect(w.logs.filter(line => line.includes('timed out')), failing).toHaveLength(1)
       w.failing = undefined
       w.sent.length = 0
-      await ask($)
+      await ask($, w)
       await w.clock.settle()
       expect(w.sent.map(a => a[2]), failing).toEqual(['display notification "app" with title "Question awaiting your answer" subtitle "Claude Code"'])
       expect((await $.command.run(run(''))).text, failing).toContain('notifications on darwin')
@@ -232,8 +259,8 @@ describe('desk-notify', () => {
     const w = world(on, {}, { plan: false })
     await started($)
     w.failing = 'store'
-    await ask($)
-    await plan($)
+    await ask($, w)
+    await plan($, w)
     await w.clock.settle()
     expect(w.sent.map(a => a[2])).toEqual(['display notification "app" with title "Question awaiting your answer" subtitle "Claude Code"'])
   })
@@ -242,7 +269,7 @@ describe('desk-notify', () => {
     const w = world(on, {}, { ask: false, plan: false, stop: false })
     w.uname = 'FreeBSD'
     await started($)
-    await ask($)
+    await ask($, w)
     await w.clock.settle()
     expect(w.logs).toEqual([])
     expect(w.sent).toEqual([])
@@ -253,7 +280,7 @@ describe('desk-notify', () => {
     await started($)
     w.notifyExit = 1
     w.onNotify = async () => { await $.command.run(run('ask off')) }
-    await ask($)
+    await ask($, w)
     await w.clock.settle()
     expect(w.sent).toHaveLength(1)
     expect(w.logs).toEqual([])
@@ -263,13 +290,13 @@ describe('desk-notify', () => {
     const w = world(on)
     w.notifyExit = 1
     await started($)
-    await ask($)
-    await ask($)
+    await ask($, w)
+    await ask($, w)
     await w.clock.settle()
     expect(w.logs).toEqual(['osascript exited 1: daemon down'])
     w.uname = 'FreeBSD'
     await started($)
-    await ask($)
+    await ask($, w)
     await w.clock.settle()
     expect(w.logs.at(-1)).toBe('no notification command on this system; nothing is sent')
     expect(w.sent).toHaveLength(2)
