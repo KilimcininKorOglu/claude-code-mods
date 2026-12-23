@@ -1,7 +1,7 @@
 import type {} from '../types/index'
 import type { EngineInterface, Register } from 'claude-code'
 import type { Sidebar, SidebarSection } from '../types/index.d'
-import { buttonPrefix, clean, clearLineOf, drawn, snapshotText, SNAPSHOT_COLUMNS, dropConsumers, dropTurn, offConsumers, appendLog, isLiveInLog, isLogOf, logFileAt, logLineOf, ordered, plainLine, projectOf, pushed, readLive, readLog, readSection, scrolledTo, shared, sectionId, tailText, type Board, type Drawn, type Kept, type LiveCache, type Row, EMPTY_TEXT, LOG_RESTORE, MAX_BOARD_LINES, RESTORE_DAYS } from './board'
+import { buttonPrefix, clean, clearLineOf, cut, drawn, snapshotText, SNAPSHOT_COLUMNS, dropConsumers, dropTurn, offConsumers, appendLog, isLiveInLog, isLogOf, logFileAt, logLineOf, ordered, plainLine, projectOf, pushed, readLive, readLog, readSection, scrolledTo, shared, sectionId, tailText, type Board, type Drawn, type Kept, type LiveCache, type Row, EMPTY_TEXT, LOG_RESTORE, MAX_BOARD_LINES, RESTORE_DAYS } from './board'
 
 type Elements = ReturnType<EngineInterface['ui']['resolve']>
 
@@ -84,6 +84,13 @@ function forget(state: State): void {
   state.undrawn.clear()
 }
 
+/** Drops what stays for a turn, the last button's answer among it; answers whether the pane changed. */
+export function endTurn(state: State): boolean {
+  const had = state.message !== undefined
+  state.message = undefined
+  return dropTurn(state.board) || had
+}
+
 /**
  * Moves the stream's own window by `by` entries, for the wheel and the scroll keys; the standing
  * sections never move. The answer carries no `next`, so the engine's window stays where it is: the
@@ -119,7 +126,7 @@ function report($: EngineInterface, state: State, what: string, err: unknown): v
 async function pressButton($: EngineInterface, state: State, command: string, args: string | undefined): Promise<void> {
   try {
     const r = await $.command.run({ command, ...(args === undefined ? {} : { args }) })
-    state.message = { command, text: (r.text ?? 'ran').split('\n')[0] ?? 'ran', failed: false }
+    state.message = { command, text: (r.text ?? '').trim().split('\n')[0] || 'ran', failed: false }
   } catch (err) {
     state.message = { command, text: errorText(err), failed: true }
   }
@@ -485,16 +492,20 @@ function sectionTree(els: Elements, one: Drawn, gap: number, press: (command: st
   )
 }
 
-/** The last button's answer, faint; `did not run` is red, so a failed press stands out from a run one. */
-function answerTree(els: Elements, answer: Answer) {
+/**
+ * The last button's answer on the one row the pane keeps for it, faint; `did not run` is red, so a failed
+ * press stands out from a run one.
+ */
+function answerTree(els: Elements, answer: Answer, columns: number) {
   const { Text } = els
   const text = clean(answer.text)
-  if (!answer.failed) return <Text dimColor>{`/${answer.command}: ${text}`}</Text>
+  if (!answer.failed) return <Text dimColor>{cut(`/${answer.command}: ${text}`, columns)}</Text>
+  const front = `/${answer.command} `
   return (
     <Text>
-      <Text dimColor>{`/${answer.command} `}</Text>
+      <Text dimColor>{front}</Text>
       <Text color="red">did not run</Text>
-      <Text dimColor>{`: ${text}`}</Text>
+      <Text dimColor>{cut(`: ${text}`, columns - front.length - 'did not run'.length)}</Text>
     </Text>
   )
 }
@@ -516,7 +527,7 @@ export function paneTree(els: Elements, state: State, columns: number, rows: num
         }
         return sectionTree(els, one, gap, press)
       })}
-      {state.message === undefined ? null : answerTree(els, state.message)}
+      {state.message === undefined ? null : answerTree(els, state.message, columns)}
     </Box>
   )
 }
@@ -637,7 +648,7 @@ export const register: Register = on => {
 
   on('turn.complete', async ($, e, next) => {
     const r = await next(e)
-    if (e.agentId === undefined && dropTurn(state.board)) $.ui.invalidate('ui.render')
+    if (e.agentId === undefined && endTurn(state)) $.ui.invalidate('ui.render')
     return r
   })
 }

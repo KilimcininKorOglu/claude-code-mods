@@ -1,7 +1,7 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 import type { SidebarSection } from '../types/index.d'
 
-import { createSidebar, emptyState, paneTree, type State } from '../hooks/register'
+import { createSidebar, emptyState, endTurn, paneTree, type State } from '../hooks/register'
 
 tier('user')
 
@@ -91,6 +91,26 @@ describe('the answer of a button', () => {
     }
   })
 })
+
+describe('the row of a button answer', () => {
+  test("an answer longer than the pane is cut to its one row, and the turn's end takes it away", () => {
+    for (const failed of [true, false]) {
+      const state: State = { ...emptyState(), open: true, message: { command: 'bg-tasks', text: 'word '.repeat(60), failed } }
+      const draw = () => paneTree({ Box: 'Box', Button: 'Button', Text: 'Text' } as never, state, 60, 40, () => undefined) as Node
+      const answer = textOf(draw().children?.at(-1))
+      expect(answer).toContain('/bg-tasks')
+      expect(answer.length).toBeLessThanOrEqual(60)
+      expect(endTurn(state)).toBe(true)
+      expect(textOf(draw())).not.toContain('/bg-tasks')
+    }
+  })
+})
+
+/** The text of a drawn element and of everything in it. */
+function textOf(node: unknown): string {
+  if (typeof node === 'string') return node
+  return typeof node === 'object' && node !== null ? ((node as Node).children ?? []).flat().map(textOf).join('') : ''
+}
 
 describe('pane buttons', () => {
   // The pane draws buttons other mods send, and a number in front of each read as a list index, so
