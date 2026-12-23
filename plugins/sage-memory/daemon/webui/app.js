@@ -82,15 +82,8 @@ async function selectProject(ref, li) {
 }
 
 async function loadStats(key) {
-  try {
-    const stats = await api('/memory/stats', { key })
-    const project = stats.project || {}
-    const global = stats.global || {}
-    const count = store => (store.active != null ? store.active : store.total != null ? store.total : 0)
-    el('counts').textContent = `${count(project)} in project · ${count(global)} global`
-  } catch {
-    el('counts').textContent = ''
-  }
+  const { project, global } = await api('/memory/stats', { key })
+  return `${project.byStatus.active} active in the project · ${global.byStatus.active} active global`
 }
 
 async function fetchNotes(key, query) {
@@ -189,7 +182,7 @@ async function refresh() {
   list.textContent = ''
   setStatus('Loading…')
   try {
-    await loadStats(key)
+    el('counts').textContent = await loadStats(key)
     const notes = await fetchNotes(key, el('search').value.trim())
     if (notes.length === 0) {
       const li = document.createElement('li')
