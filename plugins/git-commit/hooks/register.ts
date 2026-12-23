@@ -3,7 +3,7 @@ import type { EngineInterface, ProcessRunResult, Register, ToolCallResult } from
 import { gitCalls, heredocsOf, joinPath, writesFile, type GitCall, type Heredoc } from './command'
 import { parseStatus, readNumstat, stateBlock } from './context'
 import { deny, note, type Finding } from './finding'
-import { addArgs, checkoutKind, commitArgs, indexChange, isBranchChange, isConfigWrite, isDryCommit, isInteractiveRebase, pushArgs, withHead, type Parsed } from './gitargs'
+import { addArgs, checkoutKind, commitArgs, indexChange, isBranchChange, isConfigWrite, isContinue, isDryCommit, isInteractiveRebase, pushArgs, withHead, type Parsed } from './gitargs'
 import { messageFindings, messageOf, styleOf } from './message'
 import { addFlagFindings, argumentsOf, blanketFinding, blanketReason, branchFindings, commitFlagFindings, configFindings, denyText, hookSkipFindings, ignoreHits, ignoredFindings, logText, noteText, optionsOf, pathspecFindings, pushFindings, rebaseFindings, secretLineFindings, secretNameFindings, sizeFindings, SKILL, spreadFindings, typedSkill, untrackedFindings } from './rules'
 import { holdsOnlyCertificates, isSecretName, secretLines } from './secrets'
@@ -33,6 +33,12 @@ const NEW_CONVERSATION = new Set(['clear', 'resume', 'fork'])
 
 /** The git subcommands the mod rules on; any other git call runs unread. */
 const RULED = new Set(['add', 'rm', 'commit', 'push', 'config', 'rebase', 'merge', 'switch', 'branch', 'checkout'])
+
+/** Whether the mod rules on a call. */
+const isRuled = (call: GitCall) => RULED.has(call.sub) || isContinue(call.sub, call.args)
+
+/** Whether a call records the index as a commit. */
+const isCommit = (call: GitCall) => call.sub === 'commit' || isContinue(call.sub, call.args)
 
 /**
  * One command's measure: the loop that runs it, the directory it starts in, its heredocs (and which a
@@ -318,15 +324,27 @@ async function secretFilesOf($: EngineInterface, names: readonly string[], top: 
   return out
 }
 
-/** What the commit records: secret files and lines, ignored paths, its size and its spread. */
-async function contentFindings($: EngineInterface, run: Run, c: Parsed, dir: string, top: string): Promise<Finding[]> {
+/**
+ * What the commit records: secret files and lines, ignored paths, and, for a commit whose content this command
+ * chose (`isOwn`), its size and its spread.
+ */
+async function contentFindings($: EngineInterface, run: Run, c: Parsed, dir: string, top: string, isOwn: boolean): Promise<Finding[]> {
   const picked = run.replayFailed ? undefined : await commitIndex($, run, c, dir, top)
   const view = picked === undefined ? undefined : await viewOf($, top, picked.index, run.trees.get(top))
   if (view === undefined) return [unmeasured('what the commit holds', 'git could not replay or diff this command\'s staging, so secrets and ignored paths were not checked')]
   await keepTree($, run, c, dir, top, picked?.index)
   const ignored = await ignoredOf($, view.names, top, picked?.index)
   const ignoreFindings = ignored === undefined ? [unmeasured('ignored paths', 'git check-ignore did not answer')] : ignoredFindings(ignored, 'commit')
-  return [...secretNameFindings(await secretFilesOf($, view.names, top, picked?.index)), ...secretLineFindings(secretLines(view.patch)), ...(view.isCut ? [unmeasured('every added line', 'the diff is longer than what the engine reads, so only its start was checked for secrets')] : []), ...ignoreFindings, ...sizeFindings(view.lines), ...spreadFindings(view.names)]
+  return [...secretNameFindings(await secretFilesOf($, view.names, top, picked?.index)), ...secretLineFindings(secretLines(view.patch)), ...(view.isCut ? [unmeasured('every added line', 'the diff is longer than what the engine reads, so only its start was checked for secrets')] : []), ...ignoreFindings, ...(isOwn ? [...sizeFindings(view.lines), ...spreadFindings(view.names)] : [])]
+}
+
+const NO_REPOSITORY = unmeasured('what the commit holds', 'the command does not say which repository it runs in')
+
+/** A `--continue`: git commits the index with the message the operation holds, so only the content is checked. */
+async function judgeContinue($: EngineInterface, run: Run, call: GitCall): Promise<Finding[]> {
+  const dir = dirOf(run, call)
+  const top = dir === undefined ? undefined : await topOf($, dir)
+  return dir === undefined || top === undefined ? [NO_REPOSITORY] : contentFindings($, run, commitArgs([]), dir, top, false)
 }
 
 /** A `git commit`: the skill, its flags, its pathspec, its message, and what it records. */
@@ -338,9 +356,9 @@ async function judgeCommit($: EngineInterface, state: State, run: Run, call: Git
   const out = [...hookSkipFindings(call, options), ...commitFlagFindings(c, options), ...pathspecFindings('commit', await withoutBracketFiles($, c.operands, dir), options)]
   const top = dir === undefined ? undefined : await topOf($, dir)
   const message = await messageCheck($, run, call, c, dir, top)
-  if (dir === undefined || top === undefined) return [...out, ...message, unmeasured('what the commit holds', 'the command does not say which repository it runs in')]
+  if (dir === undefined || top === undefined) return [...out, ...message, NO_REPOSITORY]
   const dirs = options?.has('all') === true ? [] : await directoryFindings($, 'commit', c.operands, dir)
-  return [...out, ...dirs, ...message, ...(await contentFindings($, run, c, dir, top))]
+  return [...out, ...dirs, ...message, ...(await contentFindings($, run, c, dir, top, true))]
 }
 
 /** A `git checkout` that switches or creates a branch; a single operand that is an existing path is a file restore. */
@@ -378,7 +396,7 @@ async function judgeCall($: EngineInterface, state: State, run: Run, call: GitCa
   if (call.sub === 'commit') return judgeCommit($, state, run, call)
   if (run.commits > 0) await replayChange($, run, call)
   if (call.sub === 'checkout') return judgeCheckout($, state, run, call)
-  return judgeArgs(state, run, call)
+  return [...judgeArgs(state, run, call), ...(isCommit(call) ? await judgeContinue($, run, call) : [])]
 }
 
 /** Deletes the command's temporary index files; one that stays behind is named in the transcript. */
@@ -391,8 +409,8 @@ async function dropTemps($: EngineInterface, run: Run): Promise<void> {
 /** Every rule of the skill a Bash command breaks, call by call, in the order the calls run. */
 async function judge($: EngineInterface, state: State, command: string, loop: string): Promise<Finding[]> {
   const calls = gitCalls(command, await $.env.get('HOME'))
-  if (!calls.some(c => RULED.has(c.sub))) return []
-  const run: Run = { command, loop, start: await $.session.cwd(), heredocs: heredocsOf(command), used: new Set(), commits: calls.filter(c => c.sub === 'commit').length, scratches: new Map(), trees: new Map(), temps: [], replayFailed: false }
+  if (!calls.some(isRuled)) return []
+  const run: Run = { command, loop, start: await $.session.cwd(), heredocs: heredocsOf(command), used: new Set(), commits: calls.filter(isCommit).length, scratches: new Map(), trees: new Map(), temps: [], replayFailed: false }
   try {
     const out: Finding[] = []
     for (const call of calls) out.push(...(await judgeCall($, state, run, call)))
@@ -430,7 +448,7 @@ async function onBash($: EngineInterface, state: State, command: string, loop: s
  * the `deny` mode a git call the mod rules on stops here; any other command runs.
  */
 async function gateFailed($: EngineInterface, state: State, command: string, error: unknown, run: () => Promise<ToolCallResult>): Promise<ToolCallResult> {
-  if (!state.enabled || state.mode === 'note' || !gitCalls(command).some(c => RULED.has(c.sub))) return run()
+  if (!state.enabled || state.mode === 'note' || !gitCalls(command).some(isRuled)) return run()
   const failed = [deny('check failed', `The mod could not check this command (${String(error)}), so it did not run. Run it again; when it stops again, tell the user.`)]
   await toPerson($, failed, true)
   return { deny: denyText(failed) }

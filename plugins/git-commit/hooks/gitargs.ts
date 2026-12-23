@@ -163,6 +163,13 @@ export function isInteractiveRebase(args: readonly string[]): boolean {
   return parseArgs(args, REBASE).flags.has('interactive')
 }
 
+const CONTINUED = new Set(['rebase', 'merge', 'cherry-pick', 'revert', 'am'])
+
+/** Whether the call makes git commit the index itself, to go on with an operation that stopped (`--continue`). */
+export function isContinue(sub: string, args: readonly string[]): boolean {
+  return CONTINUED.has(sub) && args.some(a => (a.length > 4 && '--continue'.startsWith(a)) || (sub === 'am' && (a === '-r' || a === '--resolved')))
+}
+
 const CONFIG = spec({
   short: { l: 'list', e: 'edit', z: 'null' },
   shortValue: { f: 'file' },

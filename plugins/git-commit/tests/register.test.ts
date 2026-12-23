@@ -395,6 +395,20 @@ describe('what the commit records', () => {
     expect((await bash($, `git add certs/ca.key && ${COMMIT}`)).deny).toContain('The commit holds `certs/ca.key`')
   })
 
+  test('a --continue that commits the index is stopped by a secret file, and needs no skill or message', async ($, on) => {
+    const w = world(on)
+    await started($)
+    for (const line of ['git rebase --continue', 'GIT_EDITOR=true git merge --continue', 'git cherry-pick --cont', 'git revert --continue', 'git am --resolved']) {
+      expect((await bash($, `git add src/a.ts credentials.json && ${line}`)).deny, line).toContain('The commit holds `credentials.json`')
+      const r = await bash($, `git add src/a.ts && ${line}`)
+      expect([r.deny, r.context], line).toEqual([undefined, undefined])
+    }
+    w.staged = ['credentials.json']
+    expect((await bash($, 'git rebase --continue')).deny).toContain('The commit holds `credentials.json`')
+    expect((await bash($, 'git rebase --abort')).deny).toBe(undefined)
+    expect(w.realAdds).toEqual([])
+  })
+
   test('a secret line stops the commit, named by place and kind, never by value', async ($, on) => {
     const w = world(on)
     w.staged = ['src/a.ts']
