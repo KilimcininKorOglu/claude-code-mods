@@ -110,6 +110,11 @@ export type Wait = 'run' | 'turn' | 'pane' | 'work'
 
 const WAITING: Record<Wait, string> = { run: 'running', turn: 'waiting for its turn', pane: 'waiting for its pane to close', work: 'waiting for its background work' }
 
+/** The answer to a chain that another plugin starts while one runs. */
+export function busyText(running: { step: Step; index: number; total: number }): string {
+  return `a chain already runs (${running.index}/${running.total} ${stepName(running.step)}), so nothing of this one ran`
+}
+
 /** The `/slash-chain` answer. */
 export function statusText(enabled: boolean, running: { step: Step; index: number; total: number; wait: Wait } | undefined): string {
   const head = enabled ? 'on' : 'off'

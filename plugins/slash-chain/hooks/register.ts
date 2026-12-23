@@ -1,5 +1,5 @@
 import type { CommandRunInput, CommandRunResult, EngineInterface, PromptSubmitInput, Register, SkillPromptInput, ToolCallInput, ToolCallResult } from 'claude-code'
-import { cancelledText, doneText, droppedWhy, FAIL_DESCRIPTION, FAIL_SCHEMA, FAIL_TOOL, failedWhy, failNote, parseChain, reasonOf, statusText, stepText, stoppedText, thrownWhy, turnWhy, workText, type Step, type Wait } from './chain'
+import { busyText, cancelledText, doneText, droppedWhy, FAIL_DESCRIPTION, FAIL_SCHEMA, FAIL_TOOL, failedWhy, failNote, parseChain, reasonOf, statusText, stepText, stoppedText, thrownWhy, turnWhy, workText, type Step, type Wait } from './chain'
 
 const ENABLED_KEY = 'enabled'
 const COMMAND = 'slash-chain'
@@ -169,12 +169,20 @@ async function declareTool($: EngineInterface, state: State): Promise<void> {
   state.hasTool = true
 }
 
-/** The typed first command of a chain runs with its own arguments alone; the steps after it wait their turn. */
+/**
+ * The typed first command of a chain runs with its own arguments alone; the steps after it wait their turn. A new
+ * chain the person types while one waits ends the waiting one.
+ */
 async function runFirst($: EngineInterface, state: State, e: CommandRunInput, next: Next): Promise<CommandRunResult> {
   const chain = parseChain(e.args)
   if (chain.rest.length === 0) return next(e)
   await readSettings($, state)
   if (!state.enabled) return next(e)
+  if (state.running !== undefined) {
+    // The model can start a chain through another plugin; the person's own is not lost to it.
+    if (!PERSON.has(e.origin.kind)) return { text: busyText(state.running) }
+    $.ui.log(cancel(state))
+  }
   const step = { command: e.command, args: chain.head }
   const r = startStep(state, step, chain.rest, 1, chain.rest.length + 1)
   r.isSent = true
@@ -288,12 +296,8 @@ export const register: Register = on => {
   // Only a command whose arguments hold `&& /<name>` (SEPARATOR in chain.ts) runs this hook, so a single
   // command typed while a chain waits does not cancel it. The engine still names this plugin in front of
   // every command's output: it picks those names by a hook's `command` matcher alone, and a chain can start
-  // with any command (measured on 2.1.281). A literal, so `claude plugin validate` prints the pattern.
-  on('command.run', { args: /(?:^|\s)&&\s*\/[A-Za-z0-9_:.-]+(?=\s|$)/ }, async ($, e, next) => {
-    // A new chain the person types while one waits ends the waiting one, then starts its own.
-    if (state.running !== undefined && PERSON.has(e.origin.kind)) $.ui.log(cancel(state))
-    return runFirst($, state, e, next)
-  })
+  // with any command. A literal, so `claude plugin validate` prints the pattern.
+  on('command.run', { args: /(?:^|\s)&&\s*\/[A-Za-z0-9_:.-]+(?=\s|$)/ }, async ($, e, next) => runFirst($, state, e, next))
 
   // A step that hands the model a prompt waits for its turn; the text tells the model how to report a failure.
   on('skill.prompt', async (_, e, next) => {

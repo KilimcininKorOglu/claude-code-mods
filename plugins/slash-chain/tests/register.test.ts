@@ -403,6 +403,16 @@ describe('slash-chain', () => {
     expect((await $.tool.call({ tool: 'mcp__slash-chain__fail', reason: 'x' })).deny).toBe('off, so no chain runs and there is nothing to stop')
   })
 
+  test('a chain another plugin starts while one runs is refused, and the running one goes on', async ($, on) => {
+    const { w, clock } = world($, on)
+    await started($)
+    await $.command.run(typed('tiny', '&& /context'))
+    expect((await $.command.run(typed('cost', '&& /exit', 'plugin'))).text).toBe('a chain already runs (1/2 /tiny), so nothing of this one ran')
+    await $.turn.complete(turn('answer'))
+    await settle(clock)
+    expect(w.ran).toEqual(['tiny', 'context'])
+  })
+
   test('a setting another window stored applies here at the next hook that acts on it', async ($, on) => {
     const { w, clock } = world($, on)
     await started($)
