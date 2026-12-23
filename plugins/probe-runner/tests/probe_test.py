@@ -97,6 +97,9 @@ class ProbeTest(unittest.TestCase):
     def test_an_answer_that_quotes_the_busy_text_does_not_hold_the_step(self) -> None:
         self.assertNotIn("note:", self.worlds["plain"].out)
 
+    def test_the_session_does_not_get_what_names_the_calling_one(self) -> None:
+        self.assertNotIn("CLAUDE_CODE_MESSAGING_TOKEN", self.worlds["plain"].log()[0]["env"])
+
     def test_a_long_slash_command_is_typed_and_not_pasted(self) -> None:
         self.assertIn(f"answer to {LONG[:40]} ({len(LONG.strip())})", self.worlds["plain"].out)
 

@@ -13,7 +13,6 @@ import argparse
 import json
 import os
 import re
-import shlex
 import shutil
 import signal
 import subprocess
@@ -40,6 +39,13 @@ MAX_TEXT = 600
 LOOK_S = 3.0
 # Claude Code reads a long burst of keys as a paste, and a pasted slash command is a prompt.
 CHUNK = 200
+# What names the calling session. The probe is a session of its own, not a child of that one.
+PARENT_ENV = (
+    "CLAUDECODE", "CLAUDE_CODE_BRIDGE_SESSION_ID", "CLAUDE_CODE_CHILD_NOTES_DIR", "CLAUDE_CODE_CHILD_SESSION",
+    "CLAUDE_CODE_EFFORT_LEVEL", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_LAUNCHED_BY_SESSION_IDS",
+    "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_SESSION_ATTENDED",
+    "CLAUDE_CODE_SESSION_ID", "CLAUDE_EFFORT", "CLAUDE_PID",
+)
 
 
 def tmux(*args: str) -> str:
@@ -232,6 +238,22 @@ def run_steps(session: str, args: argparse.Namespace) -> list[str]:
     return []
 
 
+def start_session(workdir: Path, args: argparse.Namespace) -> None:
+    """Starts claude in tmux, by argv and with no shell."""
+    command = ["env", *(word for name in PARENT_ENV for word in ("-u", name))]
+    if "CLAUDE_CONFIG_DIR" in os.environ:
+        # A tmux server that already runs gives the pane its own environment, not this one.
+        command.append(f"CLAUDE_CONFIG_DIR={os.environ['CLAUDE_CONFIG_DIR']}")
+    command += ["claude", "--setting-sources", "project", "--model", args.model]
+    if any(Path(d).name == "sidebar" for d in args.plugin_dir):
+        # The pane needs the fullscreen renderer, and a session with restricted settings refuses `/tui fullscreen`.
+        command += ["--settings", '{"tui":"fullscreen"}']
+    for d in args.plugin_dir:
+        command += ["--plugin-dir", d]
+    session = workdir.name
+    tmux("new-session", "-d", "-s", session, "-x", "200", "-y", "50", "-c", str(workdir), *command, ";", "set-option", "-t", session, "remain-on-exit", "on")
+
+
 def stopped(signum: int, _frame: object) -> None:
     """A probe killed from outside (its session closed) still cleans up, through the `finally` in `run`."""
     raise SystemExit(128 + signum)
@@ -244,14 +266,7 @@ def run(args: argparse.Namespace) -> str:
     encoded = re.sub(r"[^A-Za-z0-9]", "-", str(workdir))
     try:
         subprocess.run(["git", "init", "-q"], cwd=workdir, check=True)
-        command = ["claude", "--setting-sources", "project", "--model", args.model]
-        for d in args.plugin_dir:
-            command += ["--plugin-dir", d]
-        if any(Path(d).name == "sidebar" for d in args.plugin_dir):
-            # The pane needs the fullscreen renderer, and a session with restricted settings refuses `/tui fullscreen`.
-            command += ["--settings", '{"tui":"fullscreen"}']
-        shell = "CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1 " + shlex.join(command)
-        tmux("new-session", "-d", "-s", session, "-x", "200", "-y", "50", "-c", str(workdir), shell, ";", "set-option", "-t", session, "remain-on-exit", "on")
+        start_session(workdir, args)
         notes = run_steps(session, args)
         pane = pane_text(capture(session, 3000))
         stop_session(session)
