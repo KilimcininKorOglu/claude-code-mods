@@ -8,7 +8,6 @@ import {
   endedText,
   isEnded,
   isNewCycle,
-  isNewReading,
   joinTracks,
   newestReading,
   isScopedDue,
@@ -29,12 +28,14 @@ import {
   resetTime,
   retryAfterMs,
   scopedLimits,
+  seenAfter,
   sidebarLines,
   toolText,
   warningText,
   type Line,
   type Noted,
   type ScopedRecord,
+  type Seen,
   type Track,
   type Tracks,
 } from './limits'
@@ -97,8 +98,7 @@ type Elements = ReturnType<EngineInterface['ui']['resolve']>
 type State = {
   limits: readonly SessionRateLimit[]
   tracks: Tracks
-  /** The percentages the session itself reported at the last sample. */
-  seen?: Record<string, number>
+  seen?: Seen
   enabled: boolean
   /** True from the start, because a module before a reload may have left its section. */
   drawn: boolean
@@ -332,13 +332,13 @@ async function sample($: EngineInterface, state: State, read: ScopedRead): Promi
   // The stored track of an ended limit can be the new cycle of the windows that read it, so it stays as it is.
   const tracks = joinTracks([...usage.rateLimits, ...perModel].filter(l => !isEnded(l, now)), state.tracks, stored)
   // The per-model limits come from a record every window shares already.
-  const own = usage.rateLimits.map(l => newestReading(l, isNewReading(l, state.seen, tracks[l.kind], now), tracks[l.kind]))
-  state.seen = Object.fromEntries(usage.rateLimits.map(l => [l.kind, l.percentUsed]))
-  state.limits = [...own, ...perModel]
+  const shown = usage.rateLimits.map(l => newestReading(l, state.seen, tracks[l.kind], now))
+  state.limits = [...shown, ...perModel]
   const running = state.limits.filter(l => !isEnded(l, now))
   // A reset is a new state even when the colour stays, so the next transcript line is due.
   if (running.some(l => isCycleStart(state.tracks[l.kind], l))) state.logged = undefined
   state.tracks = record(tracks, running, now)
+  state.seen = seenAfter(usage.rateLimits, shown, state.seen, state.tracks)
   const warnings = newWarnings(state, running, now)
   queueNotes(state, running)
   state.drawn = true

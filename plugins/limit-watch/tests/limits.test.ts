@@ -5,7 +5,6 @@ import {
   clockText,
   durationText,
   forecast,
-  isNewReading,
   joinTracks,
   markWarned,
   limitPace,
@@ -254,16 +253,22 @@ describe('sharing a reading between windows', () => {
   const at = (percent: number, since?: number): Track => ({ resetsAt: RESET, since, samples: [{ at: T0, percent }], warned: [] })
 
   test('a reload takes the higher of its own old value and the stored one, but never one from before a restart', async () => {
-    expect(isNewReading(fiveHour(18), undefined, at(25), T0 + MINUTE)).toBe(false)
-    expect(isNewReading(fiveHour(30), undefined, at(25), T0 + MINUTE)).toBe(true)
-    expect(isNewReading(fiveHour(98), undefined, at(3, T0 - HOUR), T0 + MINUTE)).toBe(false)
+    const shown = (own: number, track: Track, now: number): number => newestReading(fiveHour(own), undefined, track, now).percentUsed
+    expect(shown(18, at(25), T0 + MINUTE)).toBe(25)
+    expect(shown(30, at(25), T0 + MINUTE)).toBe(30)
+    expect(shown(98, at(3, T0 - HOUR), T0 + MINUTE)).toBe(3)
     // With no window sampling, the stored value is the older one.
-    expect(isNewReading(fiveHour(18), undefined, at(25), T0 + HOUR)).toBe(true)
+    expect(shown(18, at(25), T0 + HOUR)).toBe(18)
+  })
+
+  test('the first answer of a new session counts, also when a window sampled lately', async () => {
+    expect(newestReading(fiveHour(4), {}, at(3, T0 - HOUR), T0 + MINUTE).percentUsed).toBe(4)
+    expect(newestReading(fiveHour(0), {}, at(98), T0 + MINUTE).percentUsed).toBe(0)
   })
 
   test('a limit without a reset time is never shared, because another account could own it', async () => {
     const mine: SessionRateLimit = { kind: 'spend_limit', percentUsed: 18 }
-    expect(newestReading(mine, false, { samples: [{ at: T0, percent: 60 }], warned: [] })).toEqual(mine)
+    expect(newestReading(mine, undefined, { samples: [{ at: T0, percent: 60 }], warned: [] }, T0 + MINUTE)).toEqual(mine)
   })
 })
 

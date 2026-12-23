@@ -274,6 +274,27 @@ describe('limit-watch', () => {
     expect(await reading()).toContain('5-hour limit: 27% used')
   })
 
+  // Two samples that overlap, of one window or of two, each write the tracks they read before the other wrote.
+  test('a write that overlapped this window\'s sample does not bring the older percentage back', async ($, on) => {
+    const w = world(on)
+    const reading = async (): Promise<string> => String((await $.tool.call({ tool: 'mcp__limit-watch__limits' } as never)).result)
+    const sampled = async (percent: number): Promise<unknown> => {
+      w.setLimits([fiveHour(percent)])
+      await $.turn.complete(turn())
+      await w.clock.advance(1000)
+      return structuredClone(w.store.tracks)
+    }
+    await $.session.start(session)
+    const before = await sampled(80)
+    await sampled(81)
+    w.store.tracks = before
+    expect(await reading()).toContain('5-hour limit: 81% used')
+    const full = await sampled(98)
+    await sampled(0)
+    w.store.tracks = full
+    expect(await reading()).toContain('5-hour limit: 0% used')
+  })
+
   test('a window that waits past the reset leaves the samples of the new cycle to the others', async ($, on) => {
     const w = world(on)
     await $.session.start(session)

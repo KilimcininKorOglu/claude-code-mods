@@ -255,12 +255,18 @@ function isSameCycle(a: Pick<Track, 'resetsAt'>, b: Pick<Track, 'resetsAt'>): bo
  */
 function joined(limit: SessionRateLimit, mine: Track | undefined, stored: Track | undefined): Track | undefined {
   if (stored === undefined || limit.resetsAt === undefined || !isSameCycle(stored, limit)) return mine ?? stored
-  // A warning another window's write dropped stays, except one from before a restart.
-  const own = mine !== undefined && isSameCycle(mine, stored) && mine.since === stored.since ? mine.warned : []
-  return { ...stored, warned: [...new Set([...stored.warned, ...own])] }
+  return mine === undefined || !isSameCycle(mine, stored) ? stored : afterWrites(mine, stored)
 }
 
-/** The tracks a sample goes on with: per limit the joined one, and the stored one of a limit this session does not report. */
+/** The stored track of this session's cycle, with what a write that overlapped this session's own took back. */
+function afterWrites(mine: Track, stored: Track): Track {
+  // Written by a window that read the tracks before this session saw a restart.
+  if ((mine.since ?? 0) > (stored.since ?? 0)) return mine
+  // A warning that write dropped stays, except one from before a restart.
+  return mine.since === stored.since ? { ...stored, warned: [...new Set([...stored.warned, ...mine.warned])] } : stored
+}
+
+/** The tracks a sample goes on with: per limit the joined one, and the stored one of a limit that is not among them. */
 export function joinTracks(limits: readonly SessionRateLimit[], mine: Tracks, stored: Tracks): Tracks {
   const next: Tracks = { ...stored }
   for (const limit of limits) {
@@ -271,24 +277,38 @@ export function joinTracks(limits: readonly SessionRateLimit[], mine: Tracks, st
 }
 
 /**
- * Whether a session's own reading is a new one. Its engine keeps the value of its last response for as long as
- * the session waits, so an unchanged value is an old one. `seen` holds the values of the last sample; without
- * one (a reload, a watcher turned on again) the reading is new when no window sampled lately, or when it is the
- * higher one, because a percentage only grows until its reset or a restart.
+ * The values a session itself reported at its last sample, each with the `since` of the track it was read into.
+ * None before the first sample of a module and after the watcher was off.
  */
-export function isNewReading(limit: SessionRateLimit, seen: Record<string, number> | undefined, track: Track | undefined, now: number): boolean {
-  if (seen !== undefined) return seen[limit.kind] !== limit.percentUsed
-  const last = track?.samples.at(-1)
-  if (last === undefined || now - last.at > SAMPLED_LATELY) return true
-  return limit.percentUsed > last.percent && track?.since === undefined
+export type Seen = Record<string, { percent: number; since?: number }>
+
+/**
+ * Whether a session's own value is newer than the last stored one. Its engine keeps the value of its last
+ * response for as long as the session waits, so an unchanged value is an old one; with nothing seen before,
+ * it counts as old while some window sampled lately. A percentage only grows until its reset or a restart, so
+ * the higher value is the newer one, except an old value from before a restart another window saw.
+ */
+function isOwnNewest(limit: SessionRateLimit, seen: Seen | undefined, track: Track, last: Sample, now: number): boolean {
+  const before = seen?.[limit.kind]
+  const isOld = seen === undefined ? now - last.at <= SAMPLED_LATELY : before?.percent === limit.percentUsed
+  if (!isOld) return limit.percentUsed >= last.percent || last.percent - limit.percentUsed > LATE_POINTS
+  return limit.percentUsed >= last.percent && before?.since === track.since
 }
 
 /** The reading to show for a limit: the last one any window of the account took, when this session's own is older. */
-export function newestReading(limit: SessionRateLimit, isNew: boolean, track: Track | undefined): SessionRateLimit {
+export function newestReading(limit: SessionRateLimit, seen: Seen | undefined, track: Track | undefined, now: number): SessionRateLimit {
   const last = track?.samples.at(-1)
   if (track === undefined || last === undefined || limit.resetsAt === undefined || !isSameCycle(track, limit)) return limit
-  const fall = last.percent - limit.percentUsed
-  return isNew && (fall <= 0 || fall > LATE_POINTS) ? limit : { ...limit, percentUsed: last.percent }
+  return isOwnNewest(limit, seen, track, last, now) ? limit : { ...limit, percentUsed: last.percent }
+}
+
+/** The session's own values after a sample that showed `shown`; one that was not shown belongs to no track. */
+export function seenAfter(own: readonly SessionRateLimit[], shown: readonly SessionRateLimit[], seen: Seen | undefined, tracks: Tracks): Seen {
+  return Object.fromEntries(own.map(({ kind, percentUsed: percent }, i) => {
+    const before = seen?.[kind]
+    if (before?.percent === percent) return [kind, before]
+    return [kind, { percent, since: shown[i]?.percentUsed === percent ? tracks[kind]?.since : undefined }]
+  }))
 }
 
 /**
