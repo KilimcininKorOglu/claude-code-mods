@@ -130,6 +130,14 @@ describe('dep-sentinel', () => {
     expect(r.deny).toMatch(/^dep-sentinel stopped this install: lodash-utilz-x \(npm\) does not exist on the registry; check the name\./)
   })
 
+  // Measured: the registry answers 200 for web3-essential with `time.unpublished` and no version, and npm install answers 404.
+  test('stops an npm package whose every version was unpublished', async ($, on) => {
+    const w = world(on)
+    w.answers.set('https://registry.npmjs.org/gone', { status: 200, body: { name: 'gone', time: { created: '2024-01-01T00:00:00Z', unpublished: { time: '2024-02-01T00:00:00Z', versions: ['1.0.0'] } } } })
+    expect((await $.tool.call({ tool: 'Bash', command: 'npm i gone' })).deny).toContain('gone (npm) does not exist on the registry')
+    expect(w.ran).toEqual([])
+  })
+
   // The mod's purpose: every package is checked before the install runs, however many the command names.
   test('checks the twelfth package of a command too', async ($, on) => {
     const w = world(on)

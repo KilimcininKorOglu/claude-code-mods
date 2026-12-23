@@ -90,6 +90,9 @@ export function npmViewInfo(json: unknown): Info | undefined {
   return { latest, versions: versions.filter((v): v is string => typeof v === 'string'), ...(created === undefined ? {} : { created }) }
 }
 
+/** Whether npm's document is of a package whose every version was unpublished: npm install answers 404 for it. */
+export const isUnpublished = (json: unknown): boolean => obj(obj(json)['time'])['unpublished'] !== undefined
+
 export function npmInfo(json: unknown): Info | undefined {
   const doc = obj(json)
   const latest = str(obj(doc['dist-tags'])['latest'])

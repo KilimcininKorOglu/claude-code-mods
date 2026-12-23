@@ -1,7 +1,7 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
 import { planOf, type Install, type Plan } from './parse'
-import { cratesInfo, FETCH_BODY_LIMIT, goInfo, goOldestFirst, npmInfo, npmViewInfo, osvVulns, packagistInfo, pypiInfo, reachedFetchLimit, registryUrl, type Info } from './registry'
+import { cratesInfo, FETCH_BODY_LIMIT, goInfo, goOldestFirst, isUnpublished, npmInfo, npmViewInfo, osvVulns, packagistInfo, pypiInfo, reachedFetchLimit, registryUrl, type Info } from './registry'
 import {
   bareError,
   checkedLog,
@@ -167,6 +167,7 @@ async function lookUp($: EngineInterface, p: Install): Promise<Info | undefined>
     throw new Error(`the ${p.ecosystem} document of ${p.name} passed the ${FETCH_BODY_LIMIT} bytes a fetch reads`)
   }
   const json = JSON.parse(r.text) as unknown
+  if (isUnpublished(json)) return undefined
   const read = { npm: npmInfo, PyPI: pypiInfo, 'crates.io': cratesInfo, Packagist: (j: unknown) => packagistInfo(j, p.name) }[p.ecosystem]
   const info = read(json)
   if (info === undefined) throw new Error(`${p.ecosystem} answered for ${p.name} in a shape dep-sentinel does not read`)
