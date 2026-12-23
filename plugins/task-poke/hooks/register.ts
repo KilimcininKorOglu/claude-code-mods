@@ -27,12 +27,6 @@ const POKE_TEXT =
 /** The section this mod owns in the shared sidebar: the count of the running stretch. */
 const SECTION = { consumer: 'task-poke', key: 'pokes' }
 
-/** Background work whose end wakes the session for certain, so the pokes wait for it with no limit. */
-const AGENTS: readonly string[] = ['subagent', 'workflow']
-
-/** How long the pokes wait for any other background work, counted from the first turn's end that lists it. */
-const SHELL_WAIT_MS = 10 * 60_000
-
 /** What the engine says of a tool the session does not offer: with TodoWrite in use there is no TaskList. */
 const NO_TOOL = /\bno tool named\b/
 
@@ -56,10 +50,8 @@ type State = Count & {
   movedAt: number
   onlyWords: boolean
   signature: string
-  /** Background tasks in flight when the main loop last stopped, from `classic.Stop` just before `turn.complete`. */
-  background: readonly { id: string; type: string }[]
-  /** When a turn's end first listed each of them. */
-  seen: Map<string, number>
+  /** Whether background work ran when the main loop last stopped, from `classic.Stop` just before `turn.complete`. */
+  isWorking: boolean
   /** The work a turn's end left on a timer. */
   pending?: Timer
   /** Counts what ended a turn's end: a reading still in flight then belongs to a state that is over. */
@@ -128,9 +120,9 @@ function cancelPending(state: State): void {
  * Runs the work a turn's end decided on from a timer, once the `turn.complete` hook the turn waits on has
  * returned. One piece waits at a time. Its failure is reported here, never retried.
  */
-function later($: EngineInterface, state: State, ms: number, run: () => Promise<void>): void {
+function later($: EngineInterface, state: State, run: () => Promise<void>): void {
   cancelPending(state)
-  state.pending = $.clock.after(ms, () => {
+  state.pending = $.clock.after(0, () => {
     state.pending = undefined
     void run().catch(async (err: unknown) => {
       if (state.enabled) await toStream($, 'failed', 'poke not sent', `the poke was not submitted: ${String(err)}`)
@@ -263,36 +255,9 @@ async function followNewConversation($: EngineInterface, state: State): Promise<
   state.signature = ''
   state.lastError = undefined
   state.listError = undefined
-  state.background = []
-  state.seen.clear()
+  state.isWorking = false
   resetCount(state)
   if (state.enabled) await clearCount($, state)
-}
-
-/**
- * How long the pokes still wait for the background work in flight, 0 when they do not. Its notification
- * wakes the session, and a poke before that only buys a "waiting" reply (measured: three in a row while two
- * agents ran). A shell can run for the whole session, as a dev server does, so its wait has an end.
- */
-function waitLeft(state: State, now: number): number {
-  let left = 0
-  for (const { id, type } of state.background) {
-    const since = state.seen.get(id) ?? now
-    state.seen.set(id, since)
-    left = Math.max(left, AGENTS.includes(type) ? Infinity : since + SHELL_WAIT_MS - now)
-  }
-  return left
-}
-
-/** Draws the count while background work runs, and comes back when the wait for it ends. */
-async function waitForWork($: EngineInterface, state: State, open: number, left: number): Promise<void> {
-  if (left !== Infinity) {
-    later($, state, left, async () => {
-      await readSettings($, state)
-      if (state.enabled) await afterTurn($, state)
-    })
-  }
-  await toCount($, state, open)
 }
 
 /** A list the parser cannot read: each distinct error is reported once. */
@@ -311,29 +276,29 @@ async function afterTurn($: EngineInterface, state: State): Promise<void> {
   const epoch = state.epoch
   const messages = await $.session.messages()
   const engine = await engineList($, state)
-  const now = await $.clock.now()
   if (epoch !== state.epoch) return
   const reading = readTurn(messages, state.tasks, engine)
   if (!reading.ok) return unreadable($, state, reading.error)
   state.lastError = undefined
   state.tasks = reading.tasks
-  // A turn that only waits counts as no stall, so this comes before the stall is tracked.
-  const left = waitLeft(state, now)
-  if (left > 0 && reading.open > 0) return waitForWork($, state, reading.open, left)
+  // The end of background work wakes the session, and a poke before that only buys a "waiting" reply
+  // (measured: three in a row while two agents ran). A turn that only waits counts as no stall, so this
+  // comes before the stall is tracked.
+  if (state.isWorking && reading.open > 0) return toCount($, state, reading.open)
   trackStall(state, signatureOf(reading.tasks), workOf(messages))
   if (reading.open === 0) return clearCount($, state)
   // A turn the person did not start, such as cache-warm's after a resume, must not set the tasks going.
   if (!state.armed || reading.askedUser) return toCount($, state, reading.open)
   const reason = stopReason(state)
   if (reason !== undefined) return stop($, state, reading.open, reason)
-  later($, state, 0, () => sendPoke($, state, reading.open))
+  later($, state, () => sendPoke($, state, reading.open))
 }
 
 export const register: Register = on => {
   // Armed from the start, because a hooks reload in the middle of a conversation gets no SessionStart.
   const state: State = {
     enabled: true, armed: true, max: DEFAULT_MAX_POKES, pokes: 0, stopped: false, tasks: null,
-    movedAt: 0, onlyWords: false, signature: '', background: [], seen: new Map(), epoch: 0,
+    movedAt: 0, onlyWords: false, signature: '', isWorking: false, epoch: 0,
   }
 
   on('session.start', async ($, e, next) => {
@@ -403,7 +368,7 @@ export const register: Register = on => {
   // The main loop's stop comes just before its turn.complete (measured: 3 ms), and carries the
   // background work still in flight. A subagent's stop is SubagentStop, so it never lands here.
   on('classic.Stop', async (_, e, next) => {
-    state.background = e.background_tasks ?? []
+    state.isWorking = (e.background_tasks ?? []).length > 0
     return next(e)
   })
 

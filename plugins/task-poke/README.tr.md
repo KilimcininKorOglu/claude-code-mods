@@ -84,9 +84,7 @@ Uzun bir task'ta dosyaları düzenleyen bir model bu kural yüzünden durdurulma
 - Son asistan mesajı `AskUserQuestion` çağırdıysa.
 - Son prompt'unuzdan beri poke sınırı kadar poke gönderildiyse. Durma, kırmızı bir kayıtla gösterilir.
 - Poke'lar, yukarıda anlatıldığı gibi hiçbir şeyi ilerletmediyse.
-- Turn'ün `Stop` input'u background'da hâlâ çalışan bir iş listeliyorsa. Bu iş bitince session uyanır. Daha önce gönderilen bir poke sadece sözden oluşan bir turn üretirdi. Böyle bir turn, hiçbir şeyi ilerletmeyen bir poke sayılmaz.
-  - Bir background agent ya da workflow sınırsız beklenir.
-  - Shell gibi diğer background işler en fazla 10 dakika beklenir. Süre, işi listeleyen ilk turn'ün sonundan başlar. Ardından poke gönderilir ve o iş bir daha beklenmez. Böylece bir dev server poke'ları bir kez geciktirir, session boyunca durdurmaz.
+- Background'da hâlâ bir iş çalışıyorsa: bir shell, bir agent ya da turn'ün `Stop` input'unun listelediği başka bir task. Bu iş bitince session uyanır. Daha önce gönderilen bir poke sadece sözden oluşan bir turn üretirdi. Beklemenin süre sınırı yoktur. Bu yüzden background'da açık kalan bir dev server, kapanana kadar poke'ları durdurur. Böyle bir turn, hiçbir şeyi ilerletmeyen bir poke sayılmaz.
 - `/task-poke off` ayarlıysa.
 
 ## Komutlar
@@ -116,13 +114,13 @@ Claude Code'u yeniden başlatın. Mod task tool'larını session başında açar
 `claude plugin validate` ile doğrulandı:
 
     ❯ ./register.ts hooks: session.start, command.run{command=task-poke}, prompt.submit, turn.start, classic.SessionStart, classic.Stop, turn.complete
-    ❯ ./register.ts calls: $.clock.after (via later), $.clock.now (via afterTurn), $.command.register, $.env.get, $.env.set, $.prompt.submit (via sendPoke), $.session.messages (via afterTurn), $.sidebar.clear (via clearCount), $.sidebar.set (via toCount, toStream), $.store.get (via readLimit, readSettings), $.store.set, $.tool.call (via engineList), $.ui.log (via toCount, toStream)
+    ❯ ./register.ts calls: $.clock.after (via later), $.command.register, $.env.get, $.env.set, $.prompt.submit (via sendPoke), $.session.messages (via afterTurn), $.sidebar.clear (via clearCount), $.sidebar.set (via toCount, toStream), $.store.get (via readLimit, readSettings), $.store.set, $.tool.call (via engineList), $.ui.log (via toCount, toStream)
     ❯ ./register.ts env writes: CLAUDE_CODE_ENABLE_TODO_TOOLS
     ❯ ./register.ts env reads: CLAUDE_CODE_ENABLE_TODO_TOOLS
 
 Reach L2: mod Claude'a devam prompt'u gönderir, transcript'i okur ve bir environment variable yazar.
 
-    1. Okur:         transcript'i $.session.messages ile (TodoWrite, TaskCreate, TaskUpdate ve TaskList tool adlarını, input'larını ve sonuçlarını; turn'ün çalıştırdığı diğer tool'ların adlarını ve hatalarını); her ana loop turn'ünün sonunda $.tool.call ile engine'in task listesini; her prompt'un kaynak türünü, hiçbir zaman metnini değil; turn'ün Stop input'undaki her background task'ın id'sini ve type'ını; CLAUDE_CODE_ENABLE_TODO_TOOLS
+    1. Okur:         transcript'i $.session.messages ile (TodoWrite, TaskCreate, TaskUpdate ve TaskList tool adlarını, input'larını ve sonuçlarını; turn'ün çalıştırdığı diğer tool'ların adlarını ve hatalarını); her ana loop turn'ünün sonunda $.tool.call ile engine'in task listesini; her prompt'un kaynak türünü, hiçbir zaman metnini değil; turn'ün Stop input'unda bir background task olup olmadığını; CLAUDE_CODE_ENABLE_TODO_TOOLS
     2. Çalıştırır:   her ana loop turn'ünde salt okunur bir TaskList çağrısı; bitmemiş task'larla biten her ana loop turn'ü için bir poke, art arda en fazla 99 ya da ayarladığınız sınır kadar, hiçbir şeyi ilerletmiyorlarsa daha az; tanımlı değilse her session'da bir kez CLAUDE_CODE_ENABLE_TODO_TOOLS=1 ayarlar
     3. Gönderir:     sadece sabit poke prompt'unu, sizin mesajınız gibi, normal bir turn olarak
     4. Saklar:       $.store içinde bir boolean (enabled) ve poke sınırını; environment variable sadece process süresince geçerlidir

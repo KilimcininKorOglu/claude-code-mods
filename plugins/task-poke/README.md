@@ -79,9 +79,7 @@ A model that edits files on a long task is not stopped by this. One red entry sa
 - The last assistant message called `AskUserQuestion`.
 - The limit of pokes was sent since your last prompt. One red entry reports the stop.
 - The pokes moved nothing, as above.
-- Background work still runs, as the turn's `Stop` input lists it. Its end wakes the session, and a poke before that would buy a turn of words. Such a turn does not count as a poke that moved nothing.
-  - A background agent or workflow is waited for with no limit.
-  - Any other background work, such as a shell, is waited for at most 10 minutes, counted from the first turn's end that lists it. Then the poke goes out, and that work is waited for no more. A dev server thus delays the pokes once and does not hold them for the whole session.
+- Background work still runs: a shell, an agent or any other task the turn's `Stop` input lists. Its end wakes the session, and a poke before that would buy a turn of words. The wait has no time limit, so a dev server left running in the background holds the pokes until it stops. Such a turn does not count as a poke that moved nothing.
 - `/task-poke off` is set.
 
 ## Commands
@@ -111,13 +109,13 @@ Restart Claude Code. The mod turns the task tools on at session start, so on a m
 Validated with `claude plugin validate`:
 
     ❯ ./register.ts hooks: session.start, command.run{command=task-poke}, prompt.submit, turn.start, classic.SessionStart, classic.Stop, turn.complete
-    ❯ ./register.ts calls: $.clock.after (via later), $.clock.now (via afterTurn), $.command.register, $.env.get, $.env.set, $.prompt.submit (via sendPoke), $.session.messages (via afterTurn), $.sidebar.clear (via clearCount), $.sidebar.set (via toCount, toStream), $.store.get (via readLimit, readSettings), $.store.set, $.tool.call (via engineList), $.ui.log (via toCount, toStream)
+    ❯ ./register.ts calls: $.clock.after (via later), $.command.register, $.env.get, $.env.set, $.prompt.submit (via sendPoke), $.session.messages (via afterTurn), $.sidebar.clear (via clearCount), $.sidebar.set (via toCount, toStream), $.store.get (via readLimit, readSettings), $.store.set, $.tool.call (via engineList), $.ui.log (via toCount, toStream)
     ❯ ./register.ts env writes: CLAUDE_CODE_ENABLE_TODO_TOOLS
     ❯ ./register.ts env reads: CLAUDE_CODE_ENABLE_TODO_TOOLS
 
 Reach L2, drives Claude. Reads the transcript. Writes one environment variable.
 
-    1. Reads:    the transcript through $.session.messages (tool names, inputs and results of TodoWrite, TaskCreate, TaskUpdate and TaskList, and the names and errors of the other tools a turn ran); the engine's task list through $.tool.call at each main-loop turn's end; the origin kind of each prompt, never its text; the id and type of each background task in a turn's Stop input; CLAUDE_CODE_ENABLE_TODO_TOOLS
+    1. Reads:    the transcript through $.session.messages (tool names, inputs and results of TodoWrite, TaskCreate, TaskUpdate and TaskList, and the names and errors of the other tools a turn ran); the engine's task list through $.tool.call at each main-loop turn's end; the origin kind of each prompt, never its text; whether a turn's Stop input lists a background task; CLAUDE_CODE_ENABLE_TODO_TOOLS
     2. Runs:     one read-only TaskList call per main-loop turn; one poke per main-loop turn that ends with unfinished tasks, at most 99 in a row, or the limit you set, and fewer when they move nothing; sets CLAUDE_CODE_ENABLE_TODO_TOOLS=1 once per session when it is unset
     3. Sends:    only the fixed poke prompt, as your own words in a normal turn
     4. Persists: one boolean (enabled) and the poke limit in $.store; the environment variable lasts for the process only
