@@ -352,7 +352,7 @@ const CANDIDATE_CALLS: Record<string, (input: Input) => Call> = {
 
 function candidatesCall(input: Input): Call {
   const action = typeof input.action === 'string' ? input.action : 'list'
-  const call = CANDIDATE_CALLS[action]
+  const call = Object.hasOwn(CANDIDATE_CALLS, action) ? CANDIDATE_CALLS[action] : undefined
   if (call === undefined) throw new Error(`unknown action ${action}`)
   return call(input)
 }
@@ -387,7 +387,7 @@ const RESERVED = new Set(['tool', 'tool_use_id', 'agentId'])
  */
 function checkFields(name: string, input: Input): void {
   const properties = (TOOLS.find(tool => tool.name === name)?.inputSchema.properties ?? {}) as Record<string, unknown>
-  const unknown = Object.keys(input).filter(key => !RESERVED.has(key) && input[key] !== undefined && !(key in properties))
+  const unknown = Object.keys(input).filter(key => !RESERVED.has(key) && input[key] !== undefined && !Object.hasOwn(properties, key))
   if (unknown.length > 0) throw new Error(`${name} takes no ${unknown.join(', ')}; its fields are ${Object.keys(properties).join(', ')}`)
 }
 

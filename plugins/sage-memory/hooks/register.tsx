@@ -684,7 +684,7 @@ const CAPTURES: Record<string, { key: string; what: string }> = {
 
 async function captureCommand($: EngineInterface, rest: string): Promise<string> {
   const [which = '', word = ''] = rest.toLowerCase().split(/\s+/)
-  const capture = CAPTURES[which]
+  const capture = Object.hasOwn(CAPTURES, which) ? CAPTURES[which] : undefined
   return capture === undefined ? 'expects capture outcomes|errors [on|off]' : toggle($, capture.key, capture.what, word)
 }
 
@@ -930,7 +930,7 @@ async function onByDefault($: EngineInterface, key: string, what: string, word: 
 
 async function remindCommand($: EngineInterface, rest: string): Promise<string> {
   const [which = '', word = ''] = rest.toLowerCase().split(/\s+/)
-  const remind = REMINDS[which]
+  const remind = Object.hasOwn(REMINDS, which) ? REMINDS[which] : undefined
   return remind === undefined ? 'expects remind tools|prompt|subagent|guard [on|off]' : onByDefault($, remind.key, remind.what, word)
 }
 

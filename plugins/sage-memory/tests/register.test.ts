@@ -3228,3 +3228,14 @@ withSidebar("a subagent's turn leaves the main loop's evidence in place", async 
   await settled(w)
   expect(w.asked[0]?.prompt).toContain('daemon/server.ts')
 })
+
+withSidebar('a word every object carries is no setting, flag or field', async ($, on) => {
+  const w = readyWorld(on)
+  await $.session.start(START)
+  expect((await $.command.run(run('remind constructor off'))).text).toBe('expects remind tools|prompt|subagent|guard [on|off]')
+  expect((await $.command.run(run('capture constructor on'))).text).toBe('expects capture outcomes|errors [on|off]')
+  expect((await $.command.run(run('remember --constructor x Use pnpm here'))).text).toContain('unknown flag --constructor')
+  expect(await $.tool.call({ tool: TOOL('search'), query: 'pnpm', constructor: 'x' } as never)).toMatchObject({ isError: true })
+  expect([...w.store.keys()]).toEqual([])
+  expect(bodiesOf(w, '/memory/remember')).toEqual([])
+})

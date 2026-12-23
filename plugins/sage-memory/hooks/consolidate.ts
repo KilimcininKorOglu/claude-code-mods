@@ -378,7 +378,7 @@ export function kindOf(value: unknown): Kind {
 const PRIORITY: Record<string, number> = { critical: 0.95, high: 0.8, medium: 0.55, low: 0.25 }
 
 export function importanceOf(priority: unknown): number {
-  return typeof priority === 'string' ? (PRIORITY[priority] ?? 0.6) : 0.6
+  return typeof priority === 'string' && Object.hasOwn(PRIORITY, priority) ? (PRIORITY[priority] ?? 0.6) : 0.6
 }
 
 export function confidenceOf(value: unknown): number {

@@ -257,7 +257,7 @@ export function stepsOf(text: string, targets: readonly Memory[], writer: Writer
   const shown = shownOf(targets)
   return operationsOf(text)
     .slice(0, MAX_OPS)
-    .map(op => (typeof op.action === 'string' ? STEPS[op.action]?.(op, shown, writer) : undefined))
+    .map(op => (typeof op.action === 'string' && Object.hasOwn(STEPS, op.action) ? STEPS[op.action]?.(op, shown, writer) : undefined))
     .filter((step): step is Step => step !== undefined)
 }
 
