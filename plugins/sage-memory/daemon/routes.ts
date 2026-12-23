@@ -142,7 +142,7 @@ export function memoryRoutes(stores: Stores, embeddings: Embeddings): Routes {
   const leases = new Map<string, number>()
   // The version the daemon started with: a failed rewrite counts against it alone.
   const version = pluginVersion()
-  const post =(handle: (body: Body) => unknown): Route => ({ method: 'POST', auth: true, handle: ({ body }) => handle(body) })
+  const post = (handle: (body: Body) => unknown): Route => ({ method: 'POST', auth: true, handle: ({ body }) => handle(body) })
   const byId = (body: Body): ((places: Places) => Store) => places => memoryStore(places, requiredString(body, 'id'))
   return {
     '/memory/remember': post(body => rememberRoute(stores, embeddings, body)),

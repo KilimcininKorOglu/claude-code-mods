@@ -304,7 +304,7 @@ function picked(input: Input, keys: readonly string[]): Record<string, unknown> 
 
 const REMEMBER_KEYS = ['text', 'kind', 'scope', 'tags', 'anchors', 'audience', 'importance', 'confidence', 'persistence', 'expiresAt', 'supersedes', 'contradicts']
 const PATCH_KEYS = ['scope', 'text', 'tags', 'kind', 'anchors', 'audience', 'importance', 'confidence', 'freshness', 'persistence', 'expiresAt', 'contextPolicy', 'status', 'supersedes', 'contradicts', 'force']
-const HYGIENE_KEYS = ['verify', 'verifyDepth','staleReviewDays', 'lowConfidenceReviewDays', 'sessionRetentionDays', 'purgeDeletedAfterDays']
+const HYGIENE_KEYS = ['verify', 'verifyDepth', 'staleReviewDays', 'lowConfidenceReviewDays', 'sessionRetentionDays', 'purgeDeletedAfterDays']
 
 /** A memory the model writes: a session memory belongs to this session, and each carries its source and this session. */
 function rememberCall(input: Input, sessionId: string): Call {

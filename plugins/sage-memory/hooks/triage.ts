@@ -542,13 +542,13 @@ function patchText(patch: UpdatePatch): string {
     .join(', ')
 }
 
-/** The report lists every change it would make, so the person sees what apply writes. */
 /** The line that counts the questions the job model left unanswered, by reason; none when every one was answered. */
 function missLine(misses: Record<string, number>): string[] {
   const parts = Object.entries(misses).sort(([a], [b]) => a.localeCompare(b)).map(([reason, count]) => `${reason} ${count}`)
   return parts.length === 0 ? [] : [`questions without an answer: ${parts.join(', ')}`]
 }
 
+/** The report lists every change it would make, so the person sees what apply writes. */
 export function reportText(r: Report, applied: string | undefined): string {
   const lines = [
     `triage of ${r.total} memories: ${r.kept} kept by rule, ${r.discarded} discarded by rule or score, ${r.gray} in the gray band (${r.rated} rated, ${r.unrated} without a rating)`,

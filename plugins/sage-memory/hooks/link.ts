@@ -47,7 +47,7 @@ export function nodeFailure(stderr: string): string {
 /**
  * Whether an engine call failed because its dispatch was cut (the person pressed Escape or rejected a
  * question, a hook above settled first, the hook's budget ran out), not because the daemon or the
- * command failed. Measured on 2.1.340 and 2.1.341: a cut `$.process.run` throws
+ * command failed. Measured: a cut `$.process.run` throws
  * `$.process.run(<cmd>) aborted`; a cut `$.http.fetch` throws `... failed: The operation was aborted.`
  * when the cut lands while it runs, and `... failed: user-cancel` when it starts after an Escape cut
  * its dispatch. The engine's own timeouts go on after `aborted:` (`still running after <n>ms`,

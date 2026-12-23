@@ -12,7 +12,7 @@ import { ANCHOR_TYPES, isProtected, KIND_MEANINGS, MAX_NOTE_CHARS, MODEL_KINDS, 
 
 /** The model the LLM jobs use until the person names another with `/sage-memory model`. */
 export const DEFAULT_MODEL = 'haiku'
-/** How long a consolidation may take. 2.1.288 enforces this timeout on a timer-launched call, and
+/** How long a consolidation may take. The engine enforces this timeout on a timer-launched call, and
  * the jobModel answer through a slow proxy needs over 30 s; a call cut at 30 s settled as aborted. */
 export const CONSOLIDATE_MS = 180_000
 /** Room for the candidate list: a haiku reply took at most 1,434 output tokens in 228 measured runs.

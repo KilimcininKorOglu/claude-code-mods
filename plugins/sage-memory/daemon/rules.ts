@@ -167,7 +167,6 @@ const TARGET_CHECKS: Partial<Record<Anchor['type'], (anchor: Anchor) => void>> =
 const MAX_TOOLS = 200
 const IDENTIFIER = /^[\p{L}_$][\p{L}\p{N}_$.:]{0,127}$/u
 
-/** A tool trigger's tool name regex: short, and one the engine can compile. */
 /** The most repeats (`*`, `+`, `{`) a tools pattern holds: each open one multiplies the time a name that fails to match takes. */
 const MAX_REPEATS = 4
 
@@ -184,6 +183,7 @@ export function toolPattern(tools: string): RegExp {
   return new RegExp(`^(?:${tools})$`)
 }
 
+/** A tool trigger's tool name regex: short, and one the engine can compile. */
 function checkTools(tools: unknown): void {
   if (typeof tools !== 'string' || tools.trim() === '') throw refused('a trigger tools field is a non-empty regular expression')
   if (tools.length > MAX_TOOLS) throw refused(`a trigger tools field is at most ${MAX_TOOLS} characters`)

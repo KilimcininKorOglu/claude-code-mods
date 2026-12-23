@@ -1734,7 +1734,6 @@ async function writeParts($: EngineInterface, state: State, input: RememberInput
   }
 }
 
-/** Writes one memory; a refusal (a progress note, a secret, a missing anchor) is a red line, and the rest still go. */
 /**
  * The input without the related and replaced ids that are no longer live in its store: the entries the
  * model was shown were read before its answer, and one another job retired or deleted since then has
@@ -1751,6 +1750,7 @@ async function withLiveLinks($: EngineInterface, state: State, input: RememberIn
   return { ...input, supersedes: kept(input.supersedes), related: kept(input.related) }
 }
 
+/** Writes one memory; a refusal (a progress note, a secret, a missing anchor) is a red line, and the rest still go. */
 async function writeOne($: EngineInterface, state: State, given: RememberInput, counts: SessionCounts): Promise<boolean> {
   if (given.text.length > MAX_NOTE_CHARS) return writeParts($, state, given, counts)
   try {
@@ -1773,7 +1773,7 @@ type Since = { asked: readonly string[]; turn: TurnEvidence; relevant: readonly 
 
 /**
  * Calls the job model; one failed call is retried once. An empty reply means the thinking job model
- * spent the budget on its reasoning, so the retry doubles maxTokens (measured 2026-10-04: max_tokens
+ * spent the budget on its reasoning, so the retry doubles maxTokens (measured: max_tokens
  * 128 with a reasoning prompt returned a thinking block alone). An api-error is the HTTP layer
  * failing under load, so the retry repeats the same request. An aborted call is one cut at its
  * timeoutMs (measured: a call cut at exactly its limit settles as aborted), so the retry raises the
@@ -1927,11 +1927,6 @@ async function curatorTargets($: EngineInterface, state: State, written: readonl
 }
 
 /**
- * New memories that take the place of old ones: each written, then the old ones a new one did not
- * merge into are deleted. The curator's model already judged their meaning against the ones they
- * replace (and the parts of a split are close to each other by design), so each is written as distinct.
- */
-/**
  * Writes the parts of a replace step. A refused part takes back the parts this step added, so no half
  * of a split stands beside the memory it was to replace; a part that joined a stored memory stays.
  */
@@ -1965,6 +1960,11 @@ async function takeBack($: EngineInterface, state: State, ids: readonly string[]
   return left.length > 0 ? `; parts left behind: ${left.join(', ')}` : ''
 }
 
+/**
+ * New memories that take the place of old ones: each written, then the old ones a new one did not
+ * merge into are deleted. The curator's model already judged their meaning against the ones they
+ * replace (and the parts of a split are close to each other by design), so each is written as distinct.
+ */
 async function replaceWith($: EngineInterface, state: State, step: Extract<Step, { kind: 'replace' }>, touched: readonly string[]): Promise<void> {
   // Checked before the first write, so a refused part leaves no other part beside the memories it was to replace.
   const long = step.inputs.find(input => input.text.length > MAX_NOTE_CHARS)
@@ -2060,7 +2060,7 @@ function afterAnswer($: EngineInterface, state: State, answer: string): void {
   state.asked = []
   state.relevant = []
   state.pending = undefined
-  // The jobs run on a timer, not in the turn's dispatch: since 2.1.288 a model call still in
+  // The jobs run on a timer, not in the turn's dispatch: a model call still in
   // flight when the turn's dispatch closes is aborted, and every consolidation was lost that way.
   // A timer outlives the dispatch, so the model answers reach the daemon.
   $.clock.after(0, () => {
@@ -2397,10 +2397,6 @@ function shortenLine(tally: { replaced: number; failed: number }): string {
 
 // ── Memories that hold the day they were written ──────────────────────
 
-/**
- * The job model's text of a memory without its write days; a refused answer is asked once more
- * with what was wrong, and the daemon checks the answer again. Throws when no answer passes.
- */
 /** What to tell the job model to fix in its redate answer, or undefined when the answer passes. */
 function redateRetry(text: string | undefined, days: readonly string[]): string | undefined {
   if (text === undefined) return 'the answer was not {"text":"..."} JSON'
@@ -2409,6 +2405,10 @@ function redateRetry(text: string | undefined, days: readonly string[]): string 
   return undefined
 }
 
+/**
+ * The job model's text of a memory without its write days; a refused answer is asked once more
+ * with what was wrong, and the daemon checks the answer again. Throws when no answer passes.
+ */
 async function redated($: EngineInterface, state: State, memory: Memory): Promise<string> {
   const days = writeDays(memory)
   const phrases = attributionsOf(memory.text)
@@ -2754,7 +2754,7 @@ export const register: Register = on => {
     return r
   })
 
-  // A file tool's result carries the memories of its own paths. Measured on 2.1.283 (10 runs each), the
+  // A file tool's result carries the memories of its own paths. Measured (10 runs each), the
   // model called a reminder there a suspicious instruction 1 time in 10, and one after the batch 4 times.
   // An edit of a file whose glob rules the context does not hold yet is denied once, with the rules.
   on('tool.call', { tool: GUARDED_TOOLS }, async ($, e, next) => {

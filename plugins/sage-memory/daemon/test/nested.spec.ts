@@ -33,7 +33,7 @@ async function withNested(work: (d: { app: ProjectRef; ios: ProjectRef; web: Pro
   before?.(dir)
   const started = await startServer({ dir, version: '9.9.9', idleMs: 60_000 })
   if (!started.owned) throw new Error(`the daemon of pid ${started.hello.pid} kept the socket`)
-  const ask =async (path: string, body: object): Promise<Reply> => {
+  const ask = async (path: string, body: object): Promise<Reply> => {
     const answer = await call(layoutOf(dir).socket, path, { method: 'POST', token: started.token, body: JSON.stringify(body), timeoutMs: 5000 })
     const reply = answer.reply as { value?: unknown; error?: string }
     return { status: answer.status, value: reply.value, error: reply.error }

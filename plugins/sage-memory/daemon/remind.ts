@@ -183,12 +183,6 @@ function byRelation(left: Ranked, right: Ranked): number {
 }
 
 /**
- * A memory anchored where the tool worked first, then one the query alone found, each by relation. The
- * query of a tool reminder is the path spelled as words, so its matches (a word, a tag, a cosine) reached
- * 0.94 for memories of other files and outranked a directory anchor's 0.92. `placed` holds the memories
- * whose anchor alone reaches the relation floor; an anchor past its reach places nothing.
- */
-/**
  * Memories that took one memory's place together (the parts of a split, which name it alone in
  * `supersedes`) are siblings. Every first sibling comes before every second one, each group in its
  * tier order (`tierOf`: the anchored memories of a file before the ones a query found), so one
@@ -207,6 +201,12 @@ export function spreadSiblings<T extends Ranked>(items: readonly T[], tierOf: (i
   return keyed.sort((a, b) => Math.min(a.nth, 1) - Math.min(b.nth, 1) || a.tier - b.tier || a.index - b.index).map(entry => entry.item)
 }
 
+/**
+ * A memory anchored where the tool worked first, then one the query alone found, each by relation. The
+ * query of a tool reminder is the path spelled as words, so its matches (a word, a tag, a cosine) reached
+ * 0.94 for memories of other files and outranked a directory anchor's 0.92. `placed` holds the memories
+ * whose anchor alone reaches the relation floor; an anchor past its reach places nothing.
+ */
 function byPlacement(placed: ReadonlySet<string>): (left: Ranked, right: Ranked) => number {
   return (left, right) => Number(placed.has(right.memory.id)) - Number(placed.has(left.memory.id)) || byRelation(left, right)
 }
@@ -548,13 +548,8 @@ export function globalRules(global: Op, context?: GlobalContext): Memory[] {
   })
 }
 
-export type SubagentRequest ={ role?: string; mode?: string; task: string; audienceLimit: number; taskLimit: number }
+export type SubagentRequest = { role?: string; mode?: string; task: string; audienceLimit: number; taskLimit: number }
 
-/**
- * What a subagent starts with: the active memories written for its role or mode (a stale one
- * takes no place), then the memories its task's text finds. A new subagent's context holds
- * nothing yet, so no earlier reminder is left out.
- */
 /**
  * The memories written for a subagent loop's role and mode that its current context lacks: after a
  * compaction all of them again, else none the loop was already reminded of. A loop with no recorded
@@ -571,6 +566,11 @@ export function audienceAgain(readers: Readers, audience: LoopAudience | undefin
     .map(memory => asSeen(readers, memory))
 }
 
+/**
+ * What a subagent starts with: the active memories written for its role or mode (a stale one
+ * takes no place), then the memories its task's text finds. A new subagent's context holds
+ * nothing yet, so no earlier reminder is left out.
+ */
 export function rankForSubagent(readers: Readers, request: SubagentRequest): SubagentRanking {
   const context = { role: request.role, mode: request.mode }
   const audience = allOps(readers)

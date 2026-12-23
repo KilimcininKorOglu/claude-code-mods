@@ -4,7 +4,7 @@ import { isCut } from '../hooks/link'
 
 tier('user')
 
-// Each text is an engine error measured on Claude Code 2.1.340 in a live session, with the plugin
+// Each text is an engine error measured in a live session, with the plugin
 // name the engine puts in front of it.
 const SOCKET = '/Users/someone/.claude/sage-memory/daemon.sock'
 
@@ -17,7 +17,7 @@ describe('a call cut with its dispatch is not a failure of the daemon', () => {
     expect(isCut(`sage-memory: $.http.fetch(http://sage-memory/remind/tool) over ${SOCKET} failed: The operation was aborted.`)).toBe(true)
   })
 
-  // Measured on 2.1.341: a request a hook starts after the Escape already cut its dispatch fails with
+  // Measured: a request a hook starts after the Escape already cut its dispatch fails with
   // the cut's reason, not with the in-flight text above.
   test('a daemon request started in a dispatch an Escape already cut is a cut', () => {
     expect(isCut(`sage-memory: $.http.fetch(http://sage-memory/remind/trigger) over ${SOCKET} failed: user-cancel`)).toBe(true)
