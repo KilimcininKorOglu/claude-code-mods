@@ -35,6 +35,8 @@ type World = {
   node: string
   /** Whether git does not finish, as when the engine cuts it at its time limit. */
   gitDown?: true
+  /** While set, every run of node waits for it, so a test can turn the mod off while a connection is under way. */
+  nodeGate?: Promise<void>
   /** The directory the session started in, `START.cwd` when unset. */
   root?: string
   /** The shell's directory, which a Bash `cd` moves. */
@@ -203,8 +205,9 @@ function world(on: On): World {
   })
   on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/Users/k' : undefined }))
   on('fs.read', (_, e) => ({ value: e.path.endsWith('server.json') ? JSON.stringify({ token: 'secret-token' }) : (w.files.get(e.path) ?? '') }))
-  on('process.run', (_, e) => {
+  on('process.run', async (_, e) => {
     w.argvs.push([...e.argv])
+    if (e.argv[0] === 'node' && w.nodeGate !== undefined) await w.nodeGate
     if (w.openerFails === true && ['open', 'xdg-open', 'cmd'].includes(e.argv[0] ?? '')) return { value: { exitCode: 1, stdout: '', stderr: 'command not found', isStdoutTruncated: false, isStderrTruncated: false } }
     if (e.argv[0] === 'git' && w.gitDown === true) throw new Error('git did not finish in time')
     if (e.argv[0] === 'git') return gitAnswer(w, e)
@@ -2122,16 +2125,17 @@ describe('consolidator', () => {
     w.routes.set('/memory/remember', { memory: DAEMON, outcome: 'added' })
     w.routes.set('/memory/stats', { project: { total: 1, byStatus: { active: 1 }, byKind: {}, edges: 0 }, global: { total: 0, byStatus: { active: 0 }, byKind: {}, edges: 0 } })
     w.modelText = JSON.stringify({ candidates: [{ text: 'The daemon closes after five idle minutes', is: 'keep', memory: { text: 'The daemon closes itself five minutes after its last request.', kind: 'fact', anchors: [{ type: 'file', path: 'daemon/server.ts' }] } }] })
-    // The store is off, so the first turn ends with no daemon and no consolidation.
-    w.store.set('enabled', false)
+    // The launcher fails, so the first turn ends with no daemon and no consolidation.
+    w.launchError = 'the port is taken'
     await $.session.start(START)
     await $.prompt.submit(typed('why does the daemon close?'))
     await $.classic.PostToolBatch({ tool_calls: [{ tool_name: 'Read', tool_input: { file_path: '/src/my app/daemon/server.ts' }, tool_use_id: 't1', tool_response: 'ok' }] } as never)
     await $.turn.complete(answered('The daemon closes itself five minutes after its last request.'))
     await settled(w)
     expect(w.asked).toEqual([])
-    // The mod turns on: the next consolidation reads both turns' prompts and the first turn's evidence.
-    await $.command.run(run('on'))
+    // The daemon comes back at the minute retry: the next consolidation reads both turns' prompts and the first turn's evidence.
+    w.launchError = undefined
+    await w.clock.advance(60_000)
     await $.prompt.submit(typed('and what wakes it again?'))
     await $.turn.complete(answered('A request wakes the daemon; the timer closes it five minutes later.'))
     await settled(w)
@@ -2978,5 +2982,121 @@ describe('the 250-character limit', () => {
       expect(text.length).toBeLessThanOrEqual(250)
       expect(text.length).toBeGreaterThan(200)
     }
+  })
+})
+
+const NEW_FACT = JSON.stringify({ candidates: [{ text: 'The daemon closes after five idle minutes', is: 'keep', memory: { text: 'The daemon closes itself five minutes after its last request.', kind: 'fact', anchors: [{ type: 'file', path: 'daemon/server.ts' }] } }] })
+
+/** Holds every job model call until the returned function runs. */
+function gated(w: World): () => void {
+  let open = (): void => undefined
+  w.gate = new Promise(resolve => { open = resolve })
+  return () => {
+    w.gate = undefined
+    open()
+  }
+}
+
+const readOf = (path: string) => ({ tool_calls: [{ tool_name: 'Read', tool_input: { file_path: path }, tool_use_id: 't1', tool_response: 'ok' }] }) as never
+
+describe('a mod turned off while its work runs', () => {
+  withSidebar('what happened while the mod was off is never consolidated', async ($, on) => {
+    const w = readyWorld(on)
+    w.modelText = NEW_FACT
+    w.routes.set('/memory/remember', { memory: DAEMON, outcome: 'added' })
+    await $.session.start(START)
+    await $.command.run(run('off'))
+    await $.prompt.submit(typed('why does the daemon close?'))
+    await $.classic.PostToolBatch(readOf('/src/my app/daemon/server.ts'))
+    await $.turn.complete(answered('The daemon closes itself five minutes after its last request.'))
+    await settled(w)
+    await $.command.run(run('on'))
+    await $.prompt.submit(typed('and what wakes it again?'))
+    await $.turn.complete(answered('A request wakes the daemon; the timer closes it five minutes later.'))
+    await settled(w)
+    expect(w.asked).toHaveLength(1)
+    expect(w.asked[0]?.prompt).toContain('and what wakes it again?')
+    expect(w.asked[0]?.prompt).not.toContain('why does the daemon close?')
+    expect(w.asked[0]?.prompt).not.toContain('daemon/server.ts')
+  })
+
+  withSidebar('a consolidation whose answer comes after an off writes no memory and no line', async ($, on) => {
+    const w = readyWorld(on)
+    w.routes.set('/memory/remember', { memory: DAEMON, outcome: 'added' })
+    w.modelText = NEW_FACT
+    await $.session.start(START)
+    const open = gated(w)
+    await $.prompt.submit(typed('why does the daemon close?'))
+    await $.turn.complete(answered('The daemon closes itself five minutes after its last request.'))
+    await settled(w)
+    expect(w.asked).toHaveLength(1)
+    await $.command.run(run('off'))
+    const before = [w.lines.length, w.logs.length]
+    open()
+    await settled(w)
+    expect(bodiesOf(w, '/memory/remember')).toEqual([])
+    expect([w.lines.length, w.logs.length]).toEqual(before)
+  })
+
+  withSidebar('an off another window stored ends a triage at its next answer: no question, no deletion, no line', async ($, on) => {
+    const w = readyWorld(on)
+    const wip = memory('w1', 'wip: try the other parser', { importance: 0.3 })
+    const gray = Array.from({ length: 6 }, (_, i) => memory(`g${i}`, `The build writes bundle ${i} into the dist folder before the tests run.`))
+    w.routes.set('/memory/list', { memories: [wip, ...gray], nextCursor: null, total: 7, statusCounts: {} })
+    w.routes.set('/candidates/list', [])
+    w.routes.set('/memory/delete', { deleted: true })
+    w.routes.set('/memory/update', { memory: gray[0] })
+    w.rateText = '1 | trivial'
+    await $.session.start(START)
+    const open = gated(w)
+    await $.command.run(run('triage apply'))
+    await settled(w)
+    const asked = w.asked.length
+    expect(asked).toBeGreaterThan(0)
+    w.store.set('enabled', false)
+    const before = [w.lines.length, w.logs.length]
+    open()
+    await settled(w)
+    expect(w.asked).toHaveLength(asked)
+    expect(bodiesOf(w, '/memory/delete')).toEqual([])
+    expect([w.lines.length, w.logs.length]).toEqual(before)
+    expect(w.cleared).toEqual(['state'])
+  })
+
+  withSidebar('a rewrite of a long memory that ends after an off replaces nothing and spends no try', async ($, on) => {
+    const w = readyWorld(on)
+    const long = memory('l1', `The build writes its bundle. ${'It keeps the maps beside it. '.repeat(12)}`)
+    let handed = 0
+    w.routes.set('/memory/long', () => (handed++ === 0 ? [long] : []))
+    w.routes.set('/memory/replace', { parts: [] })
+    w.routes.set('/memory/shorten-failed', {})
+    w.shorten = () => JSON.stringify({ notes: ['The build writes its bundle and keeps the maps beside it.'] })
+    const open = gated(w)
+    await $.session.start(START)
+    await settled(w)
+    expect(w.asked).toHaveLength(1)
+    await $.command.run(run('off'))
+    const before = [w.lines.length, w.logs.length]
+    open()
+    await settled(w)
+    expect(bodiesOf(w, '/memory/replace')).toEqual([])
+    expect(bodiesOf(w, '/memory/shorten-failed')).toEqual([])
+    expect([w.lines.length, w.logs.length]).toEqual(before)
+  })
+
+  withSidebar('a connection that ends after an off leaves the mod off and starts no daemon', async ($, on) => {
+    const w = readyWorld(on)
+    let answer = (): void => undefined
+    w.nodeGate = new Promise(resolve => { answer = resolve })
+    const starting = $.session.start(START)
+    await settled(w)
+    w.store.set('enabled', false)
+    await $.turn.start({ text: 'x', turnId: 't' } as never)
+    answer()
+    await starting
+    await w.clock.advance(120_000)
+    expect((await $.command.run(run(''))).text).toBe('off · off · /sage-memory on turns it on')
+    expect(w.argvs.filter(argv => argv.includes('--dir'))).toEqual([])
+    expect(w.fetches).toEqual([])
   })
 })

@@ -271,16 +271,39 @@ function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
+/** Ends the work a turn-off overtook: it writes nothing more and says nothing, for it is no failure. */
+class OffError extends Error {
+  constructor() {
+    super('the mod was turned off')
+  }
+}
+
 /** A red entry `<what>: <error>`. A call cut with its dispatch is the person's stop, not a failure, and writes none. */
-async function failureLine($: EngineInterface, what: string, err: unknown): Promise<void> {
-  if (isCut(errorText(err))) return
-  await toStream($, 'error', { text: `${what}: ${errorText(err)}`, kind: 'error' })
+async function failureLine($: EngineInterface, state: State, what: string, err: unknown): Promise<void> {
+  if (err instanceof OffError || isCut(errorText(err))) return
+  await toStream($, state, 'error', { text: `${what}: ${errorText(err)}`, kind: 'error' })
 }
 
 /** Reads the on/off setting at the hook that acts on it, because every window shares the store. */
 async function readEnabled($: EngineInterface, state: State): Promise<boolean> {
   state.enabled = (await $.store.get(ENABLED_KEY)) !== false
   return state.enabled
+}
+
+/** Drops what waited for a consolidation: the person's prompts, the turn's evidence and the memories to judge. */
+function dropWaiting(state: State): void {
+  state.asked = []
+  state.relevant = []
+  state.pending = undefined
+  state.worth = false
+  state.turn = emptyEvidence()
+}
+
+/** What an off does in this window, given here or in another one: the link and the waiting material go, and the section with them. */
+async function turnOff($: EngineInterface, state: State): Promise<void> {
+  state.link = { state: 'off' }
+  dropWaiting(state)
+  await show($, state)
 }
 
 /** Races `work` with a timer, so a call that never answers is named instead of waited on. */
@@ -338,10 +361,10 @@ async function readStored($: EngineInterface, state: State): Promise<void> {
     state.stored = { project: stats.project.byStatus.active, global: stats.global.byStatus.active }
     for (const line of skippedLines(stats.skipped).filter(line => !state.skippedSaid.has(line))) {
       state.skippedSaid.add(line)
-      await toStream($, 'error', { text: `a memory store was left out, so its memories are not reminded: ${line}`, kind: 'error' })
+      await toStream($, state, 'error', { text: `a memory store was left out, so its memories are not reminded: ${line}`, kind: 'error' })
     }
   } catch (err) {
-    await failureLine($, 'the store count was not read', err)
+    await failureLine($, state, 'the store count was not read', err)
   }
 }
 
@@ -370,7 +393,7 @@ async function readEmbedding($: EngineInterface, state: State): Promise<void> {
     const status = await ask<EmbedStatus>($, state, '/embed/status', {})
     if (state.link.state === 'ready') state.link = { ...state.link, embedding: status.embedding, setup: status.setup }
   } catch (err) {
-    await failureLine($, 'the embeddings state was not read', err)
+    await failureLine($, state, 'the embeddings state was not read', err)
   }
 }
 
@@ -491,7 +514,7 @@ async function relaunch($: EngineInterface, state: State): Promise<void> {
   try {
     state.token = await launch($, state.layout)
   } catch (err) {
-    if (isCut(errorText(err))) throw err
+    if (!state.enabled || isCut(errorText(err))) throw err
     await markFailed($, state, err)
     await show($, state)
     throw err
@@ -503,8 +526,9 @@ async function markFailed($: EngineInterface, state: State, err: unknown): Promi
   state.failedAt = await $.clock.now()
 }
 
-/** One daemon route, for this project and this session: its value, or an error that names the route. A daemon that is gone is started again once. */
+/** One daemon route, for this project and this session: its value, or an error that names the route. A daemon that is gone is started again once; a mod that is off asks nothing. */
 async function ask<T>($: EngineInterface, state: State, path: string, body: Record<string, unknown>, ms = CALL_MS): Promise<T> {
+  if (!state.enabled) throw new OffError()
   let sent = await send($, state, path, body, ms)
   if ('gone' in sent) {
     await relinkOnce($, state)
@@ -530,6 +554,7 @@ async function linkUp($: EngineInterface, state: State): Promise<void> {
     await checkNode($)
     state.project = await resolveProject($)
     state.layout = await layoutFor($)
+    if (!state.enabled) throw new OffError()
     state.token = await launch($, state.layout)
     // A folder inside a project that has a store (a git repository in `app/client-ios`) keeps its notes in that store.
     state.project = await ask<ProjectRef>($, state, '/project/owner', {})
@@ -537,8 +562,9 @@ async function linkUp($: EngineInterface, state: State): Promise<void> {
     const status = await ask<EmbedStatus>($, state, '/embed/status', {})
     state.link = { state: 'ready', pid: daemon.pid, embedding: status.embedding, setup: status.setup }
   } catch (err) {
-    await linkFailed($, state, err)
+    if (!(err instanceof OffError)) await linkFailed($, state, err)
   }
+  if (!state.enabled) state.link = { state: 'off' }
   await show($, state)
 }
 
@@ -615,8 +641,7 @@ async function setEnabled($: EngineInterface, state: State, on: boolean): Promis
   await $.store.set(ENABLED_KEY, on)
   state.enabled = on
   if (!on) {
-    state.link = { state: 'off' }
-    await show($, state)
+    await turnOff($, state)
     return 'off: nothing is recalled or saved; the memories stay'
   }
   await connect($, state)
@@ -625,13 +650,12 @@ async function setEnabled($: EngineInterface, state: State, on: boolean): Promis
 
 /** Follows another window's on or off, as this window's own command would. */
 async function follow($: EngineInterface, state: State): Promise<void> {
-  const was = state.enabled
-  if ((await readEnabled($, state)) === was) return
-  if (state.enabled) await connect($, state)
-  else {
-    state.link = { state: 'off' }
-    await show($, state)
-  }
+  const on = (await $.store.get(ENABLED_KEY)) !== false
+  // Compared and set in one step, so of two jobs that read a change at once only one carries it out.
+  if (on === state.enabled) return
+  state.enabled = on
+  if (on) await connect($, state)
+  else await turnOff($, state)
 }
 
 /** A setting the person turns on or off, stored under `key`; without on or off, its state. */
@@ -836,7 +860,7 @@ const IMPORT_USAGE = 'expects import <path> [--section <heading>] [--kind <kind>
 async function importOne($: EngineInterface, state: State, input: RememberInput, tally: ImportTally): Promise<void> {
   try {
     if (input.text.length > MAX_NOTE_CHARS) {
-      for (const text of await shortened($, input.text)) await importOne($, state, { ...input, text }, tally)
+      for (const text of await shortened($, state, input.text)) await importOne($, state, { ...input, text }, tally)
       return
     }
     const r = await ask<RememberResult>($, state, '/memory/remember', { input })
@@ -844,6 +868,7 @@ async function importOne($: EngineInterface, state: State, input: RememberInput,
     else if (r.outcome === 'similar') tallySettled(tally, input.text, await settleRule($, state, input, r.similar, 'author'))
     else tally.exact += 1
   } catch (err) {
+    if (err instanceof OffError) throw err
     tally.refused.push(refusedLine(input.text, errorText(err)))
   }
 }
@@ -937,13 +962,14 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
  * One stream entry: a reminder faint; a memory added, changed or deleted with only its verb coloured
  * green, yellow or red; a failure red. The log line is the fallback when the sidebar is not there.
  */
-async function toStream($: EngineInterface, key: string, line: Line): Promise<void> {
+async function toStream($: EngineInterface, state: State, key: string, line: Line): Promise<void> {
+  if (!state.enabled) return
   try {
     if (await $.sidebar.set({ consumer: 'sage-memory', key, title: key, lines: [line], until: 'stream' })) return
   } catch {
     // The sidebar mod is not installed; the log line carries the entry.
   }
-  $.ui.log(line.text)
+  if (state.enabled) $.ui.log(line.text)
 }
 
 /** Whether a reminder may go out now: the mod on, and the daemon ready once a connection under way settles. */
@@ -961,11 +987,11 @@ function loopOf(state: State, key: string): Loop {
 }
 
 /** Runs one daemon call a hook can go without, and writes a red entry when it fails on its own. */
-async function guarded<T>($: EngineInterface, what: string, work: () => Promise<T | undefined>): Promise<T | undefined> {
+async function guarded<T>($: EngineInterface, state: State, what: string, work: () => Promise<T | undefined>): Promise<T | undefined> {
   try {
     return await work()
   } catch (err) {
-    await failureLine($, `${what} failed`, err)
+    await failureLine($, state, `${what} failed`, err)
     return undefined
   }
 }
@@ -982,7 +1008,7 @@ async function record($: EngineInterface, state: State, loopKey: string, trigger
   if (trigger !== 'global' && loopKey === MAIN_LOOP) state.relevant = judgedNext(state.relevant, block.sent)
   await ask($, state, '/memory/reminded', { sessionId: await $.session.id(), loop: loopKey, trigger, ids: block.sent.map(memory => memory.id) })
   await show($, state)
-  await toStream($, 'reminder', reminderLine(trigger, block.sent))
+  await toStream($, state, 'reminder', reminderLine(trigger, block.sent))
 }
 
 /** The block's text once recorded, or nothing when the block carries no memory. */
@@ -1059,7 +1085,7 @@ async function anchoredBlock($: EngineInterface, state: State, loopKey: string, 
   const held = heldBack(ranking.held ?? [], ranking.candidates, loop.claimed, loop.visible, block.sent)
   for (const memory of block.sent) loop.claimed.add(memory.id)
   const text = await deliver($, state, loopKey, 'tools', block)
-  await guarded($, 'logging the held memories', () => logHeld($, state, loop, held, fit.paths))
+  await guarded($, state, 'logging the held memories', () => logHeld($, state, loop, held, fit.paths))
   return text
 }
 
@@ -1144,9 +1170,9 @@ async function contextOpening($: EngineInterface, state: State, atPrompt: boolea
   if (starting && loop.opening) return NO_OPENING
   loop.opening = starting
   try {
-    const rules = await guarded($, 'the global rules', () => globalRules($, state, MAIN_LOOP, atPrompt))
+    const rules = await guarded($, state, 'the global rules', () => globalRules($, state, MAIN_LOOP, atPrompt))
     if (!starting || !loopOf(state, MAIN_LOOP).global) return { texts: entries(rules), shown: NO_OPENING.shown }
-    const session = (await guarded($, 'the session rules', () => sessionOpening($, state))) ?? NO_OPENING
+    const session = (await guarded($, state, 'the session rules', () => sessionOpening($, state))) ?? NO_OPENING
     return { texts: entries(rules, ...session.texts), shown: session.shown }
   } finally {
     loop.opening = false
@@ -1274,13 +1300,13 @@ async function globalRules($: EngineInterface, state: State, loopKey: string, at
  */
 async function subagentRules($: EngineInterface, state: State, agentId: string): Promise<string | undefined> {
   const loop = loopOf(state, agentId)
-  await guarded($, 'recording the subagent role', () => sendRole($, state, agentId))
+  await guarded($, state, 'recording the subagent role', () => sendRole($, state, agentId))
   if (loop.global || !(await isReady(state))) return undefined
   const body = { sessionId: await $.session.id(), loop: agentId }
   const rules = await ask<Memory[]>($, state, '/remind/global', body, REMIND_MS)
   const audience = (await $.store.get('remindSubagent')) === false
     ? []
-    : await guarded($, 'the role memories after a compaction', () => ask<Memory[]>($, state, '/remind/audience', body, REMIND_MS))
+    : await guarded($, state, 'the role memories after a compaction', () => ask<Memory[]>($, state, '/remind/audience', body, REMIND_MS))
   // A role still held is unknown to the daemon, so its memories are still to come.
   loop.global = audience !== undefined && loop.role === undefined
   const block = subagentReminder(rules, audience ?? [], [])
@@ -1324,10 +1350,9 @@ const GUARDED_TOOLS = /^(Edit|Write|NotebookEdit|MultiEdit)$/
  * prompt's ranking leaves them out.
  */
 async function beforePrompt($: EngineInterface, state: State, text: string): Promise<string[]> {
-  await follow($, state)
   const opening = await contextOpening($, state, true)
-  const prompt = await guarded($, 'the prompt rules', () => triggerBlock($, state, MAIN_LOOP, { event: 'prompt' }, 'prompt', opening.shown))
-  const related = await guarded($, 'the reminder with the prompt', () => promptRelated($, state, text))
+  const prompt = await guarded($, state, 'the prompt rules', () => triggerBlock($, state, MAIN_LOOP, { event: 'prompt' }, 'prompt', opening.shown))
+  const related = await guarded($, state, 'the reminder with the prompt', () => promptRelated($, state, text))
   return entries(opening.texts, prompt, related)
 }
 
@@ -1418,7 +1443,7 @@ async function verifyChanged($: EngineInterface, state: State, paths: readonly s
   if (paths.length === 0 || !(await isReady(state))) return
   const report = await ask<VerifyReport>($, state, '/memory/verify-paths', { sessionId: await $.session.id(), paths })
   const line = verifiedLine('after the edit', report)
-  if (line !== undefined) await toStream($, 'verify', line)
+  if (line !== undefined) await toStream($, state, 'verify', line)
 }
 
 /** A command that may move files: `mv`, `git mv` or `Move-Item`. */
@@ -1429,9 +1454,9 @@ async function remapMoved($: EngineInterface, state: State, command: string, cwd
   if (!MOVES.test(command) || !(await isReady(state))) return
   const report = await ask<RemapReport>($, state, '/memory/remap', { sessionId: await $.session.id(), command, cwd })
   const moved = report.moves.reduce((sum, move) => sum + move.memories.length, 0)
-  if (moved > 0) await toStream($, 'verify', wordLine(`anchors of ${moved} memory(ies) `, 'moved', 'warn', ` with ${report.moves.length} file(s)`))
+  if (moved > 0) await toStream($, state, 'verify', wordLine(`anchors of ${moved} memory(ies) `, 'moved', 'warn', ` with ${report.moves.length} file(s)`))
   const line = verifiedLine('after the move', report)
-  if (line !== undefined) await toStream($, 'verify', line)
+  if (line !== undefined) await toStream($, state, 'verify', line)
 }
 
 function succeeded(result: object): boolean {
@@ -1464,7 +1489,7 @@ async function serveTool($: EngineInterface, state: State, name: string, input: 
     const kept = keptStaleText(name, value)
     return { result: kept === undefined ? resultText(value) : `${kept}\n${resultText(value)}` }
   } catch (err) {
-    return { result: errorText(err), isError: true }
+    return { result: err instanceof OffError ? OFF_TEXT : errorText(err), isError: true }
   }
 }
 
@@ -1482,7 +1507,7 @@ async function settledTool($: EngineInterface, state: State, input: RememberInpu
     await show($, state)
   }
   const line = settled.outcome === 'added' ? addedLine(settled.memory) : settledLine(settled)
-  if (line !== undefined) await toStream($, 'model', line)
+  if (line !== undefined) await toStream($, state, 'model', line)
   return settled.outcome === 'unjudged' ? { result: settledText(settled), isError: true } : { result: settledText(settled) }
 }
 
@@ -1493,7 +1518,7 @@ async function noteEdit($: EngineInterface, state: State, name: string, input: I
     await show($, state)
   }
   const line = editLine(name, input, value)
-  if (line !== undefined) await toStream($, 'model', line)
+  if (line !== undefined) await toStream($, state, 'model', line)
 }
 
 const LISTED = new Set(TOOLS.filter(tool => tool.listed).map(tool => `mcp__sage-memory__${tool.name}`))
@@ -1516,14 +1541,14 @@ async function topOf($: EngineInterface, state: State, scope: 'project' | 'globa
 }
 
 /** Whether `b` states everything `a` states, by the job model's containment answer; undefined when it gave none. */
-async function states($: EngineInterface, a: string, b: string, misses?: Record<string, number>): Promise<boolean | undefined> {
-  const raw = await answerOf($, CONTAINS_SYSTEM, containsPrompt(a, b), misses)
+async function states($: EngineInterface, state: State, a: string, b: string, misses?: Record<string, number>): Promise<boolean | undefined> {
+  const raw = await answerOf($, state, CONTAINS_SYSTEM, containsPrompt(a, b), misses)
   return raw === undefined ? undefined : containsVerdictOf(raw)
 }
 
 /** The job model's verdict on what a new text adds to its related memories, or undefined when it gave none it could read. */
-async function ruleVerdict($: EngineInterface, text: string, related: readonly SimilarMemory[]): Promise<RuleVerdict | undefined> {
-  const r = await completeWithRetry($, { model: await jobModel($), system: RULE_SYSTEM, prompt: rulePrompt(related, text), maxTokens: RULE_TOKENS, timeoutMs: TRIAGE_MS })
+async function ruleVerdict($: EngineInterface, state: State, text: string, related: readonly SimilarMemory[]): Promise<RuleVerdict | undefined> {
+  const r = await completeWithRetry($, state, { model: await jobModel($), system: RULE_SYSTEM, prompt: rulePrompt(related, text), maxTokens: RULE_TOKENS, timeoutMs: TRIAGE_MS })
   return r.isAnswered ? ruleVerdictOf(r.text, related.map(memory => memory.id)) : undefined
 }
 
@@ -1538,7 +1563,7 @@ async function extended($: EngineInterface, state: State, input: RememberInput, 
   // The daemon refuses a replacement that drops a name of the stored text, which would lose the new information too.
   const names = new Set(namesOf(text))
   if ([...namesOf(stored.text), ...namesOf(input.text)].some(name => !names.has(name))) return undefined
-  if ((await states($, stored.text, text)) !== true || (await states($, input.text, text)) !== true) return undefined
+  if ((await states($, state, stored.text, text)) !== true || (await states($, state, input.text, text)) !== true) return undefined
   const memory = await ask<Memory | undefined>($, state, '/memory/get', { id: stored.id })
   if (memory === undefined || memory === null) return undefined
   const result = await ask<{ parts: Memory[] }>($, state, '/memory/replace', { id: memory.id, revision: memory.revision, texts: [text] })
@@ -1552,7 +1577,7 @@ async function extended($: EngineInterface, state: State, input: RememberInput, 
  * what no memory covers (`writtenText`).
  */
 async function settleRule($: EngineInterface, state: State, input: RememberInput, related: readonly SimilarMemory[], writer: Writer): Promise<Settled> {
-  const verdict = await ruleVerdict($, input.text, related)
+  const verdict = await ruleVerdict($, state, input.text, related)
   if (verdict === undefined) return { outcome: 'unjudged' }
   if (verdict.kind === 'same') {
     await anchorsKept($, state, verdict.id, input)
@@ -1609,26 +1634,26 @@ async function writtenAlone($: EngineInterface, state: State, input: RememberInp
 /** What the consolidator did with a write the daemon answered with related memories. */
 async function settleSimilar($: EngineInterface, state: State, input: RememberInput, related: readonly SimilarMemory[]): Promise<void> {
   const settled = await settleRule($, state, input, related, 'job')
-  if (settled.outcome === 'unjudged') return toStream($, 'error', { text: `the consolidator's memory was not written: the job model gave no verdict on ${related.map(memory => memory.id).join(', ')}`, kind: 'error' })
+  if (settled.outcome === 'unjudged') return toStream($, state, 'error', { text: `the consolidator's memory was not written: the job model gave no verdict on ${related.map(memory => memory.id).join(', ')}`, kind: 'error' })
   if (settled.outcome === 'added') return countAdded($, state, settled.memory)
   const line = settledLine(settled)
-  if (line !== undefined) await toStream($, 'consolidator', line)
+  if (line !== undefined) await toStream($, state, 'consolidator', line)
 }
 
 async function countAdded($: EngineInterface, state: State, memory: Memory): Promise<void> {
   state.counts.added += 1
   await show($, state)
-  await toStream($, 'consolidator', addedLine(memory))
+  await toStream($, state, 'consolidator', addedLine(memory))
 }
 
 /**
  * The job model's rewrite of a text longer than a memory holds, as texts within the limit that keep
  * every name of it; a refused answer is asked once more with what was wrong. Throws when no answer passes.
  */
-async function shortened($: EngineInterface, text: string): Promise<string[]> {
+async function shortened($: EngineInterface, state: State, text: string): Promise<string[]> {
   let problem: string | undefined
   for (let attempt = 0; attempt < 2; attempt++) {
-    const r = await completeWithRetry($, { model: await jobModel($), system: SHORTEN_SYSTEM, prompt: shortenPrompt(text, problem), maxTokens: SHORTEN_TOKENS, timeoutMs: SHORTEN_MS })
+    const r = await completeWithRetry($, state, { model: await jobModel($), system: SHORTEN_SYSTEM, prompt: shortenPrompt(text, problem), maxTokens: SHORTEN_TOKENS, timeoutMs: SHORTEN_MS })
     if (!r.isAnswered) throw new Error(`the job model gave no rewrite (${r.reason}${apiErrorDetail(r)})`)
     const notes = notesOf(r.text)
     problem = problemOf(text, notes)
@@ -1640,10 +1665,10 @@ async function shortened($: EngineInterface, text: string): Promise<string[]> {
 /** Writes the parts of a consolidator text longer than a memory holds; a failed rewrite is a red line. */
 async function writeParts($: EngineInterface, state: State, input: RememberInput): Promise<boolean> {
   try {
-    for (const text of await shortened($, input.text)) await writeOne($, state, { ...input, text })
+    for (const text of await shortened($, state, input.text)) await writeOne($, state, { ...input, text })
     return true
   } catch (err) {
-    await failureLine($, "the consolidator's memory was not written", err)
+    await failureLine($, state, "the consolidator's memory was not written", err)
     return false
   }
 }
@@ -1674,7 +1699,7 @@ async function writeOne($: EngineInterface, state: State, given: RememberInput):
     if (result.outcome === 'similar') await settleSimilar($, state, input, result.similar)
     return true
   } catch (err) {
-    await failureLine($, "the consolidator's memory was not written", err)
+    await failureLine($, state, "the consolidator's memory was not written", err)
     return false
   }
 }
@@ -1692,29 +1717,48 @@ type Since = { asked: readonly string[]; turn: TurnEvidence; relevant: readonly 
  */
 async function completeWithRetry(
   $: EngineInterface,
-  request: Parameters<EngineInterface['model']['complete']>[0],
-): Promise<Awaited<ReturnType<EngineInterface['model']['complete']>>> {
-  return (await completeTracked($, request)).r
+  state: State,
+  request: ModelRequest,
+): Promise<ModelAnswer> {
+  return (await completeTracked($, state, request)).r
+}
+
+type ModelRequest = Parameters<EngineInterface['model']['complete']>[0]
+type ModelAnswer = Awaited<ReturnType<EngineInterface['model']['complete']>>
+
+/** One job model call, while the mod is on. The setting is read before it and after it, because a job outlives the turn that would read another window's off. */
+async function completeOnce($: EngineInterface, state: State, request: ModelRequest): Promise<ModelAnswer> {
+  await followOn($, state)
+  const answer = await $.model.complete(request)
+  await followOn($, state)
+  return answer
+}
+
+/** Follows the setting, and ends the job that asks while the mod is off. */
+async function followOn($: EngineInterface, state: State): Promise<void> {
+  await follow($, state)
+  if (!state.enabled) throw new OffError()
 }
 
 /** completeWithRetry, plus the token budget of the call that produced the result. */
 async function completeTracked(
   $: EngineInterface,
-  request: Parameters<EngineInterface['model']['complete']>[0],
-): Promise<{ r: Awaited<ReturnType<EngineInterface['model']['complete']>>; maxTokens: number }> {
+  state: State,
+  request: ModelRequest,
+): Promise<{ r: ModelAnswer; maxTokens: number }> {
   let used = request
-  let r = await $.model.complete(used)
+  let r = await completeOnce($, state, used)
   if (!r.isAnswered && r.reason === 'empty-reply') {
     used = { ...request, maxTokens: (request.maxTokens ?? 0) * 2 }
-    r = await $.model.complete(used)
+    r = await completeOnce($, state, used)
   }
-  if (!r.isAnswered && r.reason === 'api-error') r = await $.model.complete(used)
-  if (!r.isAnswered && r.reason === 'aborted') r = await $.model.complete({ ...used, timeoutMs: (request.timeoutMs ?? 0) + 120_000 })
+  if (!r.isAnswered && r.reason === 'api-error') r = await completeOnce($, state, used)
+  if (!r.isAnswered && r.reason === 'aborted') r = await completeOnce($, state, { ...used, timeoutMs: (request.timeoutMs ?? 0) + 120_000 })
   return { r, maxTokens: used.maxTokens ?? 0 }
 }
 
 /** The status and error text an api-error result carries, when the engine includes them. */
-function apiErrorDetail(r: Awaited<ReturnType<EngineInterface['model']['complete']>>): string {
+function apiErrorDetail(r: ModelAnswer): string {
   if (r.isAnswered || r.reason !== 'api-error') return ''
   const extra = r as unknown as { status?: number; error?: string }
   const status = extra.status !== undefined ? ` ${extra.status}` : ''
@@ -1728,12 +1772,13 @@ function apiErrorDetail(r: Awaited<ReturnType<EngineInterface['model']['complete
  */
 async function jsonAnswer(
   $: EngineInterface,
-  request: Parameters<EngineInterface['model']['complete']>[0],
-): Promise<{ r: Awaited<ReturnType<EngineInterface['model']['complete']>>; problem?: string }> {
-  const { r: first, maxTokens } = await completeTracked($, request)
+  state: State,
+  request: ModelRequest,
+): Promise<{ r: ModelAnswer; problem?: string }> {
+  const { r: first, maxTokens } = await completeTracked($, state, request)
   if (!first.isAnswered || objectProblem(first.text) === undefined) return { r: first }
   // Twice the budget the cut answer had, which an empty first reply already doubled.
-  const r = await completeWithRetry($, { ...request, maxTokens: maxTokens * 2 })
+  const r = await completeWithRetry($, state, { ...request, maxTokens: maxTokens * 2 })
   return { r, problem: r.isAnswered ? objectProblem(r.text) : undefined }
 }
 
@@ -1747,10 +1792,10 @@ async function jsonAnswer(
 async function consolidatorAnswer($: EngineInterface, state: State, prompt: string, since: Since): Promise<string | undefined> {
   await readStored($, state)
   const system = (state.stored?.project ?? 0) < FRESH_STORE ? CONSOLIDATOR_SYSTEM + FRESH_RULES : CONSOLIDATOR_SYSTEM
-  const { r, problem } = await jsonAnswer($, { model: await jobModel($), system, prompt, maxTokens: CONSOLIDATE_TOKENS, timeoutMs: CONSOLIDATE_MS })
+  const { r, problem } = await jsonAnswer($, state, { model: await jobModel($), system, prompt, maxTokens: CONSOLIDATE_TOKENS, timeoutMs: CONSOLIDATE_MS })
   if (r.isAnswered && problem === undefined) return r.text
   const why = r.isAnswered ? `an answer that is not usable JSON (${problem ?? ''})` : `no answer (${r.reason}${apiErrorDetail(r)})`
-  await toStream($, 'error', { text: `the consolidator got ${why}`, kind: 'error' })
+  await toStream($, state, 'error', { text: `the consolidator got ${why}`, kind: 'error' })
   handBack(state, since)
   return undefined
 }
@@ -1838,6 +1883,7 @@ async function writeStepParts($: EngineInterface, state: State, inputs: readonly
       if (result.outcome === 'added') added.push(result.memory.id)
     }
   } catch (err) {
+    if (err instanceof OffError) throw err
     throw new Error(`${errorText(err)}${await takeBack($, state, added)}`)
   }
   return written
@@ -1873,16 +1919,16 @@ async function applyStep($: EngineInterface, state: State, step: Step, tally: Ta
     else await replaceWith($, state, step)
     tally[step.count] += 1
   } catch (err) {
-    await failureLine($, 'a curator step was not applied', err)
+    await failureLine($, state, 'a curator step was not applied', err)
   }
 }
 
 /** The curator's answer text, or nothing after a red line when the model gave none or no usable JSON. */
-async function curatorAnswer($: EngineInterface, prompt: string): Promise<string | undefined> {
-  const { r, problem } = await jsonAnswer($, { model: await jobModel($), system: CURATOR_SYSTEM, prompt, maxTokens: CURATE_TOKENS, timeoutMs: CURATE_MS })
+async function curatorAnswer($: EngineInterface, state: State, prompt: string): Promise<string | undefined> {
+  const { r, problem } = await jsonAnswer($, state, { model: await jobModel($), system: CURATOR_SYSTEM, prompt, maxTokens: CURATE_TOKENS, timeoutMs: CURATE_MS })
   if (r.isAnswered && problem === undefined) return r.text
   const text = r.isAnswered ? `the curator got an answer that is not usable JSON (${problem})` : `the curator got no answer (${r.reason}${apiErrorDetail(r)})`
-  await toStream($, 'error', { text, kind: 'error' })
+  await toStream($, state, 'error', { text, kind: 'error' })
   return undefined
 }
 
@@ -1906,12 +1952,12 @@ async function curate($: EngineInterface, state: State, answer: string, written:
   const targets = await curatorTargets($, state, written.map(path => relativeTo(state.project?.root ?? '', path)))
   if (targets.length === 0) return
   await working($, state, jobText('curating', targets.length))
-  const text = await curatorAnswer($, curatorPrompt(written.map(path => relativeTo(state.project?.root ?? '', path)), answer, targets))
+  const text = await curatorAnswer($, state, curatorPrompt(written.map(path => relativeTo(state.project?.root ?? '', path)), answer, targets))
   if (text === undefined) return
   const tally = emptyTally()
   for (const step of stepsOf(text, await unchangedTargets($, state, targets), { sessionId: await $.session.id(), root: state.project?.root ?? '' })) await applyStep($, state, step, tally)
   const line = tallyLine(tally)
-  if (line !== undefined) await toStream($, 'curator', line)
+  if (line !== undefined) await toStream($, state, 'curator', line)
 }
 
 /** Joins a turn's material that could not be consolidated yet with the next turn's, each list once. */
@@ -1927,14 +1973,22 @@ function joinedSince(pending: Since, since: Since): Since {
   }
 }
 
+/** Notes a prompt the person sent, which makes its turn worth a consolidation. */
+function noteAsked(state: State, text: string): void {
+  if (!state.enabled) return
+  state.worth = true
+  state.asked = noted(state.asked, text, MAX_ASKED)
+}
+
 /** Keeps a turn's material for the next consolidation: the daemon was not ready, or the model gave no answer. */
 function handBack(state: State, since: Since): void {
+  if (!state.enabled) return
   state.pending = state.pending === undefined ? since : joinedSince(state.pending, since)
 }
 
 /** Starts a consolidation after a main-loop answer the person asked for or a tool worked on; the turn does not wait for it. */
 function afterAnswer($: EngineInterface, state: State, answer: string): void {
-  if (!state.worth || answer.trim().length < MIN_ANSWER) return
+  if (!state.enabled || !state.worth || answer.trim().length < MIN_ANSWER) return
   state.worth = false
   const current: Since = { asked: state.asked, turn: state.turn, relevant: state.relevant }
   const since: Since = state.pending === undefined ? current : joinedSince(state.pending, current)
@@ -1945,8 +1999,8 @@ function afterAnswer($: EngineInterface, state: State, answer: string): void {
   // flight when the turn's dispatch closes is aborted, and every consolidation was lost that way.
   // A timer outlives the dispatch, so the model answers reach the daemon.
   $.clock.after(0, () => {
-    void guarded($, 'the consolidator', () => consolidate($, state, answer, since))
-      .then(() => guarded($, 'the curator', () => curate($, state, answer, since.turn.written)))
+    void guarded($, state, 'the consolidator', () => consolidate($, state, answer, since))
+      .then(() => guarded($, state, 'the curator', () => curate($, state, answer, since.turn.written)))
       .then(() => working($, state, undefined))
   })
 }
@@ -1956,6 +2010,7 @@ const MID_TURN_PATHS = 20
 
 /** Notes what a main-loop tool batch touched, and consolidates mid-turn once a long turn's evidence grows past the cap. */
 function noteBatch($: EngineInterface, state: State, calls: readonly ToolCall[]): void {
+  if (!state.enabled) return
   state.worth = true
   for (const call of calls) {
     for (const path of pathsOf({ ...call, tool_response: undefined })) {
@@ -1971,9 +2026,15 @@ function noteBatch($: EngineInterface, state: State, calls: readonly ToolCall[])
   // The evidence stays in state.turn, so the turn's end still audits its written files and
   // consolidates over the whole evidence; the daemon folds what this call already wrote.
   $.clock.after(0, () => {
-    void guarded($, 'the mid-turn consolidator', () => consolidate($, state, '', since))
+    void guarded($, state, 'the mid-turn consolidator', () => consolidate($, state, '', since))
       .then(() => working($, state, undefined))
   })
+}
+
+/** Notes a command the main loop ran, for the consolidator; one that names a secret is left out. */
+function noteCommand(state: State, text: string): void {
+  const command = safeCommand(text)
+  if (state.enabled && command !== undefined) state.turn.commands = noted(state.turn.commands, command, 10)
 }
 
 // ── Triage ─────────────────────────────────────────────────────────────
@@ -2000,8 +2061,8 @@ async function allMemories($: EngineInterface, state: State): Promise<Memory[]> 
 }
 
 /** One short model answer, or undefined when the model gave none after one retry: no answer is no verdict. */
-async function answerOf($: EngineInterface, system: string, prompt: string, misses?: Record<string, number>): Promise<string | undefined> {
-  const r = await completeWithRetry($, { model: await jobModel($), system, prompt, maxTokens: 512, timeoutMs: TRIAGE_MS })
+async function answerOf($: EngineInterface, state: State, system: string, prompt: string, misses?: Record<string, number>): Promise<string | undefined> {
+  const r = await completeWithRetry($, state, { model: await jobModel($), system, prompt, maxTokens: 512, timeoutMs: TRIAGE_MS })
   const text = r.isAnswered ? r.text.trim() : ''
   if (text !== '') return text
   const reason = r.isAnswered ? 'empty-reply' : `${r.reason}${apiErrorDetail(r)}`
@@ -2033,10 +2094,10 @@ function classify(memories: readonly Memory[], now: number): { kept: number; dis
  * Phase 3: the model rates the gray memories judged longest ago, and each rating becomes a patch and
  * perhaps a proposal; answers the ids it rated. A memory without a rating stays first for the next run.
  */
-async function rateGray($: EngineInterface, gray: readonly Gray[], limit: number, now: number, report: Report): Promise<string[]> {
+async function rateGray($: EngineInterface, state: State, gray: readonly Gray[], limit: number, now: number, report: Report): Promise<string[]> {
   const rated: string[] = []
   const chosen = gray.slice(0, limit)
-  const answers = await mapLimited(chosen, JOB_PARALLEL, ({ memory, score }) => answerOf($, RATE_SYSTEM, ratePrompt(memory, score, now), report.misses))
+  const answers = await mapLimited(chosen, JOB_PARALLEL, ({ memory, score }) => answerOf($, state, RATE_SYSTEM, ratePrompt(memory, score, now), report.misses))
   for (const [index, { memory, score }] of chosen.entries()) {
     const raw = answers[index]
     const rating = raw === undefined ? undefined : ratingOf(raw)
@@ -2061,8 +2122,8 @@ async function rateGray($: EngineInterface, gray: readonly Gray[], limit: number
 type Compared = { merge?: Merge; overlap: boolean; proposal?: Proposal } | undefined
 
 /** Whether the two memories cannot both hold, by the job model's answer; undefined when it gave none. */
-async function conflicts($: EngineInterface, pair: Pair, misses: Record<string, number>): Promise<boolean | undefined> {
-  const raw = await answerOf($, CONFLICT_SYSTEM, containsPrompt(pair.a.text, pair.b.text), misses)
+async function conflicts($: EngineInterface, state: State, pair: Pair, misses: Record<string, number>): Promise<boolean | undefined> {
+  const raw = await answerOf($, state, CONFLICT_SYSTEM, containsPrompt(pair.a.text, pair.b.text), misses)
   return raw === undefined ? undefined : containsVerdictOf(raw)
 }
 
@@ -2070,20 +2131,20 @@ async function conflicts($: EngineInterface, pair: Pair, misses: Record<string, 
  * A close pair: whether each memory states the other whole, asked both ways on the whole texts;
  * when neither does, whether both can hold, and a review of the newer one when they cannot.
  */
-async function compareClose($: EngineInterface, pair: Pair, misses: Record<string, number>): Promise<Compared> {
-  const aInB = await states($, pair.a.text, pair.b.text, misses)
-  const bInA = aInB === undefined ? undefined : await states($, pair.b.text, pair.a.text, misses)
+async function compareClose($: EngineInterface, state: State, pair: Pair, misses: Record<string, number>): Promise<Compared> {
+  const aInB = await states($, state, pair.a.text, pair.b.text, misses)
+  const bInA = aInB === undefined ? undefined : await states($, state, pair.b.text, pair.a.text, misses)
   if (aInB === undefined || bInA === undefined) return undefined
   const merge = containedMerge(pair, aInB, bInA)
   if (merge !== undefined) return { merge, overlap: false }
-  const conflict = await conflicts($, pair, misses)
+  const conflict = await conflicts($, state, pair, misses)
   if (conflict === undefined) return undefined
   return { overlap: !conflict, proposal: conflict ? conflictProposal(pair) : undefined }
 }
 
 /** A cluster pair: the merge question on the opening of both texts. */
-async function compareCluster($: EngineInterface, pair: Pair, misses: Record<string, number>): Promise<Compared> {
-  const raw = await answerOf($, MERGE_SYSTEM, pairPrompt(pair), misses)
+async function compareCluster($: EngineInterface, state: State, pair: Pair, misses: Record<string, number>): Promise<Compared> {
+  const raw = await answerOf($, state, MERGE_SYSTEM, pairPrompt(pair), misses)
   const verdict = raw === undefined ? undefined : mergeVerdictOf(raw)
   if (verdict === undefined) return undefined
   return { merge: verdict === 'YES' ? mergeOf(pair) : undefined, overlap: verdict === 'OVERLAP' }
@@ -2093,10 +2154,10 @@ async function compareCluster($: EngineInterface, pair: Pair, misses: Record<str
  * Phase 4: the model compares the pairs, `JOB_PARALLEL` at once, a close pair by the containment
  * question and a cluster pair by the merge question; answers the keys of the pairs it gave a verdict.
  */
-async function comparePairs($: EngineInterface, pairs: readonly Pair[], report: Report): Promise<string[]> {
+async function comparePairs($: EngineInterface, state: State, pairs: readonly Pair[], report: Report): Promise<string[]> {
   const merges: Merge[] = []
   const compared: string[] = []
-  const results = await mapLimited(pairs, JOB_PARALLEL, pair => (pair.close === true ? compareClose($, pair, report.misses) : compareCluster($, pair, report.misses)))
+  const results = await mapLimited(pairs, JOB_PARALLEL, pair => (pair.close === true ? compareClose($, state, pair, report.misses) : compareCluster($, state, pair, report.misses)))
   for (const [index, pair] of pairs.entries()) {
     const result = results[index]
     if (result === undefined) {
@@ -2122,8 +2183,8 @@ async function triageReport($: EngineInterface, state: State, limits: Limits, ju
   const close = await ask<ClosePair[]>($, state, '/memory/close-pairs', {})
   const pairs = oldestFirst(pairsOf(memories, close), pairKey, judged.pairs)
   const report: Report = { total: memories.length, kept: classified.kept, discarded: classified.discards.length, gray: classified.gray.length, rated: 0, unrated: 0, patches: [], deletions: [...classified.discards], proposals: [], merges: [], overlaps: [], pairs: 0, unjudged: 0, misses: {}, judged }
-  const rated = await rateGray($, gray, limits.calls, now, report)
-  const compared = await comparePairs($, pairs.slice(0, limits.pairs), report)
+  const rated = await rateGray($, state, gray, limits.calls, now, report)
+  const compared = await comparePairs($, state, pairs.slice(0, limits.pairs), report)
   report.judged = {
     notes: judgedTimes(judged.notes, classified.gray.map(entry => entry.memory.id), rated, now),
     pairs: judgedTimes(judged.pairs, pairs.map(pairKey), compared, now),
@@ -2152,6 +2213,7 @@ async function fileProposals($: EngineInterface, state: State, proposals: readon
       await ask($, state, '/candidates/propose', { input: proposalInput(proposal) })
       result.filed += 1
     } catch (err) {
+      if (err instanceof OffError) throw err
       result.failed.push(`${proposal.memory.id}: ${errorText(err)}`)
     }
   }
@@ -2164,6 +2226,7 @@ async function attempt(failed: string[], what: string, work: () => Promise<unkno
     await work()
     return true
   } catch (err) {
+    if (err instanceof OffError) throw err
     failed.push(`${what}: ${errorText(err)}`)
     return false
   }
@@ -2207,10 +2270,10 @@ async function triageCommand($: EngineInterface, state: State, rest: string): Pr
 
 async function triageJob($: EngineInterface, state: State, apply: boolean): Promise<void> {
   try {
-    const done = await guarded($, 'the triage', () => triageRun($, state, TRIAGE_LIMITS, apply))
-    if (done === undefined) return
+    const done = await guarded($, state, 'the triage', () => triageRun($, state, TRIAGE_LIMITS, apply))
+    if (done === undefined || !state.enabled) return
     $.ui.log(reportText(done.report, done.applied))
-    await toStream($, 'triage', { text: `triage of ${done.report.total} memories ended; the report is in the transcript`, kind: 'ok' })
+    await toStream($, state, 'triage', { text: `triage of ${done.report.total} memories ended; the report is in the transcript`, kind: 'ok' })
   } finally {
     state.triaging = undefined
   }
@@ -2226,17 +2289,18 @@ async function shortenFailed($: EngineInterface, state: State, memory: Memory, e
   try {
     await ask($, state, '/memory/shorten-failed', { id: memory.id, reason: errorText(err) })
   } catch (recordError) {
-    await failureLine($, `the failed rewrite of ${memory.id} was not recorded`, recordError)
+    await failureLine($, state, `the failed rewrite of ${memory.id} was not recorded`, recordError)
   }
 }
 
 /** Rewrites one long memory as short ones in its place; answers whether it was replaced. */
 async function shortenOne($: EngineInterface, state: State, memory: Memory): Promise<boolean> {
   try {
-    const texts = await shortened($, memory.text)
+    const texts = await shortened($, state, memory.text)
     await ask($, state, '/memory/replace', { id: memory.id, revision: memory.revision, texts })
     return true
   } catch (err) {
+    if (err instanceof OffError) throw err
     await shortenFailed($, state, memory, err)
     return false
   }
@@ -2254,12 +2318,12 @@ async function shortenJob($: EngineInterface, state: State): Promise<void> {
   try {
     for (let batch = await ask<Memory[]>($, state, '/memory/long', { limit: SHORTEN_BATCH }); batch.length > 0; batch = await ask<Memory[]>($, state, '/memory/long', { limit: SHORTEN_BATCH })) {
       for (const replaced of await mapLimited(batch, JOB_PARALLEL, memory => shortenOne($, state, memory))) tally[replaced ? 'replaced' : 'failed'] += 1
-      await toStream($, 'shorten', { text: shortenLine(tally), kind: 'warn' })
+      await toStream($, state, 'shorten', { text: shortenLine(tally), kind: 'warn' })
     }
   } finally {
     state.shortening = false
   }
-  if (tally.replaced + tally.failed > 0) await toStream($, 'shorten', { text: `${shortenLine(tally)}; done`, kind: tally.failed > 0 ? 'error' : 'ok' })
+  if (tally.replaced + tally.failed > 0) await toStream($, state, 'shorten', { text: `${shortenLine(tally)}; done`, kind: tally.failed > 0 ? 'error' : 'ok' })
 }
 
 function shortenLine(tally: { replaced: number; failed: number }): string {
@@ -2280,12 +2344,12 @@ function redateRetry(text: string | undefined, days: readonly string[]): string 
   return undefined
 }
 
-async function redated($: EngineInterface, memory: Memory): Promise<string> {
+async function redated($: EngineInterface, state: State, memory: Memory): Promise<string> {
   const days = writeDays(memory)
   const phrases = attributionsOf(memory.text)
   let problem: string | undefined
   for (let attempt = 0; attempt < 2; attempt++) {
-    const r = await completeWithRetry($, { model: await jobModel($), system: REDATE_SYSTEM, prompt: redatePrompt(memory.text, days, phrases, problem), maxTokens: REDATE_TOKENS, timeoutMs: REDATE_MS })
+    const r = await completeWithRetry($, state, { model: await jobModel($), system: REDATE_SYSTEM, prompt: redatePrompt(memory.text, days, phrases, problem), maxTokens: REDATE_TOKENS, timeoutMs: REDATE_MS })
     if (!r.isAnswered) throw Object.assign(new Error(`the job model gave no text (${r.reason}${apiErrorDetail(r)})`), { transient: true })
     const text = redatedOf(r.text)
     problem = redateRetry(text, days)
@@ -2297,15 +2361,16 @@ async function redated($: EngineInterface, memory: Memory): Promise<string> {
 /** Rewrites one memory without its write days; answers whether it was rewritten, and records a failure. */
 async function redateOne($: EngineInterface, state: State, memory: Memory): Promise<boolean> {
   try {
-    await ask($, state, '/memory/redate', { id: memory.id, revision: memory.revision, text: await redated($, memory) })
+    await ask($, state, '/memory/redate', { id: memory.id, revision: memory.revision, text: await redated($, state, memory) })
     return true
   } catch (err) {
+    if (err instanceof OffError) throw err
     // A rate limit or empty reply is transient: do not spend one of the memory's per-version tries on it.
     if ((err as { transient?: boolean }).transient === true) return false
     try {
       await ask($, state, '/memory/redate-failed', { id: memory.id, reason: errorText(err) })
     } catch (recordError) {
-      await failureLine($, `the failed rewrite of ${memory.id} was not recorded`, recordError)
+      await failureLine($, state, `the failed rewrite of ${memory.id} was not recorded`, recordError)
     }
     return false
   }
@@ -2324,12 +2389,12 @@ async function redateJob($: EngineInterface, state: State): Promise<void> {
   try {
     for (let batch = await ask<Memory[]>($, state, '/memory/dated', { limit: SHORTEN_BATCH }); batch.length > 0; batch = await ask<Memory[]>($, state, '/memory/dated', { limit: SHORTEN_BATCH })) {
       for (const done of await mapLimited(batch, JOB_PARALLEL, memory => redateOne($, state, memory))) tally[done ? 'rewritten' : 'failed'] += 1
-      await toStream($, 'redate', { text: redateLine(tally), kind: 'warn' })
+      await toStream($, state, 'redate', { text: redateLine(tally), kind: 'warn' })
     }
   } finally {
     state.redating = false
   }
-  if (tally.rewritten + tally.failed > 0) await toStream($, 'redate', { text: `${redateLine(tally)}; done`, kind: tally.failed > 0 ? 'error' : 'ok' })
+  if (tally.rewritten + tally.failed > 0) await toStream($, state, 'redate', { text: `${redateLine(tally)}; done`, kind: tally.failed > 0 ? 'error' : 'ok' })
 }
 
 /** The daily cleanup is on unless the person turned it off. */
@@ -2372,7 +2437,7 @@ async function dailyCleanup($: EngineInterface, state: State): Promise<void> {
     await $.store.set(dailyKey(state), now)
     await ask($, state, '/memory/hygiene', { automatic: true })
     const { report, applied = '' } = await triageRun($, state, DAILY_LIMITS, true)
-    await toStream($, 'triage', { text: `daily cleanup of ${report.total} memories: ${applied}`, kind: applied.includes('failed:') ? 'error' : 'ok' })
+    await toStream($, state, 'triage', { text: `daily cleanup of ${report.total} memories: ${applied}`, kind: applied.includes('failed:') ? 'error' : 'ok' })
   } finally {
     state.triaging = undefined
   }
@@ -2386,7 +2451,7 @@ async function scheduleDaily($: EngineInterface, state: State): Promise<void> {
   const last = await $.store.get(dailyKey(state))
   const now = await $.clock.now()
   const wait = typeof last === 'number' && now - last < DAY_MS ? last + DAY_MS - now : HOUR_MS
-  state.daily = $.clock.after(Math.max(wait, HOUR_MS), () => void guarded($, 'the daily triage', () => dailyRun($, state)))
+  state.daily = $.clock.after(Math.max(wait, HOUR_MS), () => void guarded($, state, 'the daily triage', () => dailyRun($, state)))
 }
 
 // ── Compact ────────────────────────────────────────────────────────────
@@ -2398,7 +2463,7 @@ async function proposeCompact($: EngineInterface, state: State): Promise<string>
   // Session memories stay out: they belong to their own session, and one kept in a merge would supersede project memories with a note that expires.
   const memories = (await allMemories($, state)).filter(memory => memory.scope === 'project').slice(0, COMPACT_MAX)
   if (memories.length === 0) return 'no active or stale project memory to compact'
-  const { r, problem } = await jsonAnswer($, { model: await jobModel($), system: compactSystem(memories), prompt: compactPrompt(memories.length), maxTokens: COMPACT_TOKENS, timeoutMs: COMPACT_MS })
+  const { r, problem } = await jsonAnswer($, state, { model: await jobModel($), system: compactSystem(memories), prompt: compactPrompt(memories.length), maxTokens: COMPACT_TOKENS, timeoutMs: COMPACT_MS })
   if (!r.isAnswered) return `the model gave no answer (${r.reason}${apiErrorDetail(r)}); nothing was proposed`
   if (problem !== undefined) return `the model's answer is not usable JSON (${problem}); nothing was proposed`
   state.compactPlan = planOf(r.text, memories)
@@ -2445,7 +2510,7 @@ async function captureOutcome($: EngineInterface, state: State, command: string,
   const written = await ask<RememberResult>($, state, '/memory/remember', { input })
   if (written.outcome !== 'similar') return
   const line = settledLine(await settleRule($, state, input, written.similar, 'job'))
-  if (line !== undefined) await toStream($, 'capture', line)
+  if (line !== undefined) await toStream($, state, 'capture', line)
 }
 
 /** Browser openers tried in order; the first that exits 0 opened the page. The hooks build types no platform global, so the opener is found by trying, not by name. */
@@ -2492,7 +2557,7 @@ async function atSessionStart($: EngineInterface, state: State, source: string):
     state.guidance = await readEnabled($, state)
     state.loops.clear()
   }
-  if (source === 'compact') await guarded($, 'starting the context over', () => newContext($, state, MAIN_LOOP))
+  if (source === 'compact') await guarded($, state, 'starting the context over', () => newContext($, state, MAIN_LOOP))
   // A new transcript holds none of the old one's lines, so it gets the daemon's state again.
   if (NEW_TRANSCRIPT.includes(source)) {
     state.logged = ''
@@ -2524,7 +2589,7 @@ export const register: Register = on => {
     // The write days go after the split, so a memory too long to rewrite in one piece is short first.
     if (e.isInteractive && state.enabled) {
       $.clock.after(0, () =>
-        void guarded($, 'the rewrite of long memories', () => shortenJob($, state)).then(() => guarded($, 'the rewrite of dated memories', () => redateJob($, state))),
+        void guarded($, state, 'the rewrite of long memories', () => shortenJob($, state)).then(() => guarded($, state, 'the rewrite of dated memories', () => redateJob($, state))),
       )
     }
     return r
@@ -2558,7 +2623,7 @@ export const register: Register = on => {
   on('session.compact', async ($, e, next) => {
     const r = await next(e)
     const agentId = e.agentId
-    if (agentId !== undefined) await guarded($, 'starting the context over', () => newContext($, state, agentId))
+    if (agentId !== undefined) await guarded($, state, 'starting the context over', () => newContext($, state, agentId))
     return r
   })
 
@@ -2595,7 +2660,7 @@ export const register: Register = on => {
   // model called a reminder there a suspicious instruction 1 time in 10, and one after the batch 4 times.
   // An edit of a file whose glob rules the context does not hold yet is denied once, with the rules.
   on('tool.call', { tool: GUARDED_TOOLS }, async ($, e, next) => {
-    const deny = await guarded($, 'the glob rules before an edit', () => guardText($, state, callOfTool(e, {}), e.agentId ?? MAIN_LOOP))
+    const deny = await guarded($, state, 'the glob rules before an edit', () => guardText($, state, callOfTool(e, {}), e.agentId ?? MAIN_LOOP))
     return deny === undefined ? next(e) : { deny }
   })
 
@@ -2603,10 +2668,10 @@ export const register: Register = on => {
     const r = await next(e)
     const call = callOfTool(e, r)
     if (!succeeded(r) || !isReminding(call)) return r
-    await guarded($, 'connecting again', () => retryLink($, state))
+    await guarded($, state, 'connecting again', () => retryLink($, state))
     // Counted before this call's own reminder joins the loop, so a memory is not used by the call that brought it.
-    await guarded($, 'counting the used memories', () => countUse($, state, e.agentId ?? MAIN_LOOP, 'tool_anchor', reminded => actedOn(call, reminded)))
-    return withToolContext(r, entries(undefined, await guarded($, 'the reminder after the tool', () => afterCall($, state, call, e.agentId ?? MAIN_LOOP))))
+    await guarded($, state, 'counting the used memories', () => countUse($, state, e.agentId ?? MAIN_LOOP, 'tool_anchor', reminded => actedOn(call, reminded)))
+    return withToolContext(r, entries(undefined, await guarded($, state, 'the reminder after the tool', () => afterCall($, state, call, e.agentId ?? MAIN_LOOP))))
   })
 
   // Beneath the file reminder, so the rules a tool's result fires come with every tool, its failures too.
@@ -2622,40 +2687,40 @@ export const register: Register = on => {
     // A compaction in the middle of a turn started the main loop over, and a turn may run Bash alone:
     // the first tool of any kind brings the global and session rules back.
     const opening = await openingAfterTool($, state, agentId)
-    const text = await guarded($, 'the rules the tool fires', () => toolTriggers($, state, callOfTool(e, r), isError, agentId ?? MAIN_LOOP, opening.shown))
+    const text = await guarded($, state, 'the rules the tool fires', () => toolTriggers($, state, callOfTool(e, r), isError, agentId ?? MAIN_LOOP, opening.shown))
     if (denied) return withToolContext(r, entries(opening.texts, text))
     // Every tool kind carries it, so a subagent that only runs Bash gets its rules back after a compaction too.
-    const rules = agentId === undefined ? undefined : await guarded($, 'the global rules after a compaction', () => subagentRules($, state, agentId))
+    const rules = agentId === undefined ? undefined : await guarded($, state, 'the global rules after a compaction', () => subagentRules($, state, agentId))
     return withToolContext(r, entries(opening.texts, rules, text))
   })
 
   on('prompt.submit', async ($, e, next) => {
     if (isTyped(e)) {
-      await guarded($, 'connecting again', () => retryLink($, state))
-      state.worth = true
-      state.asked = noted(state.asked, e.text, MAX_ASKED)
+      await guarded($, state, 'following the setting', () => follow($, state))
+      await guarded($, state, 'connecting again', () => retryLink($, state))
+      noteAsked(state, e.text)
     }
-    const texts = isTyped(e) ? ((await guarded($, 'the reminder with the prompt', () => beforePrompt($, state, e.text))) ?? []) : []
+    const texts = isTyped(e) ? ((await guarded($, state, 'the reminder with the prompt', () => beforePrompt($, state, e.text))) ?? []) : []
     return next(texts.length === 0 ? e : { ...e, context: [...(e.context ?? []), ...texts] })
   })
 
   on('agent.spawn', async ($, e, next) => {
-    const block = await guarded($, 'the reminder for the subagent', () => forSubagent($, state, e))
-    const rules = await guarded($, 'the subagent rules', () => spawnTriggers($, state))
+    const block = await guarded($, state, 'the reminder for the subagent', () => forSubagent($, state, e))
+    const rules = await guarded($, state, 'the subagent rules', () => spawnTriggers($, state))
     const text = joined(block?.text, rules)
     const r = await next(text === undefined ? e : { ...e, prompt: spawnPrompt(text, e.prompt) })
     const agentId = r.agentId
     if (agentId === undefined) return r
-    if (block !== undefined) await guarded($, 'recording the subagent reminder', () => recordSpawn($, state, agentId, block))
+    if (block !== undefined) await guarded($, state, 'recording the subagent reminder', () => recordSpawn($, state, agentId, block))
     // Whatever the block held: a memory for the role written later still has to come after a compaction.
-    await guarded($, 'recording the subagent role', () => recordRole($, state, agentId, e))
+    await guarded($, state, 'recording the subagent role', () => recordRole($, state, agentId, e))
     return r
   })
 
   on('turn.complete', async ($, e, next) => {
     const r = await next(e)
     const loopKey = e.agentId ?? MAIN_LOOP
-    if (e.reason === 'answer') await guarded($, 'counting the used memories', () => countUse($, state, loopKey, 'assistant_reference', reminded => usedBy(e.answer, reminded)))
+    if (e.reason === 'answer') await guarded($, state, 'counting the used memories', () => countUse($, state, loopKey, 'assistant_reference', reminded => usedBy(e.answer, reminded)))
     if (e.reason === 'answer' && e.agentId === undefined) afterAnswer($, state, e.answer)
     if (e.agentId !== undefined) state.loops.delete(e.agentId)
     return r
@@ -2664,7 +2729,7 @@ export const register: Register = on => {
   // A changed file checks the memories anchored to it again.
   on('tool.call', { tool: /^(Edit|Write|NotebookEdit|MultiEdit)$/ }, async ($, e, next) => {
     const r = await next(e)
-    if (succeeded(r)) await guarded($, 'checking the changed file', () => verifyChanged($, state, pathsOf({ tool_name: e.tool, tool_input: e })))
+    if (succeeded(r)) await guarded($, state, 'checking the changed file', () => verifyChanged($, state, pathsOf({ tool_name: e.tool, tool_input: e })))
     return r
   })
 
@@ -2672,20 +2737,19 @@ export const register: Register = on => {
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     const cwd = await $.session.cwd()
     const r = await next(e)
-    const command = safeCommand(e.command)
-    if (e.agentId === undefined && command !== undefined) state.turn.commands = noted(state.turn.commands, command, 10)
+    if (e.agentId === undefined) noteCommand(state, e.command)
     if (succeeded(r)) {
       const call = { tool_name: 'Bash', tool_input: e }
-      await guarded($, 'counting the used memories', () => countUse($, state, e.agentId ?? MAIN_LOOP, 'tool_anchor', reminded => actedOn(call, reminded)))
-      await guarded($, 'moving anchors', () => remapMoved($, state, e.command, cwd))
+      await guarded($, state, 'counting the used memories', () => countUse($, state, e.agentId ?? MAIN_LOOP, 'tool_anchor', reminded => actedOn(call, reminded)))
+      await guarded($, state, 'moving anchors', () => remapMoved($, state, e.command, cwd))
     }
-    if (!('deny' in r && r.deny !== undefined)) await guarded($, 'capturing the outcome', () => captureOutcome($, state, e.command, r.result, !succeeded(r)))
+    if (!('deny' in r && r.deny !== undefined)) await guarded($, state, 'capturing the outcome', () => captureOutcome($, state, e.command, r.result, !succeeded(r)))
     return r
   })
 
   on('session.end', async ($, e, next) => {
     const r = await next(e)
-    await guarded($, 'the hygiene at the session end', () => endHygiene($, state))
+    await guarded($, state, 'the hygiene at the session end', () => endHygiene($, state))
     return r
   })
 
