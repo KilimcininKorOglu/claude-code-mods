@@ -431,6 +431,16 @@ withSidebar('a new conversation takes the last turn of the one before off the se
   expect(sections.at(-1)?.lines[0]?.text).toBe('session high')
 })
 
+withSidebar('off takes down a section drawn before a hooks reload', async ($, on) => {
+  world(on)
+  const cleared: unknown[] = []
+  on('sidebar.clear', (_, e) => { cleared.push(e); return { value: undefined } })
+  // A reload starts the module again: it drew nothing itself, and the pane still holds the section.
+  await started($)
+  await $.command.run(run('off'))
+  expect(cleared).toEqual([{ consumer: 'effort-auto', key: 'effort' }])
+})
+
 withSidebar("a store read that fails at a turn's end still frees the section for the next turn", async ($, on) => {
   const w = world(on)
   const sections: { lines: { text: string }[] }[] = []

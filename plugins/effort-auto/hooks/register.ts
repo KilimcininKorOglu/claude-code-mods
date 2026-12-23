@@ -60,9 +60,8 @@ async function drawLine($: EngineInterface, state: State, logs: boolean): Promis
   await toPerson($, state, lines, logs ? lines[0].text : undefined)
 }
 
-/** Drops the section, when the mod is turned off. */
+/** Drops the section when the mod is turned off, also one drawn before a hooks reload, which `inSidebar` forgot. */
 async function dropLine($: EngineInterface, state: State): Promise<void> {
-  if (!state.inSidebar) return
   state.inSidebar = false
   try {
     await $.sidebar.clear(SECTION)
