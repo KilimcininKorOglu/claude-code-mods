@@ -72,12 +72,14 @@ export function raterPrompt(text: string): string {
 export type Rating = { level: Level; named: boolean }
 
 /**
- * The rating a rater's reply holds, or undefined when it names no level. A `named` answer stands only
+ * The rating the last line of a rater's reply holds, or undefined when it names no level: Haiku 5.5 writes
+ * its reasons first for some requests, such as "use maximum effort". A `named` answer stands only
  * when the request holds that level's word; else the level is read as a rating, because the rater also
  * answers `named` for a request that only calls the work hard.
  */
 export function ratingOf(reply: string, request: string): Rating | undefined {
-  const words = reply.toLowerCase().match(/[a-z]+/g) ?? []
+  const answer = reply.trim().split('\n').at(-1) ?? ''
+  const words = answer.toLowerCase().match(/[a-z]+/g) ?? []
   const named = words[0] === 'named'
   const level = LEVELS.find(l => l === words[named ? 1 : 0])
   if (level === undefined) return undefined

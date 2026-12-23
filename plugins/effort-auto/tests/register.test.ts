@@ -78,6 +78,14 @@ describe('effort', () => {
     expect(ratingOf('', 'fix it')).toBe(undefined)
   })
 
+  test('a rating after the rater\'s reasons is read from the last line, whatever levels the reasons name', () => {
+    // Measured on Haiku 5.5 for "maximum effort ile bu testi düzelt".
+    const reasons = 'The request says "maximum effort", which is not one of the level words (low, medium, high, xhigh, max). A failing test needs investigation, so high.'
+    expect(ratingOf(`${reasons}\n\nhigh`, 'maximum effort ile bu testi düzelt')).toEqual({ level: 'high', named: false })
+    expect(ratingOf(`${reasons}\n\nnamed max\n`, 'bunu max ile çöz')).toEqual({ level: 'max', named: true })
+    expect(ratingOf(reasons, 'maximum effort ile bu testi düzelt')).toBe(undefined)
+  })
+
   test('a level the rater calls named that the request does not hold as a word is read as a rating', () => {
     // Measured on haiku: "zor bir iş" (hard work) came back as "named max" or "named high".
     expect(ratingOf('named max', 'zor bir iş: dosyaları say')).toEqual({ level: 'max', named: false })
