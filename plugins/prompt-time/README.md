@@ -26,7 +26,7 @@ The line is display only. The stored message does not change, and nothing reache
 
 - **Your message.** `prompt.submit` records the clock and the text of the prompt. A `UserMessage` row with the same text takes that time: first the row that enters and the preview in the queue, then the stored message. So a message you queue while a turn runs shows when you sent it, not when the model got it. A prompt another hook dropped is never drawn, so its time reaches no row.
 - **A reply block.** `session.append` names each row of the conversation as the engine stores it, before the row is drawn, with the `uuid` the row is drawn under. The block shows the time of that event. In a live check it came within 0.1 seconds of the timestamp the transcript stores for the block. A row whose text no prompt had, such as the notice of a finished background task, takes its time the same way.
-- **A resumed session.** At startup, resume, `/branch` and a hooks reload, the mod reads the session transcript and maps the `uuid` of every message row to its `timestamp`. The rows drawn before the read ended are drawn again with `$.ui.invalidate`.
+- **A resumed session.** At startup, resume, `/branch` and a hooks reload, the mod reads the session transcript and maps the `uuid` of every message row to its `timestamp`. The rows drawn before the read ended are drawn again with `$.ui.invalidate`. The transcript of a session started with `--fork-session` is written with its first message, so its earlier messages get their time at the first reply.
 
 The transcript is read from its end back to its start, in pieces of 4 MiB, because one `$.fs.read` answers no more. After a compaction a resume shows only the messages the compaction kept and the newer ones, so the read ends at the oldest kept one. It never goes back more than 64 MiB. Of 651 transcripts, the largest 1.7 GiB, 597 needed one piece and none more than 20 MiB; 20 MiB took 0.2 seconds, on a timer that does not hold up the start.
 
@@ -52,11 +52,11 @@ Restart Claude Code, or run `/reload-plugins` in an open session. The mod reads 
 Validated with `claude plugin validate`:
 
     ❯ ./register.tsx hooks: session.start, classic.SessionStart, prompt.submit, session.append{door=prompt|delivery|response}, ui.render{component=UserMessage}, ui.render{component=AssistantMessage}
-    ❯ ./register.tsx calls: $.clock.after, $.clock.now (via look, stamped), $.fs.exists (via readTranscript), $.fs.read (via readTranscript), $.fs.stat (via readTranscript), $.session.info (via loadTranscript), $.ui.invalidate (via loadTranscript, look), $.ui.log (via loadTranscript), $.ui.resolve (via stamped)
+    ❯ ./register.tsx calls: $.clock.after, $.clock.now (via look, stamped), $.fs.exists (via loadTranscript), $.fs.read (via readTranscript), $.fs.stat (via readTranscript), $.session.info (via loadTranscript), $.ui.invalidate (via loadTranscript, look), $.ui.log (via loadTranscript), $.ui.resolve (via stamped)
 
 Reach L1, reads the transcript.
 
-    1. Reads:    the size of the session's own transcript file, then up to its last 64 MiB at startup, resume, /branch and a hooks reload, and of each row only the type, uuid and timestamp and, on a compaction row, the id of the oldest kept message; the text of each submitted prompt and of each drawn user row, to match the two; the id of each stored message row; the clock
+    1. Reads:    the size of the session's own transcript file, then up to its last 64 MiB at startup (at the first reply when the file is new), resume, /branch and a hooks reload, and of each row only the type, uuid and timestamp and, on a compaction row, the id of the oldest kept message; the text of each submitted prompt and of each drawn user row, to match the two; the id of each stored message row; the clock
     2. Runs:     nothing; no process, no fork; the transcript is read on a timer
     3. Sends:    nothing; no network call and nothing to the model
     4. Persists: nothing; the times and the prompt texts live in memory and end with the session

@@ -26,7 +26,7 @@ Satır sadece ekranda gösterilir. Saklanan mesaj değişmez ve modele hiçbir �
 
 - **Sizin mesajınız.** `prompt.submit` saati ve prompt'un metnini kaydeder. Aynı metni taşıyan `UserMessage` satırı bu saati alır: önce gönderilmekte olan satır ve kuyruktaki önizleme, ardından saklanan mesaj. Bu yüzden bir turn çalışırken kuyruğa eklediğiniz mesaj, modele ulaştığı saati değil, sizin gönderdiğiniz saati gösterir. Başka bir hook'un iptal ettiği bir prompt hiçbir zaman çizilmez, bu yüzden saati hiçbir satıra verilmez.
 - **Bir cevap bloğu.** `session.append`, engine konuşmanın bir satırını saklarken o satırı bildirir. Bu olay satır çizilmeden önce gelir ve satırın çizileceği `uuid` değerini taşır. Blok bu olayın saatini gösterir. Canlı bir testte bu saat ile transcript'in blok için sakladığı timestamp arasındaki fark 0,1 saniyeden azdı. Metni hiçbir prompt'la eşleşmeyen satırlar da (örneğin biten bir background task'ın bildirimi) saatini aynı şekilde alır.
-- **Resume edilen bir session.** Mod başlangıçta, resume'da, `/branch` sonrasında ve hook'lar yeniden yüklendiğinde session'ın transcript'ini okur. Her mesaj satırının `uuid` değerini kendi `timestamp` değeriyle eşleştirir. Okuma bitmeden çizilmiş satırlar `$.ui.invalidate` ile yeniden çizilir.
+- **Resume edilen bir session.** Mod başlangıçta, resume'da, `/branch` sonrasında ve hook'lar yeniden yüklendiğinde session'ın transcript'ini okur. Her mesaj satırının `uuid` değerini kendi `timestamp` değeriyle eşleştirir. Okuma bitmeden çizilmiş satırlar `$.ui.invalidate` ile yeniden çizilir. `--fork-session` ile başlatılan bir session'ın transcript'i ilk mesajla birlikte yazılır. Bu yüzden önceki mesajların saatleri ilk cevapla birlikte gösterilir.
 
 Transcript sondan başa doğru, 4 MiB'lık parçalarla okunur, çünkü tek bir `$.fs.read` daha fazlasını vermez. Compaction'dan sonra resume, sadece compaction'ın koruduğu mesajları ve daha yenilerini gösterir. Bu yüzden okuma, korunan en eski mesajda biter. Okuma hiçbir zaman son 64 MiB'ın gerisine gitmez. En büyüğü 1,7 GiB olan 651 transcript'in 597'sine tek parça yetti, hiçbiri 20 MiB'tan fazlasını gerektirmedi. 20 MiB'ı okumak 0,2 saniye sürdü. Okuma bir timer'da çalışır ve başlangıcı bekletmez.
 
@@ -52,11 +52,11 @@ Claude Code'u yeniden başlatın ya da açık bir session'da `/reload-plugins` �
 `claude plugin validate` ile doğrulandı:
 
     ❯ ./register.tsx hooks: session.start, classic.SessionStart, prompt.submit, session.append{door=prompt|delivery|response}, ui.render{component=UserMessage}, ui.render{component=AssistantMessage}
-    ❯ ./register.tsx calls: $.clock.after, $.clock.now (via look, stamped), $.fs.exists (via readTranscript), $.fs.read (via readTranscript), $.fs.stat (via readTranscript), $.session.info (via loadTranscript), $.ui.invalidate (via loadTranscript, look), $.ui.log (via loadTranscript), $.ui.resolve (via stamped)
+    ❯ ./register.tsx calls: $.clock.after, $.clock.now (via look, stamped), $.fs.exists (via loadTranscript), $.fs.read (via readTranscript), $.fs.stat (via readTranscript), $.session.info (via loadTranscript), $.ui.invalidate (via loadTranscript, look), $.ui.log (via loadTranscript), $.ui.resolve (via stamped)
 
 Reach L1: mod transcript'i okur.
 
-    1. Okur:         session'ın kendi transcript dosyasının boyutunu; ardından başlangıçta, resume'da, /branch sonrasında ve hook'lar yeniden yüklendiğinde dosyanın en fazla son 64 MiB'ını; her satırın sadece type, uuid ve timestamp değerlerini, compaction satırında ayrıca korunan en eski mesajın id'sini; ikisini eşleştirmek için gönderilen her prompt'un ve çizilen her user satırının metnini; saklanan her mesaj satırının id'sini; saati
+    1. Okur:         session'ın kendi transcript dosyasının boyutunu; ardından başlangıçta (dosya yeniyse ilk cevapta), resume'da, /branch sonrasında ve hook'lar yeniden yüklendiğinde dosyanın en fazla son 64 MiB'ını; her satırın sadece type, uuid ve timestamp değerlerini, compaction satırında ayrıca korunan en eski mesajın id'sini; ikisini eşleştirmek için gönderilen her prompt'un ve çizilen her user satırının metnini; saklanan her mesaj satırının id'sini; saati
     2. Çalıştırır:   hiçbir şey; process ya da fork yoktur; transcript bir timer'da okunur
     3. Gönderir:     hiçbir şey; network çağrısı yapmaz ve modele hiçbir şey göndermez
     4. Saklar:       hiçbir şey; saatler ve prompt metinleri bellekte tutulur ve session ile birlikte silinir
