@@ -560,6 +560,26 @@ describe('lockfile-sync', () => {
     expect(w.logs).toHaveLength(1)
   })
 
+  // Another plugin may drop a prompt (plan-split does): the model never reads the note it carried.
+  test('a prompt another plugin drops leaves the note owed for the next one', async ($, on) => {
+    world(on)
+    let drops = true
+    const notes: string[][] = []
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    on('prompt.submit', (_, e) => {
+      if (drops) return { drop: 'held back' }
+      notes.push([...(e.context ?? [])])
+      return { text: e.text }
+    })
+    const prompt = (text: string) => $.prompt.submit({ text, origin: { kind: 'composer' }, wait: false })
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m bump' })
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+    expect((await prompt('dropped')).drop).toBe('held back')
+    drops = false
+    await prompt('again')
+    expect(notes[0]?.[0]).toContain('1 lockfile(s) are still behind their manifest')
+  })
+
   // The gate let the command through, so a failure beneath it is the command's own, not a gate that could not measure.
   test('a command the gate let through that fails beneath the mod reaches the caller as it came, in deny mode with a finding open', async ($, on) => {
     const w = world(on)
