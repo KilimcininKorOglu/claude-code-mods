@@ -349,6 +349,16 @@ describe('the message', () => {
     expect((await bash($, command)).deny).toContain('AI signature line (`Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>`)')
   })
 
+  test('a message file the command itself writes is read from the command, not from its old text', async ($, on) => {
+    const w = world(on)
+    w.files[`${ROOT}/msg.txt`] = 'an old message.'
+    await started($)
+    await openSkill($)
+    expect((await bash($, "cat > msg.txt <<'EOF'\nfix(b): stop the leak\nEOF\ngit commit -F msg.txt")).context).toBe(undefined)
+    expect((await bash($, "cat <<'EOF' > \"$T/m\"\nfix(b): stop the leak.\nEOF\ngit commit -F \"$T/m\"")).deny).toContain('ends with a period')
+    expect((await bash($, 'git log -1 --format=%B > msg.txt; git commit -F msg.txt')).context?.[0]).toContain('the message file msg.txt was not read')
+  })
+
   test('a message the command does not say runs with a note', async ($, on) => {
     world(on)
     await started($)

@@ -3,8 +3,19 @@
  * runs in, and the bodies of its heredocs.
  */
 
-/** One heredoc of a command: its end word, the text in front of it on its line and its body. */
-export type Heredoc = { tag: string; opener: string; body: string }
+/** One heredoc of a command: its end word, the text in front of it on its line, its body, and the file its command writes. */
+export type Heredoc = { tag: string; opener: string; body: string; target?: string }
+
+/** The file a heredoc's own command writes with `>`, as the command names it; `at` is where the heredoc opens on the line. */
+function targetOf(line: string, at: number): string | undefined {
+  const own = `${line.slice(0, at).split(/[;&|]/).pop() ?? ''} ${line.slice(at).split(/[;&|]/)[0] ?? ''}`
+  return /(?<![<>\d])>\s*["']?([^\s"'<>]+)/.exec(own)?.[1]
+}
+
+/** Whether a command writes a file, named the way `file` names it, with a redirection. */
+export function writesFile(command: string, file: string): boolean {
+  return command.split('>').slice(1).some(rest => rest.replace(/^\s*["']?/, '').startsWith(file))
+}
 
 /** A heredoc's `<<`; the `<<<` of a here-string opens none. */
 const HEREDOC = /(?<!<)<<(?!<)(-?)\s*(['"]?)([A-Za-z_]\w*)\2/
@@ -27,18 +38,18 @@ export function stripHeredocs(text: string): string {
 /** The heredocs of a command, in the order they appear; `<<-` drops the leading tabs of the body. */
 export function heredocsOf(text: string): Heredoc[] {
   const out: Heredoc[] = []
-  let open: { tag: string; opener: string; tabs: boolean; lines: string[] } | undefined
+  let open: { tag: string; opener: string; target?: string; tabs: boolean; lines: string[] } | undefined
   for (const line of text.split('\n')) {
     if (open === undefined) {
       const m = HEREDOC.exec(line)
-      if (m !== null) open = { tag: m[3] ?? '', opener: line.slice(0, m.index), tabs: m[1] === '-', lines: [] }
+      if (m !== null) open = { tag: m[3] ?? '', opener: line.slice(0, m.index), target: targetOf(line, m.index), tabs: m[1] === '-', lines: [] }
       continue
     }
     if (line.trim() !== open.tag) {
       open.lines.push(open.tabs ? line.replace(/^\t+/, '') : line)
       continue
     }
-    out.push({ tag: open.tag, opener: open.opener, body: open.lines.join('\n') })
+    out.push({ tag: open.tag, opener: open.opener, body: open.lines.join('\n'), target: open.target })
     open = undefined
   }
   return out

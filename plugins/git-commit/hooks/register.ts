@@ -1,6 +1,6 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, ProcessRunResult, Register, ToolCallResult } from 'claude-code'
-import { gitCalls, heredocsOf, joinPath, type GitCall, type Heredoc } from './command'
+import { gitCalls, heredocsOf, joinPath, writesFile, type GitCall, type Heredoc } from './command'
 import { parseStatus, readNumstat, stateBlock } from './context'
 import { note, type Finding } from './finding'
 import { addArgs, checkoutKind, commitArgs, isBranchChange, isConfigWrite, isDryCommit, isInteractiveRebase, pushArgs, type Parsed } from './gitargs'
@@ -36,6 +36,7 @@ const RULED = new Set(['add', 'rm', 'commit', 'push', 'config', 'rebase', 'merge
  * into, every temporary index file to delete, and whether a replay failed.
  */
 type Run = {
+  command: string
   loop: string
   start: string
   heredocs: Heredoc[]
@@ -199,10 +200,20 @@ async function subjectsOf($: EngineInterface, top: string): Promise<string[]> {
   return (out ?? '').split('\n').filter(Boolean)
 }
 
+/**
+ * The text of the `-F` file. A file the command itself writes holds its old text now, so its heredoc is read
+ * instead, and one written any other way is not known.
+ */
+async function fileTextOf($: EngineInterface, run: Run, file: string | undefined, dir: string): Promise<string | undefined> {
+  if (file === undefined || file === '-') return undefined
+  const own = run.heredocs.filter(h => h.target === file).pop()
+  if (own !== undefined || writesFile(run.command, file)) return own?.body
+  return $.fs.read(joinPath(dir, file)).catch(() => undefined)
+}
+
 /** The message rules, measured against the repository's recent subjects; a note when the command does not say the message. */
 async function messageCheck($: EngineInterface, run: Run, call: GitCall, c: Parsed, dir: string, top: string): Promise<Finding[]> {
-  const file = c.values.get('file')?.[0]
-  const fileText = file === undefined || file === '-' ? undefined : await $.fs.read(joinPath(dir, file)).catch(() => undefined)
+  const fileText = await fileTextOf($, run, c.values.get('file')?.[0], dir)
   const message = messageOf(c, call.built, run.heredocs, run.used, fileText)
   if ('unknown' in message) return [unmeasured('the commit message', message.unknown)]
   return messageFindings(message.text, styleOf(await subjectsOf($, top)))
@@ -325,7 +336,7 @@ async function dropTemps($: EngineInterface, run: Run): Promise<void> {
 async function judge($: EngineInterface, state: State, command: string, loop: string): Promise<Finding[]> {
   const calls = gitCalls(command, await $.env.get('HOME'))
   if (!calls.some(c => RULED.has(c.sub))) return []
-  const run: Run = { loop, start: await $.session.cwd(), heredocs: heredocsOf(command), used: new Set(), hasCommit: calls.some(c => c.sub === 'commit'), scratches: new Map(), temps: [], replayFailed: false }
+  const run: Run = { command, loop, start: await $.session.cwd(), heredocs: heredocsOf(command), used: new Set(), hasCommit: calls.some(c => c.sub === 'commit'), scratches: new Map(), temps: [], replayFailed: false }
   try {
     const out: Finding[] = []
     for (const call of calls) out.push(...(await judgeCall($, state, run, call)))
