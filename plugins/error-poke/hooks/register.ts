@@ -79,6 +79,8 @@ async function afterTurn($: EngineInterface, state: State, reason: string, failu
     // The API answered, so the failures are no longer in a row. A prompt that waits still goes out: the turn
     // that answered may be a background task's, and the work cut off before it is not done.
     if (reason === 'answer') countFromZero(state)
+    // The person stopped the work, so nothing restarts it behind their back.
+    if (reason === 'aborted') resetCount(state)
     return
   }
   if (decision === 'limit') {

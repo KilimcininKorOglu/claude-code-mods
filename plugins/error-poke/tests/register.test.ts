@@ -235,6 +235,15 @@ describe('error-poke', () => {
     expect((await $.command.run(run(''))).text).toContain('last turn: aborted')
   })
 
+  test('a turn the person interrupts cancels the waiting continue prompt', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await fails($)
+    // A background task's turn ran during the wait, and the person pressed Esc on it.
+    await ended($, w, 'aborted', 't2')
+    expect(w.sent).toEqual([])
+  })
+
   test('the prompts stop at the limit, say so once, and a prompt of the person resets the count', async ($, on) => {
     const w = world(on)
     await started($)
