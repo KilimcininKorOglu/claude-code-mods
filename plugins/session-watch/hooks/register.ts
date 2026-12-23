@@ -274,17 +274,33 @@ async function livePids($: EngineInterface, pids: readonly number[]): Promise<Se
   return new Set(r.stdout.split('\n').map(l => Number(l.trim())).filter(n => n > 0))
 }
 
-/** The other live sessions of this machine, from Claude Code's session registry. */
-async function readOthers($: EngineInterface, state: State): Promise<OtherSession[]> {
+/** The text of a registry file; a session that ended after the directory was listed took its file with it. */
+async function registryText($: EngineInterface, path: string): Promise<string> {
+  try {
+    return String(await $.fs.read(path))
+  } catch (err) {
+    if (await $.fs.exists(path)) throw err
+    return ''
+  }
+}
+
+/** The sessions Claude Code's registry names, this one left out; a crashed one can still be among them. */
+async function registered($: EngineInterface, sid: string): Promise<OtherSession[]> {
   const dir = `${await configDirOf($)}/sessions`
   if (!(await $.fs.exists(dir))) return []
   const files = (await $.fs.list(dir)).filter(f => f.kind === 'file' && /^\d+\.json$/.test(f.name))
   const found: OtherSession[] = []
   for (const f of files) {
-    const s = otherSessionOf(String(await $.fs.read(`${dir}/${f.name}`)), state.sid)
+    const s = otherSessionOf(await registryText($, `${dir}/${f.name}`), sid)
     if (s !== undefined) found.push(s)
   }
+  return found
+}
+
+/** The other live sessions of this machine; a read that fails leaves the last list. */
+async function readOthers($: EngineInterface, state: State): Promise<OtherSession[]> {
   try {
+    const found = await registered($, state.sid)
     const live = await livePids($, found.map(s => s.pid))
     state.others = found.filter(s => live.has(s.pid))
   } catch (err) {

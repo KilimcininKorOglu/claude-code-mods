@@ -48,7 +48,7 @@ const SUB = `${DIR}/${SID}/subagents/agent-a1.jsonl`
 type Line = { text: string; kind?: string; parts?: { text: string; kind?: string }[] }
 
 /** The world: what git prints, what the usage says, the files, the store, and what the person saw. */
-type World = { sid: string; live: number[]; psDown: boolean; tailFail: string | null; stepUsage: TurnUsage | null; git: { exitCode: number; stdout: string; stderr: string; isStdoutTruncated: false; isStderrTruncated: false }; gitRuns: number; percent?: number; usageDown: boolean; settings: Record<string, unknown>; files: Map<string, string>; store: Record<string, unknown>; statuses: (string | undefined)[]; logs: string[]; bar: { open: boolean; lines: Line[][]; stream: string[] }; clock: MockClock }
+type World = { sid: string; live: number[]; psDown: boolean; ended: string | null; tailFail: string | null; stepUsage: TurnUsage | null; git: { exitCode: number; stdout: string; stderr: string; isStdoutTruncated: false; isStderrTruncated: false }; gitRuns: number; percent?: number; usageDown: boolean; settings: Record<string, unknown>; files: Map<string, string>; store: Record<string, unknown>; statuses: (string | undefined)[]; logs: string[]; bar: { open: boolean; lines: Line[][]; stream: string[] }; clock: MockClock }
 
 /** `ps -o pid= -p <pids>`: the pids that still run, or a run that did not finish in time. */
 function psRun(w: World) {
@@ -87,12 +87,12 @@ async function* spawnReply(w: World, argv: readonly string[]): AsyncGenerator<Sp
 }
 
 function world(on: On, store: Record<string, unknown> = {}): World {
-  const w: World = { sid: SID, live: [], psDown: false, tailFail: null, stepUsage: null, git: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: CLEAN, stderr: '' }, gitRuns: 0, percent: 12, usageDown: false, settings: {}, files: new Map(), store: { ...store }, statuses: [], logs: [], bar: { open: false, lines: [], stream: [] }, clock: mock.clock(on, { now: T0 }) }
+  const w: World = { sid: SID, live: [], psDown: false, ended: null, tailFail: null, stepUsage: null, git: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: CLEAN, stderr: '' }, gitRuns: 0, percent: 12, usageDown: false, settings: {}, files: new Map(), store: { ...store }, statuses: [], logs: [], bar: { open: false, lines: [], stream: [] }, clock: mock.clock(on, { now: T0 }) }
   mock.env(on, { HOME: '/Users/u' })
   on('store.get', (_, e) => ({ value: w.store[e.key] }))
   on('store.set', (_, e) => { w.store[e.key] = e.value; return { value: undefined } })
   on('store.delete', (_, e) => { delete w.store[e.key]; return { value: undefined } })
-  on('fs.exists', (_, e) => ({ value: w.files.has(e.path) || [...w.files.keys()].some(k => k.startsWith(`${e.path}/`)) }))
+  on('fs.exists', (_, e) => ({ value: (w.files.has(e.path) && e.path !== w.ended) || [...w.files.keys()].some(k => k.startsWith(`${e.path}/`)) }))
   on('fs.list', (_, e) => ({ value: [...w.files.keys()].filter(k => k.startsWith(`${e.path}/`)).map(k => ({ name: k.slice(e.path.length + 1), kind: 'file' as const, size: 0, mtimeMs: 1, isLink: false })) }))
   on('fs.stat', (_, e) => ({ value: { kind: 'file', size: w.files.get(e.path)?.length ?? 0, mtimeMs: 1, isLink: false } }))
   // `head -c <n> -- <path>` and `tail -c +<n> -- <path>`: the transcript, with the path read after `--`.
@@ -108,7 +108,11 @@ function world(on: On, store: Record<string, unknown> = {}): World {
     if (w.usageDown) throw new Error('usage down')
     return { value: { startedAt: 0, context: { window: 1_000_000, tokens: w.percent === undefined ? undefined : w.percent * 10_000, percent: w.percent }, rateLimits: [], cost: { usd: 0.5 } } }
   })
-  on('fs.read', (_, e) => ({ value: w.files.get(e.path) ?? '' }))
+  on('fs.read', (_, e) => {
+    // A session that ended after the registry was listed took its file with it.
+    if (e.path === w.ended) throw new Error('ENOENT')
+    return { value: w.files.get(e.path) ?? '' }
+  })
   // `ps -o pid= -p <pids>`: the pids that still run.
   on('process.run', (_, e) => {
     // `tail -c <n> -- <path>`: the transcript's last n characters, for the effort its last response recorded.
@@ -307,6 +311,18 @@ describe('session-watch', () => {
     expect(w.bar.stream).toHaveLength(1)
     expect(w.logs).toEqual([])
     expect(w.bar.stream[0]).toMatch(/^the other sessions were not read, the last list stays: /)
+  })
+
+  test('a session that ends while the registry is read is left out, and the rest is still shown', async ($, on) => {
+    const w = world(on)
+    const reg = '/Users/u/.claude/sessions'
+    w.files.set(`${reg}/200.json`, JSON.stringify({ pid: 200, sessionId: 's-2', status: 'busy', name: 'cors-fix', cwd: '/x/sso' }))
+    w.files.set(`${reg}/300.json`, JSON.stringify({ pid: 300, sessionId: 's-3', status: 'busy', name: 'gone', cwd: '/x/gone' }))
+    w.live = [200]
+    w.ended = `${reg}/300.json`
+    await started($, w)
+    expect(failures(w)).toEqual([])
+    expect((await $.command.run(run)).text?.split('\n')).toContain('sessions: 1 other · 1 busy')
   })
 
   test('a ps that hangs now and then, and answers in between, is said once in a conversation', async ($, on) => {
