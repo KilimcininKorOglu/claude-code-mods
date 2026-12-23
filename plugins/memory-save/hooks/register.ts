@@ -146,20 +146,20 @@ async function writeWhole($: EngineInterface, path: string, text: string): Promi
   }
 }
 
+const REPAIRED = `MEMORY.md: put into the four sections (old copy: ${BACKUP})`
+
 /**
- * Returns MEMORY.md, first put into the template when it is not: the old file
- * is kept as the backup and one line in the transcript says so. Undefined when
- * the file does not exist.
+ * Returns MEMORY.md, first put into the template when it is not: the old file is kept as the backup, and
+ * the caller says so with REPAIRED. The text is undefined when the file does not exist.
  */
-async function templated($: EngineInterface, state: State, project: string, dir: string): Promise<string | undefined> {
+async function templated($: EngineInterface, { project, dir }: Place): Promise<{ text?: string; isRepaired: boolean }> {
   const file = `${dir}/MEMORY.md`
   const current = await readFile($, file)
-  if (current === undefined || inspect(current).inFormat) return current
-  const repaired = repairSections(project, current)
+  if (current === undefined || inspect(current).inFormat) return { text: current, isRepaired: false }
+  const text = repairSections(project, current)
   await writeWhole($, `${dir}/${BACKUP}`, current)
-  await writeWhole($, file, repaired)
-  await logEvent($, state, `MEMORY.md: put into the four sections (old copy: ${BACKUP})`)
-  return repaired
+  await writeWhole($, file, text)
+  return { text, isRepaired: true }
 }
 
 async function writeTopics($: EngineInterface, project: string, dir: string, topics: TopicAppend[]): Promise<void> {
@@ -171,6 +171,21 @@ async function writeTopics($: EngineInterface, project: string, dir: string, top
 
 /** The section this mod owns in the shared sidebar. */
 const SECTION = { consumer: 'memory-save', key: 'save' }
+
+/**
+ * How long a line of `classic.SessionStart` waits: a /resume or a /branch in the same window puts the new
+ * transcript on the screen after that hook, and a line written before is gone.
+ */
+const NEW_TRANSCRIPT_MS = 1000
+
+/**
+ * Runs `work` on a timer, not in the hook's dispatch: an engine call still in flight when the dispatch
+ * closes is aborted, and a timer holds the next prompt for nothing. Nobody awaits it, so it writes its
+ * own failure.
+ */
+function later($: EngineInterface, ms: number, work: () => Promise<void>): void {
+  $.clock.after(ms, () => void work().catch((err: unknown) => $.ui.log(`error: ${message(err)}`)))
+}
 
 /** Writes one line into the sidebar's stream; false while the pane is closed or its mod is not installed. */
 async function toStream($: EngineInterface, text: string): Promise<boolean> {
@@ -264,9 +279,11 @@ async function reportNoChange($: EngineInterface, state: State, skipped: string[
 
 /** Asks the fork what to remember, then writes MEMORY.md and its topic files. */
 async function save($: EngineInterface, state: State): Promise<void> {
-  const { project, dir } = await placeOf($, state)
+  const place = await placeOf($, state)
+  const { project, dir } = place
   const file = `${dir}/MEMORY.md`
-  const current = await templated($, state, project, dir)
+  const { text: current, isRepaired } = await templated($, place)
+  if (isRepaired) await logEvent($, state, REPAIRED)
   const reply = await ask($, state, project, dir, current)
   if (reply === undefined) return clearReport($, state)
   const result = fit(project, current, reply)
@@ -287,8 +304,10 @@ async function save($: EngineInterface, state: State): Promise<void> {
 
 /** Returns the session's memory context, or undefined when the project has no MEMORY.md. */
 async function memoryContext($: EngineInterface, state: State): Promise<string | undefined> {
-  const { project, dir } = await placeOf($, state)
-  const memory = await templated($, state, project, dir)
+  const place = await placeOf($, state)
+  const { project, dir } = place
+  const { text: memory, isRepaired } = await templated($, place)
+  if (isRepaired) later($, NEW_TRANSCRIPT_MS, () => logEvent($, state, REPAIRED))
   if (memory === undefined) return undefined
   const files = (await $.fs.list(dir)).filter(f => f.kind === 'file').map(f => f.name)
   return contextText(project, dir, memory, topicFiles(files))
@@ -305,7 +324,7 @@ async function withMemory<R extends { additionalContext?: string[] }>($: EngineI
     const text = await memoryContext($, state)
     return text === undefined ? r : { ...r, additionalContext: [...(r.additionalContext ?? []), text] }
   } catch (err) {
-    await reportError($, state, `memory not loaded: ${message(err)}`)
+    later($, NEW_TRANSCRIPT_MS, () => reportError($, state, `memory not loaded: ${message(err)}`))
     return r
   }
 }
@@ -360,10 +379,7 @@ export const register: Register = on => {
     const r = await next(e)
     if (e.agentId !== undefined || e.reason === 'error' || e.reason === 'refusal') return r
     if (!worthSaving(state)) return r
-    // The save runs on a timer, not in the turn's dispatch: since 2.1.288 an engine call still in
-    // flight when the dispatch closes is aborted. A timer outlives the dispatch and still holds the
-    // next prompt for nothing.
-    $.clock.after(0, () => void drain($, state))
+    later($, 0, () => drain($, state))
     return r
   })
 }

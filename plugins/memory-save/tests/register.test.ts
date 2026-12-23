@@ -80,6 +80,7 @@ type World = {
   links: string[]
   /** When set, every rename is refused, as on a full or read-only disk. */
   isRenameRefused?: boolean
+  clockFails?: boolean
 }
 
 /** A state line ends with the clock; an event line does not. */
@@ -97,8 +98,21 @@ function gitAnswer(w: World, argv: readonly string[], dir: string) {
   return answer(0, `${asked ? (w.commonDir ?? `${top}/.git`) : top}\n`)
 }
 
+/** `on` whose `clock.now` answer throws while `fails` says so; the mock clock has no failure option. */
+function failingClock(on: On, fails: () => boolean): On {
+  const register = on as unknown as (...args: unknown[]) => unknown
+  return ((event: string, ...rest: unknown[]) => {
+    if (event !== 'clock.now') return register(event, ...rest)
+    const now = rest.at(-1) as (...args: unknown[]) => unknown
+    return register(event, ...rest.slice(0, -1), (...args: unknown[]) => {
+      if (fails()) throw new Error('the clock is not readable')
+      return now(...args)
+    })
+  }) as unknown as On
+}
+
 function world(on: On, files: Record<string, string> = {}): World {
-  const clock = mock.clock(on, { now: Date.parse('2026-09-18T12:00:00Z') })
+  const clock = mock.clock(failingClock(on, () => w.clockFails === true), { now: Date.parse('2026-09-18T12:00:00Z') })
   const w: World = { files: new Map(Object.entries(files)), replies: [], prompts: [], logs: [], lines: [], links: [], clock }
   mock.env(on, { HOME: '/Users/u' })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -277,7 +291,8 @@ describe('memory-save', () => {
     w.gitCut = 'aborted: still running after 10000ms'
     await $.session.start(session)
     expect(await started($, 'startup')).toEqual({})
-    await w.clock.settle()
+    await w.clock.advance(1000)
+    expect(w.lines[0]).toStartWith('error: memory not loaded: ')
     await spoken($)
     await settled(w, 1)
     expect(w.prompts).toEqual([])
@@ -349,6 +364,32 @@ describe('memory-save', () => {
     expect(w.prompts[0]).toContain('MANDATORY SORT')
     expect(w.files.get(FILE)).toContain('## Active Warnings\n\n- New warning.\n\n## Topic Files')
     expect(w.logs[1]).toBe('MEMORY.md: 1 added')
+  })
+
+  test('a line about the file a resume loaded waits until the resumed transcript is on the screen', async ($, on) => {
+    const w = world(on, { [FILE]: '# app\n\n## Overview\n\n- Old fact.\n' })
+    await $.session.start(session)
+    await started($, 'resume')
+    await w.clock.settle()
+    // A line written in the hook, or right after it, goes with the transcript the person left.
+    expect(w.logs).toEqual([])
+    await w.clock.advance(1000)
+    expect(w.logs).toEqual(['MEMORY.md: put into the four sections (old copy: MEMORY.pre-migration.md)'])
+  })
+
+  test('a save whose state cannot be written says so, and the next one runs', async ($, on) => {
+    const w = world(on, { [FILE]: OLD })
+    await $.session.start(session)
+    w.clockFails = true
+    await spoken($)
+    await w.clock.settle()
+    expect(w.logs).toHaveLength(1)
+    expect(w.logs[0]).toStartWith('error: ')
+    w.clockFails = false
+    w.replies.push('{"ops":[{"op":"add","section":"CRITICAL RULES","text":"- Rule."}]}')
+    await spoken($)
+    await settled(w, 1)
+    expect(w.files.get(FILE)).toContain('- Rule.')
   })
 
   test('appends to a topic file and lists it', async ($, on) => {
