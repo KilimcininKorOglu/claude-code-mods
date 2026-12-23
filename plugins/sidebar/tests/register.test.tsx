@@ -29,11 +29,11 @@ const LINE = (consumer: string, title: string, at: number) =>
   JSON.stringify({ at, consumer, key: 'note', title, lines: [{ text: 'a finding', kind: 'error' }] })
 
 /** The store as a record the test can read back, the panes the plugin opened, the open arguments, the commands the mod ran, and the log files. */
-type World = { store: Record<string, unknown>; panes: UiPane[]; opens: unknown[]; commands: string[]; files: Map<string, string>; tools: string[]; cwd: string; heard: string[]; locked: Set<string>; clock: ReturnType<typeof mock.clock>; hasRoom: boolean }
+type World = { store: Record<string, unknown>; panes: UiPane[]; opens: unknown[]; commands: string[]; files: Map<string, string>; tools: string[]; cwd: string; heard: string[]; locked: Set<string>; clock: ReturnType<typeof mock.clock>; hasRoom: boolean; settings: Record<string, unknown> }
 
 function world(on: On, store: Record<string, unknown> = {}, files: Map<string, string> = new Map()): World {
   const now = Date.parse('2026-09-20T10:00:00Z')
-  const w: World = { store, panes: [], opens: [], commands: [], files, tools: [], cwd: ROOT, heard: [], locked: new Set(), clock: mock.clock(on, { now }), hasRoom: true }
+  const w: World = { store, panes: [], opens: [], commands: [], files, tools: [], cwd: ROOT, heard: [], locked: new Set(), clock: mock.clock(on, { now }), hasRoom: true, settings: {} }
   on('command.run', async (_, e, next) => {
     if (e.command !== 'tui') return next(e)
     w.commands.push(`${e.command}${e.args === undefined ? '' : ` ${e.args}`}`)
@@ -62,6 +62,7 @@ function world(on: On, store: Record<string, unknown> = {}, files: Map<string, s
   on('store.get', (_, e) => ({ value: w.store[e.key] }))
   on('store.set', (_, e) => { w.store[e.key] = e.value; return { value: undefined } })
   on('store.delete', (_, e) => { delete w.store[e.key]; return { value: undefined } })
+  on('settings.read', () => ({ value: w.settings }))
   on('ui.panes', () => ({ value: w.panes }))
   on('ui.open', (_, e) => {
     w.opens.push(e)
@@ -293,6 +294,30 @@ describe('sidebar', () => {
     await $.command.run(run(''))
     expect((await $.command.run(run('status'))).text).toBe('off')
     expect(w.store.open).toBe(false)
+    expect(w.panes).toEqual([])
+  })
+
+  test('a session its settings start in fullscreen is not asked to switch, and neither is one the person opens the pane in', async ($, on) => {
+    const w = world(on, { open: true })
+    w.settings = { tui: 'fullscreen' }
+    await started($)
+    await $.command.run(run('off'))
+    expect((await $.command.run(run('on'))).text).toContain('is open')
+    expect((await $.command.run({ ...run('on'), presentation: { isFullscreen: true, columns: 109 } })).text).toContain('once the terminal is 110 columns wide')
+    await w.clock.settle()
+    expect(w.commands).toEqual([])
+    expect(w.heard).toEqual([])
+  })
+
+  test('the pane opened on the main screen closes and asks for the fullscreen layout once', async ($, on) => {
+    const w = world(on)
+    on('ui.render', ($, e) => { const { Box } = $.ui.resolve(e); return <Box /> })
+    await started($)
+    const answer = await $.command.run({ ...run('on'), presentation: { isFullscreen: false, columns: 160 } })
+    expect(answer.text).toContain('once the session is in the fullscreen layout')
+    await $.ui.mount({ plugin: 'sidebar', surface: 'terminal', component: 'Pane', requestId: PANE_ID, viewport: { columns: 160, rows: 40, isFullscreen: false }, props: { ...PANE, placement: 'inline' } })
+    await w.clock.settle()
+    expect(w.commands).toEqual(['tui fullscreen'])
     expect(w.panes).toEqual([])
   })
 

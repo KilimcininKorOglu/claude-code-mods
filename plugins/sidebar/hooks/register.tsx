@@ -11,6 +11,9 @@ const PANE_TITLE = 'Sidebar'
 
 const OPEN_KEY = 'open'
 
+/** The terminal width from which the engine seats a pane beside the transcript. */
+const DOCK_COLUMNS = 110
+
 const USAGE = 'expects nothing (open or close), on, off, status, log or snapshot'
 
 /** The tool the model reads the pane through, listed from the session's start. */
@@ -49,6 +52,8 @@ export type State = {
   open: boolean
   /** Whether this session wants the pane; one wanted and not `open` waits, undrawn, for a wider terminal. */
   wanted: boolean
+  /** Whether the engine was asked for the fullscreen layout. */
+  asked: boolean
   /** The ids written since the pane was last drawn. */
   undrawn: Set<string>
   message?: Answer
@@ -61,7 +66,7 @@ export type State = {
 }
 
 export function emptyState(): State {
-  return { board: new Map(), stream: [], skip: 0, written: 0, open: false, wanted: false, undrawn: new Set(), told: new Set(), dir: '', root: '', project: '' }
+  return { board: new Map(), stream: [], skip: 0, written: 0, open: false, wanted: false, asked: false, undrawn: new Set(), told: new Set(), dir: '', root: '', project: '' }
 }
 
 /** Takes down every section and stream entry, because a closed sidebar keeps nothing. */
@@ -136,18 +141,23 @@ async function takeSections($: EngineInterface, state: State): Promise<void> {
 
 /**
  * Runs the engine's `/tui fullscreen`, because only the fullscreen layout seats panes beside the
- * transcript and the pane is a sidebar or nothing. A session already fullscreen answers "already
- * using", and one whose launch flags forbid the switch refuses; either way the pane's own stand-down
- * keeps the rule, so a refusal here must not stop the pane from opening.
+ * transcript and the pane is a sidebar or nothing. The engine starts the session again in that layout, or
+ * says in the transcript why it cannot; it is asked once, and again when the person asks for the pane.
  */
-async function switchToFullscreen($: EngineInterface): Promise<void> {
+async function switchToFullscreen($: EngineInterface, state: State): Promise<void> {
+  if (state.asked) return
+  state.asked = true
   try {
     await $.command.run({ command: 'tui', args: 'fullscreen' })
   } catch (err) {
-    // The switch is an aid, not a requirement; the pane's own stand-down holds the rule. The
-    // failure still shows, because a swallowed error reads as the switch having worked.
-    $.ui.log(`fullscreen switch failed: ${err instanceof Error ? err.message : String(err)}`)
+    // The pane's own stand-down holds the rule without the switch.
+    $.ui.log(`fullscreen switch failed: ${errorText(err)}`)
   }
+}
+
+/** Whether the person's settings start every session in the fullscreen layout, so nothing is left to switch. */
+async function startsFullscreen($: EngineInterface): Promise<boolean> {
+  return (await $.settings.read()).tui === 'fullscreen'
 }
 
 /**
@@ -195,14 +205,16 @@ function standDown($: EngineInterface, state: State, isFullscreen: boolean): voi
 
 /**
  * Closes the pane that stood above the prompt. In the fullscreen layout the terminal is only too narrow, so
- * the pane opens again unasked: the engine keeps it undrawn until the terminal is wide enough.
+ * the pane opens again unasked: the engine keeps it undrawn until the terminal is wide enough. On the main
+ * screen no width seats it, so the session is asked to switch.
  */
 async function unseat($: EngineInterface, state: State, isFullscreen: boolean): Promise<void> {
   try {
     await $.ui.close({ id: PANE_ID })
     if (!state.wanted) return
-    if (isFullscreen) await showPane($, state)
-    else dismiss(state)
+    if (isFullscreen) return await showPane($, state)
+    dismiss(state)
+    await switchToFullscreen($, state)
   } catch (err) {
     report($, state, 'the pane did not leave the prompt', err)
   }
@@ -219,16 +231,25 @@ async function closePane($: EngineInterface, state: State): Promise<void> {
   if ((await $.ui.panes()).some(p => p.id === PANE_ID)) await $.ui.close({ id: PANE_ID })
 }
 
+/** What the terminal shows the person who ran the command. */
+type Screen = { isFullscreen: boolean; columns: number }
+
+/** Where the pane the person asked for stands now, or what it waits for. */
+function openedText(screen: Screen): string {
+  if (!screen.isFullscreen) return 'on: the sidebar opens beside the transcript once the session is in the fullscreen layout'
+  if (screen.columns < DOCK_COLUMNS) return `on: the sidebar opens once the terminal is ${DOCK_COLUMNS} columns wide`
+  return 'on: the sidebar is open and every mod may write into it'
+}
+
 /** Turns the sidebar on or off and keeps the choice for the next session. */
-async function setOpen($: EngineInterface, state: State, open: boolean): Promise<string> {
+async function setOpen($: EngineInterface, state: State, open: boolean, screen: Screen): Promise<string> {
   await $.store.set(OPEN_KEY, open)
   if (open) {
-    // The switch runs on its own timer: a command.run issued from inside a command.run dispatch
-    // does not reach the engine, and the switch may restart the session, which must not happen
-    // while this hook is still running.
-    $.clock.after(0, () => void switchToFullscreen($))
+    // The first drawing of the pane tells where it was seated; on the main screen it asks for the switch,
+    // from a timer, because a command.run from inside a command.run hook does not reach the engine.
+    state.asked = false
     await openPane($, state)
-    return 'on: the sidebar is open and every mod may write into it'
+    return openedText(screen)
   }
   await closePane($, state)
   return 'off: the sidebar is closed and each mod shows its own lines again'
@@ -313,13 +334,13 @@ function statusText(state: State): string {
   return state.wanted ? 'on, but the terminal is too narrow for it, so each mod shows its own lines until it is wider' : 'off'
 }
 
-async function runCommand($: EngineInterface, state: State, args: string): Promise<string> {
+async function runCommand($: EngineInterface, state: State, args: string, screen: Screen): Promise<string> {
   const word = args.trim()
-  if (word === 'on' || word === 'off') return setOpen($, state, word === 'on')
+  if (word === 'on' || word === 'off') return setOpen($, state, word === 'on', screen)
   if (word === 'log') return logText($, state)
   if (word === 'snapshot') return snapshotOf(state)
   if (word === 'status') return statusText(state)
-  return word === '' ? setOpen($, state, !state.wanted) : USAGE
+  return word === '' ? setOpen($, state, !state.wanted, screen) : USAGE
 }
 
 /**
@@ -530,7 +551,7 @@ export const register: Register = on => {
     // Declared once at the start, so the tool list the prompt cache holds does not change mid-session.
     await $.tool.register({ name: READ_TOOL, description: READ_DESCRIPTION, inputSchema: READ_SCHEMA })
     if (open) {
-      await switchToFullscreen($)
+      if (state.open && !(await startsFullscreen($))) await switchToFullscreen($, state)
       await openPane($, state)
     }
     return r
@@ -542,7 +563,7 @@ export const register: Register = on => {
   on('tool.call', { tool: /^mcp__sidebar__read$/ }, async () => ({ result: snapshotOf(state) }))
 
   // The engine prints the plugin name in front of command text and log lines, so the texts do not repeat it.
-  on('command.run', { command: 'sidebar' }, async ($, e) => ({ text: await runCommand($, state, String(e.args ?? '')) }))
+  on('command.run', { command: 'sidebar' }, async ($, e) => ({ text: await runCommand($, state, String(e.args ?? ''), e.presentation) }))
 
   on('ui.render', { component: 'Pane' }, async ($, e, next) => {
     if (e.requestId !== PANE_ID) return next(e)
