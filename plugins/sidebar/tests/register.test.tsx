@@ -29,10 +29,10 @@ const LINE = (consumer: string, title: string, at: number) =>
   JSON.stringify({ at, consumer, key: 'note', title, lines: [{ text: 'a finding', kind: 'error' }] })
 
 /** The store as a record the test can read back, the panes the plugin opened, the open arguments, the commands the mod ran, and the log files. */
-type World = { store: Record<string, unknown>; panes: UiPane[]; opens: unknown[]; commands: string[]; files: Map<string, string>; now: number; tools: string[]; cwd: string }
+type World = { store: Record<string, unknown>; panes: UiPane[]; opens: unknown[]; commands: string[]; files: Map<string, string>; now: number; tools: string[]; cwd: string; heard: string[]; locked: Set<string> }
 
 function world(on: On, store: Record<string, unknown> = {}, files: Map<string, string> = new Map()): World {
-  const w: World = { store, panes: [], opens: [], commands: [], files, now: Date.parse('2026-09-20T10:00:00Z'), tools: [], cwd: ROOT }
+  const w: World = { store, panes: [], opens: [], commands: [], files, now: Date.parse('2026-09-20T10:00:00Z'), tools: [], cwd: ROOT, heard: [], locked: new Set() }
   on('command.run', async (_, e, next) => {
     if (e.command !== 'tui') return next(e)
     w.commands.push(`${e.command}${e.args === undefined ? '' : ` ${e.args}`}`)
@@ -45,8 +45,10 @@ function world(on: On, store: Record<string, unknown> = {}, files: Map<string, s
   on('session.cwd', () => ({ value: w.cwd }))
   // The directory the session started in, which a Bash cd does not move.
   on('session.root', () => ({ value: ROOT }))
+  on('ui.log', (_, e) => { w.heard.push(e.text); return { value: undefined } })
+  on('fs.exists', (_, e) => ({ value: [...w.files.keys()].some(p => p === e.path || p.startsWith(`${e.path}/`)) }))
   on('fs.read', (_, e) => {
-    const text = w.files.get(e.path)
+    const text = w.locked.has(e.path) ? undefined : w.files.get(e.path)
     if (text === undefined) throw new Error(`ENOENT ${e.path}`)
     return { value: text }
   })
@@ -113,10 +115,8 @@ describe('sidebar', () => {
 
   test('a plugin loaded after the sidebar finds it open during its own session start', { plugins: [LATER] }, async ($, on) => {
     const w = world(on, { open: true })
-    const heard: string[] = []
-    on('ui.log', (_, e) => { heard.push(e.text); return { value: undefined } })
     await started($)
-    expect(heard).toEqual(['on, 0 section(s), 0 in the stream'])
+    expect(w.heard).toEqual(['on, 0 section(s), 0 in the stream'])
     expect(w.panes.map(p => p.id)).toEqual([PANE_ID])
   })
 
@@ -153,6 +153,18 @@ describe('sidebar', () => {
     const pane = await $.ui.mount({ plugin: 'sidebar', surface: 'terminal', component: 'Pane', requestId: PANE_ID, props: PANE })
     // The restored entry keeps the day and time it was first written, not this session's.
     expect(await pane.find({ text: 'edit-loop: yesterday (19.09 13:00)' })).toBeDefined()
+  })
+
+  test('a log that cannot be read is told once, the pane opens without it, and the log command says why', async ($, on) => {
+    const w = world(on, { open: true }, new Map([[`${LOG_DIR}/app-2026-09-20.log`, `${LINE('env-sync', 'today', NOW)}\n`]]))
+    w.locked.add(`${LOG_DIR}/app-2026-09-20.log`)
+    await started($)
+    expect(w.heard).toEqual([expect.stringContaining('the log was not read back: ')])
+    expect((await $.command.run(run('status'))).text).toBe('on, 0 section(s), 0 in the stream')
+    expect((await $.command.run(run('log'))).text).toContain(`${LOG_DIR}/app-2026-09-20.log was not read: `)
+    await $.command.run(run('off'))
+    await $.command.run(run('on'))
+    expect(w.heard).toHaveLength(1)
   })
 
   test("a restore leaves alone the log of a project whose name starts with this one's", async ($, on) => {

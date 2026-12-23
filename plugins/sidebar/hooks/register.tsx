@@ -50,12 +50,14 @@ export type State = {
   open: boolean
   docked?: boolean
   message?: Answer
+  /** The side steps whose failure was already told in this session. */
+  told: Set<string>
   dir: string
   project: string
 }
 
-function emptyState(): State {
-  return { board: new Map(), stream: [], skip: 0, written: 0, open: false, dir: '', project: '' }
+export function emptyState(): State {
+  return { board: new Map(), stream: [], skip: 0, written: 0, open: false, told: new Set(), dir: '', project: '' }
 }
 
 /** Takes down every section and stream entry, because a closed sidebar keeps nothing. */
@@ -84,6 +86,19 @@ function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
+/** The line that tells a failed side step, or undefined when this session already told that step. */
+function failureLine(state: State, what: string, err: unknown): string | undefined {
+  if (state.told.has(what)) return undefined
+  state.told.add(what)
+  return `${what}: ${errorText(err)}`
+}
+
+/** Tells a failed side step once a session; the pane goes on without it. */
+function report($: EngineInterface, state: State, what: string, err: unknown): void {
+  const line = failureLine(state, what, err)
+  if (line !== undefined) $.ui.log(line)
+}
+
 /** Runs the slash command a button names, as the person would. */
 async function pressButton($: EngineInterface, state: State, command: string, args: string | undefined): Promise<void> {
   try {
@@ -106,7 +121,11 @@ async function openPane($: EngineInterface, state: State): Promise<void> {
  */
 async function takeSections($: EngineInterface, state: State): Promise<void> {
   state.open = true
-  await restoreLog($, state)
+  try {
+    await restoreLog($, state)
+  } catch (err) {
+    report($, state, 'the log was not read back', err)
+  }
 }
 
 /**
@@ -168,25 +187,16 @@ async function openLog($: EngineInterface, state: State): Promise<void> {
   state.project = projectOf(await $.session.root())
 }
 
-/** A file's text, or an empty string when it is missing or unreadable. */
-async function readOrEmpty($: EngineInterface, path: string): Promise<string> {
-  try {
-    return String(await $.fs.read(path))
-  } catch {
-    // The file is not written yet, or the person removed it.
-    return ''
-  }
+/** A log file's text, empty when nothing was written that day. */
+async function readLogFile($: EngineInterface, path: string): Promise<string> {
+  return (await $.fs.exists(path)) ? String(await $.fs.read(path)) : ''
 }
 
 /** This project's log files, newest day first. */
 async function logFiles($: EngineInterface, state: State, project: string): Promise<string[]> {
-  try {
-    const names = (await $.fs.list(state.dir)).filter(e => e.kind === 'file' && isLogOf(project, e.name)).map(e => e.name)
-    return names.sort().reverse()
-  } catch {
-    // No log directory yet.
-    return []
-  }
+  if (!(await $.fs.exists(state.dir))) return []
+  const names = (await $.fs.list(state.dir)).filter(e => e.kind === 'file' && isLogOf(project, e.name)).map(e => e.name)
+  return names.sort().reverse()
 }
 
 /**
@@ -201,7 +211,7 @@ async function restoreLog($: EngineInterface, state: State): Promise<void> {
   let text = ''
   let found: Logged[] = []
   for (const name of await logFiles($, state, project)) {
-    text = `${await readOrEmpty($, `${state.dir}/${name}`)}\n${text}`
+    text = `${await readLogFile($, `${state.dir}/${name}`)}\n${text}`
     found = readLive(text)
     if (found.length >= LOG_RESTORE) break
   }
@@ -234,7 +244,12 @@ function snapshotOf(state: State): string {
 /** The newest entries of this project's log of today, or why there is no log. */
 async function logText($: EngineInterface, state: State): Promise<string> {
   const file = logFileAt(state.dir, state.project, await $.clock.now())
-  return file === '' ? 'no log file: HOME was not read' : tailText(file, readLog(await readOrEmpty($, file)))
+  if (file === '') return 'no log file: HOME was not read'
+  try {
+    return tailText(file, readLog(await readLogFile($, file)))
+  } catch (err) {
+    return `${file} was not read: ${errorText(err)}`
+  }
 }
 
 async function runCommand($: EngineInterface, state: State, args: string): Promise<string> {
@@ -388,15 +403,19 @@ export const register: Register = on => {
 
   on('engine.create', async (_, e, next) => {
     const below = await next(e)
+    const tell = (what: string, err: unknown): void => {
+      const line = failureLine(state, what, err)
+      if (line !== undefined) below.ui.log(line)
+    }
     /**
      * Writes one line to this project's log of today: a stream entry a later session takes back, or a
      * clear. The file is read again first, so the lines another session of the project wrote stay; a
      * file that is there and cannot be read is not written over.
      */
     const log = async (line: string): Promise<void> => {
-      const file = logFileAt(state.dir, state.project, await below.clock.now())
-      if (file === '') return
       try {
+        const file = logFileAt(state.dir, state.project, await below.clock.now())
+        if (file === '') return
         // Each call is spelled at its own site, because the engine refuses a noun of $ passed as a value.
         const disk = {
           version: async (path: string) => ((await below.fs.exists(path)) ? ((await below.fs.stat(path)).version ?? 0) : 0),
@@ -404,8 +423,9 @@ export const register: Register = on => {
           write: async (path: string, text: string, version: number) => (await below.fs.write(path, text, { ifVersion: version })).isSet,
         }
         await appendLog(disk, file, line)
-      } catch {
-        // The log is a convenience; a write that fails must not break the pane.
+      } catch (err) {
+        // The entry is drawn all the same; only a later session misses it.
+        tell('an entry was not written to the log', err)
       }
     }
     /** Whether this project's log still holds up an entry of the section id; the days before today are read once a day. */
@@ -415,7 +435,12 @@ export const register: Register = on => {
         exists: (path: string) => below.fs.exists(path),
         read: async (path: string) => String(await below.fs.read(path)),
       }
-      return isLiveInLog({ fs, dir: state.dir, project: state.project, at: await below.clock.now(), cache: liveCache }, id)
+      try {
+        return await isLiveInLog({ fs, dir: state.dir, project: state.project, at: await below.clock.now(), cache: liveCache }, id)
+      } catch (err) {
+        tell('the log was not read for a closed entry', err)
+        return false
+      }
     }
     return { ...below, sidebar: createSidebar(() => below.ui.invalidate('ui.render'), () => below.clock.now(), log, state, isLive) }
   })

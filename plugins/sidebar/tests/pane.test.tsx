@@ -1,7 +1,7 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 import type { SidebarSection } from '../types/index.d'
 
-import { createSidebar, paneTree, type State } from '../hooks/register'
+import { createSidebar, emptyState, paneTree, type State } from '../hooks/register'
 
 tier('user')
 
@@ -22,7 +22,7 @@ function buttonsOf(node: unknown): Node[] {
 
 /** The pane tree of an open sidebar holding the given sections, drawn with stand-in element names. */
 async function drawnWith(sections: SidebarSection[]): Promise<Node[]> {
-  const state: State = { board: new Map(), stream: [], skip: 0, written: 0, open: true, dir: '', project: '' }
+  const state: State = { ...emptyState(), open: true }
   const bar = createSidebar(() => undefined, async () => AT, async () => undefined, state, async () => false)
   for (const one of sections) await bar.set(one)
   return buttonsOf(paneTree({ Box: 'Box', Button: 'Button', Text: 'Text' } as never, state, 60, 40, () => undefined))
@@ -40,7 +40,7 @@ describe('pane headings', () => {
   // The engine's types mark `bold` deprecated and read `bold: true` as `weight: 'semibold'`, so the
   // heading asks for that weight itself and keeps the look it had.
   test('a section heading is drawn semibold through weight, not through the deprecated bold', async () => {
-    const state: State = { board: new Map(), stream: [], skip: 0, written: 0, open: true, dir: '', project: '' }
+    const state: State = { ...emptyState(), open: true }
     const bar = createSidebar(() => undefined, async () => AT, async () => undefined, state, async () => false)
     await bar.set(section({ title: 'tasks' }))
     const tree = paneTree({ Box: 'Box', Button: 'Button', Text: 'Text' } as never, state, 60, 40, () => undefined)
@@ -54,7 +54,7 @@ describe('pane headings', () => {
 describe('the answer of a button', () => {
   test("a command's answer that holds an escape sequence is drawn without it", () => {
     for (const failed of [true, false]) {
-      const state: State = { board: new Map(), stream: [], skip: 0, written: 0, open: true, dir: '', project: '', message: { command: 'x', text: 'a \u001b[31mred\u001b[0m\u0007 word', failed } }
+      const state: State = { ...emptyState(), open: true, message: { command: 'x', text: 'a \u001b[31mred\u001b[0m\u0007 word', failed } }
       const tree = JSON.stringify(paneTree({ Box: 'Box', Button: 'Button', Text: 'Text' } as never, state, 60, 40, () => undefined))
       expect(tree).toContain('a red  word')
       expect(tree).not.toContain('\\u00')

@@ -2,7 +2,7 @@ import { describe, expect, test, tier } from 'claude-code/testing'
 import type { SidebarSection } from '../types/index.d'
 
 import { appendLog, isLiveInLog, liveIdsOf, type LiveCache, type LogDir, type LogFs, clearLineOf, cut, dayOf, DIVIDER_ID, dividerText, drawn, dropConsumers, dropTurn, headText, offConsumers, wrapped, MAX_WRAP_ROWS, isLogOf, logFileAt, logKept, logLineOf, logName, projectOf, readLive, readLog, tailText, MAX_BOARD_LINES, MAX_BUTTONS, MAX_SECTION_LINES, MAX_STREAM, MAX_STREAM_PER_CONSUMER, ordered, pushed, readSection, scrolledTo, snapshotText, SNAPSHOT_COLUMNS, EMPTY_TEXT, stamp, type Board, type Kept } from '../hooks/board'
-import { createSidebar, type State } from '../hooks/register'
+import { createSidebar, emptyState, type State } from '../hooks/register'
 
 tier('user')
 
@@ -457,7 +457,7 @@ describe('the log', () => {
 })
 
 describe('$.sidebar', () => {
-  const stateOf = (open: boolean): State => ({ board: new Map(), stream: [], skip: 0, written: 0, open, dir: '', project: '' })
+  const stateOf = (open: boolean): State => ({ ...emptyState(), open })
   /** A log that holds nothing up, for a test whose clears are of entries this window holds or of none at all. */
   const NOT_LIVE = async (): Promise<boolean> => false
 
@@ -714,7 +714,7 @@ describe('the question to the log', () => {
   test('a key cleared twice with the pane closed writes one cleared line, and the next pane open brings no entry of it back', async () => {
     const day1 = logName('app', D1)
     const disk = diskOf({ [day1]: `${entry(D1)}\n` })
-    const state: State = { board: new Map(), stream: [], skip: 0, written: 0, open: false, dir: DIR, project: 'app' }
+    const state: State = { ...emptyState(), dir: DIR, project: 'app' }
     const log = (line: string): Promise<void> => appendLog(disk.fs, `${DIR}/${day1}`, line)
     const bar = createSidebar(() => {}, async () => D1, log, state, askOf(disk, D1, {}))
     await bar.clear({ consumer: 'commit-cadence', key: 'dirty-2' })
