@@ -32,17 +32,23 @@ export function configDirOf(configDir: string | undefined, home: string | undefi
   return home !== undefined && home !== '' ? `${home}/.claude` : ''
 }
 
-/** One plugin: where it comes from, the version installed, and the version its clone offers. */
-export type Mod = { name: string; marketplace: string; installed: string; offered: string }
+/**
+ * One plugin: where it comes from, the version installed, and the version its clone offers. `scope` is
+ * there only when the update command has to name it.
+ */
+export type Mod = { name: string; marketplace: string; installed: string; offered: string; scope?: string }
 
 /** One plugin as the install record names it, before its clone was read. */
-export type Installed = { name: string; marketplace: string; version: string }
+export type Installed = { name: string; marketplace: string; version: string; scope?: string }
 
 /**
  * One record `installed_plugins.json` keeps per `<plugin>@<marketplace>` and scope. A project or local
  * install names its project in `projectPath`; a user install names none.
  */
-type Entry = { version?: unknown; projectPath?: unknown }
+type Entry = { scope?: unknown; version?: unknown; projectPath?: unknown }
+
+/** The scopes `claude plugin update --scope` takes; the record's own word reaches a command the person copies. */
+const SCOPES: ReadonlySet<unknown> = new Set(['user', 'project', 'local', 'managed'])
 
 /** Whether a record is in force for a session started in `cwd`: a user install, or one of its project. */
 function appliesTo(entry: Entry, cwd: string): boolean {
@@ -52,14 +58,17 @@ function appliesTo(entry: Entry, cwd: string): boolean {
 
 /**
  * The oldest version among the records in force for this session, so an old install is reported even when
- * another scope of the same plugin is up to date. A record of another project is not read.
+ * another scope of the same plugin is up to date. A record of another project is not read. A plugin with
+ * several records carries the scope of the one reported: without `--scope` the command picks a record by
+ * the directory it runs in, and updates another one than the row names.
  */
-function versionIn(records: readonly Entry[], cwd: string): string | undefined {
-  let oldest: string | undefined
+function oldestOf(records: readonly Entry[], cwd: string): { version: string; scope?: string } | undefined {
+  let oldest: { version: string; scope?: string } | undefined
   for (const entry of records) {
     // A version laced with other characters is skipped, so it reaches neither the displayed line nor the comparison.
     if (!appliesTo(entry, cwd) || typeof entry.version !== 'string' || !isSafeVersion(entry.version)) continue
-    if (oldest === undefined || isNewer(oldest, entry.version)) oldest = entry.version
+    if (oldest !== undefined && !isNewer(oldest.version, entry.version)) continue
+    oldest = { version: entry.version, ...(records.length > 1 && SCOPES.has(entry.scope) ? { scope: String(entry.scope) } : {}) }
   }
   return oldest
 }
@@ -73,10 +82,10 @@ function rowOf(id: string, records: Entry[], cwd: string): Installed | undefined
   const segments = id.split('@')
   if (segments.length !== 2) return undefined
   const [name, marketplace] = segments
-  const version = versionIn(records, cwd)
-  if (name === undefined || marketplace === undefined || version === undefined) return undefined
+  const oldest = oldestOf(records, cwd)
+  if (name === undefined || marketplace === undefined || oldest === undefined) return undefined
   if (!isSafeName(name) || !isSafeName(marketplace)) return undefined
-  return { name, marketplace, version }
+  return { name, marketplace, ...oldest }
 }
 
 /**
@@ -170,7 +179,7 @@ export function rowText(mod: Mod): string {
  * `claude plugin update` takes one name: of several it updates the first, ignores the rest and exits 0.
  */
 export function fixText(mods: readonly Mod[]): string {
-  return mods.map(m => `claude plugin update ${m.name}@${m.marketplace}`).join('; ')
+  return mods.map(m => `claude plugin update ${m.name}@${m.marketplace}${m.scope === undefined ? '' : ` --scope ${m.scope}`}`).join('; ')
 }
 
 /** How the sidebar colours a line or a part of one. */

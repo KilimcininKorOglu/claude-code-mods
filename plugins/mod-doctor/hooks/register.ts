@@ -102,7 +102,7 @@ async function measure($: EngineInterface, state: State): Promise<Mod[] | undefi
 
 /** What was reported last, so the same finding is not written to the transcript twice. */
 function signOf(state: State): string {
-  return state.behind.map(m => `${m.name}@${m.marketplace}:${m.offered}`).join(',')
+  return JSON.stringify(state.behind)
 }
 
 /**

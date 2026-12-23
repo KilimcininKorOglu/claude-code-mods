@@ -275,6 +275,28 @@ describe('mod-doctor', () => {
     expect(w.logs).toEqual(['2 plugin(s) are behind their clone: cache-warm 0.4.0 → 0.5.0, sidebar 0.4.1 → 0.5.0'])
   })
 
+  test('the command names the scope of the install it must reach when the plugin has more than one', async ($, on) => {
+    const w = world(on, JSON.stringify({
+      plugins: {
+        // Without --scope the command updates the project's install here, and the user one stays behind.
+        'sidebar@kilimcininkoroglu-mods': [{ scope: 'user', version: '0.4.1' }, { scope: 'project', version: '0.5.0', projectPath: '/work' }],
+        'turkish-native@turkish-native': [{ scope: 'user', version: '1.0.0' }],
+        // A scope the command does not take never reaches the line the person copies.
+        'cache-warm@kilimcininkoroglu-mods': [{ scope: 'user; rm -rf x', version: '0.4.0' }, { scope: 'project', version: '0.5.0', projectPath: '/work' }],
+      },
+    }))
+    await started($)
+    const text = (await $.command.run(run(''))).text
+    expect(text).toContain('claude plugin update sidebar@kilimcininkoroglu-mods --scope user;')
+    expect(text).toMatch(/; claude plugin update turkish-native@turkish-native$/)
+    expect(text).not.toContain('rm -rf')
+    // The user install was updated and the project's one fell behind: another finding, so it is said again.
+    expect(w.logs).toHaveLength(1)
+    w.record = w.record.replace('"scope":"user","version":"0.4.1"', '"scope":"user","version":"0.5.0"').replace('"scope":"project","version":"0.5.0"', '"scope":"project","version":"0.4.1"')
+    await $.turn.complete(turn())
+    expect(w.logs).toHaveLength(2)
+  })
+
   test("a reload after a cd still reads this project's record, the one of the directory the session started in", async ($, on) => {
     const w = world(on, JSON.stringify({
       plugins: {
