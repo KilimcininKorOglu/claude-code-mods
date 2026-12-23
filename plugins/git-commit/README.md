@@ -101,14 +101,13 @@ Reach L2, it runs git, `cp` and `rm`.
 - The mod measures before the command runs. A file that the command itself creates, moves or changes before its `git add` is not there yet, or still holds its old text. When the replay of the `git add` fails, the model reads a note; when only the text is old, nothing says so.
 - An index change that cannot be repeated on the copy alone (`git stash`, `git mv`, `git reset <commit>`, `git merge --no-commit` and the like, a patch the command itself writes) is not replayed. The model reads a note that the commit after it was not measured.
 - For an `--amend` the mod measures what the command adds to the last commit, not what that commit already holds.
-- A commit that git makes itself, through `git merge`, `git cherry-pick`, `git revert` or `git rebase`, is not measured.
+- A `--continue` of `git rebase`, `git merge`, `git cherry-pick`, `git revert` or `git am` commits the index, so the mod checks it for secrets and ignored paths. It needs no opened skill, and its message, size and spread are not checked. The commits these commands make without stopping are not measured; for a `git merge` only skipped hooks are checked.
 - A `.pem` file passes when it holds only whole `BEGIN CERTIFICATE` blocks, empty lines and `#` lines. One that also holds other text, such as the readable form of a certificate, is stopped.
 - The push and branch checks search your last prompt for a word. `push etme` ("do not push") reads as a request for a push.
 - A message that the shell builds when the command runs (`$VAR`, backticks, a `$(...)` other than `cat <<'EOF'`) is not checked; the model reads a note instead.
 - The style rules follow the last 20 subjects. Where fewer than 3 exist or fewer than half are conventional, only the length, period and signature rules apply.
 - The secret check matches file names and added lines with regular expressions. A key of another shape is not seen.
 - The mood check reads the ending of the first word, not its grammar.
-- A `git merge` is checked only for skipped hooks.
 - The `deny` mode has no bypass. When a hard rule cannot be met, you turn the gate off with `/git-commit mode note`.
 
 ## Development

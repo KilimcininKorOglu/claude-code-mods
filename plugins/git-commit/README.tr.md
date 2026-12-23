@@ -126,14 +126,13 @@ Reach L2: mod git, `cp` ve `rm` çalıştırır.
 - Mod, komut çalışmadan önce ölçer. Komutun kendi `git add` çağrısından önce oluşturduğu, taşıdığı ya da değiştirdiği bir dosya o sırada henüz yoktur ya da eski metnini taşır. `git add` yeniden çalıştırılamazsa model bir not okur. Sadece metin eskiyse bunu söyleyen bir not yazılmaz.
 - Sadece kopya üzerinde tekrarlanamayan bir index değişikliği (`git stash`, `git mv`, `git reset <commit>`, `git merge --no-commit` ve benzerleri, komutun kendi yazdığı bir patch) yeniden çalıştırılmaz. Model, sonraki commit'in ölçülmediğini söyleyen bir not okur.
 - `--amend` için mod, komutun son commit'e eklediklerini ölçer. O commit'te zaten bulunanları ölçmez.
-- Git'in kendisinin yaptığı bir commit (`git merge`, `git cherry-pick`, `git revert` ya da `git rebase` ile) ölçülmez.
+- `git rebase`, `git merge`, `git cherry-pick`, `git revert` ya da `git am` komutunun `--continue` seçeneği index'i commit eder. Bu yüzden mod, index'te secret ve ignore edilmiş path arar. Bunun için skill'in açık olması gerekmez. Commit'in mesajı, büyüklüğü ve kaç alana dağıldığı kontrol edilmez. Bu komutların durmadan yaptığı commit'ler ölçülmez. `git merge` için sadece atlanan hook'lar kontrol edilir.
 - Bir `.pem` dosyası sadece tam `BEGIN CERTIFICATE` blokları, boş satırlar ve `#` ile başlayan satırlar içeriyorsa geçer. Sertifikanın okunabilir hali gibi başka bir metin de içeren dosya durdurulur.
 - Push ve branch kontrolü, son prompt'unuzda bir kelime arar. "push etme" cümlesi bir push isteği olarak okunur.
 - Shell'in komut çalışırken oluşturduğu bir mesaj (`$VAR`, backtick, `cat <<'EOF'` dışında bir `$(...)`) kontrol edilmez. Model bunun yerine bir not okur.
 - Stil kuralları son 20 subject'e bakar. 3'ten az subject varsa ya da subject'lerin yarısından azı conventional ise sadece uzunluk, nokta ve imza kuralları uygulanır.
 - Secret kontrolü, dosya adlarını ve eklenen satırları regular expression'larla karşılaştırır. Başka biçimdeki bir key fark edilmez.
 - Kip kontrolü, ilk kelimenin dil bilgisine değil, sadece sonuna bakar.
-- `git merge` sadece atlanan hook'lar için kontrol edilir.
 - `deny` modunu atlamanın bir yolu yoktur. Kesin bir kural karşılanamıyorsa gate'i `/git-commit mode note` ile siz kapatırsınız.
 
 ## Geliştirme
