@@ -88,7 +88,7 @@ export type UsageScanner = { rest: string; byId: Map<string, Usage>; noId: Split
 /** A scanner that leaves out the rows written before `since`: a fork's transcript starts with its parent's rows. */
 export const usageScannerOf = (since = 0): UsageScanner => ({ rest: '', byId: new Map(), noId: NO_SPLIT, since })
 
-type UsageRow = { type?: unknown; timestamp?: unknown; message?: { id?: unknown; usage?: unknown } }
+type UsageRow = { type?: unknown; timestamp?: unknown; forkedFrom?: unknown; message?: { id?: unknown; usage?: unknown } }
 
 /** The row a line holds, or undefined for a line that is not JSON (a line cut at the snapshot's end). */
 function rowOf(line: string): UsageRow | undefined {
@@ -99,13 +99,16 @@ function rowOf(line: string): UsageRow | undefined {
   }
 }
 
-/** A model response's id, usage and time, from a transcript line, or undefined for a line of another kind. */
+/** Whether a row is a response of this conversation; a branch marks the rows it copied from its parent. */
+const isOwnResponse = (row: UsageRow | undefined): row is UsageRow => row?.type === 'assistant' && row.forkedFrom === undefined
+
+/** A model response's id, usage and time, from a transcript line that is no branch's copy of its parent's, or undefined for a line of another kind. */
 function responseOf(line: string): { id: unknown; usage: Usage; at: number } | undefined {
   // Parsing every row of a long transcript costs more than it needs: only a response's own row counts.
   if (!line.includes('"usage"') || !line.includes('"assistant"')) return undefined
   const row = rowOf(line)
   const usage = row?.message?.usage
-  if (row?.type !== 'assistant' || typeof usage !== 'object' || usage === null) return undefined
+  if (!isOwnResponse(row) || typeof usage !== 'object' || usage === null) return undefined
   return { id: row.message?.id, usage: usage as Usage, at: Date.parse(String(row.timestamp)) }
 }
 

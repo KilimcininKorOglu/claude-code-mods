@@ -701,6 +701,14 @@ describe('session-watch', () => {
     expect(w.store.totals).toMatchObject({ 's-new': { input: 1000, output: 500, thinking: 12 } })
   })
 
+  test('a resumed branch whose totals left the store reads only its own responses', async ($, on) => {
+    const w = world(on)
+    const copied = JSON.stringify({ ...(JSON.parse(response('msg_1', 100, 200, 30)) as object), forkedFrom: { sessionId: 's-parent', messageUuid: 'u-1' } })
+    w.files.set(MAIN, `${copied}\n${response('msg_2', 3, 40, 12)}\n`)
+    await started($, w)
+    expect(w.store.totals).toMatchObject({ [SID]: { input: 3, output: 40, thinking: 12 } })
+  })
+
   test('a --fork-session start, whose transcript is written at its first request, counts no thinking of its parent', async ($, on) => {
     const w = world(on)
     await started($, w)
