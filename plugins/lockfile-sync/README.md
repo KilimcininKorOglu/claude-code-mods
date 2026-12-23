@@ -2,7 +2,7 @@
 
 ![](.claude-plugin/icon.png)
 
-The model adds a dependency to `package.json`, commits that file alone, and the lockfile stays behind. The next `npm ci` fails in CI, or a teammate installs a different version than the one you tested. This mod tells the model when a commit changes the dependencies of a manifest but not its lockfile. After each `git commit` the model runs, the mod adds the manifests whose lockfile the commit left out to the commit's result. The commit itself is never stopped.
+The model adds a dependency to `package.json`, commits that file alone, and the lockfile stays behind. The next `npm ci` fails in CI, or a teammate installs a different version than the one you tested. This mod tells the model when a commit changes the dependencies of a manifest but not its lockfile. After each `git commit` the model runs, the mod adds the manifests whose lockfile the commit left out to the commit's result. The commit itself runs. Only the optional `deny` mode stops a commit, and only while the lockfile of an earlier commit is behind.
 
 ## What it does
 
@@ -72,19 +72,21 @@ The model adds a dependency to `package.json`, commits that file alone, and the 
 
    Each finding belongs to the repository its commit was made in and is measured there, wherever the shell went since: a `cd` into another repository neither closes it nor measures it there. Its sidebar entry is keyed by that repository too, so two repositories never share one. Every text names the files of the repository the session started in by their bare name, and those of any other repository by their full path (`/Users/you/lib/package-lock.json`), so neither you nor the model installs in the wrong directory.
 
-   A finding is never a remembered answer. Each measure, after every later commit, at the end of each main-loop turn and before a guarded git command in `deny` mode, asks git and the package manager again. It measures what `HEAD` holds, because a push sends `HEAD` and CI installs from it. A pair closes three ways:
+   A finding is never a remembered answer. Each measure, after every later commit, at the end of each main-loop turn and before a guarded git command in `deny` mode, asks git and the package manager again. It measures what `HEAD` holds, because a push sends `HEAD` and CI installs from it. A pair closes four ways:
 
    - a later commit changed the lockfile, and the package manager does not read it as behind;
    - the package manager reads the lockfile as in step with the manifest (the check of step 4);
-   - the check proves nothing and the manifest at `HEAD` has the same dependencies as at the commit that last wrote the lockfile. A commit that reverts the change reads this way. A manifest or a lockfile the project no longer keeps closes its pair too.
+   - the check proves nothing and the manifest at `HEAD` has the same dependencies as at the commit that last wrote the lockfile. A commit that reverts the change reads this way;
+   - the project no longer keeps the manifest or the lockfile.
 
    A fix that is only in the working tree closes nothing. A lockfile that `git status` shows as written, or a dependency change taken back on disk, leaves the pair open and marks it as written but not committed. A lockfile the package manager read as behind stays open until a commit changes it or the manifest.
 
-   The entry is cleared and a green one says which of the three it was. A finding that keeps another pair names the closed pair and the one that still stands:
+   The entry is cleared and a green one says which of the four it was. A finding that keeps another pair names the closed pair and the one that still stands:
 
        lockfile-sync: a later change brought the lockfiles along: package-lock.json
        lockfile-sync: cargo reads Cargo.lock as in step with Cargo.toml
        lockfile-sync: the dependencies match the lockfile again: package.json
+       lockfile-sync: the project no longer keeps package-lock.json
 
    With the sidebar closed the same text is one transcript line. The model reads nothing of this: the finding closed by its own work, so a note would only repeat what it just did.
 

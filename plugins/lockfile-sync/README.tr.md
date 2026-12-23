@@ -2,7 +2,7 @@
 
 ![](.claude-plugin/icon.png)
 
-Model `package.json` dosyasına bir dependency ekler ve sadece bu dosyayı commit eder. Lockfile ise eski hâlinde kalır. Sonraki `npm ci` CI'da başarısız olur ya da bir ekip arkadaşınız sizin denediğinizden farklı bir sürüm yükler. Bu mod, bir commit bir manifest'in dependency'lerini değiştirip lockfile'ını değiştirmediğinde bunu modele söyler. Modelin çalıştırdığı her `git commit` komutundan sonra, commit'in lockfile'ını dışarıda bıraktığı manifest'ler commit'in sonucuna eklenir. Commit'in kendisi hiçbir zaman durdurulmaz.
+Model `package.json` dosyasına bir dependency ekler ve sadece bu dosyayı commit eder. Lockfile ise eski hâlinde kalır. Sonraki `npm ci` CI'da başarısız olur ya da bir ekip arkadaşınız sizin denediğinizden farklı bir sürüm yükler. Bu mod, bir commit bir manifest'in dependency'lerini değiştirip lockfile'ını değiştirmediğinde bunu modele söyler. Modelin çalıştırdığı her `git commit` komutundan sonra, commit'in lockfile'ını dışarıda bıraktığı manifest'ler commit'in sonucuna eklenir. Commit'in kendisi çalışır. Bir commit'i sadece isteğe bağlı `deny` modu durdurur ve bunu sadece önceki bir commit'in lockfile'ı geride kaldığı sürece yapar.
 
 ## Ne yapar
 
@@ -82,19 +82,21 @@ Model `package.json` dosyasına bir dependency ekler ve sadece bu dosyayı commi
 
    Her sorun, commit'inin yapıldığı repository'ye aittir ve shell sonradan nereye giderse gitsin orada ölçülür. Başka bir repository'ye giden bir `cd` sorunu kapatmaz ve onu orada ölçmez. Sorunun sidebar kaydı da bu repository'ye göre key'lenir. Bu yüzden iki repository hiçbir zaman aynı kaydı paylaşmaz. Her metin, session'ın başladığı repository'nin dosyalarını sadece adıyla yazar. Başka bir repository'nin dosyaları tam yoluyla yazılır (`/Users/you/lib/package-lock.json`). Böylece ne siz ne de model yanlış dizinde install çalıştırırsınız.
 
-   Mod sorunu bellekteki eski bir cevaba göre tutmaz. Her ölçüm git'e ve package manager'a yeniden sorar. Ölçüm şu anlarda yapılır: sonraki her commit'ten sonra, her ana loop turn'ünün sonunda ve `deny` modunda korunan bir git komutundan önce. Ölçüm `HEAD`'in içeriğine bakar, çünkü push `HEAD`'i gönderir ve CI ondan install yapar. Bir çift üç yoldan kapanır:
+   Mod sorunu bellekteki eski bir cevaba göre tutmaz. Her ölçüm git'e ve package manager'a yeniden sorar. Ölçüm şu anlarda yapılır: sonraki her commit'ten sonra, her ana loop turn'ünün sonunda ve `deny` modunda korunan bir git komutundan önce. Ölçüm `HEAD`'in içeriğine bakar, çünkü push `HEAD`'i gönderir ve CI ondan install yapar. Bir çift dört yoldan kapanır:
 
    - Sonraki bir commit lockfile'ı değiştirmiştir ve package manager onu geride okumaz.
    - Package manager lockfile'ı manifest ile uyumlu okur (4. adımdaki kontrol).
-   - Kontrol hiçbir şeyi kanıtlamaz ve `HEAD`'deki manifest'in dependency'leri, lockfile'ı en son yazan commit'teki ile aynıdır. Değişikliği geri alan bir commit bu şekilde okunur. Projenin artık tutmadığı bir manifest ya da lockfile da çiftini kapatır.
+   - Kontrol hiçbir şeyi kanıtlamaz ve `HEAD`'deki manifest'in dependency'leri, lockfile'ı en son yazan commit'teki ile aynıdır. Değişikliği geri alan bir commit bu şekilde okunur.
+   - Manifest ya da lockfile artık projede yoktur.
 
    Sadece working tree'de olan bir düzeltme hiçbir şeyi kapatmaz. `git status` lockfile'ı yazılmış gösteriyorsa ya da dependency değişikliği diskte geri alındıysa çift açık kalır. Mod bu çifti yazılmış ama commit edilmemiş olarak işaretler. Package manager'ın geride okuduğu bir lockfile, bir commit onu ya da manifest'i değiştirene kadar açık kalır.
 
-   Kayıt silinir ve yeşil yeni bir kayıt bu üç yoldan hangisinin gerçekleştiğini söyler. Sorunun başka bir çifti hâlâ açıksa kayıt hem kapanan çifti hem de açık kalan çifti yazar:
+   Kayıt silinir ve yeşil yeni bir kayıt bu dört yoldan hangisinin gerçekleştiğini söyler. Sorunun başka bir çifti hâlâ açıksa kayıt hem kapanan çifti hem de açık kalan çifti yazar:
 
        lockfile-sync: a later change brought the lockfiles along: package-lock.json
        lockfile-sync: cargo reads Cargo.lock as in step with Cargo.toml
        lockfile-sync: the dependencies match the lockfile again: package.json
+       lockfile-sync: the project no longer keeps package-lock.json
 
    Sidebar kapalıysa aynı metin transcript'e tek bir satır olarak yazılır. Model bunların hiçbirini okumaz, çünkü sorun modelin kendi yaptığı işle kapanmıştır. Bir not, modelin az önce yaptığı işi sadece tekrarlardı.
 
