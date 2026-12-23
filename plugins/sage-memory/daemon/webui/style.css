@@ -63,7 +63,8 @@ nav h2, #notes h2 { font-size: 13px; text-transform: uppercase; color: var(--mut
 .bar { display: flex; align-items: baseline; gap: 12px; }
 .counts { color: var(--muted); font-size: 12px; }
 .search { display: flex; gap: 8px; margin: 8px 0; }
-.search input { flex: 1; }
+.search input[type="search"] { flex: 1; }
+.search label { display: flex; align-items: center; gap: 4px; color: var(--muted); }
 input, textarea, select, button {
   font: inherit;
   color: var(--text);

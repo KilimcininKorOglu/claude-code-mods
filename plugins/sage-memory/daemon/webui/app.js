@@ -79,6 +79,7 @@ async function selectProject(ref, li) {
   markActive(li)
   el('project-name').textContent = ref.name || ref.key
   el('search').value = ''
+  el('show-deleted').checked = false
   await refresh()
 }
 
@@ -92,6 +93,8 @@ const PAGE = 100
 
 /** One page of the list, or the best matches of a search, which has no second page. */
 async function fetchNotes(key, query, cursor) {
+  // Search finds no deleted memory, so their list is filtered by its text instead.
+  if (el('show-deleted').checked) return api('/memory/list', { key, limit: PAGE, cursor, statuses: ['deleted'], query: query || undefined })
   if (!query) return api('/memory/list', { key, limit: PAGE, cursor })
   const memories = await api('/memory/search', { key, query, limit: PAGE })
   return { memories, nextCursor: null, total: memories.length }
@@ -191,7 +194,7 @@ function showPage(key, view, page) {
   const more = actionButton('Load more', '', async () => {
     more.disabled = true
     try {
-      const next = await fetchNotes(key, '', page.nextCursor)
+      const next = await fetchNotes(key, el('search').value.trim(), page.nextCursor)
       if (view !== state.view) return
       row.remove()
       showPage(key, view, next)
@@ -259,6 +262,7 @@ function wireForms() {
     event.preventDefault()
     refresh()
   })
+  el('show-deleted').addEventListener('change', refresh)
   el('clear-search').addEventListener('click', () => {
     el('search').value = ''
     refresh()
