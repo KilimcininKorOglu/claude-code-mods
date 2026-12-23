@@ -127,9 +127,8 @@ def wait_done(session: str, timeout: float) -> str | None:
 
 
 def pane_text(pane: str) -> str:
-    """The pane without the docked sidebar: each line cut at its `│` border, trailing blanks dropped."""
-    out = [re.split(r"\s*│", line, maxsplit=1)[0].rstrip() for line in pane.splitlines()]
-    return "\n".join(line for line in out if line.strip() != "")
+    """The pane without its empty lines, also those that hold only the docked sidebar's border."""
+    return "\n".join(line.rstrip() for line in pane.splitlines() if line.strip(" │") != "")
 
 
 def short(text: str) -> str:
@@ -148,6 +147,14 @@ def block_lines(kind: str, block: dict) -> list[str]:
     return []
 
 
+def message_lines(kind: str, content: object) -> list[str]:
+    if isinstance(content, str) and kind == "user":
+        return [f"user: {short(content)}"]
+    if isinstance(content, list):
+        return [line for block in content for line in block_lines(kind, block)]
+    return []
+
+
 def entry_lines(entry: dict) -> list[str]:
     kind = entry.get("type")
     if kind == "system" and entry.get("content"):
@@ -158,11 +165,9 @@ def entry_lines(entry: dict) -> list[str]:
         if attachment.get("type") != "hook_additional_context":
             return []
         return [f"hook context ({attachment.get('hookName')}): {short(chr(10).join(attachment.get('content', [])))}"]
-    content = (entry.get("message") or {}).get("content")
-    if isinstance(content, str) and kind == "user":
-        return [f"user: {short(content)}"]
-    if isinstance(content, list):
-        return [line for block in content for line in block_lines(str(kind), block)]
+    # An `api-request-blob` entry holds the messages of a request once more, the account's email with them.
+    if kind in ("user", "assistant"):
+        return message_lines(kind, (entry.get("message") or {}).get("content"))
     return []
 
 
@@ -242,6 +247,9 @@ def run(args: argparse.Namespace) -> str:
         command = ["claude", "--setting-sources", "project", "--model", args.model]
         for d in args.plugin_dir:
             command += ["--plugin-dir", d]
+        if any(Path(d).name == "sidebar" for d in args.plugin_dir):
+            # The pane needs the fullscreen renderer, and a session with restricted settings refuses `/tui fullscreen`.
+            command += ["--settings", '{"tui":"fullscreen"}']
         shell = "CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1 " + shlex.join(command)
         tmux("new-session", "-d", "-s", session, "-x", "200", "-y", "50", "-c", str(workdir), shell, ";", "set-option", "-t", session, "remain-on-exit", "on")
         notes = run_steps(session, args)

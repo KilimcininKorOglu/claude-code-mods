@@ -100,6 +100,10 @@ class ProbeTest(unittest.TestCase):
     def test_a_long_slash_command_is_typed_and_not_pasted(self) -> None:
         self.assertIn(f"answer to {LONG[:40]} ({len(LONG.strip())})", self.worlds["plain"].out)
 
+    def test_the_report_holds_tables_and_no_copy_of_the_request(self) -> None:
+        self.assertIn("│ Elma  │", self.worlds["plain"].out)
+        self.assertNotIn("account mail", self.worlds["plain"].out)
+
     def test_a_question_stops_the_probe_at_once(self) -> None:
         world = self.worlds["question"]
         self.assertIn("note: a question or a menu waits for an answer after the step: ask", world.out)
