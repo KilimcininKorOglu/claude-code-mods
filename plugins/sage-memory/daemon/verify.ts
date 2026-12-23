@@ -76,23 +76,24 @@ async function commitsFor(root: string | undefined, realRoot: string | undefined
   return gitCommits(root, anchors.flatMap(anchor => (anchor.type === 'git' && anchor.path !== undefined ? [anchor.path] : [])))
 }
 
-async function agentsFor(scope: VerifyScope, anchors: readonly Anchor[], depth: VerifyDepth): Promise<AgentNames> {
+async function agentsFor(scope: VerifyScope, realRoot: string | undefined, anchors: readonly Anchor[], depth: VerifyDepth): Promise<AgentNames> {
   if (depth === 'existence' || !anchors.some(anchor => anchor.type === 'agent')) return { names: new Set() }
-  return agentNames(scope.agentDirs)
+  const found = await agentNames(scope.agentDirs)
+  return scope.root !== undefined && realRoot === undefined ? { unreadable: 'the project root is not there', ...found } : found
 }
 
 async function contextFor(scope: VerifyScope, memories: readonly Memory[], depth: VerifyDepth): Promise<Context> {
   const root = scope.root
-  const realRoot = root === undefined ? undefined : ((await unlessMissingAsync(() => realpath(root))) ?? resolve(root))
+  const realRoot = root === undefined ? undefined : await unlessMissingAsync(() => realpath(root))
   const anchors = memories.flatMap(memory => memory.anchors)
-  return { root, realRoot, depth, agents: await agentsFor(scope, anchors, depth), blobs: await blobsFor(scope, realRoot, anchors, depth), commits: await commitsFor(root, realRoot, anchors) }
+  return { root, realRoot, depth, agents: await agentsFor(scope, realRoot, anchors, depth), blobs: await blobsFor(scope, realRoot, anchors, depth), commits: await commitsFor(root, realRoot, anchors) }
 }
 
 /** A command or agent anchor: whether what it names is still there. */
 async function targetVerdict(context: Context, anchor: Anchor): Promise<Verdict> {
   if (context.depth === 'existence') return unknown('command and agent anchors are checked from the content depth up')
   if (anchor.type === 'agent') return verifyAgent(context.agents, anchor.role)
-  return verifyCommand(context.root, anchor.command ?? '')
+  return verifyCommand(context.realRoot, anchor.command ?? '')
 }
 
 type Found = { absolute: string; real: string; info: Stats }
@@ -108,7 +109,9 @@ function missingVerdict(context: Context, anchor: Anchor): Verdict {
 /** Where a path anchor leads inside the project, or the verdict that it leads nowhere there. */
 async function located(context: Context, anchor: Anchor): Promise<{ verdict: Verdict } | Found> {
   if (anchor.path === undefined) return { verdict: unknown('the anchor has no path') }
-  if (context.root === undefined || context.realRoot === undefined) return { verdict: unknown('a path anchor needs the project root') }
+  if (context.root === undefined) return { verdict: unknown('a path anchor needs the project root') }
+  // A disk that is not mounted or a folder that moved says nothing about the files in it.
+  if (context.realRoot === undefined) return { verdict: unknown('the project root is not there') }
   const absolute = resolve(context.root, anchor.path)
   if (!isInside(context.root, absolute)) return { verdict: stale('the anchor resolves outside the project root') }
   const real = await unlessMissingAsync(() => realpath(absolute))

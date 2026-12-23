@@ -119,7 +119,7 @@ export async function verifyCommand(root: string | undefined, command: string): 
   if (executable === undefined) return { status: 'stale', reason: 'the command anchor names no executable' }
   if (BUILTINS.has(executable)) return { status: 'verified', reason: `"${executable}" is a shell builtin` }
   const exists = await executableExists(root, executable)
-  if (exists === undefined) return { status: 'unknown', reason: `"${executable}" is a relative path, and this store has no project root to read it from` }
+  if (exists === undefined) return { status: 'unknown', reason: `"${executable}" is a relative path, and there is no project root to read it from` }
   if (exists) return { status: 'verified', reason: `"${executable}" is available` }
   if (resolved.skippedFlag) return { status: 'unknown', reason: `"${executable}" follows a flag the probe does not know, so it may be that flag's value; it is not on PATH` }
   if (resolved.installsOnDemand) return { status: 'unknown', reason: `"${executable}" is not installed, and ${resolved.wrapper ?? 'its wrapper'} installs it on demand` }

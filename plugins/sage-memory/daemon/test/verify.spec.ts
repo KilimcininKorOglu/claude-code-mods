@@ -76,6 +76,16 @@ describe('anchor checks', () => {
     assert.equal(containsSymbol('the flag is get_value', 'get'), false)
   })
 
+  test('a project root that is gone leaves every anchor unknown, so an unmounted disk makes no memory stale', async () => {
+    const w = world()
+    const memory = await anchored(w, [{ type: 'file', path: 'src/app.ts' }, { type: 'directory', path: 'src' }, { type: 'git', path: 'v1' }, { type: 'command', command: './run.sh' }, { type: 'agent', role: 'reviewer' }])
+    rmSync(w.root, { recursive: true })
+    assert.deepEqual((await verdicts(w, memory.id)).map(([status]) => status), ['unknown', 'unknown', 'unknown', 'unknown', 'unknown'])
+    assert.deepEqual(await verifyAndWrite(w, [memory.id]), { staled: [], reactivated: [], verified: 0 })
+    assert.equal(w.read(memory.id).status, 'active')
+    w.close()
+  })
+
   test('a directory anchor needs a directory, and a file anchor a file', async () => {
     const w = world()
     const memory = await anchored(w, [
