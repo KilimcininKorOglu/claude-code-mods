@@ -80,6 +80,7 @@ class ProbeTest(unittest.TestCase):
             "plain": Probe("merhaba", LONG, store={"mod_inline-stub.json": "mine", "other_inline-1.json": "of another session"}),
             "question": Probe("ask", "after it"),
             "exit": Probe("/exit", "after it"),
+            "purge fails": Probe("merhaba", env={"STUB_PURGE_FAILS": "1"}),
         }
         cls.addClassCleanup(cls.end)
         for world in cls.worlds.values():
@@ -93,6 +94,13 @@ class ProbeTest(unittest.TestCase):
                 world.process.wait()
             subprocess.run(["tmux", "kill-server"], env=world.env, capture_output=True)
             shutil.rmtree(world.home)
+
+    def test_a_probe_leaves_nothing(self) -> None:
+        world = self.worlds["plain"]
+        self.assertEqual(world.process.returncode, 0, world.err)
+        self.assertEqual(world.left(), [])
+        self.assertFalse(Path(world.workdir()).exists())
+        self.assertTrue((world.config / "plans" / "mine.md").exists())
 
     def test_an_answer_that_quotes_the_busy_text_does_not_hold_the_step(self) -> None:
         self.assertNotIn("note:", self.worlds["plain"].out)
@@ -118,6 +126,9 @@ class ProbeTest(unittest.TestCase):
         self.assertIn("note: claude ended in the step: /exit", world.out)
         self.assertIn("goodbye", world.out)
         self.assertLess(world.took, 45)
+
+    def test_a_purge_that_fails_is_reported(self) -> None:
+        self.assertIn("failed (exit 1): the config file is locked", self.worlds["purge fails"].out)
 
     def test_a_missing_program_is_named_before_anything_starts(self) -> None:
         r = subprocess.run([sys.executable, "-B", str(PROBE), "--plugin-dir", "/nowhere", "--step=x"], env={"PATH": "/nowhere", "HOME": "/nowhere"}, capture_output=True, text=True, timeout=30)

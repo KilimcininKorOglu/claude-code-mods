@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run a live check of Claude Code plugins in a fresh session inside tmux, then remove every trace.
+"""Run a live check of Claude Code plugins in a fresh session inside tmux, then remove what it left behind.
 
 The session starts in a new git repository under /private/tmp with only the given plugin directories
 (`--setting-sources project`, so the person's own plugins and hooks stay out). Each step is typed into
@@ -20,10 +20,10 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from typing import Iterator
 
 CONFIG = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
 PROJECTS = CONFIG / "projects"
-STORE = CONFIG / "plugins" / "store"
 
 
 def temp_base() -> Path:
@@ -178,16 +178,28 @@ def entry_lines(entry: dict) -> list[str]:
     return []
 
 
-def transcript_text(dirs: list[Path]) -> str:
-    files = sorted((f for d in dirs for f in d.glob("*.jsonl")), key=lambda f: f.stat().st_mtime)
-    lines: list[str] = []
+def entries_of(encoded: str) -> Iterator[tuple[Path, dict]]:
+    """Each transcript entry of the probe's sessions, oldest session first."""
+    files = sorted((f for d in PROJECTS.glob(f"{encoded}*") for f in d.glob("*.jsonl")), key=lambda f: f.stat().st_mtime)
     for f in files:
-        lines.append(f"### {f.name}")
         for raw in f.read_text().splitlines():
             try:
-                lines += entry_lines(json.loads(raw))
-            except (json.JSONDecodeError, AttributeError):
+                entry = json.loads(raw)
+            except json.JSONDecodeError:
+                # The last line of a session that was killed can be cut.
                 continue
+            if isinstance(entry, dict):
+                yield f, entry
+
+
+def transcript_text(encoded: str) -> str:
+    lines: list[str] = []
+    shown: Path | None = None
+    for f, entry in entries_of(encoded):
+        if f != shown:
+            shown = f
+            lines.append(f"### {f.name}")
+        lines += entry_lines(entry)
     return "\n".join(lines) if lines else "no transcript was written"
 
 
@@ -210,18 +222,53 @@ def stop_session(session: str) -> None:
         time.sleep(0.5)
 
 
-def remove(workdir: Path, encoded: str, started: float) -> list[str]:
-    """Deletes the probe's directory, its transcripts and the inline store files written since it started."""
-    removed = [str(workdir)]
-    shutil.rmtree(workdir, ignore_errors=True)
-    for d in PROJECTS.glob(f"{encoded}*"):
-        shutil.rmtree(d, ignore_errors=True)
-        removed.append(str(d))
-    for f in STORE.glob("*_inline-*.json"):
-        if f.stat().st_mtime >= started:
-            f.unlink()
-            removed.append(str(f))
-    return removed
+def delete(path: Path) -> str:
+    try:
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path)
+        else:
+            path.unlink()
+    except OSError as err:
+        return f"could not delete {path}: {err}"
+    return str(path)
+
+
+def purge(workdir: str) -> str:
+    """Has Claude Code forget the directory: its entry in the config file, the typed prompts, transcripts and file history."""
+    try:
+        r = subprocess.run(["claude", "purge", "-y", workdir], stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False, cwd=temp_base(), timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as err:
+        return f"claude purge {workdir} failed: {err}"
+    said = (r.stderr.strip() or r.stdout.strip())
+    if r.returncode == 0 or "No Claude Code project data found" in said:
+        return f"claude purge {workdir}"
+    return f"claude purge {workdir} failed (exit {r.returncode}): {said}"
+
+
+def left_paths(name: str, encoded: str) -> list[Path]:
+    """What the session and the plugins under test name after the probe's directory."""
+    entries = list(entries_of(encoded))
+    plans = {f"{entry['slug']}.md" for _, entry in entries if isinstance(entry.get("slug"), str)}
+    plans |= {f"{transcript.stem}-drafts" for transcript, _ in entries}
+    return [
+        *(p for p in (CONFIG / "plans" / name for name in sorted(plans)) if p.exists()),
+        *(temp_base() / f"claude-{os.getuid()}").glob(f"{encoded}*"),
+        *(CONFIG / "sidebar").glob(f"{name}-*"),
+        *(CONFIG / "sage-memory").glob(f"{name}-*"),
+        *(Path.home() / ".cli-tweaks" / "memory").glob(name),
+    ]
+
+
+def clean(workdir: Path) -> list[str]:
+    """Removes what the session left; answers a line for each thing removed or not removed."""
+    encoded = encoded_path(workdir)
+    lines = [delete(p) for p in [workdir, *left_paths(workdir.name, encoded)]]
+    lines.append(purge(str(workdir)))
+    return lines + [delete(p) for p in PROJECTS.glob(f"{encoded}*")]
+
+
+def encoded_path(workdir: Path) -> str:
+    return re.sub(r"[^A-Za-z0-9]", "-", str(workdir))
 
 
 def run_steps(session: str, args: argparse.Namespace) -> list[str]:
@@ -271,17 +318,16 @@ def run(args: argparse.Namespace) -> str:
     started = time.time()
     workdir = Path(tempfile.mkdtemp(prefix="probe-runner-", dir=temp_base()))
     session = workdir.name
-    encoded = re.sub(r"[^A-Za-z0-9]", "-", str(workdir))
     try:
         subprocess.run(["git", "init", "-q"], cwd=workdir, check=True)
         start_session(workdir, args)
         notes = run_steps(session, args)
         pane = pane_text(capture(session, 3000))
         stop_session(session)
-        transcript = transcript_text([d for d in PROJECTS.glob(f"{encoded}*") if d.is_dir()])
+        transcript = transcript_text(encoded_path(workdir))
     finally:
         stop_session(session)
-        removed = remove(workdir, encoded, started)
+        removed = clean(workdir)
     parts = [f"# probe {session} · {args.model} · {time.time() - started:.0f}s"]
     parts += [f"note: {n}" for n in notes]
     parts += ["## pane", pane, "## transcript", transcript, "## deleted", "\n".join(removed)]
