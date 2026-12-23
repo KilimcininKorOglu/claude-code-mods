@@ -22,7 +22,7 @@ const GIT_COMMAND = /\bgit\b/
  * What the hooks share: the repository the session started in, the session id, its transcript, the token totals, the main
  * loop's last effort setting and the effort that request went out with, the engine's version, the last git state, and the last line each failing step wrote.
  */
-type State = { root: string; sid: string; path: string; split: Split; seeding: boolean; effort: Effort; sent?: Effort; last?: Split; version: string; git?: GitState; lastErrors: Map<string, string>; others?: OtherSession[]; follow: Map<string, Follow>; following?: Promise<void>; logged?: string; started?: boolean; drawing: boolean; redrawAsked: boolean; screensDue: number; waiting: string[]; gen: number; begun: number }
+type State = { root: string; sid: string; path: string; split: Split; seeding: boolean; effort: Effort; sent?: Effort; last?: Split; version: string; git?: GitState; lastErrors: Map<string, string>; others?: OtherSession[]; follow?: Map<string, Follow>; following?: Promise<void>; logged?: string; started?: boolean; drawing: boolean; redrawAsked: boolean; screensDue: number; waiting: string[]; gen: number; begun: number }
 
 /** A transcript and its size when the reading began. */
 type Transcript = { path: string; size: number }
@@ -70,9 +70,9 @@ function startFollow(state: State, files: readonly Transcript[]): void {
 }
 
 /** Reads what one transcript gained since the last read; a line still being written waits for the rest. */
-async function followOne($: EngineInterface, state: State, f: Transcript): Promise<void> {
-  const cur = state.follow.get(f.path) ?? { offset: 0, scan: usageScannerOf(state.begun) }
-  state.follow.set(f.path, cur)
+async function followOne($: EngineInterface, follow: Map<string, Follow>, begun: number, f: Transcript): Promise<void> {
+  const cur = follow.get(f.path) ?? { offset: 0, scan: usageScannerOf(begun) }
+  follow.set(f.path, cur)
   while (cur.offset < f.size) {
     const length = Math.min(PIECE_BYTES, f.size - cur.offset)
     scanUsage(cur.scan, await $.fs.read(f.path, { offset: cur.offset, length }))
@@ -80,21 +80,23 @@ async function followOne($: EngineInterface, state: State, f: Transcript): Promi
   }
 }
 
-const followedThinking = (state: State): number => [...state.follow.values()].reduce((a, f) => a + thinkingOf(f.scan), 0)
+const followedThinking = (follow: Map<string, Follow>): number => [...follow.values()].reduce((a, f) => a + thinkingOf(f.scan), 0)
 
 /** Adds the thinking tokens the transcripts gained since the last read. */
 async function followThinking($: EngineInterface, state: State): Promise<void> {
-  const gen = state.gen
-  const before = followedThinking(state)
+  const { gen, follow, begun } = state
+  // The transcripts of a conversation being taken over have no measured size yet; a later draw reads them.
+  if (follow === undefined) return
+  const before = followedThinking(follow)
   const files = await transcriptsOf($, state)
   try {
-    for (const f of files) if (state.gen === gen) await followOne($, state, f)
+    for (const f of files) if (state.gen === gen) await followOne($, follow, begun, f)
   } finally {
     // A file that failed leaves the scanners that already read it advanced, so what they gained is added
     // even then and not lost; a conversation begun mid-read drops it, its tokens being the old one's.
-    if (state.gen === gen) state.split = { ...state.split, thinking: state.split.thinking + followedThinking(state) - before }
+    if (state.gen === gen) state.split = { ...state.split, thinking: state.split.thinking + followedThinking(follow) - before }
   }
-  if (state.gen === gen && !state.seeding && followedThinking(state) > before) await keepTotals($, state)
+  if (state.gen === gen && !state.seeding && followedThinking(follow) > before) await keepTotals($, state)
 }
 
 /**
@@ -186,23 +188,25 @@ async function seedTotals($: EngineInterface, state: State, files: readonly Tran
  * sizes are read now, so a request that ends after this point is counted once, by `turn.step`.
  */
 async function startTotals($: EngineInterface, state: State, isFork: boolean): Promise<void> {
-  // A new conversation is not mid-seed until the reading below starts, so a switch to a kept id or a throw
-  // leaves seeding off and the per-request keepTotals running.
-  state.seeding = false
-  const kept = isFork ? NO_SPLIT : storedSplits(await $.store.get(TOTALS_KEY))[state.sid]
-  state.split = kept ?? NO_SPLIT
-  // Kept at once, so a reload before the fork's first request does not read its parent's responses.
-  if (isFork) await keepTotals($, state)
+  const { gen, sid } = state
   try {
+    const kept = isFork ? NO_SPLIT : storedSplits(await $.store.get(TOTALS_KEY))[sid]
+    if (kept !== undefined && state.gen === gen) {
+      state.split = sumSplits(kept, state.split)
+      state.seeding = false
+    }
+    // Kept at once, so a reload before the fork's first request does not read its parent's responses.
+    if (isFork) await keepTotals($, state)
     const files = await transcriptsOf($, state)
+    if (state.gen !== gen) return
     startFollow(state, files)
-    if (kept !== undefined) return
-    state.seeding = true
     // The reading outlives the session.start dispatch, so it runs from a timer; the generation it was
     // started in is passed so a conversation begun before it ends drops its result (AGENTS.md rule 3).
-    const gen = state.gen
-    $.clock.after(0, () => void seedTotals($, state, files, gen))
+    if (kept === undefined) $.clock.after(0, () => void seedTotals($, state, files, gen))
   } catch (err) {
+    if (state.gen !== gen) return
+    state.seeding = false
+    state.follow = new Map()
     await toPerson($, state, `the token totals count from the module's load, because the transcripts were not found: ${errorText(err)}`)
   }
 }
@@ -219,16 +223,21 @@ async function beginConversation($: EngineInterface, state: State, sid: string, 
   // Keep the old conversation's totals only when there is one and they are whole; a switch mid-seed would
   // store a partial count its own timer then drops on the generation check, leaving the id stuck with it.
   if (state.sid !== '' && !state.seeding) await keepTotals($, state)
+  const begun = await $.clock.now()
+  // All of it changes in one go, so a request or a draw that lands while the new conversation is taken over
+  // never puts one conversation's tokens into the other; the totals count as partial until they are whole.
   state.sid = sid
   state.path = path
-  state.begun = await $.clock.now()
+  state.begun = begun
   state.gen += 1
+  state.split = NO_SPLIT
+  state.seeding = true
+  state.follow = undefined
   state.last = undefined
   state.sent = undefined
   state.effort = undefined
   state.logged = undefined
   state.lastErrors.clear()
-  // startTotals sets split, seeding and the follow map for the new id.
   await startTotals($, state, isFork)
 }
 
@@ -428,7 +437,7 @@ async function commandText($: EngineInterface, state: State): Promise<string> {
 }
 
 export const register: Register = on => {
-  const state: State = { root: '', sid: '', path: '', split: NO_SPLIT, seeding: false, effort: undefined, version: '', follow: new Map(), lastErrors: new Map(), drawing: false, redrawAsked: false, screensDue: 0, waiting: [], gen: 0, begun: 0 }
+  const state: State = { root: '', sid: '', path: '', split: NO_SPLIT, seeding: false, effort: undefined, version: '', lastErrors: new Map(), drawing: false, redrawAsked: false, screensDue: 0, waiting: [], gen: 0, begun: 0 }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)

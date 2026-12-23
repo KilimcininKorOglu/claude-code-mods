@@ -51,7 +51,7 @@ type Line = { text: string; kind?: string; parts?: { text: string; kind?: string
 const begins = (source: string, sid: string) => ({ source, session_id: sid, transcript_path: `${DIR}/${sid}.jsonl` }) as never
 
 /** The world: what git prints, what the usage says, the files, the store, and what the person saw. */
-type World = { sid: string; dir: string; live: number[]; killDown: boolean; killHeld: Promise<void> | null; killRuns: number; ended: string | null; storeDown: boolean; tailFail: string | null; stepUsage: TurnUsage | null; onStep: (() => Promise<void>) | null; git: { exitCode: number; stdout: string; stderr: string; isStdoutTruncated: false; isStderrTruncated: false }; gitRuns: number; locks: (string | undefined)[]; percent?: number; usageDown: boolean; settings: Record<string, unknown>; files: Map<string, string>; store: Record<string, unknown>; kept: Record<string, { input: number }>[]; statuses: (string | undefined)[]; logs: string[]; bar: { open: boolean; lines: Line[][]; stream: string[]; held: Promise<void> | null }; clock: MockClock }
+type World = { sid: string; dir: string; live: number[]; killDown: boolean; killHeld: Promise<void> | null; killRuns: number; ended: string | null; storeDown: boolean; onGet: (() => Promise<void>) | null; onExists: ((path: string) => Promise<void>) | null; tailFail: string | null; stepUsage: TurnUsage | null; onStep: (() => Promise<void>) | null; git: { exitCode: number; stdout: string; stderr: string; isStdoutTruncated: false; isStderrTruncated: false }; gitRuns: number; locks: (string | undefined)[]; percent?: number; usageDown: boolean; settings: Record<string, unknown>; files: Map<string, string>; store: Record<string, unknown>; kept: Record<string, { input: number }>[]; statuses: (string | undefined)[]; logs: string[]; bar: { open: boolean; lines: Line[][]; stream: string[]; held: Promise<void> | null }; clock: MockClock }
 
 /** `kill -0 <pids>`: names the pids that are gone, or a run that did not finish in time. */
 async function killRun(w: World, argv: readonly string[]) {
@@ -94,12 +94,19 @@ function readOf(w: World, e: { path: string; offset?: number; length?: number })
 }
 
 function world(on: On, store: Record<string, unknown> = {}): World {
-  const w: World = { sid: SID, dir: DIR, live: [], killDown: false, killHeld: null, killRuns: 0, ended: null, storeDown: false, tailFail: null, stepUsage: null, onStep: null, git: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: CLEAN, stderr: '' }, gitRuns: 0, locks: [], percent: 12, usageDown: false, settings: {}, files: new Map(), store: { ...store }, kept: [], statuses: [], logs: [], bar: { open: false, lines: [], stream: [], held: null }, clock: mock.clock(on, { now: T0 }) }
+  const w: World = { sid: SID, dir: DIR, live: [], killDown: false, killHeld: null, killRuns: 0, ended: null, storeDown: false, onGet: null, onExists: null, tailFail: null, stepUsage: null, onStep: null, git: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: CLEAN, stderr: '' }, gitRuns: 0, locks: [], percent: 12, usageDown: false, settings: {}, files: new Map(), store: { ...store }, kept: [], statuses: [], logs: [], bar: { open: false, lines: [], stream: [], held: null }, clock: mock.clock(on, { now: T0 }) }
   mock.env(on, { HOME: '/Users/u' })
-  on('store.get', (_, e) => ({ value: w.store[e.key] }))
+  on('store.get', async (_, e) => {
+    const value = w.store[e.key]
+    await w.onGet?.()
+    return { value }
+  })
   on('store.set', (_, e) => { if (w.storeDown) throw new Error('store down'); w.store[e.key] = e.value; w.kept.push(e.value as Record<string, { input: number }>); return { value: undefined } })
   on('store.delete', (_, e) => { delete w.store[e.key]; return { value: undefined } })
-  on('fs.exists', (_, e) => ({ value: (w.files.has(e.path) && e.path !== w.ended) || [...w.files.keys()].some(k => k.startsWith(`${e.path}/`)) }))
+  on('fs.exists', async (_, e) => {
+    await w.onExists?.(e.path)
+    return { value: (w.files.has(e.path) && e.path !== w.ended) || [...w.files.keys()].some(k => k.startsWith(`${e.path}/`)) }
+  })
   on('fs.list', (_, e) => ({ value: listOf(w, e.path) }))
   on('fs.stat', (_, e) => ({ value: { kind: 'file', size: w.files.get(e.path)?.length ?? 0, mtimeMs: 1, isLink: false } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -592,6 +599,51 @@ describe('session-watch', () => {
     await asked($, w)
     expect(failures(w)).toEqual(['the token totals were not kept: no implementation for store.set'])
     expect((await $.command.run(run)).text?.split('\n')[1]).toContain('I 2k')
+  })
+
+  test('a subagent\'s request that ends while a /clear is taken over adds nothing of the old conversation to the new one', async ($, on) => {
+    const w = world(on)
+    await started($, w)
+    await asked($, w)
+    // The first read keeps the old conversation's totals; the second one looks for the new one's.
+    let reads = 0
+    w.onGet = async () => {
+      reads += 1
+      if (reads === 2) await asked($, w, 'a1')
+    }
+    await $.classic.SessionStart(begins('clear', 's-new'))
+    w.onGet = null
+    await w.clock.advance(0)
+    expect(w.store.totals).toMatchObject({ [SID]: { input: 1000 }, 's-new': { input: 1000 } })
+  })
+
+  test('a draw that runs while a /clear is taken over takes no thinking of the old conversation from the new one', async ($, on) => {
+    const w = world(on)
+    await started($, w)
+    w.files.set(MAIN, `${response('msg_1', 2, 90, 87)}\n`)
+    await $.command.run(run)
+    let looks = 0
+    const gate = { enter: () => {}, open: () => {} }
+    const entered = new Promise<void>(r => { gate.enter = r })
+    const opened = new Promise<void>(r => { gate.open = r })
+    let drawn: Promise<unknown> = Promise.resolve()
+    w.onExists = async path => {
+      if (path !== `${DIR}/s-new.jsonl`) return
+      looks += 1
+      if (looks === 1) {
+        drawn = $.command.run(run)
+        await Promise.race([entered, drawn])
+      } else if (looks === 2) {
+        gate.enter()
+        await opened
+      }
+    }
+    await $.classic.SessionStart(begins('clear', 's-new'))
+    gate.open()
+    await drawn
+    w.onExists = null
+    await w.clock.advance(0)
+    expect((await $.command.run(run)).text?.split('\n')[1]).toContain('· TH 0 ·')
   })
 
   test('a /branch counts from zero, as its cost does, without the responses its transcript begins with', async ($, on) => {
