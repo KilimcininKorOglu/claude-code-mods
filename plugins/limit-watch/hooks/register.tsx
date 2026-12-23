@@ -90,6 +90,8 @@ type State = {
   noted: Record<string, Noted>
   /** The level each limit's note waits to tell. Its text is built when it goes, because a prompt can come hours later. */
   pending: Record<string, number>
+  /** Whether session.start ran, so the stored settings and samples are read. */
+  started: boolean
 }
 
 /** Logs each threshold the last sample passed for the first time in its cycle, and marks it. */
@@ -349,7 +351,7 @@ async function serveTool($: EngineInterface, state: State): Promise<string> {
 }
 
 export const register: Register = on => {
-  const state: State = { limits: [], tracks: {}, enabled: true, drawn: false, scoped: [], noted: {}, pending: {} }
+  const state: State = { limits: [], tracks: {}, enabled: true, drawn: false, scoped: [], noted: {}, pending: {}, started: false }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
@@ -370,6 +372,7 @@ export const register: Register = on => {
     // idle timer never reads the usage endpoint; only a session's own activity does.
     if (e.isInteractive) $.clock.every(TICK_MS, () => void sampleOrLog($, state, 'none'))
     if (state.enabled) await sampleOrLog($, state, 'due')
+    state.started = true
     return r
   })
 
@@ -387,7 +390,9 @@ export const register: Register = on => {
     // The model of the new conversation has read no note.
     state.noted = {}
     state.pending = {}
-    await sampleOrLog($, state, 'none')
+    // Claude Code started with --resume raises this before session.start, which reads the stored samples; a
+    // sample taken first would write over them.
+    if (state.started) await sampleOrLog($, state, 'none')
     return r
   })
 

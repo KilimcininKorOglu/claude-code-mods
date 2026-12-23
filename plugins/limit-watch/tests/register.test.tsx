@@ -229,6 +229,18 @@ describe('limit-watch', () => {
     expect(w.logs.filter(l => l.includes('passed'))).toEqual([])
   })
 
+  // Measured: `claude --resume` raises classic.SessionStart (resume) before session.start.
+  test('a session started with --resume keeps the stored samples and warnings', async ($, on) => {
+    const stored = { five_hour: { resetsAt: RESET, samples: [{ at: T0 - 30 * 60_000, percent: 40 }, { at: T0 - 60_000, percent: 82 }], warned: [80] } }
+    const w = world(on, { tracks: stored })
+    w.setLimits([fiveHour(82)])
+    await $.classic.SessionStart({ source: 'resume' } as never)
+    await $.session.start(session)
+    const track = (w.store.tracks as Record<string, { samples: { percent: number }[] }>).five_hour
+    expect(track?.samples.map(s => s.percent)).toEqual([40, 82, 82])
+    expect(w.logs.filter(l => l.includes('passed'))).toEqual([])
+  })
+
   test('does not warn again about a threshold another session already warned about', async ($, on) => {
     const w = world(on)
     w.setLimits([fiveHour(70)])
