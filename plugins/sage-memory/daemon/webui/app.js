@@ -94,9 +94,9 @@ async function loadStats(key) {
 const PAGE = 100
 
 /** One page of the list, or the best matches of a search, which has no second page. */
-async function fetchNotes(key, query, cursor) {
+async function fetchNotes(key, { query, isDeleted }, cursor) {
   // Search finds no deleted memory, so their list is filtered by its text instead.
-  if (el('show-deleted').checked) return api('/memory/list', { key, limit: PAGE, cursor, statuses: ['deleted'], query: query || undefined })
+  if (isDeleted) return api('/memory/list', { key, limit: PAGE, cursor, statuses: ['deleted'], query: query || undefined })
   if (!query) return api('/memory/list', { key, limit: PAGE, cursor })
   const memories = await api('/memory/search', { key, query, limit: PAGE })
   return { memories, nextCursor: null, total: memories.length }
@@ -185,8 +185,8 @@ function noteCard(note) {
   return card
 }
 
-/** Adds a page to the list, with a button for the next one while there is one. */
-function showPage(key, view, page) {
+/** Adds a page to the list, with a button for the next one of the same question while there is one. */
+function showPage(key, view, asked, page) {
   const list = el('note-list')
   for (const note of page.memories) list.appendChild(noteCard(note))
   const shown = list.querySelectorAll('.note').length
@@ -196,10 +196,10 @@ function showPage(key, view, page) {
   const more = actionButton('Load more', '', async () => {
     more.disabled = true
     try {
-      const next = await fetchNotes(key, el('search').value.trim(), page.nextCursor)
+      const next = await fetchNotes(key, asked, page.nextCursor)
       if (view !== state.view) return
       row.remove()
-      showPage(key, view, next)
+      showPage(key, view, asked, next)
     } catch (err) {
       more.disabled = false
       setStatus(err.message, true)
@@ -213,14 +213,15 @@ async function refresh() {
   if (!state.project) return
   const key = state.project.key
   const view = ++state.view
+  const asked = { query: el('search').value.trim(), isDeleted: el('show-deleted').checked }
   const list = el('note-list')
   list.textContent = ''
   setStatus('Loading…')
   try {
-    const [counts, page] = await Promise.all([loadStats(key), fetchNotes(key, el('search').value.trim())])
+    const [counts, page] = await Promise.all([loadStats(key), fetchNotes(key, asked)])
     if (view !== state.view) return
     el('counts').textContent = counts
-    showPage(key, view, page)
+    showPage(key, view, asked, page)
     if (page.memories.length === 0) {
       const li = document.createElement('li')
       li.className = 'empty'
