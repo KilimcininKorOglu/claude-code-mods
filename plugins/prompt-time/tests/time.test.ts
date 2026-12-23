@@ -1,6 +1,6 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 
-import { formatSent, indexTranscript } from '../hooks/time'
+import { emptyIndex, formatSent, indexPiece } from '../hooks/time'
 
 tier('user')
 
@@ -23,7 +23,7 @@ describe('formatSent', () => {
   })
 })
 
-describe('indexTranscript', () => {
+describe('indexPiece', () => {
   const lines = [
     { type: 'user', uuid: 'u1', timestamp: '2026-09-18T19:10:55.261Z', message: { content: 'hi' } },
     { type: 'assistant', uuid: 'a1', timestamp: '2026-09-18T19:10:57.000Z' },
@@ -33,19 +33,32 @@ describe('indexTranscript', () => {
     { type: 'user', uuid: 'u3', timestamp: '2026-09-18T19:12:00.000Z' },
   ].map(row => JSON.stringify(row))
 
-  test('maps the uuid of every user and assistant row to its time and skips the rest', async () => {
-    const index = indexTranscript(lines.join('\n') + '\n')
-    expect([...index.times]).toEqual([
-      ['u1', Date.parse('2026-09-18T19:10:55.261Z')],
+  test('maps the uuid of every message row to its time and skips the rest', async () => {
+    const index = emptyIndex()
+    indexPiece(index, lines.join('\n') + '\n', true)
+    expect([...index.times].sort()).toEqual([
       ['a1', Date.parse('2026-09-18T19:10:57.000Z')],
+      ['u1', Date.parse('2026-09-18T19:10:55.261Z')],
       ['u3', Date.parse('2026-09-18T19:12:00.000Z')],
     ])
     expect(index.broken).toBe(0)
   })
 
   test('counts a line that is not JSON instead of failing', async () => {
-    const index = indexTranscript(`${lines[0]}\n{"type":"user","uu`)
+    const index = emptyIndex()
+    indexPiece(index, `${lines[0]}\nnull\n7\n{"type":"user","uu`, true)
     expect(index.times.size).toBe(1)
     expect(index.broken).toBe(1)
+  })
+
+  test('a compaction whose kept message was stored after it, or that kept none, ends the read at the boundary', async () => {
+    const old = JSON.stringify({ type: 'user', uuid: 'old', timestamp: '2026-09-18T18:00:00.000Z' })
+    for (const compactMetadata of [{ preservedSegment: { headUuid: 'u3' } }, { trigger: 'auto' }, undefined, { preservedSegment: { headUuid: 7 } }]) {
+      const boundary = JSON.stringify({ type: 'system', subtype: 'compact_boundary', uuid: 'b1', compactMetadata })
+      const index = emptyIndex()
+      indexPiece(index, [old, boundary, lines[5]].join('\n'), true)
+      expect(index.isComplete).toBe(true)
+      expect([...index.times.keys()]).toEqual(['u3'])
+    }
   })
 })

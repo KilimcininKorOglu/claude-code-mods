@@ -210,4 +210,39 @@ describe('the transcript', () => {
     expect(await timeUnder(await draw($, 'q1', 'and this'))).toBe(label(at + MINUTE))
     expect(await timeUnder(await reply($, 'a1', 'done'))).toBe(label(at + 2 * MINUTE))
   })
+
+  test('a transcript over the read limit is read in pieces, also a row that two pieces share', async ($, on) => {
+    const at = START - 30 * MINUTE
+    // The middle row lies across the 4 MiB line that is counted from the end.
+    const end = `${row('user', 'u3', at + 2 * MINUTE, { message: 'x'.repeat(4 * MIB - 1000) })}\n`
+    const file = `${row('user', 'u1', at, { message: 'x'.repeat(MIB) })}\n${row('assistant', 'a2', at + MINUTE, { message: 'x'.repeat(3000) })}\n${end}`
+    const { w, clock } = world(on, { file })
+    await start($, 'resume')
+    await clock.settle()
+    expect(await timeUnder(await draw($, 'u1', 'one'))).toBe(label(at))
+    expect(await timeUnder(await reply($, 'a2', 'two'))).toBe(label(at + MINUTE))
+    expect(await timeUnder(await draw($, 'u3', 'three'))).toBe(label(at + 2 * MINUTE))
+    expect(w.reads.length).toBe(2)
+    expect(w.logs).toEqual([])
+  })
+
+  test('the read ends at the oldest message a compaction kept', async ($, on) => {
+    const at = START - 30 * MINUTE
+    const boundary = row('system', 'b1', at + 2 * MINUTE, { subtype: 'compact_boundary', compactMetadata: { preservedSegment: { headUuid: 'kept' } } })
+    const file = `${row('user', 'gone', at, { message: 'x'.repeat(9 * MIB) })}\n${row('assistant', 'kept', at + MINUTE)}\n${boundary}\n${row('user', 'u9', at + 3 * MINUTE)}\n`
+    const { w, clock } = world(on, { file })
+    await start($, 'resume')
+    await clock.settle()
+    expect(await timeUnder(await reply($, 'kept', 'kept reply'))).toBe(label(at + MINUTE))
+    expect(await timeUnder(await draw($, 'u9', 'after'))).toBe(label(at + 3 * MINUTE))
+    expect(w.reads.length).toBe(1)
+  })
+
+  test('no more than the last 64 MiB are read', async ($, on) => {
+    const { w, clock } = world(on, { file: '', size: 200 * MIB })
+    await start($, 'resume')
+    await clock.settle()
+    expect(w.reads.length).toBe(16)
+    expect(Math.min(...w.reads.map(r => r.offset))).toBe(136 * MIB)
+  })
 })

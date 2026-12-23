@@ -1,5 +1,5 @@
 import type { EngineInterface, Register, RenderElement, RenderInput } from 'claude-code'
-import { formatSent, indexTranscript } from './time'
+import { emptyIndex, formatSent, indexPiece, type TranscriptIndex } from './time'
 
 interface State {
   /** Time in epoch milliseconds, by the transcript row's uuid, which is also the drawn row's id. */
@@ -14,37 +14,43 @@ interface State {
   prompts: Map<string, number>
 }
 
+/** The most bytes one `$.fs.read` answers. */
+const PIECE_BYTES = 4 * 1024 * 1024
+
+/** How far back from its end a transcript is read. */
+const MAX_BYTES = 64 * 1024 * 1024
+
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
-/** `$.fs.read` rejects a file over 4 MiB, and it has no ranged read. */
-const MAX_READ_BYTES = 4 * 1024 * 1024
-
-/**
- * Reads the send times of a transcript's messages, for a resumed session. A
- * transcript over the read limit is skipped: its rows stay without a time,
- * and messages sent from now on still get one.
- */
-async function loadTranscript($: EngineInterface, state: State, path: string): Promise<void> {
-  let text: string
-  try {
-    if (!(await $.fs.exists(path))) return
-    const { size } = await $.fs.stat(path)
-    if (size > MAX_READ_BYTES) {
-      $.ui.log(`earlier messages have no time: the transcript is ${Math.round(size / 1024 / 1024)} MiB, over the 4 MiB read limit: ${path}`, { to: 'debug' })
-      return
-    }
-    text = await $.fs.read(path)
-  } catch (err) {
-    $.ui.log(`cannot read the transcript ${path}: ${errorText(err)}`)
-    return
+/** Reads a transcript from its end back to the oldest row a resume shows. */
+async function readTranscript($: EngineInterface, path: string): Promise<TranscriptIndex> {
+  const index = emptyIndex()
+  // A new session has no file before its first message.
+  if (!(await $.fs.exists(path))) return index
+  let { size: end } = await $.fs.stat(path)
+  const stop = Math.max(0, end - MAX_BYTES)
+  let rest = ''
+  while (end > stop && !index.isComplete) {
+    const offset = Math.max(stop, end - PIECE_BYTES)
+    rest = indexPiece(index, (await $.fs.read(path, { offset, length: end - offset })) + rest, offset === 0)
+    end = offset
   }
-  const index = indexTranscript(text)
-  for (const [id, at] of index.times) state.times.set(id, at)
-  // The resumed messages can be drawn before this hook ran.
-  if (index.times.size > 0) $.ui.invalidate('ui.render')
-  if (index.broken > 0) $.ui.log(`${index.broken} transcript lines are not JSON: ${path}`, { to: 'debug' })
+  return index
+}
+
+/** Takes over the times of the messages a resumed session already shows. */
+async function loadTranscript($: EngineInterface, state: State, path: string): Promise<void> {
+  try {
+    const index = await readTranscript($, path)
+    for (const [id, at] of index.times) state.times.set(id, at)
+    // The messages can be drawn before the read ended.
+    if (index.times.size > 0) $.ui.invalidate('ui.render')
+    if (index.broken > 0) $.ui.log(`${index.broken} transcript lines are not JSON: ${path}`, { to: 'debug' })
+  } catch (err) {
+    $.ui.log(`earlier messages have no time, the transcript was not read: ${errorText(err)}`)
+  }
 }
 
 /** The time of a drawn row. Only a stored row keeps its id, so only its time is kept. */
