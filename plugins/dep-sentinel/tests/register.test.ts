@@ -642,6 +642,61 @@ describe('dep-sentinel', () => {
     expect(notes.at(-1)).toEqual([])
   })
 
+  // The model installed the package, so it must read what the late check found: until now only the person did.
+  // plan-split drops a prompt, and one it dropped never reached the model.
+  test('the next prompt that reaches the model tells it once what a late check found, and none does once the mod is off', async ($, on) => {
+    const w = world(on)
+    let isDropped = true
+    const notes: string[][] = []
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    on('prompt.submit', (_, e) => {
+      notes.push([...(e.context ?? [])])
+      return isDropped ? { drop: 'stopped by another mod' } : { text: e.text }
+    })
+    const prompt = (text: string) => $.prompt.submit({ text, origin: { kind: 'composer' }, wait: false })
+    const lateCheck = async (turnId: string) => {
+      w.down = true
+      await $.tool.call({ tool: 'Bash', command: 'npm i lodash' })
+      w.down = false
+      await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId, reason: 'answer' })
+    }
+    w.osv = OSV_BAD
+    await lateCheck('t1')
+    await prompt('dropped')
+    isDropped = false
+    await prompt('through')
+    await prompt('after')
+    const found = 'lodash@4.17.21 has 1 known vulnerability(ies) on OSV.dev: GHSA-29mw-wpgm-hmr9'
+    expect(notes[1]).toHaveLength(1)
+    expect(notes[1]?.[0]).toContain(found)
+    expect(notes[2]).toEqual([])
+    await lateCheck('t2')
+    w.store.set('enabled', false)
+    await prompt('off')
+    w.store.set('enabled', true)
+    await prompt('on')
+    expect(notes.slice(3)).toEqual([[], []])
+  })
+
+  test('a prompt dropped beneath the mod leaves the note of an open package owed', async ($, on) => {
+    const w = world(on)
+    let isDropped = true
+    const notes: string[][] = []
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    on('prompt.submit', (_, e) => {
+      notes.push([...(e.context ?? [])])
+      return isDropped ? { drop: 'stopped by another mod' } : { text: e.text }
+    })
+    const prompt = (text: string) => $.prompt.submit({ text, origin: { kind: 'composer' }, wait: false })
+    w.down = true
+    await $.tool.call({ tool: 'Bash', command: 'npm i lodash' })
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+    await prompt('dropped')
+    isDropped = false
+    await prompt('through')
+    expect(notes[1]?.[0]).toContain('1 package(s) are still installed unchecked: lodash')
+  })
+
   // The gate let the command through, so a failure beneath it is the command's own, not a gate that could not measure.
   test('a command the gate let through that fails beneath the mod reaches the caller as it came, in deny mode with a package open', async ($, on) => {
     const w = world(on)

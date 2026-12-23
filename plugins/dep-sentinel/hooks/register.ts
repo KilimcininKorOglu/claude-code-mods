@@ -14,6 +14,7 @@ import {
   gateCheckedLog,
   gateText,
   isGuarded,
+  lateNote,
   lateReasonLog,
   missingReason,
   modeOf,
@@ -52,10 +53,11 @@ type Outcome = { reasons: Reason[]; failure?: Failure }
  * install of the same package, by the gate itself and at each turn's end. A package is keyed by its
  * ecosystem and name (`openKey`), because npm and PyPI can each hold a package of one name. `closed` names
  * the packages of the open finding that were checked since, so the line that closes it names them all.
- * `owed` says the model is owed a note for the packages that were still open at the turn's end, and
- * `lastErrors` holds the last failure line of each step (`logOnce`).
+ * `owed` says the model is owed a note for the packages that were still open at the turn's end, `late` holds
+ * what a late check found and the model has not read yet, and `lastErrors` holds the last failure line of
+ * each step (`logOnce`).
  */
-type State = { enabled: boolean; mode: Mode; open: Map<string, Install>; closed: Map<string, string>; owed: boolean; lastErrors: Map<string, string> }
+type State = { enabled: boolean; mode: Mode; open: Map<string, Install>; closed: Map<string, string>; owed: boolean; late: string[]; lastErrors: Map<string, string> }
 
 /**
  * Reads the settings from the store, which every window shares, so a change made in another window applies
@@ -263,9 +265,13 @@ async function closeChecked($: EngineInterface, state: State, checked: readonly 
   await finishIfClosed($, state, checkedLog)
 }
 
-/** What a late answer has to say, written as its own finding, because the install it belongs to already ran. */
-async function reportLate($: EngineInterface, reasons: readonly Reason[]): Promise<void> {
+/**
+ * What a late answer has to say, written as its own finding, because the install it belongs to already ran.
+ * The model reads it with the next prompt: it installed the package and is the one to replace it.
+ */
+async function reportLate($: EngineInterface, state: State, reasons: readonly Reason[]): Promise<void> {
   if (reasons.length === 0) return
+  state.late.push(...reasons.map(textOf))
   await toPerson($, 'late', 'the late check has something to say', reasonLines(reasons), lateReasonLog(reasons.map(textOf)))
 }
 
@@ -281,7 +287,7 @@ async function recheckOpen($: EngineInterface, state: State, now: number): Promi
     if (!state.enabled) return
     if (outcome.failure !== undefined) continue
     closePackage(state, install)
-    await reportLate($, outcome.reasons)
+    await reportLate($, state, outcome.reasons)
   }
   await finishIfClosed($, state, gateCheckedLog)
 }
@@ -298,6 +304,12 @@ async function recheckNow($: EngineInterface, state: State): Promise<void> {
   } finally {
     state.owed = state.enabled && state.open.size > 0
   }
+}
+
+/** The notes the next prompt carries to the model: the packages still open, and what a late check found. */
+function owedNotes(state: State): string[] {
+  const open = state.owed && state.open.size > 0 ? [openNote(openNames(state))] : []
+  return state.late.length === 0 ? open : [...open, lateNote(state.late)]
 }
 
 /**
@@ -410,7 +422,7 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
 }
 
 export const register: Register = on => {
-  const state: State = { enabled: true, mode: 'note', open: new Map(), closed: new Map(), owed: false, lastErrors: new Map() }
+  const state: State = { enabled: true, mode: 'note', open: new Map(), closed: new Map(), owed: false, late: [], lastErrors: new Map() }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
@@ -435,16 +447,20 @@ export const register: Register = on => {
 
   // The note goes to the model alone; the person reads the pane, which carries the same finding.
   on('prompt.submit', async ($, e, next) => {
-    if (!state.owed || state.open.size === 0) return next(e)
+    if (owedNotes(state).length === 0) return next(e)
     // Another window may have turned the mod off since the turn ended: an off mod owes nothing.
     await readSettings($, state)
     if (!state.enabled) {
       state.owed = false
+      state.late = []
       return next(e)
     }
-    const r = await next({ ...e, context: [...(e.context ?? []), openNote(openNames(state))] })
-    // Only a prompt that went through carried the note: one that failed beneath leaves it owed.
+    const carried = state.late.length
+    const r = await next({ ...e, context: [...(e.context ?? []), ...owedNotes(state)] })
+    // Only a prompt that went through carried the notes: one that failed or was dropped beneath leaves them owed.
+    if (r.drop !== undefined) return r
     state.owed = false
+    state.late.splice(0, carried)
     return r
   }).catch(($, e, next) => goOn($, state, 'prompt', `the prompt step failed, ${failureLine(next.error)}`, () => next(e)))
 
