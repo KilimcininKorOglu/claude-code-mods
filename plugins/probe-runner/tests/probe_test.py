@@ -6,6 +6,8 @@ each one waits for a pane. Run them with `make test`.
 
 from __future__ import annotations
 
+import argparse
+import importlib.util
 import json
 import os
 import shutil
@@ -16,6 +18,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 PROBE = HERE.parent / "scripts" / "probe.py"
@@ -176,6 +179,17 @@ class ProbeTest(unittest.TestCase):
 
     def test_a_purge_that_fails_is_reported(self) -> None:
         self.assertIn("failed (exit 1): the config file is locked", self.worlds["purge fails"].out)
+
+    def test_a_probe_out_of_time_types_no_further_step(self) -> None:
+        spec = importlib.util.spec_from_file_location("probe", PROBE)
+        assert spec is not None and spec.loader is not None
+        probe = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(probe)
+        self.assertLess(probe.DEADLINE_S, 600, "the engine ends the script at 600 s")
+        with mock.patch.object(probe, "wait_ready"), mock.patch.object(probe, "submit") as submit, mock.patch.object(probe, "wait_done", return_value=None):
+            notes = probe.run_steps("s", argparse.Namespace(step=["first", "second"], step_timeout=60.0), time.time() - 1)
+        submit.assert_not_called()
+        self.assertEqual(notes, [f"stopped after {probe.DEADLINE_S:.0f}s, before the step: first"])
 
     def test_a_missing_program_is_named_before_anything_starts(self) -> None:
         r = subprocess.run([sys.executable, "-B", str(PROBE), "--plugin-dir", "/nowhere", "--step=x"], env={"PATH": "/nowhere", "HOME": "/nowhere"}, capture_output=True, text=True, timeout=30)
