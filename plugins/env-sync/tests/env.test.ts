@@ -267,9 +267,23 @@ describe('commits', () => {
 
   test('a directory the shell expands first, or a bare cd home, leaves the commit unchecked', () => {
     expect(() => commitDirs('cd $D && git commit -m x', '/r')).toThrow("the commit's directory is not known: cd $D")
-    expect(() => commitDirs('git -C ~/app commit -m x', '/r')).toThrow("the commit's directory is not known: git -C ~/app")
     expect(() => commitDirs('bash -c "cd $D && git commit -m x"', '/r')).toThrow("the commit's directory is not known: cd $D")
+    // With no home to read, a `~` and a bare cd are as unknown as any word the shell rewrites.
+    expect(() => commitDirs('git -C ~/app commit -m x', '/r')).toThrow("the commit's directory is not known: git -C ~/app")
     expect(() => commitDirs('cd && git commit -m x', '/r')).toThrow("the commit's directory is not known: cd")
+  })
+
+  // bash(1), tilde expansion: an unquoted `~` or `~/...` at a word's start is HOME; `~user` and `~+` are not, and
+  // quotes keep `~` a name. 23 of the 43 real commits that went unchecked had such a `cd`.
+  test('a ~ and a bare cd lead home', () => {
+    const home = '/Users/u'
+    expect(commitDirs('cd ~/app && git commit -m x', '/r', home)).toContain('/Users/u/app')
+    expect(commitDirs('git -C ~/"my app" commit -m x', '/r', home)).toContain('/Users/u/my app')
+    expect(commitDirs('cd ~ && git commit -m x', '/r', home)).toContain('/Users/u')
+    expect(commitDirs('cd && cd app && git commit -m x', '/r', home)).toContain('/Users/u/app')
+    expect(commitDirs('echo "cd ~/x" && git commit -m x', '/r', home)).toEqual(['/r'])
+    expect(commitDirs("cd '~/app' && git commit -m x", '/r', home)).toContain('/r/~/app')
+    for (const word of ['~other/app', '~+', '~/$D']) expect(() => commitDirs(`cd ${word} && git commit -m x`, '/r', home), word).toThrow(`not known: cd ${word}`)
   })
 
   // A commit message or an echo is text, not a command that moves the shell: it adds no error.

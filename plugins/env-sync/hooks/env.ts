@@ -102,7 +102,7 @@ const COMMAND_AT = String.raw`(?<=(?:^|[\n;&|(\x60!]|(?<!\$)\{|(?<![\w.-])(?:the
 
 /**
  * A `cd` or `pushd` and the directory it names, after its options (`-P`, `--`). With no word the shell goes
- * home, which this text cannot tell; `-` and a `+N` or `-N` stack place go back to a directory named before.
+ * home; `-` and a `+N` or `-N` stack place go back to a directory named before.
  */
 const DIR_CHANGE = new RegExp(String.raw`${COMMAND_AT}(?:cd|pushd)(?![\w.-])((?:[ \t]+-(?:-|[A-Za-z@]+)(?=\s))*)(?:[ \t]+(${DIR_WORD}))?`, 'g')
 
@@ -129,15 +129,14 @@ function quotedAt(line: string, index: number): boolean {
 }
 
 /**
- * The move one `cd` or `pushd` match names. A bare `cd` at a command's end goes home and a word the shell rewrites
- * names no directory this text can tell: in a text the commit's shell runs either one leaves the commit's
- * directory unknown, and elsewhere (a commit message, `echo`) it names no directory at all.
+ * The move one `cd` or `pushd` match names; a bare `cd` at a command's end goes home. A word the shell rewrites
+ * names no directory in a text the commit's shell does not run (a commit message, `echo`), and is left out there.
  */
 function cdMove(m: RegExpExecArray, line: string, strict: boolean, base: number): Move[] {
   const word = m[2]
   if (word === undefined) {
-    if (strict && /^\s*(?:$|[;&|)\n])/.test(line.slice(m.index + m[0].length))) throw new Error("the commit's directory is not known: cd")
-    return []
+    const isHome = strict && /^\s*(?:$|[;&|)\n])/.test(line.slice(m.index + m[0].length))
+    return isHome ? [{ at: base + m.index, how: 'cd', words: ['~'] }] : []
   }
   if (/^[-+]\d*$/.test(word) || (!strict && literalWord(word) === undefined)) return []
   return [{ at: base + m.index, how: 'cd', words: [word] }]
@@ -189,13 +188,13 @@ function movesOf(text: string, strict: boolean, base: number): Move[] {
  * `pushd` or `git -C` in the text leads to from one already in the set, taken in the order the text gives them.
  * Text alone cannot tell which `cd` the shell runs, or where (a subshell, `$(...)`, a heredoc, a branch not
  * taken), so every one is followed, and the check after the command finds the commit in the repository whose
- * HEAD moved. A directory the shell rewrites first (`cd $D`, `cd pkg-*`) is not known, because the commit may
- * run outside every directory the set holds.
+ * HEAD moved. `~` is the given home. Any other word the shell rewrites first (`cd $D`, `cd pkg-*`) is not known,
+ * because the commit may run outside every directory the set holds.
  */
-export function commitDirs(command: string, cwd: string): string[] {
+export function commitDirs(command: string, cwd: string, home?: string): string[] {
   const dirs = new Set([cwd])
   for (const move of movesOf(command, true, 0).sort((a, b) => a.at - b.at)) {
-    for (const dir of [...dirs]) dirs.add(move.words.reduce((at, word) => joinDir(at, word, move.how), dir))
+    for (const dir of [...dirs]) dirs.add(move.words.reduce((at, word) => joinDir(at, word, move.how, home), dir))
     if (dirs.size > MAX_DIRS) throw new Error(`the commit's directory is not known: the command names more than ${MAX_DIRS} directories`)
   }
   return [...dirs]
@@ -258,12 +257,19 @@ function normalPath(path: string): string {
   return `/${parts.join('/')}`
 }
 
+/** The directory a `~` or `~/...` word names in the person's home; `~user` and `~+` stay unknown, as with no home. */
+function homeWord(word: string, home: string | undefined): string | undefined {
+  if (home === undefined || !/^~(?:\/|$)/.test(word)) return undefined
+  const rest = literalWord(word.slice(1))
+  return rest === undefined ? undefined : `${home}${rest}`
+}
+
 /**
  * A directory word joined to the one before it. A word the shell expands first names no directory this text
  * can tell, so it throws rather than run git in a directory that is not there.
  */
-function joinDir(base: string, word: string, how: string): string {
-  const dir = literalWord(word)
+function joinDir(base: string, word: string, how: string, home: string | undefined): string {
+  const dir = homeWord(word, home) ?? literalWord(word)
   if (dir === undefined) throw new Error(`the commit's directory is not known: ${how} ${word}`)
   return normalPath(dir.startsWith('/') ? dir : `${base}/${dir}`)
 }

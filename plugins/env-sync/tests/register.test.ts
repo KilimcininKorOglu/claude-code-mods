@@ -1,4 +1,4 @@
-import { describe, expect, test, tier, type Plugin, type TestBody } from 'claude-code/testing'
+import { describe, expect, mock, test, tier, type Plugin, type TestBody } from 'claude-code/testing'
 import type { CommandRunInput, On } from 'claude-code'
 
 import { rootKey } from '../hooks/env'
@@ -155,6 +155,7 @@ function world(on: On): World {
     w.store.set(e.key, e.value)
     return { value: undefined }
   })
+  mock.env(on, { HOME: '/Users/u' })
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('session.cwd', () => ({ value: `${ROOT}/src` }))
   // The session started in the repository's subdirectory, so the repository it belongs to is ROOT.
@@ -295,6 +296,13 @@ describe('env-sync', () => {
     const r = await $.tool.call({ tool: 'Bash', command: 'git commit -m pay && false' })
     expect(r.isError).toBe(true)
     expect(r.context).toEqual([NOTE])
+  })
+
+  test('a commit after a cd into the home directory is checked there', async ($, on) => {
+    const w = world(on)
+    twoRepos(w, [OTHER])
+    expect((await $.tool.call({ tool: 'Bash', command: 'cd ~/other && git commit -m pay' })).context).toEqual([OTHER_NOTE])
+    expect(w.logs).toHaveLength(1)
   })
 
   // Measured with `core.logAllRefUpdates=false`: git reflog exits 0 and prints nothing.
