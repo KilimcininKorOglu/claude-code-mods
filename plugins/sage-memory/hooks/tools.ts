@@ -433,14 +433,31 @@ function forgotLine(input: Input, value: unknown): Line | undefined {
   return Array.isArray(removed) && removed.length > 0 ? modelLine('forgot', 'error', ` ${removed.length} memory(ies) matching "${String(input.query).trim()}"`) : undefined
 }
 
+/** What accepting a proposal or deciding a review did to a memory; nothing when it changed none. */
+function reviewedLine(_input: Input, value: unknown): Line | undefined {
+  const { memory, resolution = value } = value as { memory?: Memory; resolution?: unknown }
+  if (memory !== undefined) return modelLine('added', 'ok', ` (${scopeLabel(memory.scope)}): ${openingOf(memory.text)}`)
+  const { applied, decision, targetMemoryId } = resolution as { applied?: boolean; decision?: string; targetMemoryId?: string }
+  if (applied !== true || decision === 'keep') return undefined
+  return decision === 'delete' ? modelLine('deleted', 'error', ` ${targetMemoryId}: review`) : modelLine('archived', 'warn', ` ${targetMemoryId}: review`)
+}
+
+function backfilledLine(_input: Input, value: unknown): Line | undefined {
+  const { recovered = 0 } = value as { recovered?: number }
+  return recovered > 0 ? modelLine('recovered', 'ok', ` ${recovered} deleted memory(ies) as new ones`) : undefined
+}
+
 const EDIT_LINES: Record<string, (input: Input, value: unknown) => Line | undefined> = {
   remember: rememberedLine,
   update: input => modelLine('updated', 'warn', ` ${String(input.id)}${typeof input.text === 'string' ? `: "${cutAt(input.text, 80)}"` : ''}`),
   delete: input => modelLine('deleted', 'error', ` ${String(input.id)}${reasonOf(input)}`),
   forget: forgotLine,
+  recover: input => modelLine('recovered', 'ok', ` ${String(input.id)}${reasonOf(input)}`),
+  backfill_recoverable: backfilledLine,
+  candidates: reviewedLine,
 }
 
-/** The line the person reads after the model added, merged, rewrote, deleted or forgot memories, or undefined for any other call. */
+/** The line the person reads after the model added, merged, rewrote, deleted, forgot or recovered memories, or undefined for any other call. */
 export function editLine(name: string, input: Input, value: unknown): Line | undefined {
   return EDIT_LINES[name]?.(input, value)
 }

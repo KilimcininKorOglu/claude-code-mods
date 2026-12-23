@@ -1515,6 +1515,36 @@ describe('memory tools', () => {
     expect((await $.tool.check({ tool: TOOL('delete'), input: {} } as never)).decision).toBe('allow')
   })
 
+  withSidebar('a memory the model recovers, or adds, deletes or archives through a review, is named too, and a call that changed none is not', async ($, on) => {
+    const w = readyWorld(on)
+    w.routes.set('/memory/recover', { memory: PNPM })
+    w.routes.set('/memory/backfill', (body: Record<string, unknown>) => ({ recovered: body.apply === true ? 2 : 0 }))
+    w.routes.set('/candidates/list', [])
+    w.routes.set('/candidates/reject', { rejected: true })
+    w.routes.set('/candidates/accept', (body: Record<string, unknown>) =>
+      body.id === 'c1' ? { memory: PNPM, alreadyResolved: false } : { resolution: { applied: true, decision: 'delete', targetMemoryId: 'm5' }, alreadyResolved: false })
+    w.routes.set('/candidates/resolve', (body: Record<string, unknown>) => ({ applied: body.id !== 'c5', decision: body.decision, targetMemoryId: 'm6' }))
+    await $.session.start(START)
+    const call = (name: string, input: object) => $.tool.call({ tool: TOOL(name), ...input } as never)
+    await call('recover', { id: 'm1', reason: 'still true' })
+    await call('backfill_recoverable', { apply: false })
+    await call('backfill_recoverable', { apply: true })
+    await call('candidates', { action: 'list' })
+    await call('candidates', { action: 'reject', candidate_id: 'c0' })
+    await call('candidates', { action: 'accept', candidate_id: 'c1' })
+    await call('candidates', { action: 'accept', candidate_id: 'c2' })
+    await call('candidates', { action: 'resolve', candidate_id: 'c3', decision: 'archive' })
+    await call('candidates', { action: 'resolve', candidate_id: 'c4', decision: 'keep' })
+    await call('candidates', { action: 'resolve', candidate_id: 'c5', decision: 'delete' })
+    expect(streamOf(w, 'model')).toEqual([
+      'the model recovered m1: still true',
+      'the model recovered 2 deleted memory(ies) as new ones',
+      'the model added (project): Install packages with pnpm, never with npm, in this repository.',
+      'the model deleted m5: review',
+      'the model archived m6: review',
+    ])
+  })
+
   withSidebar('what the model adds, merges, rewrites, deletes or forgets is named with only its verb coloured, and an addition counts', async ($, on) => {
     const w = readyWorld(on)
     const GLOBAL = { ...PNPM, id: 'm9', scope: 'global', text: 'Answer in Turkish.' }
