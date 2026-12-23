@@ -38,7 +38,7 @@ The git-commit mod holds every Bash git command to this skill. A `git commit` ru
 - NEVER update the git config
 - NEVER skip hooks (--no-verify) unless the user explicitly passes `--no-verify`
 - NEVER use `git commit --amend` unless the user explicitly passes `--amend`
-- NEVER commit files that likely contain secrets (.env, .env.local, credentials.json, *.pem, *.key, id_rsa, etc.) -- warn the user if detected
+- NEVER commit files that likely contain secrets (.env, .env.local, credentials.json, *.pem, *.key, id_rsa, etc.) -- warn the user if detected. A `.pem` file that holds only public `BEGIN CERTIFICATE` blocks is no secret
 - NEVER commit a path that `.gitignore`, `.git/info/exclude` or the global excludes file ignores
 - NEVER create empty commits if there are no changes
 - NEVER use git commands with -i flag (git rebase -i, git add -i) -- interactive mode is not supported

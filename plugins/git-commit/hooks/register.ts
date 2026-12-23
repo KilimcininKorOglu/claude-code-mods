@@ -6,7 +6,7 @@ import { deny, note, type Finding } from './finding'
 import { addArgs, checkoutKind, commitArgs, indexChange, isBranchChange, isConfigWrite, isDryCommit, isInteractiveRebase, pushArgs, withHead, type Parsed } from './gitargs'
 import { messageFindings, messageOf, styleOf } from './message'
 import { addFlagFindings, argumentsOf, blanketFinding, blanketReason, branchFindings, commitFlagFindings, configFindings, denyText, hookSkipFindings, ignoreHits, ignoredFindings, logText, noteText, optionsOf, pathspecFindings, pushFindings, rebaseFindings, secretLineFindings, secretNameFindings, sizeFindings, SKILL, spreadFindings, typedSkill, untrackedFindings } from './rules'
-import { isSecretName, secretLines } from './secrets'
+import { holdsOnlyCertificates, isSecretName, secretLines } from './secrets'
 
 const ENABLED_KEY = 'enabled'
 const MODE_KEY = 'mode'
@@ -308,6 +308,16 @@ async function keepTree($: EngineInterface, run: Run, c: Parsed, dir: string, to
   if (c.operands.length > 0) await replay($, run, dir, ['add', '--', ...c.operands])
 }
 
+/** The paths whose names hold credentials, without a `.pem` that the index holds as public certificates only. */
+async function secretFilesOf($: EngineInterface, names: readonly string[], top: string, index?: string): Promise<string[]> {
+  const out: string[] = []
+  for (const name of names.filter(isSecretName)) {
+    const text = name.endsWith('.pem') ? await gitOut($, ['cat-file', 'blob', `:0:${name}`], top, index) : undefined
+    if (text === undefined || !holdsOnlyCertificates(text)) out.push(name)
+  }
+  return out
+}
+
 /** What the commit records: secret files and lines, ignored paths, its size and its spread. */
 async function contentFindings($: EngineInterface, run: Run, c: Parsed, dir: string, top: string): Promise<Finding[]> {
   const picked = run.replayFailed ? undefined : await commitIndex($, run, c, dir, top)
@@ -316,7 +326,7 @@ async function contentFindings($: EngineInterface, run: Run, c: Parsed, dir: str
   await keepTree($, run, c, dir, top, picked?.index)
   const ignored = await ignoredOf($, view.names, top, picked?.index)
   const ignoreFindings = ignored === undefined ? [unmeasured('ignored paths', 'git check-ignore did not answer')] : ignoredFindings(ignored, 'commit')
-  return [...secretNameFindings(view.names.filter(isSecretName)), ...secretLineFindings(secretLines(view.patch)), ...(view.isCut ? [unmeasured('every added line', 'the diff is longer than what the engine reads, so only its start was checked for secrets')] : []), ...ignoreFindings, ...sizeFindings(view.lines), ...spreadFindings(view.names)]
+  return [...secretNameFindings(await secretFilesOf($, view.names, top, picked?.index)), ...secretLineFindings(secretLines(view.patch)), ...(view.isCut ? [unmeasured('every added line', 'the diff is longer than what the engine reads, so only its start was checked for secrets')] : []), ...ignoreFindings, ...sizeFindings(view.lines), ...spreadFindings(view.names)]
 }
 
 /** A `git commit`: the skill, its flags, its pathspec, its message, and what it records. */
@@ -435,7 +445,7 @@ async function repoBlock($: EngineInterface, options: ReadonlySet<string>): Prom
   const staged = (await gitOut($, ['diff', '--cached', '--name-only', '-z', '--diff-filter=d'], top) ?? '').split('\0').filter(Boolean)
   const ignored = (await ignoredOf($, staged, top)) ?? []
   const warnings = [
-    ...staged.filter(isSecretName).map(p => `staged ${p} is a file name that holds credentials`),
+    ...(await secretFilesOf($, staged, top)).map(p => `staged ${p} is a file name that holds credentials`),
     ...ignored.map(h => `staged ${h.path} is ignored by ${h.source}:${h.line} (${h.pattern})`),
   ]
   return stateBlock(parseStatus(status), subjects, styleOf(subjects), options, warnings)

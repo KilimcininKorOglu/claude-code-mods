@@ -137,6 +137,7 @@ const ANSWERS: Record<string, (w: World, g: Git) => Answer> = {
   status: w => ok(w.status),
   diff: diffAnswer,
   'check-ignore': checkIgnore,
+  'cat-file': (w, g) => ok((w.content[(g.args.at(-1) ?? '').replace(':0:', '')] ?? ['x']).join('\n')),
   'ls-files': (w, g) => ok([...w.untracked, ...(g.args.includes('--cached') ? w.modified : [])].filter(p => operands(g.args).some(o => p === o || p.startsWith(`${o}/`))).join('\0')),
   add: stage,
   rm: stage,
@@ -374,6 +375,24 @@ describe('what the commit records', () => {
     expect(w.realAdds).toEqual([])
     expect(w.removed.every(p => p.startsWith(`${INDEX}.git-commit-`))).toBe(true)
     expect(w.removed.length).toBeGreaterThan(0)
+  })
+
+  test('a .pem of public certificates passes, and any other .pem stops', async ($, on) => {
+    const w = world(on)
+    const cert = ['-----BEGIN CERTIFICATE-----', 'TUlJQ0lU+/Q0M==', '-----END CERTIFICATE-----']
+    const key = ['-----BEGIN ' + 'ENCRYPTED PRIVATE KEY-----', 'TUlJQ0lU', '-----END ENCRYPTED PRIVATE KEY-----']
+    await started($)
+    await openSkill($)
+    for (const lines of [cert, ['# Example Root', ...cert, '', ...cert]]) {
+      w.content['certs/ca.pem'] = lines
+      expect((await bash($, `git add certs/ca.pem && ${COMMIT}`)).deny).toBe(undefined)
+    }
+    for (const lines of [key, [...cert, ...key], cert.slice(0, 2), cert.slice(1), ['raw secret', ...cert], []]) {
+      w.content['certs/ca.pem'] = lines
+      expect((await bash($, `git add certs/ca.pem && ${COMMIT}`)).deny, lines.join('|')).toContain('The commit holds `certs/ca.pem`')
+    }
+    w.content['certs/ca.key'] = cert
+    expect((await bash($, `git add certs/ca.key && ${COMMIT}`)).deny).toContain('The commit holds `certs/ca.key`')
   })
 
   test('a secret line stops the commit, named by place and kind, never by value', async ($, on) => {

@@ -16,6 +16,19 @@ export function isSecretName(path: string): boolean {
   return SECRET_NAME.test(name) && !ENV_EXAMPLE.test(name)
 }
 
+/** Whether a PEM file holds public certificates only: whole `CERTIFICATE` blocks, with empty and `#` lines around them. */
+export function holdsOnlyCertificates(text: string): boolean {
+  let isInside = false
+  let blocks = 0
+  for (const line of text.split('\n').map(l => l.trim())) {
+    if (line === (isInside ? '-----END CERTIFICATE-----' : '-----BEGIN CERTIFICATE-----')) {
+      if (isInside) blocks++
+      isInside = !isInside
+    } else if (!(isInside ? /^[A-Za-z0-9+/=]*$/ : /^(?:#.*)?$/).test(line)) return false
+  }
+  return blocks > 0 && !isInside
+}
+
 /** A credential shape. `mixed` asks for letters and digits in the value, so an identifier is not read as a key. */
 type Shape = { kind: string; re: RegExp; mixed?: boolean }
 
