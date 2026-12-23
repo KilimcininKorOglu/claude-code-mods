@@ -32,6 +32,11 @@ describe('gitCalls', () => {
     expect(calls[0]?.args).toEqual(['--', 'a.ts', 'b.ts'])
   })
 
+  test('leaves a comment out, so an apostrophe in it hides no call after it', async () => {
+    expect(gitCalls("# don't push yet\ngit commit -m 'fix: x' # git push").map(c => c.sub)).toEqual(['commit'])
+    expect(gitCalls('git commit -m "fix: close #12" a#b.ts')[0]?.args).toEqual(['-m', 'fix: close #12', 'a#b.ts'])
+  })
+
   test('follows cd and -C to the directory each call runs in', async () => {
     const calls = gitCalls('cd plugins/x && git add a && git -C ../y status && cd /abs && git commit')
     expect(calls.map(c => c.where)).toEqual(['plugins/x', 'plugins/y', '/abs'])

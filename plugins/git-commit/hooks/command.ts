@@ -96,8 +96,15 @@ function unquoted(s: Scan, text: string, i: number): number {
   return 1
 }
 
+/** The length of a comment, up to the end of its line: an apostrophe in it opens no quote. */
+function commentLength(text: string, i: number): number {
+  const end = text.indexOf('\n', i)
+  return (end < 0 ? text.length : end) - i
+}
+
 /** One step over the text; returns how many characters it used. A backslash is a character of its own only inside single quotes. */
 function step(s: Scan, text: string, i: number): number {
+  if (text[i] === '#' && s.quote === undefined && !s.started) return commentLength(text, i)
   if (text[i] === '\\' && s.quote !== "'" && i + 1 < text.length) return escaped(s, text[i + 1] ?? '')
   return s.quote === undefined ? unquoted(s, text, i) : quoted(s, text, i)
 }
