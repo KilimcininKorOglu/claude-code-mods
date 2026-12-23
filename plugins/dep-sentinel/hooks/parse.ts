@@ -92,8 +92,10 @@ function unwrapped(all: readonly string[]): { env: string[]; argv: string[] } {
   const env: string[] = []
   let i = 0
   for (let w = all[i]; w !== undefined; w = all[i]) {
-    const found = WRAPPERS.get(programOf(w))
-    if (/^[A-Za-z_]\w*=/.test(w)) env.push(w)
+    // The value of `TOOL=/usr/bin/timeout` is no program.
+    const isAssignment = /^[A-Za-z_]\w*=/.test(w)
+    const found = isAssignment ? undefined : WRAPPERS.get(programOf(w))
+    if (isAssignment) env.push(w)
     else if (found === undefined && !SHELL_WORDS.has(w)) break
     i = found === undefined ? i + 1 : afterWrapper(all, i + 1, found)
   }

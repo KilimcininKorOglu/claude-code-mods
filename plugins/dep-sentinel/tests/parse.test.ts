@@ -100,6 +100,7 @@ describe('parse', () => {
     expect(names('python3.12 -m pip install foo; pip3.12 install bar')).toEqual(['PyPI:foo', 'PyPI:bar'])
     expect(planOf('sudo DEP_SENTINEL_SKIP=1 npm i foo').skipped).toBe(true)
     expect(names('sudo ls npm i foo')).toEqual([])
+    expect(names('TOOL=/usr/bin/timeout npm i foo')).toEqual(['npm:foo'])
   })
 
   // npm-package-arg: an alias names the package after `npm:`; a git, file or workspace range is no registry's.
