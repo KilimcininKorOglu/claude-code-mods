@@ -123,9 +123,14 @@ const EVAL_BEFORE = new RegExp(String.raw`${COMMAND_AT}eval\s+$`)
 /** Where the text names a directory change, by its place in the text: a `cd` or `pushd` operand, or a commit's `-C` chain. */
 type Move = { at: number; how: string; words: string[] }
 
-/** Whether the match starts inside a quoted run of the line, which is read as a text of its own. */
-function quotedAt(line: string, index: number): boolean {
-  return [...line.matchAll(SHELL_PIECE)].some(m => m[3] === undefined && m.index < index && index < m.index + m[0].length)
+/**
+ * The matches of a pattern outside the line's quoted runs, each of which is read as a text of its own. The runs are
+ * found once for the line, so a long command with many matches takes no more than a pass over it.
+ */
+function outsideQuotes(line: string, pattern: RegExp): RegExpExecArray[] {
+  const quoted = new Uint8Array(line.length)
+  for (const m of line.matchAll(SHELL_PIECE)) if (m[3] === undefined) quoted.fill(1, m.index + 1, m.index + m[0].length)
+  return [...line.matchAll(pattern)].filter(m => quoted[m.index] !== 1)
 }
 
 /**
@@ -144,7 +149,7 @@ function cdMove(m: RegExpExecArray, line: string, strict: boolean, base: number)
 
 /** The directory each `cd` or `pushd` outside quotes names. */
 function cdMoves(line: string, strict: boolean, base: number): Move[] {
-  return [...line.matchAll(DIR_CHANGE)].filter(m => !quotedAt(line, m.index)).flatMap(m => cdMove(m, line, strict, base))
+  return outsideQuotes(line, DIR_CHANGE).flatMap(m => cdMove(m, line, strict, base))
 }
 
 /** The `-C` chain of one commit call; `--git-dir` or `--work-tree` leave its repository unknown. */
@@ -164,9 +169,9 @@ const dirCalls = (text: string): number => [...text.matchAll(COMMIT_DIRS)].filte
  * a quoted word is lost in them.
  */
 function gitMoves(line: string, strict: boolean, base: number): Move[] {
-  if (strict && [...line.matchAll(REPO_ENV)].some(m => !quotedAt(line, m.index))) throw new Error("the commit's directory is not known: GIT_DIR")
+  if (strict && outsideQuotes(line, REPO_ENV).length > 0) throw new Error("the commit's directory is not known: GIT_DIR")
   if (strict && dirCalls(shellWords(line)) > dirCalls(line)) throw new Error("the commit's directory is not known: git -C in quoted words")
-  return [...line.matchAll(COMMIT_DIRS)].filter(m => !quotedAt(line, m.index)).flatMap(m => gitMove(m, strict, base))
+  return outsideQuotes(line, COMMIT_DIRS).flatMap(m => gitMove(m, strict, base))
 }
 
 /**

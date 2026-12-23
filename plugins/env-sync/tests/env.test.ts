@@ -293,6 +293,14 @@ describe('commits', () => {
     expect(commitDirs('echo "cd ~/x" && git commit -m x', '/r')).toEqual(['/r'])
   })
 
+  // The check holds the Bash call back, so its time grows with the command's length and not with its square:
+  // these 50,000 characters took over three seconds when each match read the whole line again.
+  test('a long command full of quoted assignments is read at once', () => {
+    const from = performance.now()
+    expect(commitDirs(`${"'GIT_DIR=a' ".repeat(4200)}; git commit -m x`, '/r')).toEqual(['/r'])
+    expect(performance.now() - from).toBeLessThan(1000)
+  })
+
   test('a command that names too many directories is not checked', () => {
     const many = Array.from({ length: 5 }, (_, i) => `cd d${i}`).join('; ')
     expect(() => commitDirs(`${many}; git commit -m x`, '/r')).toThrow("the commit's directory is not known: the command names more than 16 directories")
