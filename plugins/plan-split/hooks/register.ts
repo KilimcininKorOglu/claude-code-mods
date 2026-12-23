@@ -208,6 +208,8 @@ export const register: Register = on => {
   // at each model request, does not read the store.
   on('prompt.submit', async ($, e, next) => {
     await readSettings($, state)
+    // A pane opened after the model was written to the transcript gets the section here.
+    if (state.enabled && state.model !== undefined && !state.inSidebar) await draw($, state)
     const trigger = await planTrigger($, state, e)
     if (trigger === 'pass') return next(e)
     if (typeof trigger === 'object') return trigger

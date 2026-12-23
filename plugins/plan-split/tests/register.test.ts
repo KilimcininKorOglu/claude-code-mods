@@ -325,6 +325,20 @@ describe('plan-split', () => {
     expect(p.cleared).toEqual(['models'])
     expect(p.sections).toEqual([])
   })
+
+  withSidebar('a pane opened after the model was announced gets the section at the next prompt', async ($, on) => {
+    const w = world(on)
+    const p = pane(on)
+    p.isOpen = false
+    await started($)
+    await submit($, 'go')
+    await step($)
+    expect(w.logs).toEqual(['default mode: the main loop runs on claude-opus-5-5[1m]'])
+    p.isOpen = true
+    await submit($, 'go on')
+    expect(p.sections).toEqual([['code · claude-opus-5-5[1m]', 'plan fable · code opus']])
+    expect(w.logs.length).toBe(1)
+  })
 })
 
 describe('the planla trigger (a prompt that starts with the word planla enters plan mode)', () => {
