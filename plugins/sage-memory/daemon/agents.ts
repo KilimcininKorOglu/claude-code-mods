@@ -11,9 +11,9 @@ import { messageOf } from './log.ts'
  */
 
 /** The agent types Claude Code ships, lowercased as a role anchor stores them. */
-const BUILT_IN = new Set(['general-purpose', 'explore', 'plan', 'statusline-setup', 'claude-code-guide', 'claude'])
+const BUILT_IN = new Set(['general-purpose', 'explore', 'plan', 'statusline-setup', 'claude-code-guide', 'claude', 'web-fetch'])
 
-const ROLE = /^[a-z0-9][a-z0-9._-]{0,95}$/
+const ROLE = /^[a-z0-9][a-z0-9._:-]{0,95}$/
 
 /** How deep the directories under an agents directory are read. */
 const MAX_DEPTH = 8
@@ -71,6 +71,8 @@ export function verifyAgent(agents: AgentNames, role: string | undefined): Verdi
   if (!ROLE.test(name)) return { status: 'stale', reason: 'the agent anchor has no valid role' }
   if (BUILT_IN.has(name)) return { status: 'verified', reason: `"${name}" is an agent type Claude Code ships` }
   if (agents.names.has(name)) return { status: 'verified', reason: `an agent file declares "${name}"` }
+  // A plugin's agents are named `<plugin>:<agent>`, and which plugins are on is Claude Code's to know.
+  if (name.includes(':')) return { status: 'unknown', reason: `"${name}" is a plugin's agent type` }
   if (agents.unreadable !== undefined) return { status: 'unknown', reason: `no agent file read declares "${name}", and ${agents.unreadable}` }
   return { status: 'stale', reason: `no agent file declares "${name}"` }
 }

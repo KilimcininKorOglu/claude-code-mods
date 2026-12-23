@@ -213,7 +213,7 @@ describe('anchor checks', () => {
     writeFileSync(join(w.root, '.claude', 'agents', 'draft.md'), '---\nname: drafter\n---\nNo description, so not loaded.\n')
     mkdirSync(join(dirname(w.root), 'agents'), { recursive: true })
     writeFileSync(join(dirname(w.root), 'agents', 'mine.md'), '---\nname: helper\ndescription: Helps\n---\n')
-    const roles = ['Explore', 'reviewer', 'helper', 'drafter', 'review']
+    const roles = ['Explore', 'reviewer', 'helper', 'drafter', 'review', 'web-fetch', 'impeccable:Finish-Reviewer']
     const memory = await anchored(w, roles.map(role => ({ type: 'agent', role })))
     assert.deepEqual(await verdicts(w, memory.id), [
       ['verified', '"explore" is an agent type Claude Code ships'],
@@ -221,6 +221,8 @@ describe('anchor checks', () => {
       ['verified', 'an agent file declares "helper"'],
       ['stale', 'no agent file declares "drafter"'],
       ['stale', 'no agent file declares "review"'],
+      ['verified', '"web-fetch" is an agent type Claude Code ships'],
+      ['unknown', '"impeccable:finish-reviewer" is a plugin\'s agent type'],
     ])
     assert.deepEqual((await verdicts(w, memory.id, 'existence'))[0], ['unknown', 'command and agent anchors are checked from the content depth up'])
     w.close()

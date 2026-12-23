@@ -129,7 +129,7 @@ export function checkScore(value: unknown, name: string): void {
   if (value !== undefined && (typeof value !== 'number' || !Number.isFinite(value))) throw refused(`${name} must be a number from 0 to 1`)
 }
 
-const AGENT_ROLE = /^[a-z0-9][a-z0-9._-]{0,95}$/i
+const AGENT_ROLE = /^[a-z0-9][a-z0-9._:-]{0,95}$/i
 
 function filled(value: unknown): boolean {
   return typeof value === 'string' && value.trim() !== ''
@@ -146,7 +146,7 @@ const TARGET_CHECKS: Partial<Record<Anchor['type'], (anchor: Anchor) => void>> =
     if (!filled(anchor.command)) throw refused('a command anchor needs a command')
   },
   agent: anchor => {
-    if (typeof anchor.role !== 'string' || !AGENT_ROLE.test(anchor.role.trim())) throw refused("an agent anchor needs a role of 1 to 96 letters, digits, '.', '_' or '-'")
+    if (typeof anchor.role !== 'string' || !AGENT_ROLE.test(anchor.role.trim())) throw refused("an agent anchor needs a role of 1 to 96 letters, digits, '.', '_', ':' or '-'")
   },
   glob: anchor => checkPattern(anchor.pattern),
   trigger: checkTrigger,
