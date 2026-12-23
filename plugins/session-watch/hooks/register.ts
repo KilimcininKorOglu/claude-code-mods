@@ -22,7 +22,7 @@ const GIT_COMMAND = /\bgit\b/
  * What the hooks share: the repository the session started in, the session id, its transcript, the token totals, the main
  * loop's last effort setting and the effort that request went out with, the engine's version, the last git state, and the last line each failing step wrote.
  */
-type State = { root: string; sid: string; path: string; split: Split; seeding: boolean; effort: Effort; sent?: Effort; last?: Split; version: string; git?: GitState; lastErrors: Map<string, string>; others?: OtherSession[]; follow: Map<string, Follow>; following?: Promise<void>; logged?: string; started?: boolean; drawing: boolean; redrawAsked: boolean; screensDue: number; gen: number; begun: number }
+type State = { root: string; sid: string; path: string; split: Split; seeding: boolean; effort: Effort; sent?: Effort; last?: Split; version: string; git?: GitState; lastErrors: Map<string, string>; others?: OtherSession[]; follow: Map<string, Follow>; following?: Promise<void>; logged?: string; started?: boolean; drawing: boolean; redrawAsked: boolean; screensDue: number; waiting: string[]; gen: number; begun: number }
 
 /** A transcript and its size when the reading began. */
 type Transcript = { path: string; size: number }
@@ -40,16 +40,18 @@ function errorText(err: unknown): string {
 
 /**
  * Writes one event line into the sidebar's stream, or into the transcript while the sidebar does not take it
- * (AGENTS.md rule 2).
+ * (AGENTS.md rule 2). While a new conversation's transcript is not on the screen yet the line waits for it.
  */
-async function toPerson($: EngineInterface, text: string): Promise<void> {
+async function toPerson($: EngineInterface, state: State, text: string): Promise<void> {
   let shown = false
   try {
     shown = await $.sidebar.set({ consumer: 'session-watch', key: 'event', title: 'session', lines: [{ text }], until: 'stream' })
   } catch {
     // The sidebar mod is not installed.
   }
-  if (!shown) $.ui.log(text)
+  if (shown) return
+  if (state.screensDue > 0) state.waiting.push(text)
+  else $.ui.log(text)
 }
 
 /**
@@ -59,7 +61,7 @@ async function toPerson($: EngineInterface, text: string): Promise<void> {
 async function logOnce($: EngineInterface, state: State, step: string, text: string): Promise<void> {
   if (text === state.lastErrors.get(step)) return
   state.lastErrors.set(step, text)
-  await toPerson($, text)
+  await toPerson($, state, text)
 }
 
 /** Starts following each transcript at the size it has now; one that appears later is read whole. */
@@ -169,7 +171,7 @@ async function seedTotals($: EngineInterface, state: State, files: readonly Tran
     state.split = sumSplits(seeded, state.split)
   } catch (err) {
     if (state.gen !== gen) return
-    await toPerson($, `the token totals count from the module's load, because the transcripts were not read: ${errorText(err)}`)
+    await toPerson($, state, `the token totals count from the module's load, because the transcripts were not read: ${errorText(err)}`)
     // Writing the line took time a new conversation can have begun in.
     if (state.gen !== gen) return
   }
@@ -201,7 +203,7 @@ async function startTotals($: EngineInterface, state: State, isFork: boolean): P
     const gen = state.gen
     $.clock.after(0, () => void seedTotals($, state, files, gen))
   } catch (err) {
-    await toPerson($, `the token totals count from the module's load, because the transcripts were not found: ${errorText(err)}`)
+    await toPerson($, state, `the token totals count from the module's load, because the transcripts were not found: ${errorText(err)}`)
   }
 }
 
@@ -426,7 +428,7 @@ async function commandText($: EngineInterface, state: State): Promise<string> {
 }
 
 export const register: Register = on => {
-  const state: State = { root: '', sid: '', path: '', split: NO_SPLIT, seeding: false, effort: undefined, version: '', follow: new Map(), lastErrors: new Map(), drawing: false, redrawAsked: false, screensDue: 0, gen: 0, begun: 0 }
+  const state: State = { root: '', sid: '', path: '', split: NO_SPLIT, seeding: false, effort: undefined, version: '', follow: new Map(), lastErrors: new Map(), drawing: false, redrawAsked: false, screensDue: 0, waiting: [], gen: 0, begun: 0 }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
@@ -454,6 +456,7 @@ export const register: Register = on => {
     state.screensDue += 1
     $.clock.after(NEW_TRANSCRIPT_MS, () => {
       state.screensDue -= 1
+      if (state.screensDue === 0) for (const text of state.waiting.splice(0)) $.ui.log(text)
       void draw($, state)
     })
     await beginConversation($, state, e.session_id, e.transcript_path, e.source === 'fork')

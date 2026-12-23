@@ -629,6 +629,18 @@ describe('session-watch', () => {
     expect(w.logs.slice(before)).toEqual(['ctx 12% · 120k / 1.0M · $0.50 · CR 100 · CW 10 · CH 47% · main'])
   })
 
+  test('a failure right after a resume is said once the new transcript is on the screen', async ($, on) => {
+    const w = world(on)
+    await started($, w)
+    w.files.set('/Users/u/.claude/sessions/200.json', JSON.stringify({ pid: 200, sessionId: 's-2', status: 'busy', name: 'cors-fix', cwd: '/x/sso' }))
+    w.killDown = true
+    await $.classic.SessionStart(begins('resume', 's-new'))
+    await w.clock.advance(0)
+    expect(failures(w)).toEqual([])
+    await w.clock.advance(1000)
+    expect(failures(w)).toEqual(['the other sessions were not read, the last list stays: $.process.run: still running after 10000ms'])
+  })
+
   withSidebar('a /clear while a failed reading says so stores no totals for the new conversation before they are read', async ($, on) => {
     const w = world(on)
     seatSidebar(on, w)
