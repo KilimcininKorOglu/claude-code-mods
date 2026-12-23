@@ -20,7 +20,7 @@ Mod geliştirmek içindir: model kendi session'ında bir slash command çalışt
   Claude Code'un kendi komutlarının çoğu plugin'e metin vermez ve çıktısını konuşmaya yazar. Model çıktıyı orada okur, rapor da bunu söyler. Başarısız olan bir komutta bu metnin yerine `did not run:` ve engine'in hata mesajı gelir.
 - Şu komutlar hemen reddedilir:
   - session'ın komut listesinde olmayan bir ad (alias'lar dahil),
-  - session'ı temizleyen, bitiren, taşıyan ya da değiştiren `/clear`, `/exit`, `/quit`, `/logout`, `/login`, `/resume`, `/rewind`, `/branch`, `/teleport`, `/restart`, `/background` ve `/desktop`,
+  - session'ı temizleyen, bitiren ya da değiştiren `/clear`, `/exit`, `/quit`, `/logout`, `/login`, `/resume` ve `/rewind`,
   - model adı verilmemiş `/model`, çünkü bu komut bir kişinin seçim yapmasını bekleyen bir liste açar,
   - bir subagent'ın çağrısı, çünkü komut main loop'un turn'ünden sonra çalışır ve çıktısı oraya gider.
 - Turn'ü Escape ile durdurduğunuzda o turn'ün sıraya aldığı komutlar çalışmaz. Tek bir satır onların adını yazar, model de bunu bir sonraki prompt ile okur.
@@ -30,7 +30,7 @@ Mod geliştirmek içindir: model kendi session'ında bir slash command çalışt
 ## Nasıl çalışır
 
 1. Engine bir plugin'in komutunu sadece session boştayken çalıştırır. Turn'ün beklediği bir hook'tan gelen komut reddedilir. Bu yüzden tool komutu sıraya alır ve hemen cevap verir: `queued: /reload-plugins runs once this turn ends ... do not report its outcome before that output arrives`. Tool açıklaması, modelden tool'u bir turn'ün son adımı olarak çağırmasını ister.
-2. Engine bir timer'ı onu kuran hook'a bağlar ve bir `tool.call` hook'unun kurduğu timer'dan gelen komutu reddeder. Bu yüzden timer'ı main loop'un `turn.complete` hook'u kurar. Bu `$.clock.after(0)` timer'ı sıradaki komutları `$.command.run` ile sırayla ve teker teker çalıştırır. Bir subagent'ın `turn.complete` olayı hiçbir komut çalıştırmaz. Turn'ü sürdüren bir Stop hook'u, örneğin `/goal`, komutları da bekletir.
+2. Engine bir timer'ı onu kuran hook'a bağlar ve bir `tool.call` hook'unun kurduğu timer'dan gelen komutu reddeder. Bu yüzden timer'ı main loop'un `turn.complete` hook'u kurar. Bu `$.clock.after(0)` timer'ı sıradaki komutları `$.command.run` ile sırayla ve teker teker çalıştırır. Bir subagent'ın `turn.complete` olayı hiçbir komut çalıştırmaz. Turn'ü sürdüren bir Stop hook'u, örneğin `/goal`, komutları da bekletir. Panel açan bir komut, örneğin `/help`, siz paneli kapatınca biter. Arkasındaki komutlar o zamana kadar bekler.
 3. Mod çıktıyı `$.prompt.submit({ text, asUser: true })` ile geri verir. Bu sayede model metni bir plugin mesajı çerçevesinde değil, sizin yazdığınız bir mesaj gibi okur. Engine raporu düşürürse ya da reddederse bunu tek bir log satırı söyler. Sıradaki komut yine çalışır. Rapor hiçbir zaman slash ile başlamaz, çünkü engine slash ile başlayan bir plugin prompt'unu reddeder.
 4. `/model` komutu "Switch model?" onay ekranında durur ve sıradaki bütün komutlar onu bekler. Bu yüzden bir `classic.PreModelSwitch` hook'u, sadece modun kendi çalıştırdığı değişikliğe `allow` cevabı verir. Bunun için üç koşul gerekir: komut o anda çalışıyordur, kaynak `command` değeridir ve istenen model sıradaki argümanla aynıdır. Sizin başlattığınız bir değişikliğe dokunulmaz. Alttaki bir hook'un verdiği `deny` cevabı da geçerli kalır.
 
@@ -70,7 +70,7 @@ Reach L2: mod, Claude'un kendi session'ında slash command çalıştırır.
 ```
 Threat model for self-command (reach L2)
 1. Okur:         session'ın komut listesini.
-2. Çalıştırır:   modelin adını verdiği her slash command'ı sizin izinlerinizle; session'ı temizleyen, bitiren, taşıyan ya da değiştiren komutlar hariç. Kendi başlattığı /model değişikliğinin onay ekranını geçer.
+2. Çalıştırır:   modelin adını verdiği her slash command'ı sizin izinlerinizle; session'ı temizleyen, bitiren ya da değiştiren yedi komut hariç. Kendi başlattığı /model değişikliğinin onay ekranını geçer.
 3. Gönderir:     kendisi network üzerinden hiçbir şey göndermez; çalıştırdığı bir komut gönderebilir.
 4. Saklar:       hiçbir şey.
 5. Düşman girdi: modele ulaşan bir prompt injection, izin verilen herhangi bir komutu çalıştırabilir, örneğin veri silen ya da dışarı veri gönderen bir plugin komutunu. Modu bir geliştirme bilgisayarında tutun ve mod geliştirmediğiniz zamanlarda kapatın.

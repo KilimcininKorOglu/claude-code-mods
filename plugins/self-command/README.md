@@ -18,7 +18,7 @@ For mod development: lets the model run a slash command in its own session, such
   Most of Claude Code's own commands hand a plugin no text and print into the conversation, where the model reads it; the report then says so. A command that fails reports `did not run:` with the engine's error instead.
 - Refused at once:
   - a name the session does not list (an alias too),
-  - `/clear`, `/exit`, `/quit`, `/logout`, `/login`, `/resume`, `/rewind`, `/branch`, `/teleport`, `/restart`, `/background` and `/desktop`, which clear, end, move or swap the session,
+  - `/clear`, `/exit`, `/quit`, `/logout`, `/login`, `/resume` and `/rewind`, which clear, end or swap the session,
   - `/model` without a model name, because it opens a picker that waits for a person,
   - a call from a subagent, because the command runs after the main loop's turn and its output goes there.
 - When you stop the turn with Escape, the commands it queued do not run. One line names them, and the model reads it with the next prompt.
@@ -28,7 +28,7 @@ For mod development: lets the model run a slash command in its own session, such
 ## How it works
 
 1. The engine runs a plugin's command only once the session is idle, and refuses one from a hook the turn waits on. So the tool queues the command and answers at once: `queued: /reload-plugins runs once this turn ends ... do not report its outcome before that output arrives`. The tool text tells the model to call it as the last step of a turn.
-2. The engine ties a timer to the hook that set it, and refuses a command from a timer a `tool.call` hook set. So the main loop's `turn.complete` hook sets a `$.clock.after(0)` timer, which runs the queued commands with `$.command.run`, in order and one at a time. A subagent's `turn.complete` runs nothing. A Stop hook that keeps the turn going, `/goal` among them, keeps the commands waiting too.
+2. The engine ties a timer to the hook that set it, and refuses a command from a timer a `tool.call` hook set. So the main loop's `turn.complete` hook sets a `$.clock.after(0)` timer, which runs the queued commands with `$.command.run`, in order and one at a time. A subagent's `turn.complete` runs nothing. A Stop hook that keeps the turn going, `/goal` among them, keeps the commands waiting too. A command that opens a panel, such as `/help`, ends when you close the panel, and the ones behind it wait until then.
 3. The mod hands the output back with `$.prompt.submit({ text, asUser: true })`, so the model reads the text as your own words and not inside a plugin-message frame. A report the engine drops or refuses is reported with one log line, and the next queued command still runs. The report never starts with a slash, because the engine refuses a plugin prompt that does.
 4. A `/model` run stops at a "Switch model?" screen, and every queued command waits behind it. A `classic.PreModelSwitch` hook answers `allow` for the switch this mod's own run asked for: the run is in progress, the source is `command` and the requested model equals the queued argument. A switch you start yourself is never touched, and a deny from a hook beneath stands.
 
@@ -62,7 +62,7 @@ Reach L2, drives Claude.
 ```
 Threat model for self-command (reach L2)
 1. Reads:         the session's command list.
-2. Runs:          any slash command the model names, except those that clear, end, move or swap the session, with your permissions; it passes the confirmation screen of its own /model switch.
+2. Runs:          any slash command the model names, except the seven that clear, end or swap the session, with your permissions; it passes the confirmation screen of its own /model switch.
 3. Sends:         nothing over the network itself; a command it runs may.
 4. Persists:      nothing.
 5. Hostile input: a prompt injection that reaches the model can run any allowed command, such as a plugin's own command that deletes or sends data. Keep it on a development machine, and off when you do not develop mods.
