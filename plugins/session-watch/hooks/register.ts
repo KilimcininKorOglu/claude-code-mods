@@ -18,7 +18,7 @@ const GIT_COMMAND = /\bgit\b/
  * What the hooks share: the repository the session started in, the session id, the token totals, the main
  * loop's last effort setting and the effort that request went out with, the engine's version, the last git state, and the last line each failing step wrote.
  */
-type State = { root: string; sid: string; split: Split; seeding: boolean; effort: Effort; sent?: Effort; last?: Split; version: string; git?: GitState; lastErrors: Map<string, string>; others?: OtherSession[]; follow: Map<string, Follow>; logged?: string; started?: boolean; drawing: boolean; redrawAsked: boolean; gen: number }
+type State = { root: string; sid: string; split: Split; seeding: boolean; effort: Effort; sent?: Effort; last?: Split; version: string; git?: GitState; lastErrors: Map<string, string>; others?: OtherSession[]; follow: Map<string, Follow>; logged?: string; started?: boolean; drawing: boolean; redrawAsked: boolean; screensDue: number; gen: number }
 
 /** A transcript and its size when the reading began. */
 type Transcript = { path: string; size: number }
@@ -188,11 +188,11 @@ async function startTotals($: EngineInterface, state: State): Promise<void> {
  * Switches to a new conversation. A /clear, resume or fork begins one with a new id, delivered only
  * through classic.SessionStart (AGENTS.md rule 13); the old conversation's totals are kept first, then
  * the conversation state is reset and the new one seeded under its id. git and the other sessions are not
- * conversation state, so a refresh re-reads them. Returns whether the conversation changed, so a reload's
- * second start (the same id) and the startup classic event, which also fire it, change nothing.
+ * conversation state, so a refresh re-reads them. A reload's second start names the same id and changes
+ * nothing.
  */
-async function beginConversation($: EngineInterface, state: State, sid: string): Promise<boolean> {
-  if (state.sid === sid) return false
+async function beginConversation($: EngineInterface, state: State, sid: string): Promise<void> {
+  if (state.sid === sid) return
   // Keep the old conversation's totals only when there is one and they are whole; a switch mid-seed would
   // store a partial count its own timer then drops on the generation check, leaving the id stuck with it.
   if (state.sid !== '' && !state.seeding) await keepTotals($, state)
@@ -205,7 +205,6 @@ async function beginConversation($: EngineInterface, state: State, sid: string):
   state.lastErrors.clear()
   // startTotals sets split, seeding and the follow map for the new id.
   await startTotals($, state)
-  return true
 }
 
 /**
@@ -321,7 +320,8 @@ async function readNow($: EngineInterface, state: State): Promise<Reading> {
 
 /**
  * Writes the reading into the sidebar. While the sidebar does not take it, one transcript line is written
- * when the context's colour or the git state changed since the last one (AGENTS.md rule 2).
+ * when the context's colour or the git state changed since the last one (AGENTS.md rule 2). A line written
+ * while a new conversation's transcript is not on the screen yet is lost, so it waits for the draw after that.
  */
 async function show($: EngineInterface, state: State, reading: Reading): Promise<void> {
   let shown = false
@@ -331,7 +331,7 @@ async function show($: EngineInterface, state: State, reading: Reading): Promise
     // The sidebar mod is not installed.
   }
   const key = logKey(reading)
-  if (shown || key === state.logged) return
+  if (shown || state.screensDue > 0 || key === state.logged) return
   state.logged = key
   $.ui.log(statusText(reading))
 }
@@ -366,8 +366,8 @@ async function draw($: EngineInterface, state: State): Promise<void> {
 }
 
 /** Redraws from a timer, so no tool call, turn end or session start waits for git and `ps`. */
-function redrawLater($: EngineInterface, state: State, ms = 0): void {
-  $.clock.after(ms, () => void draw($, state))
+function redrawLater($: EngineInterface, state: State): void {
+  $.clock.after(0, () => void draw($, state))
 }
 
 /**
@@ -398,7 +398,7 @@ async function commandText($: EngineInterface, state: State): Promise<string> {
 }
 
 export const register: Register = on => {
-  const state: State = { root: '', sid: '', split: NO_SPLIT, seeding: false, effort: undefined, version: '', follow: new Map(), lastErrors: new Map(), drawing: false, redrawAsked: false, gen: 0 }
+  const state: State = { root: '', sid: '', split: NO_SPLIT, seeding: false, effort: undefined, version: '', follow: new Map(), lastErrors: new Map(), drawing: false, redrawAsked: false, screensDue: 0, gen: 0 }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
@@ -422,7 +422,13 @@ export const register: Register = on => {
   // only after session.start set the root, because the two settle in no fixed order.
   on('classic.SessionStart', async ($, e, next) => {
     const r = await next(e)
-    if (state.started && (await beginConversation($, state, e.session_id))) redrawLater($, state, NEW_TRANSCRIPT_MS)
+    if (!state.started || state.sid === e.session_id) return r
+    state.screensDue += 1
+    $.clock.after(NEW_TRANSCRIPT_MS, () => {
+      state.screensDue -= 1
+      void draw($, state)
+    })
+    await beginConversation($, state, e.session_id)
     return r
   })
 

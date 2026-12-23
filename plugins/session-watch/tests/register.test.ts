@@ -527,6 +527,18 @@ describe('session-watch', () => {
     expect(w.store.totals).toHaveProperty(SID)
   })
 
+  test('a /branch writes its first line once the new transcript is on the screen, not into the one it replaces', async ($, on) => {
+    const w = world(on)
+    await started($, w)
+    w.files.set(`${DIR}/s-new.jsonl`, `${response('msg_1', 100, 200)}\n`)
+    const before = w.logs.length
+    await $.classic.SessionStart({ source: 'fork', session_id: 's-new' } as never)
+    await w.clock.advance(0)
+    expect(w.logs).toHaveLength(before)
+    await w.clock.advance(1000)
+    expect(w.logs.slice(before)).toEqual(['ctx 12% · 120k / 1.0M · $0.50 · CR 100 · CW 10 · CH 47% · main'])
+  })
+
   test('the startup classic event does not seed before session.start has set the root', async ($, on) => {
     const w = world(on)
     w.files.set(MAIN, `${response('msg_1', 100, 200)}\n`)
