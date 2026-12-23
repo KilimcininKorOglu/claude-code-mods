@@ -254,6 +254,14 @@ describe('register', () => {
     expect((await $.command.run(run('constructor'))).text).toBe('on · style constructor · shows 3s into a turn')
   })
 
+  test('a path keeps every space', async ($, on) => {
+    const w = world(on)
+    w.files.set('/work/My  GIFs/a b.gif', TWO_FRAMES)
+    await $.session.start(start)
+    expect((await $.command.run(run(' import  My  GIFs/a b.gif  spaces '))).text).toContain('saved spaces: 2 frames')
+    expect(w.store.clips).toEqual(['spaces'])
+  })
+
   test('the command stores each setting and answers with the state', async ($, on) => {
     const w = world(on)
     await $.session.start(start)

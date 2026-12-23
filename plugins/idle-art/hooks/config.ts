@@ -91,13 +91,13 @@ function delayAction(rest: string[]): Action {
   return { kind: 'delay', seconds: n }
 }
 
-/** `import <path> <name>`: the name is the last word, so a path may hold spaces. */
-function importAction(rest: string[]): Action {
+/** `import <path> <name>`: the name is the last word, so a path may hold spaces, each kept as typed. */
+function importAction(rest: string[], args: string): Action {
   if (rest.length < 2) return { kind: 'error', text: `import takes a GIF path and a name. Usage: ${USAGE}` }
-  const name = (rest[rest.length - 1] as string).toLowerCase()
-  const problem = nameProblem(name)
+  const name = rest[rest.length - 1] as string
+  const problem = nameProblem(name.toLowerCase())
   if (problem !== null) return { kind: 'error', text: problem }
-  return { kind: 'import', path: rest.slice(0, -1).join(' '), name }
+  return { kind: 'import', path: args.slice(args.search(/\s/), -name.length).trim(), name: name.toLowerCase() }
 }
 
 function removeAction(rest: string[]): Action {
