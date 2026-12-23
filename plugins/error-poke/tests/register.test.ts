@@ -50,6 +50,7 @@ function world(on: On): World {
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+  on('classic.SessionStart', () => ({}) as never)
   on('prompt.submit', (_, e) => {
     if (w.submitFails === true) throw new Error('the engine refused the prompt')
     w.sent.push(e.text)
@@ -72,6 +73,11 @@ async function ended($: Engine, w: World, reason: 'answer' | 'aborted' | 'error'
   // The continue prompt waits on a timer, and is submitted without awaiting it; moving the clock past
   // the longest wait lets it and its answer run.
   await w.clock.advance(MAX_DELAY_MS)
+}
+
+/** One main-loop turn an API error ended, with the continue prompt still waiting. */
+async function fails($: Engine): Promise<void> {
+  await $.turn.complete({ answer: '', durationMs: 10, isAborted: false, turnId: 't1', reason: 'error' })
 }
 
 describe('usage limits', () => {
@@ -146,6 +152,24 @@ describe('error-poke', () => {
     await $.prompt.submit({ text: 'I will take it from here', wait: false, origin: { kind: 'composer' } })
     await w.clock.advance(MAX_DELAY_MS)
     expect(w.sent).toEqual([POKE_TEXT, 'I will take it from here'])
+  })
+
+  test('a prompt waiting at a /clear, a resume or a branch does not reach the new conversation', async ($, on) => {
+    const w = world(on)
+    await started($)
+    const change = (source: string) => $.classic.SessionStart({ hook_event_name: 'SessionStart', source, session_id: 's2', transcript_path: '/Users/u/s2.jsonl', cwd: '/Users/u/app' } as never)
+    for (const source of ['clear', 'resume', 'fork']) {
+      await fails($)
+      await change(source)
+      await w.clock.advance(MAX_DELAY_MS)
+      expect(w.sent, source).toEqual([])
+      expect((await $.command.run(run(''))).text, source).toMatch(/^on · 0\/99 .* no turn has ended yet$/)
+    }
+    // A compaction keeps the conversation, so the work that died still waits to be continued.
+    await fails($)
+    await change('compact')
+    await w.clock.advance(MAX_DELAY_MS)
+    expect(w.sent).toEqual([POKE_TEXT])
   })
 
   test('an answered or interrupted turn sends nothing', async ($, on) => {

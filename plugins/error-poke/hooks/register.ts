@@ -10,8 +10,9 @@ const USAGE = 'expects nothing (the status), on, off or limit <n>'
 /**
  * The on/off setting, the limit, the prompts sent since the last prompt of the person, how the last turn
  * ended, and the continue prompt waiting on its timer, so a prompt of the person or `off` can cancel it.
+ * `epoch` counts what ended a stretch: work still in flight then belongs to a stretch that is over.
  */
-type State = { enabled: boolean; max: number; pokes: number; limitLogged: boolean; lastReason?: string; pending?: Timer }
+type State = { enabled: boolean; max: number; pokes: number; limitLogged: boolean; lastReason?: string; pending?: Timer; epoch: number }
 
 /**
  * The finding the person reads: an entry in the shared sidebar's stream while it is open, else the
@@ -68,21 +69,27 @@ async function afterTurn($: EngineInterface, state: State, reason: string): Prom
     return
   }
   state.pokes += 1
+  const epoch = state.epoch
   const now = await $.clock.now()
   const wait = await readLimitWait($, now)
-  const lines = wait === undefined ? pokeLines(state.pokes, state.max) : limitWaitLines(wait, now, state.pokes, state.max)
-  await toPerson($, `poke-${state.pokes}`, 'turn continued after an API error', lines)
+  if (epoch !== state.epoch) return
   state.pending?.cancel()
   state.pending = $.clock.after(wait === undefined ? pokeDelay(state.pokes) : wait.until - now, () => {
     state.pending = undefined
     void pokeIfOn($, state)
   })
+  const lines = wait === undefined ? pokeLines(state.pokes, state.max) : limitWaitLines(wait, now, state.pokes, state.max)
+  await toPerson($, `poke-${state.pokes}`, 'turn continued after an API error', lines)
 }
 
-/** Sends the continue prompt when its timer fires, unless the mod was turned off meanwhile in any window. */
+/**
+ * Sends the continue prompt when its timer fires, unless the stretch ended meanwhile: the person spoke, the
+ * conversation changed, or the mod was turned off in any window.
+ */
 async function pokeIfOn($: EngineInterface, state: State): Promise<void> {
+  const epoch = state.epoch
   await readSettings($, state)
-  if (state.enabled) sendPoke($)
+  if (epoch === state.epoch) sendPoke($)
 }
 
 /** Writes the limit the person set; it holds across sessions, because it lives in $.store. */
@@ -100,8 +107,12 @@ async function readLimit($: EngineInterface): Promise<number> {
   return typeof stored === 'number' && limitOf(String(stored)) !== undefined ? stored : DEFAULT_MAX_POKES
 }
 
-/** Starts the count again; a continue prompt still waiting is not sent once the person spoke, or turned the mod off. */
+/**
+ * Starts the count again; a continue prompt still waiting is not sent once the person spoke, turned the mod
+ * off or changed the conversation.
+ */
 function resetCount(state: State): void {
+  state.epoch += 1
   state.pokes = 0
   state.limitLogged = false
   state.pending?.cancel()
@@ -121,7 +132,7 @@ async function readSettings($: EngineInterface, state: State): Promise<void> {
 }
 
 export const register: Register = on => {
-  const state: State = { enabled: true, max: DEFAULT_MAX_POKES, pokes: 0, limitLogged: false }
+  const state: State = { enabled: true, max: DEFAULT_MAX_POKES, pokes: 0, limitLogged: false, epoch: 0 }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
@@ -160,6 +171,16 @@ export const register: Register = on => {
     const r = await next(e)
     if (isPersonOrigin(e.origin as { kind?: string; name?: string } | undefined)) resetCount(state)
     return r
+  })
+
+  // A /clear, a resume or a branch puts another conversation under the running process, and the turn that
+  // died is not in it. A compaction keeps the conversation, and a subagent's start belongs to its own run.
+  on('classic.SessionStart', async (_, e, next) => {
+    if (e.agent_id === undefined && e.source !== 'compact') {
+      resetCount(state)
+      state.lastReason = undefined
+    }
+    return next(e)
   })
 
   on('turn.complete', async ($, e, next) => {
