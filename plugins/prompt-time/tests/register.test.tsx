@@ -254,4 +254,14 @@ describe('the transcript', () => {
     await clock.settle()
     expect(await timeUnder(ui)).toBe(label(at))
   })
+
+  test('a transcript that cannot be read is reported once the new transcript is on the screen', async ($, on) => {
+    const { w, clock } = world(on, { file: 'x', isBroken: true })
+    await start($, 'resume')
+    await clock.settle()
+    expect(w.logs).toEqual([])
+    await clock.advance(1000)
+    expect(w.logs.length).toBe(1)
+    expect(w.logs[0]).toMatch(/^earlier messages have no time, the transcript was not read: /)
+  })
 })

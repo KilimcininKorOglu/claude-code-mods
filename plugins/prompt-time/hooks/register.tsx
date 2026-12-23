@@ -22,6 +22,9 @@ const PIECE_BYTES = 4 * 1024 * 1024
 /** How far back from its end a transcript is read. */
 const MAX_BYTES = 64 * 1024 * 1024
 
+/** A line logged while a resume or a branch replaces the transcript on the screen is lost. */
+const NEW_TRANSCRIPT_MS = 1000
+
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
@@ -55,7 +58,7 @@ async function loadTranscript($: EngineInterface, state: State, given?: string):
     if (index.times.size > 0) $.ui.invalidate('ui.render')
     if (index.broken > 0) $.ui.log(`${index.broken} transcript lines are not JSON: ${path}`, { to: 'debug' })
   } catch (err) {
-    $.ui.log(`earlier messages have no time, the transcript was not read: ${errorText(err)}`)
+    $.clock.after(NEW_TRANSCRIPT_MS, () => $.ui.log(`earlier messages have no time, the transcript was not read: ${errorText(err)}`))
   }
 }
 
