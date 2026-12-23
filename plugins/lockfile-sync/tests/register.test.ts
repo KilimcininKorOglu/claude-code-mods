@@ -65,6 +65,8 @@ type World = RepoState & {
   lockCommit: string; sinceLock: string
   /** What every package manager answers, or `throws` for one that cannot start; `treeMoved` puts the pair's files off HEAD. */
   tool: Ran | 'throws'; treeMoved: boolean
+  /** What happens while a package manager runs. */
+  duringTool?: () => Promise<unknown>
   /**
    * The store every window shares, which a test writes as another window; `storeFails` makes it unreadable, as
    * when another window holds its file; `registerFails` makes the command table refuse the mod's command;
@@ -201,13 +203,14 @@ function world(on: On): World {
   on('session.root', () => ({ value: w.start }))
   on('fs.exists', (_, e) => ({ value: w.files.has(e.path) || w.dirs.has(e.path) }))
   on('fs.read', () => ({ value: MANIFEST }))
-  on('process.run', (_, e) => {
+  on('process.run', async (_, e) => {
     const cmd = e.argv.join(' ')
     const cwd = e.init?.cwd ?? w.cwd
     w.argv.push(cmd)
     if (!dirExists(w, cwd)) throw new Error(`cannot start in ${cwd}: no such directory`)
     if (gitBroken(w, e.argv, cwd)) throw new Error('git: command not found')
     if (e.argv[0] === 'git') return { value: gitAnswer(w, e.argv, cwd) }
+    await w.duringTool?.()
     if (w.tool === 'throws') throw new Error(`${e.argv[0]}: command not found`)
     return { value: w.tool }
   })
@@ -1044,6 +1047,29 @@ describe('lockfile-sync', () => {
     w.tool = { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 1, stdout: '', stderr: 'npm error `npm ci` can only install packages when your package.json and package-lock.json are in sync.' }
     await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
     expect((await $.command.run(run(''))).text).toBe('on · mode note · package-lock.json still behind')
+  })
+
+  // Rule 1: a package manager may run for a minute, and the person may turn the mod off in it.
+  test('a mod turned off while the package manager runs opens, closes and says nothing', async ($, on) => {
+    const w = world(on)
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    const offNow = () => $.command.run(run('off'))
+    w.duringTool = offNow
+    w.tool = 'throws'
+    expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m bump' })).context).toBe(undefined)
+    expect((await $.command.run(run(''))).text).toBe('off · mode note · no lockfile is open')
+    expect(w.logs).toEqual([])
+    // A finding opened while on, whose measure ends after the off, neither closes nor says it did.
+    await $.command.run(run('on'))
+    w.duringTool = undefined
+    w.next = 'ccc'
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m bump' })
+    w.duringTool = offNow
+    w.tool = ok('')
+    w.logs.length = 0
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+    expect(w.logs).toEqual([])
+    expect((await $.command.run(run(''))).text).toBe('off · mode note · package-lock.json still behind')
   })
 
   test('a package manager that cannot start is logged once, and the diff decides', async ($, on) => {

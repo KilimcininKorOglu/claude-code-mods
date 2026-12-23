@@ -19,11 +19,11 @@ type Open = { key: string; root: string; stale: Stale[] }
  * the same one is logged once. `open` holds every finding still standing, one per commit that left a lockfile out, so a
  * later commit that brings its lockfiles along closes it, and in `deny` mode it also holds the gate shut.
  * A later commit adds its own finding beside them and never writes over one. `owed` says the model is
- * owed a note for the findings that stood at the turn's end. `lastToolError` is the last package manager
- * failure logged, and `lastErrors` the last failure of each hook step, so the same one is logged once.
- * `home` is the repository the session started in, the one whose files the texts name bare.
+ * owed a note for the findings that stood at the turn's end. `lastErrors` is the last failure of each step, so
+ * the same one is logged once. `home` is the repository the session started in, the one whose files the texts
+ * name bare.
  */
-type State = { enabled: boolean; mode: Mode; lastError?: string; lastToolError?: string; lastErrors: Map<string, string>; open: Open[]; owed: boolean; home?: string }
+type State = { enabled: boolean; mode: Mode; lastError?: string; lastErrors: Map<string, string>; open: Open[]; owed: boolean; home?: string }
 
 /**
  * Reads the on/off setting and the mode from the store, which every window shares, so a change made in
@@ -79,9 +79,10 @@ type Before = { dirs: string[]; heads: Map<string, string>; unread: Set<string> 
 
 /**
  * Writes a failure line only when it differs from the last one of the same step, so a failure that repeats
- * at every turn's end is said once, and a new one is said at once.
+ * at every turn's end is said once, and a new one is said at once. A mod that is off writes none.
  */
 function logOnce($: EngineInterface, state: State, step: string, text: string): void {
+  if (!state.enabled) return
   if (text !== state.lastErrors.get(step)) $.ui.log(text)
   state.lastErrors.set(step, text)
 }
@@ -104,9 +105,10 @@ async function goOn<R>($: EngineInterface, state: State, step: string, line: str
 
 /**
  * Writes an error once until a different one comes: a yellow entry in the sidebar's stream while it is
- * open, else the transcript line.
+ * open, else the transcript line. A mod that is off writes none.
  */
 async function report($: EngineInterface, state: State, err: unknown): Promise<void> {
+  if (!state.enabled) return
   const text = errorText(err)
   if (text === state.lastError) return
   state.lastError = text
@@ -175,13 +177,6 @@ async function treeText($: EngineInterface, root: string, path: string): Promise
   }
 }
 
-/** Logs a package manager that did not run once until a different failure comes. */
-function toolFailed($: EngineInterface, state: State, tool: string, err: unknown): void {
-  const text = `${tool} did not run: ${errorText(err)}; the manifest's diff decides`
-  if (text !== state.lastToolError) $.ui.log(text)
-  state.lastToolError = text
-}
-
 /** The mod's own temporary directory, where a check that must fetch keeps what it fetched. */
 async function tmpDir($: EngineInterface): Promise<string> {
   return `${((await $.env.get('TMPDIR')) ?? '/tmp').replace(/\/+$/, '')}/lockfile-sync`
@@ -207,7 +202,7 @@ async function lockVerdict($: EngineInterface, state: State, root: string, pair:
     const ran = await $.process.run(check.argv(`${root}/${pair.manifest}`), init)
     return { verdict: check.judge(ran, lockText), tool: check.tool }
   } catch (err) {
-    toolFailed($, state, check.tool, err)
+    logOnce($, state, 'package manager', `${check.tool} did not run: ${errorText(err)}; the manifest's diff decides`)
     return { verdict: 'unknown' }
   }
 }
@@ -298,9 +293,11 @@ async function closeOne($: EngineInterface, state: State, open: Open, changed: R
  * Closes each open finding of one repository when nothing it named stands: the lockfile was written, or the
  * manifest no longer asks for one. Both are measured from git, never remembered, so a change that was reverted
  * closes the finding as well as a lockfile that caught up. A finding that keeps some of its pairs stays
- * open with those alone, and another repository's findings are left as they are.
+ * open with those alone, and another repository's findings are left as they are. A mod turned off while a
+ * package manager was asked closes nothing.
  */
 async function closeResolved($: EngineInterface, state: State, root: string, changed: ReadonlySet<string>, back: ReadonlyMap<string, string | undefined>): Promise<void> {
+  if (!state.enabled) return
   const kept: Open[] = []
   for (const open of state.open) {
     const left = open.root === root ? open.stale.filter(s => !changed.has(s.lock) && !back.has(s.lock)) : open.stale
@@ -410,7 +407,8 @@ async function commitNote($: EngineInterface, state: State, root: string): Promi
     const s = await staleLock($, state, root, manifest, changed)
     if (s !== undefined) stale.push(s)
   }
-  if (stale.length === 0) return undefined
+  // The package manager may take a minute, and a mod turned off in it opens and says nothing.
+  if (stale.length === 0 || !state.enabled) return undefined
   // A pair an earlier finding of this repository still holds stays there, so the person reads it once; the model reads this commit whole.
   const pairKey = (s: Stale): string => `${s.manifest}\0${s.lock}`
   const held = new Set(pairsIn(state, root).map(pairKey))
@@ -489,7 +487,7 @@ async function recheckNow($: EngineInterface, state: State): Promise<void> {
 async function gate($: EngineInterface, state: State, command: string): Promise<{ deny: string } | undefined> {
   if (!failsClosed(state.enabled, state.mode, pairsOf(state).length) || !isGuarded(command)) return undefined
   await measureAll($, state)
-  return state.open.length === 0 ? undefined : { deny: denyText(await shownAll($, state)) }
+  return !state.enabled || state.open.length === 0 ? undefined : { deny: denyText(await shownAll($, state)) }
 }
 
 /**
