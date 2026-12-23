@@ -176,6 +176,10 @@ async function judgeAdd($: EngineInterface, state: State, run: Run, call: GitCal
   const out = addFlagFindings(a, options)
   const dir = dirOf(run, call)
   if (dir === undefined) return [...out, unmeasured('the staged paths', 'a cd in the command goes where its text does not say')]
+  if (call.fromXargs) {
+    run.replayFailed = true
+    return [...out, unmeasured('the staged paths', 'xargs names them when the command runs')]
+  }
   if (options?.has('all') !== true) out.push(...(await directoryFindings($, a.operands, dir)))
   out.push(...(await forcedFindings($, a, dir)), ...(await newFileFindings($, a, dir)))
   if (run.hasCommit && !INTERACTIVE_ADD.some(flag => a.flags.has(flag))) await replay($, run, dir, ['add', ...call.args])

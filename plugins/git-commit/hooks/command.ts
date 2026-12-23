@@ -135,22 +135,37 @@ export function splitCommand(text: string): string[][] {
 /**
  * One git call of a command. `where` is the directory it runs in, relative to the directory the command
  * starts in ('' for that directory itself) or absolute, and null when a `cd` went somewhere the command
- * text does not say (`cd -`, `cd ~`, `cd $DIR`).
+ * text does not say (`cd -`, `cd ~`, `cd $DIR`). `fromXargs` marks a call whose last arguments `xargs` reads
+ * when the command runs.
  */
-export type GitCall = { env: string[]; configs: string[]; where: string | null; sub: string; args: string[] }
+export type GitCall = { env: string[]; configs: string[]; where: string | null; sub: string; args: string[]; fromXargs: boolean }
 
-/** Words that run the command after them. */
-const WRAPPERS = new Set(['command', 'exec', 'time', 'nohup', 'env'])
+/** Words that run the command after them, the shell's own keywords among them. */
+const WRAPPERS = new Set(['command', 'exec', 'time', 'nohup', 'env', 'if', 'then', 'elif', 'else', 'do', 'while', 'until', '!', '{', '}'])
+
+/** The `xargs` options that take the next word as their value. */
+const XARGS_VALUES = new Set(['-a', '-d', '-E', '-I', '-J', '-L', '-n', '-P', '-R', '-S', '-s'])
+
+/** The index of the command `xargs` runs, from the word after `xargs`. */
+function afterXargs(words: readonly string[], start: number): number {
+  let at = start
+  while ((words[at] ?? '').startsWith('-')) at += XARGS_VALUES.has(words[at] ?? '') ? 2 : 1
+  return at
+}
 
 /** Where the command's words begin: past the wrappers and the leading variable assignments (`NAME=value`). */
-function commandStart(words: readonly string[]): { env: string[]; at: number } {
+function commandStart(words: readonly string[]): { env: string[]; at: number; fromXargs: boolean } {
   const env: string[] = []
   let at = 0
+  let fromXargs = false
   for (;;) {
     const word = words[at] ?? ''
     if (WRAPPERS.has(word)) at++
     else if (/^[A-Za-z_]\w*=/.test(word)) env.push(words[at++] ?? '')
-    else return { env, at }
+    else if (word === 'xargs') {
+      fromXargs = true
+      at = afterXargs(words, at + 1)
+    } else return { env, at, fromXargs }
   }
 }
 
@@ -174,13 +189,13 @@ function gitOptions(words: readonly string[], start: number): GitHead {
 
 /** The git call of one simple command, or undefined when it runs no git subcommand. */
 function gitCall(words: readonly string[], cwd: string | null): GitCall | undefined {
-  const { env, at } = commandStart(words)
+  const { env, at, fromXargs } = commandStart(words)
   if (!/(^|\/)git$/.test(words[at] ?? '')) return undefined
   const head = gitOptions(words, at + 1)
   const sub = words[head.at]
   if (sub === undefined) return undefined
   const where = cwd === null || /[$~]/.test(head.dir) ? null : joinPath(cwd, head.dir)
-  return { env, configs: head.configs, where, sub, args: words.slice(head.at + 1) }
+  return { env, configs: head.configs, where, sub, args: words.slice(head.at + 1), fromXargs }
 }
 
 /** The directory after a `cd`, or null when the command text does not say where it goes. */

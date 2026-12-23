@@ -37,6 +37,13 @@ describe('gitCalls', () => {
     expect(gitCalls('git commit -m "fix: close #12" a#b.ts')[0]?.args).toEqual(['-m', 'fix: close #12', 'a#b.ts'])
   })
 
+  test('reads a call behind a shell keyword or xargs', async () => {
+    const loop = 'for f in a b; do git add "$f"; done; if git push; then { git commit -m x; } else ! git merge y; fi'
+    expect(gitCalls(loop).map(c => c.sub)).toEqual(['add', 'push', 'commit', 'merge'])
+    expect(gitCalls('git ls-files -o -z | xargs -0 -n 5 git add --').map(c => [c.sub, c.fromXargs])).toEqual([['ls-files', false], ['add', true]])
+    expect(gitCalls('ls | xargs echo git push')).toEqual([])
+  })
+
   test('follows cd and -C to the directory each call runs in', async () => {
     const calls = gitCalls('cd plugins/x && git add a && git -C ../y status && cd /abs && git commit')
     expect(calls.map(c => c.where)).toEqual(['plugins/x', 'plugins/y', '/abs'])
