@@ -30,7 +30,7 @@ A GitHub Actions step written as `actions/checkout@v4` runs whatever code that t
 
        action-pin: 1 action(s) are still used by a moving ref: actions/checkout@v4. Pin each to the commit SHA of that ref, or take the step out.
 
-   One note per turn, not one per prompt. A finding the turn's end could not measure (the settings could not be read) stays open, and its note still reaches the model with your next prompt. A turn that ends while the mod is off owes no note. Without it the finding would be said once, at the edit, and then stand in the pane while the model forgot it. You read nothing new, because the pane already shows the same finding.
+   One note per turn, not one per prompt. A finding the turn's end could not measure (the settings could not be read) stays open, and its note still reaches the model with your next prompt. A note whose prompt another mod dropped goes with the prompt after it. A turn that ends while the mod is off owes no note. Without it the finding would be said once, at the edit, and then stand in the pane while the model forgot it. You read nothing new, because the pane already shows the same finding.
 9. In `deny` mode the mod also stops every `git commit`, `git push` and `git merge` while a workflow still uses an action by a moving ref. Before it stops one it reads each open workflow again, so a file the model pinned opens the gate by itself. The gate has no exception: a commit that holds none of the open workflows and a call that only asks (`--dry-run`, `-h`, `--help`) stop too, and there is no bypass; only you turn the gate off, with `/action-pin mode note`. A `git` after a quote, a backquote or a backslash stops too (`bash -c "git commit"`, `` `git push` ``, `\git merge`), and so does a command that only names `git commit` in its text, such as `rg "git commit" .`. A word that bash runs as `git commit` once it removes quotes and backslashes stops too: `git "commit"`, `g"i"t push`, `git c\ommit`, and a `commit` on the next line after a trailing backslash. The gate reads text only, so it does not see a name the shell builds while it runs (`$g commit`, `$(...)`, `eval` of built text), a script file, or a git alias (`git ci`). `note` mode is the default and stops nothing.
 
 ## Command
@@ -39,6 +39,8 @@ A GitHub Actions step written as `actions/checkout@v4` runs whatever code that t
     /action-pin on | off        on by default
     /action-pin mode note       note only; the default
     /action-pin mode deny       a commit, a push and a merge also stop while a ref moves
+
+`off` and `mode` work only when you run them, in the terminal or over Remote Control. A run from another plugin or an automated caller is refused, because the model can start one and the gate holds the model. The status and `on` answer every caller.
 
 ## Install
 
