@@ -1,7 +1,7 @@
 import type {} from '../types/index'
 import type { EngineInterface, Register } from 'claude-code'
 import type { Sidebar, SidebarSection } from '../types/index.d'
-import { buttonPrefix, clean, clearLineOf, drawn, snapshotText, SNAPSHOT_COLUMNS, dropConsumers, dropTurn, offConsumers, appendLog, isLiveInLog, isLogOf, logFileAt, logLineOf, projectOf, pushed, readLive, readLog, readSection, scrolledTo, sectionId, tailText, type Board, type Drawn, type Kept, type LiveCache, type Logged, type Row, EMPTY_TEXT, LOG_RESTORE, MAX_BOARD_LINES } from './board'
+import { buttonPrefix, clean, clearLineOf, drawn, snapshotText, SNAPSHOT_COLUMNS, dropConsumers, dropTurn, offConsumers, appendLog, isLiveInLog, isLogOf, logFileAt, logLineOf, projectOf, pushed, readLive, readLog, readSection, scrolledTo, shared, sectionId, tailText, type Board, type Drawn, type Kept, type LiveCache, type Row, EMPTY_TEXT, LOG_RESTORE, MAX_BOARD_LINES, RESTORE_DAYS } from './board'
 
 type Elements = ReturnType<EngineInterface['ui']['resolve']>
 
@@ -196,29 +196,24 @@ async function readLogFile($: EngineInterface, path: string): Promise<string> {
 }
 
 /** This project's log files, newest day first. */
-async function logFiles($: EngineInterface, state: State, project: string): Promise<string[]> {
+async function logFiles($: EngineInterface, state: State): Promise<string[]> {
   if (!(await $.fs.exists(state.dir))) return []
-  const names = (await $.fs.list(state.dir)).filter(e => e.kind === 'file' && isLogOf(project, e.name)).map(e => e.name)
+  const names = (await $.fs.list(state.dir)).filter(e => e.kind === 'file' && isLogOf(state.project, e.name)).map(e => e.name)
   return names.sort().reverse()
 }
 
 /**
- * Takes the newest entries of this project's log back into the stream, oldest first, each with the day
- * and time it was first written. An entry a later clear took down stays out, even when the clear sits in
+ * Takes entries of this project's newest logs back into the stream, shared between the mods that wrote them,
+ * oldest first, each with the day and time it was first written. An entry a later clear took down stays out, even when the clear sits in
  * a newer day's file. A restored entry is never written to the log again, because it is put into the
  * stream directly rather than through `$.sidebar.set`.
  */
 async function restoreLog($: EngineInterface, state: State): Promise<void> {
   if (state.dir === '') return
-  const project = state.project
-  let text = ''
-  let found: Logged[] = []
-  for (const name of await logFiles($, state, project)) {
-    text = `${await readLogFile($, `${state.dir}/${name}`)}\n${text}`
-    found = readLive(text, state.root)
-    if (found.length >= LOG_RESTORE) break
-  }
-  for (const one of found.slice(-LOG_RESTORE)) {
+  const texts: string[] = []
+  for (const name of (await logFiles($, state)).slice(0, RESTORE_DAYS)) texts.unshift(await readLogFile($, `${state.dir}/${name}`))
+  const found = shared(readLive(texts.join('\n'), state.root), LOG_RESTORE)
+  for (const one of found) {
     const kept = readSection(one.section)
     if (typeof kept === 'string') continue
     state.stream = pushed(state.stream, { ...kept, id: `${kept.id}#${++state.written}`, at: one.at })

@@ -514,6 +514,9 @@ export const LOG_MAX = 500
 /** Stream entries a new session takes back from the log. */
 export const LOG_RESTORE = 10
 
+/** The newest days with a log a new session looks through for them. */
+export const RESTORE_DAYS = 7
+
 /** One logged entry: what a stream entry was, and when it was written. */
 export type Logged = { at: number; section: SidebarSection }
 
@@ -595,6 +598,21 @@ export function readLive(text: string, root = ''): Logged[] {
     if (one !== undefined) out.push(one)
   }
   return out
+}
+
+/**
+ * The entries a new session takes back, oldest first: each consumer's newest one, then each one's second
+ * newest, and so on up to `count`, so a mod that writes all day does not take every place.
+ */
+export function shared(entries: readonly Logged[], count: number): Logged[] {
+  const seen = new Map<string, number>()
+  const ranked = [...entries].reverse().map(one => {
+    const rank = seen.get(one.section.consumer) ?? 0
+    seen.set(one.section.consumer, rank + 1)
+    return { one, rank }
+  })
+  const taken = new Set(ranked.sort((a, b) => a.rank - b.rank).slice(0, count).map(r => r.one))
+  return entries.filter(one => taken.has(one))
 }
 
 /** The section ids a log text still holds up, starting from the ids the older text before it left up. */

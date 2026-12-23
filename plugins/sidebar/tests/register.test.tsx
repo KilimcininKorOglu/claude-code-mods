@@ -179,6 +179,20 @@ describe('sidebar', () => {
     expect(await pane.find({ text: 'env-sync: this project (20.09 13:00)' })).toBeDefined()
   })
 
+  test("yesterday's finding comes back beside a mod that wrote all day, and ten entries come back in all", async ($, on) => {
+    const files = new Map([
+      [`${LOG_DIR}/app-2026-09-19.log`, `${LINE('env-sync', 'missing variable', OLD)}\n`],
+      [`${LOG_DIR}/app-2026-09-20.log`, Array.from({ length: 30 }, (_, i) => `${LINE('sage-memory', `reminder ${i}.`, NOW)}\n`).join('')],
+    ])
+    world(on, { open: true }, files)
+    await started($)
+    expect((await $.command.run(run('status'))).text).toBe('on, 0 section(s), 10 in the stream')
+    const text = (await $.command.run(run('snapshot'))).text ?? ''
+    expect(text).toContain('env-sync: missing variable (19.09 13:00)')
+    expect(text).toContain('reminder 29.')
+    expect(text).not.toContain('reminder 20.')
+  })
+
   test('two directories of one name share a log file and keep their findings and their clears apart', async ($, on) => {
     const of = (root: string, line: string) => JSON.stringify({ ...JSON.parse(line), root })
     const clearOf = (root: string) => JSON.stringify({ at: NOW, root, cleared: { consumer: 'env-sync', key: 'note' } })
