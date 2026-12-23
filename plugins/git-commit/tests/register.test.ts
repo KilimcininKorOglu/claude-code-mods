@@ -116,7 +116,7 @@ const ANSWERS: Record<string, (w: World, g: Git) => Answer> = {
   status: w => ok(w.status),
   diff: diffAnswer,
   'check-ignore': checkIgnore,
-  'ls-files': (w, g) => ok(operands(g.args).filter(p => w.untracked.includes(p)).join('\0')),
+  'ls-files': (w, g) => ok([...w.untracked, ...(g.args.includes('--cached') ? w.modified : [])].filter(p => operands(g.args).some(o => p === o || p.startsWith(`${o}/`))).join('\0')),
   add: stage,
   rm: stage,
   'read-tree': readTree,
@@ -257,6 +257,18 @@ describe('staging', () => {
     await openSkill($, '--all')
     expect((await bash($, 'git add -A')).result).toBe('ok')
     expect((await bash($, 'git add src')).result).toBe('ok')
+  })
+
+  test('a file whose own name holds brackets is a file, and a bracket pattern stays a glob', async ($, on) => {
+    const w = world(on)
+    w.modified = ['app/[id]/page.tsx']
+    await started($)
+    await openSkill($)
+    expect((await bash($, "git add 'app/[id]/page.tsx'")).result).toBe('ok')
+    expect((await bash($, `${COMMIT} -- 'app/[id]/page.tsx'`)).result).toBe('ok')
+    expect((await bash($, "git add 'src/[ab].ts'")).deny).toContain('`src/[ab].ts` is a glob')
+    expect((await bash($, "git add 'app/[id]'")).deny).toContain('`app/[id]` is a glob')
+    expect((await bash($, "git add . 'app/[id]/page.tsx'")).deny).toContain('`.` names a whole directory tree')
   })
 
   test('a path under ~ is measured in the home directory', async ($, on) => {
