@@ -165,7 +165,7 @@ describe('self-command', () => {
       'reload-plugins',
       'prompt The command /reload-plugins, which you ran with the self-command tool, ran. Its output:\nReloaded: 12 plugins',
       'sage-memory stats',
-      'prompt The command /sage-memory stats, which you ran with the self-command tool, ran. Its output:\n(no text)',
+      'prompt The command /sage-memory stats, which you ran with the self-command tool, ran. It handed back no text; anything it printed stands above this message.',
     ])
     await $.turn.complete(mainEnd)
     await w.clock.settle()

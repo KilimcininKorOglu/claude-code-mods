@@ -55,11 +55,12 @@ export const queuedText = (r: Request): string =>
   `queued: ${shown(r)} runs once this turn ends, and its output comes back as the next prompt. It has not run yet, so do not report its outcome before that output arrives.`
 
 /**
- * What the model reads once the command ran: its output, or why it did not run. It never starts with the
- * command's slash, because the engine refuses a plugin prompt that does.
+ * What the model reads once the command ran: its output, or why it did not run. Most of Claude Code's own
+ * commands hand a plugin no text and print into the conversation, where the model reads it. The report never
+ * starts with the command's slash, because the engine refuses a plugin prompt that does.
  */
 export function reportText(r: Request, outcome: { text?: string } | { error: string }): string {
   if ('error' in outcome) return `The command ${shown(r)}, which you ran with the self-command tool, did not run: ${outcome.error}`
   const output = outcome.text?.trim() ?? ''
-  return `The command ${shown(r)}, which you ran with the self-command tool, ran. Its output:\n${output === '' ? '(no text)' : output}`
+  return `The command ${shown(r)}, which you ran with the self-command tool, ran. ${output === '' ? 'It handed back no text; anything it printed stands above this message.' : `Its output:\n${output}`}`
 }
