@@ -64,10 +64,9 @@ describe('projectNameFrom', () => {
     expect(projectNameFrom('', '', '/home/u/notes')).toBe('notes')
   })
 
-  test('refuses a name that is not a safe directory name', async () => {
-    expect(isProjectName('my-app.v2')).toBe(true)
-    expect(isProjectName('..')).toBe(false)
-    expect(isProjectName('a b')).toBe(false)
+  test('takes any folder name and refuses one that would leave the memory root', async () => {
+    for (const name of ['my-app.v2', 'My Project', 'çalışma (eski)', '...']) expect(isProjectName(name), name).toBe(true)
+    for (const name of ['', '.', '..', 'a/b', 'a\\b', 'a\nb', 'a\u0000b']) expect(isProjectName(name), JSON.stringify(name)).toBe(false)
   })
 })
 

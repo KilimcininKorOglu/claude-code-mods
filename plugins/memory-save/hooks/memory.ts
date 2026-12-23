@@ -38,7 +38,6 @@ function quote(text: string, count: number): string {
   return head === text ? text : `${head}…`
 }
 
-const PROJECT_NAME = /^[A-Za-z0-9._-]+$/
 const TOPIC_FILE = /^[a-z0-9][a-z0-9._-]*\.md$/
 
 export const BACKUP = 'MEMORY.pre-migration.md'
@@ -126,8 +125,9 @@ export function projectNameFrom(commonDir: string, topLevel: string, cwd: string
   return top !== '' ? baseName(top) : baseName(cwd)
 }
 
+/** Whether the name is one directory below the memory root: a folder's name may hold a space or any letter. */
 export function isProjectName(name: string): boolean {
-  return PROJECT_NAME.test(name) && name !== '.' && name !== '..'
+  return !['', '.', '..'].includes(name) && !/[/\\\p{Cc}]/u.test(name)
 }
 
 function linesOf(text: string): string[] {
