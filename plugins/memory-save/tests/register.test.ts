@@ -71,6 +71,8 @@ type World = {
   commonDir?: string
   /** When set, a git call gets no answer and rejects with this text. */
   gitCut?: string
+  /** When set, a plugin beneath stops every prompt. */
+  drops?: boolean
 }
 
 /** A state line ends with the clock; an event line does not. */
@@ -97,7 +99,7 @@ function world(on: On, files: Record<string, string> = {}): World {
   // A Bash `cd` moves the shell's directory, where a process runs when no directory is given.
   on('session.cwd', () => ({ value: w.cwd ?? w.root ?? session.cwd }))
   on('turn.complete', (_, e) => ({ text: e.answer }))
-  on('prompt.submit', (_, e) => ({ text: e.text }))
+  on('prompt.submit', (_, e) => (w.drops === true ? { drop: 'held back' } : { text: e.text }))
   on('tool.call', () => ({ result: undefined, text: '' }))
   on('process.run', (_, e) => gitAnswer(w, e.argv, (e as unknown as { init?: { cwd?: string } }).init?.cwd ?? w.cwd ?? w.root ?? session.cwd))
   on('fs.exists', (_, e) => ({ value: w.files.has(e.path) }))
@@ -438,6 +440,17 @@ describe('memory-save', () => {
     await w.clock.settle()
     expect(w.prompts).toEqual([])
     expect(w.lines).toEqual([])
+  })
+
+  test('a prompt another plugin stopped starts no turn, so it does not make the next turn worth a save', async ($, on) => {
+    const w = world(on, { [FILE]: OLD })
+    await $.session.start(session)
+    w.drops = true
+    await $.prompt.submit({ text: 'go on', origin: { kind: 'composer' }, wait: false })
+    w.drops = false
+    await turnOf($, 'plugin')
+    await w.clock.settle()
+    expect(w.prompts).toEqual([])
   })
 
   test('saves after a turn a plugin started when a main-loop tool ran in it', async ($, on) => {

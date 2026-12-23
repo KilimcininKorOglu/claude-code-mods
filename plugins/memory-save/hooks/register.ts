@@ -303,9 +303,9 @@ export const register: Register = on => {
 
   // Only the origin is read, never the prompt's text.
   on('prompt.submit', async (_, e, next) => {
-    const kind = (e.origin as { kind?: string } | undefined)?.kind
-    if (kind !== undefined && PERSON.has(kind)) state.personSpoke = true
-    return next(e)
+    const r = await next(e)
+    if (r.drop === undefined && PERSON.has(e.origin.kind)) state.personSpoke = true
+    return r
   })
 
   // Only whether a main-loop tool ran is read, never its input or result.
