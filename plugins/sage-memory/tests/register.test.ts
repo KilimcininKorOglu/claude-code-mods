@@ -3239,3 +3239,21 @@ withSidebar('a word every object carries is no setting, flag or field', async ($
   expect([...w.store.keys()]).toEqual([])
   expect(bodiesOf(w, '/memory/remember')).toEqual([])
 })
+
+withSidebar('only the person turns the mod off or changes a setting; another caller reads the state and the memories', async ($, on) => {
+  const w = readyWorld(on)
+  w.routes.set('/memory/search', [PNPM])
+  await $.session.start(START)
+  const from = async (origin: object, args: string) => String((await $.command.run({ ...run(args), origin } as never)).text)
+  const refused = 'ignored: only an off or a setting you change yourself works, not one from another plugin or an automated caller'
+  for (const origin of [{ kind: 'plugin', name: 'self-command' }, { kind: 'plugin', name: 'slash-chain', asUser: true }, { kind: 'sdk' }, { kind: 'scheduled-trigger' }]) {
+    for (const args of ['off', ' OFF\n', 'remind guard off', 'remind\tguard\toff', 'consolidate off', 'curate on', 'daily off', 'capture errors on', 'model haiku']) expect(await from(origin, args)).toBe(refused)
+    expect(await from(origin, '')).toContain('daemon ready')
+    expect(await from(origin, 'remind guard')).toBe('the glob rules check before an edit on')
+    expect(await from(origin, 'model')).toContain('the LLM jobs use')
+    expect(await from(origin, 'search pnpm')).toContain('m1')
+  }
+  expect([...w.store.keys()]).toEqual([])
+  expect(await from({ kind: 'bridge' }, 'remind guard off')).toBe('the glob rules check before an edit off')
+  expect(await from({ kind: 'plugin', name: 'slash-chain' }, 'on')).toMatch(/^on · daemon ready/)
+})

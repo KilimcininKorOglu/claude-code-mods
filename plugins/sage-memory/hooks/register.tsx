@@ -958,6 +958,19 @@ async function jobCommand($: EngineInterface, state: State, word: string, rest: 
   return WRITE_WORDS.has(word) ? writeCommand($, state, word, rest) : upkeepCommand($, state, word, rest.trim())
 }
 
+const NOT_YOURS_TEXT = 'ignored: only an off or a setting you change yourself works, not one from another plugin or an automated caller'
+
+/**
+ * Whether a run of the command would turn the mod off or change a setting without the person: the model
+ * runs commands through other plugins, and the check before an edit holds the model.
+ */
+function isRefused(args: string, originKind: string): boolean {
+  if (originKind === 'composer' || originKind === 'bridge') return false
+  const [word = '', ...rest] = args.trim().toLowerCase().split(/\s+/)
+  if (word === 'model') return rest.length > 0
+  return word === 'off' || (SETTING_WORDS.has(word) && rest.some(value => value === 'on' || value === 'off'))
+}
+
 async function runCommand($: EngineInterface, state: State, args: string): Promise<string> {
   await follow($, state)
   await linked($, state)
@@ -2815,9 +2828,11 @@ export const register: Register = on => {
   })
 
   // A throw here would reach the person only as "no answer came back", so the reason is the answer.
-  on('command.run', { command: 'sage-memory' }, async ($, e) => ({
-    text: await runCommand($, state, String(e.args ?? '')).catch((err: unknown) => `the command failed: ${errorText(err)}`),
-  }))
+  on('command.run', { command: 'sage-memory' }, async ($, e) => {
+    const args = String(e.args ?? '')
+    if (isRefused(args, e.origin.kind)) return { text: NOT_YOURS_TEXT }
+    return { text: await runCommand($, state, args).catch((err: unknown) => `the command failed: ${errorText(err)}`) }
+  })
 
   // Each turn follows an on or off another window stored, before it would recall anything.
   on('turn.start', async ($, e, next) => {
