@@ -262,9 +262,9 @@ function normalPath(path: string): string {
   return `/${parts.join('/')}`
 }
 
-/** The directory a `~` or `~/...` word names in the person's home; `~user` and `~+` stay unknown, as with no home. */
-function homeWord(word: string, home: string | undefined): string | undefined {
-  if (home === undefined || !/^~(?:\/|$)/.test(word)) return undefined
+/** The directory a `~` or `~/...` word names in the person's home; `~user` and `~+` stay unknown, as with an unset or empty home. */
+function homeWord(word: string, home = ''): string | undefined {
+  if (home === '' || !/^~(?:\/|$)/.test(word)) return undefined
   const rest = literalWord(word.slice(1))
   return rest === undefined ? undefined : `${home}${rest}`
 }

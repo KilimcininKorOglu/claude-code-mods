@@ -271,6 +271,7 @@ describe('commits', () => {
     // With no home to read, a `~` and a bare cd are as unknown as any word the shell rewrites.
     expect(() => commitDirs('git -C ~/app commit -m x', '/r')).toThrow("the commit's directory is not known: git -C ~/app")
     expect(() => commitDirs('cd && git commit -m x', '/r')).toThrow("the commit's directory is not known: cd")
+    expect(() => commitDirs('cd ~/app && git commit -m x', '/r', '')).toThrow("the commit's directory is not known: cd ~/app")
   })
 
   // bash(1), tilde expansion: an unquoted `~` or `~/...` at a word's start is HOME; `~user` and `~+` are not, and
