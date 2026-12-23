@@ -158,8 +158,8 @@ function recordGit(w: World, argv: readonly string[], env: Record<string, string
 }
 
 function hostAnswer(w: World, argv: readonly string[]): Answer {
-  if (argv[0] === 'cp') w.indexes.set(argv[2] ?? '', new Set(w.staged))
-  if (argv[0] === 'rm') w.removed.push(...argv.slice(2))
+  if (argv[0] === 'cp') w.indexes.set(argv.at(-1) ?? '', new Set(w.staged))
+  if (argv[0] === 'rm') w.removed.push(...operands(argv))
   return ok()
 }
 

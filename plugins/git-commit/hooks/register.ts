@@ -123,7 +123,7 @@ async function scratchIndex($: EngineInterface, run: Run, top: string): Promise<
   if (real === undefined) return undefined
   const index = `${real}.git-commit-${crypto.randomUUID()}`
   run.temps.push(index)
-  const copied = (await $.fs.exists(real).catch(() => true)) ? await $.process.run(['cp', real, index]).catch(() => undefined) : { exitCode: 0 }
+  const copied = (await $.fs.exists(real).catch(() => true)) ? await $.process.run(['cp', '--', real, index]).catch(() => undefined) : { exitCode: 0 }
   if (copied?.exitCode !== 0) return undefined
   run.scratches.set(top, index)
   return index
@@ -374,7 +374,7 @@ async function judgeCall($: EngineInterface, state: State, run: Run, call: GitCa
 /** Deletes the command's temporary index files; one that stays behind is named in the transcript. */
 async function dropTemps($: EngineInterface, run: Run): Promise<void> {
   if (run.temps.length === 0) return
-  const done = await $.process.run(['rm', '-f', ...run.temps]).catch(() => undefined)
+  const done = await $.process.run(['rm', '-f', '--', ...run.temps]).catch(() => undefined)
   if (done?.exitCode !== 0) $.ui.log(`temporary index files were left behind: ${run.temps.join(', ')}`)
 }
 
