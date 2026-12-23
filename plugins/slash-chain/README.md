@@ -9,7 +9,7 @@ You type `/init && /initialize` and expect the second to run too; the engine run
 1. The engine hands everything after the first command's name to that command as its arguments. The mod splits them at each `&& /<name>`: the first command runs with its own arguments alone, and every `/<name>` after a `&&` becomes a step with its own arguments. A `&&` that no `/<name>` follows stays in the arguments, so `/commit build && test` keeps its text.
 2. Each step waits for what it started before the next one runs:
    - A command that hands the model a prompt (a skill or a prompt command) waits for its turn to end. A turn that ends with `answer` runs the next step. A turn that ends with `error`, `refusal` or `aborted` (Esc) stops the chain. A question the model asks with AskUserQuestion stays inside that turn, so the chain waits for the answer too.
-   - A turn that ends while background work it started still runs (a subagent, a shell) is not the end of its step. The next step runs once that work ended and the model answered to it. The mod knows the work by the id in the tool's result, so work that began before the step is not waited for.
+   - A turn that ends while background work it started still runs (a subagent, a forked skill, a shell, a monitor, a workflow) is not the end of its step. The next step runs once that work ended and the model answered to it. The mod knows the work by the id in the tool's result, so work that began before the step is not waited for.
    - A command that opens a focused pane (`/bg-tasks`) waits until that pane closes.
    - A built-in dialog (`/cost`, `/model`) holds its command until it closes.
    - Any other command is done when it returns.
@@ -69,12 +69,12 @@ Function hooks are early access. Claude Code loads them by default, so there is 
 
 Validated with `claude plugin validate`:
 
-    ❯ ./register.ts hooks: session.start, turn.start, classic.SessionStart, tool.describe{tool=mcp__slash-chain__fail}, tool.call{tool=mcp__slash-chain__fail}, command.run{command=slash-chain}, command.run{args=/"(?:^|\\s)&&\\s*\\/[A-Za-z0-9_:.-]+(?=\\s|$)"/}, skill.prompt, ui.open, ui.close, tool.call{tool=/"^(?:Bash|PowerShell|Agent|SendMessage|Monitor|Workflow)$"/}, classic.Stop, turn.complete, prompt.submit
+    ❯ ./register.ts hooks: session.start, turn.start, classic.SessionStart, tool.describe{tool=mcp__slash-chain__fail}, tool.call{tool=mcp__slash-chain__fail}, command.run{command=slash-chain}, command.run{args=/"(?:^|\\s)&&\\s*\\/[A-Za-z0-9_:.-]+(?=\\s|$)"/}, skill.prompt, ui.open, ui.close, tool.call{tool=/"^(?:Bash|PowerShell|Agent|SendMessage|Skill|Monitor|Workflow)$"/}, classic.Stop, turn.complete, prompt.submit
     ❯ ./register.ts calls: $.clock.after, $.clock.sleep, $.command.register, $.command.run (via runSteps), $.store.get (via readSettings), $.store.set (via setEnabled), $.tool.register (via declareTool), $.ui.log
 
 Reach L2, it drives Claude: it runs the slash commands you chained.
 
-    1. Reads:    the arguments of every slash command, the name of each submitted slash command and skill prompt, each pane's id and focus, each main-loop turn's end reason, the ids and descriptions of the background tasks at that end, and the ids of background work in the results of the Bash, PowerShell, Agent, SendMessage, Monitor and Workflow tools. It reads no file, no prompt text and no answer; it reads the reason of a `fail` call.
+    1. Reads:    the arguments of every slash command, the name of each submitted slash command and skill prompt, each pane's id and focus, each main-loop turn's end reason, the ids and descriptions of the background tasks at that end, and the ids of background work in the results of the Bash, PowerShell, Agent, SendMessage, Skill, Monitor and Workflow tools. It reads no file, no prompt text and no answer; it reads the reason of a `fail` call.
     2. Runs:     each command after the first of a chain, once, with the arguments you typed for it; declares one tool, `mcp__slash-chain__fail`, while the mod is on
     3. Sends:    to the model, the `fail` tool in its tool list and one line after the text of a chained skill or prompt step that has steps after it; nothing to the network
     4. Persists: in $.store, the on/off setting
@@ -87,6 +87,7 @@ Reach L2, it drives Claude: it runs the slash commands you chained.
 - A local command succeeds when it does not throw. The engine gives no other error signal, so a command that prints an error and returns counts as done.
 - A skill or prompt command succeeds when its turn ends with `answer` and the model did not call `fail`. A model that says it failed without calling the tool still counts as done. A turn you stop with Esc does stop the chain: `/slow && /exit` stopped with `stopped after /slow: its turn ended with aborted; not run: /exit`, and the session stayed open.
 - A step that starts a server in the background holds the chain until the server ends. The waiting line names it, and `/slash-chain stop` ends the chain. The engine starts no turn when you stop a background task yourself (`/tasks`), so the chain then waits on until `/slash-chain stop`.
+- Background work of an MCP server (a task, an event subscription) is not waited for, because the mod reads the results of the built-in tools it names under "What it can reach" only.
 - A skill that runs as a fork (`context: fork`) is waited for until the model answered to its result. Its agent is a subagent, so it cannot report a failure with `fail`.
 - A prompt dropped by a plugin that the engine asks before this one is not seen, and its step counts as done.
 - `/exit` runs as a later step: the engine takes it from a plugin, and the session closes.

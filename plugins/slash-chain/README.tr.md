@@ -12,7 +12,7 @@
    - Arkasından `/<ad>` gelmeyen bir `&&` argümanlarda kalır. Bu yüzden `/commit build && test` metni değişmeden kalır.
 2. Her adım, bir sonraki adım çalışmadan önce başlattığı işin bitmesini bekler:
    - Modele bir prompt veren bir komut (bir skill ya da bir prompt komutu) kendi turn'ünün bitmesini bekler. `answer` ile biten bir turn sonraki adımı çalıştırır. `error`, `refusal` ya da `aborted` (Esc) ile biten bir turn zinciri durdurur. Modelin AskUserQuestion ile sorduğu bir soru o turn'ün içinde kalır. Bu yüzden zincir sorunun cevabını da bekler.
-   - Bir turn biterken başlattığı arka plan işi (bir subagent, bir shell) hâlâ çalışıyorsa adım bitmiş sayılmaz. Sonraki adım, o iş bittikten ve model sonucunu cevapladıktan sonra çalışır. Mod bu işi tool sonucundaki id'den tanır. Bu yüzden adımdan önce başlamış işler beklenmez.
+   - Bir turn biterken başlattığı arka plan işi (bir subagent, fork olarak çalışan bir skill, bir shell, bir monitor, bir workflow) hâlâ çalışıyorsa adım bitmiş sayılmaz. Sonraki adım, o iş bittikten ve model sonucunu cevapladıktan sonra çalışır. Mod bu işi tool sonucundaki id'den tanır. Bu yüzden adımdan önce başlamış işler beklenmez.
    - Focus alan bir pane açan bir komut (`/bg-tasks`) o pane kapanana kadar bekler.
    - Yerleşik bir dialog (`/cost`, `/model`) kapanana kadar komutunu bekletir.
    - Diğer bütün komutlar döndüğünde biter.
@@ -79,12 +79,12 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 
 `claude plugin validate` ile doğrulandı:
 
-    ❯ ./register.ts hooks: session.start, turn.start, classic.SessionStart, tool.describe{tool=mcp__slash-chain__fail}, tool.call{tool=mcp__slash-chain__fail}, command.run{command=slash-chain}, command.run{args=/"(?:^|\\s)&&\\s*\\/[A-Za-z0-9_:.-]+(?=\\s|$)"/}, skill.prompt, ui.open, ui.close, tool.call{tool=/"^(?:Bash|PowerShell|Agent|SendMessage|Monitor|Workflow)$"/}, classic.Stop, turn.complete, prompt.submit
+    ❯ ./register.ts hooks: session.start, turn.start, classic.SessionStart, tool.describe{tool=mcp__slash-chain__fail}, tool.call{tool=mcp__slash-chain__fail}, command.run{command=slash-chain}, command.run{args=/"(?:^|\\s)&&\\s*\\/[A-Za-z0-9_:.-]+(?=\\s|$)"/}, skill.prompt, ui.open, ui.close, tool.call{tool=/"^(?:Bash|PowerShell|Agent|SendMessage|Skill|Monitor|Workflow)$"/}, classic.Stop, turn.complete, prompt.submit
     ❯ ./register.ts calls: $.clock.after, $.clock.sleep, $.command.register, $.command.run (via runSteps), $.store.get (via readSettings), $.store.set (via setEnabled), $.tool.register (via declareTool), $.ui.log
 
 Reach L2: mod zincirlediğiniz slash komutlarını çalıştırır.
 
-    1. Okur:         her slash komutunun argümanlarını, gönderilen her slash komutunun ve her skill prompt'unun adını, her pane'in id'sini ve focus durumunu, her ana loop turn'ünün bitiş nedenini, o andaki arka plan işlerinin id'lerini ve açıklamalarını, Bash, PowerShell, Agent, SendMessage, Monitor ve Workflow tool'larının sonuçlarındaki arka plan işi id'lerini; hiçbir dosyayı, prompt metnini ya da cevabı okumaz; bir `fail` çağrısının nedenini okur
+    1. Okur:         her slash komutunun argümanlarını, gönderilen her slash komutunun ve her skill prompt'unun adını, her pane'in id'sini ve focus durumunu, her ana loop turn'ünün bitiş nedenini, o andaki arka plan işlerinin id'lerini ve açıklamalarını, Bash, PowerShell, Agent, SendMessage, Skill, Monitor ve Workflow tool'larının sonuçlarındaki arka plan işi id'lerini; hiçbir dosyayı, prompt metnini ya da cevabı okumaz; bir `fail` çağrısının nedenini okur
     2. Çalıştırır:   bir zincirde ilk komuttan sonraki her komutu, sizin yazdığınız argümanlarla bir kez; mod açıkken bir tool tanımlar: `mcp__slash-chain__fail`
     3. Gönderir:     modele, tool listesindeki `fail` tool'unu ve zincirde arkasından adım gelen bir skill ya da prompt adımının metninden sonra bir satır; network'e hiçbir şey
     4. Saklar:       açık/kapalı ayarını $.store içinde
@@ -97,6 +97,7 @@ Reach L2: mod zincirlediğiniz slash komutlarını çalıştırır.
 - Yerel bir komut hata fırlatmadığında başarılı sayılır. Engine başka bir hata işareti vermez. Bu yüzden bir hata yazıp normal şekilde dönen bir komut da bitmiş sayılır.
 - Bir skill ya da prompt komutu, turn'ü `answer` ile bittiğinde ve model `fail` çağırmadığında başarılı sayılır. Tool'u çağırmadan başarısız olduğunu söyleyen bir modelin adımı da bitmiş sayılır. Esc ile durdurduğunuz bir turn ise zinciri durdurur: `/slow && /exit` zinciri `stopped after /slow: its turn ended with aborted; not run: /exit` ile durdu ve session açık kaldı.
 - Arka planda bir sunucu başlatan bir adım, sunucu kapanana kadar zinciri bekletir. Bekleme satırı bu işin adını yazar ve `/slash-chain stop` zinciri bitirir. Bir arka plan işini siz durdurduğunuzda (`/tasks`) engine yeni bir turn başlatmaz. Bu durumda zincir `/slash-chain stop` komutuna kadar beklemeye devam eder.
+- Bir MCP sunucusunun arka plan işi (bir task, bir event aboneliği) beklenmez. Mod sadece "Nelere erişir" bölümünde adı geçen yerleşik tool'ların sonuçlarını okur.
 - Fork olarak çalışan bir skill (`context: fork`), model sonucunu cevaplayana kadar beklenir. Bu skill'in agent'ı bir subagent'tır, bu yüzden `fail` ile başarısızlık bildiremez.
 - Engine'in bu moddan önce sorduğu bir plugin'in engellediği prompt görülmez ve adımı bitmiş sayılır.
 - `/exit` sonraki bir adım olarak çalışır: engine bu komutu bir plugin'den kabul eder ve session kapanır.
