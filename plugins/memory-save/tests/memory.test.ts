@@ -138,7 +138,7 @@ describe('parseReply', () => {
   })
 
   test('names a topic file that could reach another file in refused', async () => {
-    for (const file of ['../x.md', 'MEMORY.md', 'memory.md', 'notes.txt', 'a/b.md']) {
+    for (const file of ['../x.md', 'MEMORY.md', 'memory.md', 'notes.txt', 'a/b.md', 'memory.pre-migration.md', `${'x'.repeat(300)}.md`]) {
       const r = parseReply(`{"topics":[{"file":"${file}","append":"x"}]}`)
       if (!r.ok) throw new Error(r.error)
       expect(r.reply.topics, file).toEqual([])

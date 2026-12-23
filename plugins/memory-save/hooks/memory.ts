@@ -41,6 +41,14 @@ function quote(text: string, count: number): string {
 const PROJECT_NAME = /^[A-Za-z0-9._-]+$/
 const TOPIC_FILE = /^[a-z0-9][a-z0-9._-]*\.md$/
 
+export const BACKUP = 'MEMORY.pre-migration.md'
+
+/** The mod's own files as a topic could name them: macOS finds a file whatever the case of its name. */
+const OWN_FILES: ReadonlySet<string> = new Set(['memory.md', BACKUP.toLowerCase()])
+
+/** A longer topic file name is refused here: past 255 bytes the disk refuses it, and the whole save with it. */
+const MAX_FILE_NAME = 100
+
 export type Op =
   /** `section` is a heading of the file: one of the four sections, or a '### ' subheading. */
   | { op: 'add'; section: string; text: string }
@@ -386,7 +394,7 @@ function parseTopic(value: unknown): TopicAppend | string {
     return 'a topic needs a file and an append text'
   }
   const file = value.file.trim()
-  if (!TOPIC_FILE.test(file) || file === 'memory.md') return `topic file name refused: ${quote(file, QUOTED)}`
+  if (!TOPIC_FILE.test(file) || OWN_FILES.has(file) || file.length > MAX_FILE_NAME) return `topic file name refused: ${quote(file, QUOTED)}`
   return value.append.trim() === '' ? `topic ${file}: empty append` : { file, append: value.append }
 }
 
@@ -697,8 +705,6 @@ export function appendTopic(project: string, file: string, existing: string | un
   const sep = base.endsWith('\n\n') ? '' : base.endsWith('\n') ? '\n' : '\n\n'
   return `${base}${sep}${append.trim()}\n`
 }
-
-export const BACKUP = 'MEMORY.pre-migration.md'
 
 function count(n: number, word: string): string {
   return `${n} ${word}`
