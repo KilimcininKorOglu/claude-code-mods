@@ -150,7 +150,8 @@ export function pySpec(spec: string): Install | undefined {
 /** A Go package path; `x@none` takes a module out, and `dl/go${V}` is a path the shell builds at run time. */
 export function goSpec(spec: string): Install | undefined {
   const [path = '', version] = spec.split('@')
-  if (!/^[a-z0-9.-]+\.[a-z]{2,}(\/[\w.~+-]+)+$/i.test(path) || path.includes('...') || version === 'none') return undefined
+  // A module may be a bare host (go.starlark.net), which a file name (main.go) looks like.
+  if (!/^[a-z0-9.-]+\.(?!go$)[a-z]{2,}(\/[\w.~+-]+)*$/i.test(path) || path.includes('...') || version === 'none') return undefined
   const exact = version !== undefined && EXACT.test(version)
   return { ecosystem: 'Go', name: path, ...(exact ? { version } : {}), exact }
 }

@@ -243,6 +243,22 @@ describe('dep-sentinel', () => {
     expect(await $.tool.call({ tool: 'Bash', command: 'go get example.com/untagged' })).toEqual({ result: 'ok' })
   })
 
+  // Go modules reference: the go command looks for the module at every prefix of a package path. The module
+  // go.starlark.net is a bare host, and a package may lie many directories under its module.
+  test('finds a Go module at a bare host and far above the package, and stops one no prefix of which is a module', async ($, on) => {
+    const w = world(on)
+    for (const path of ['go.example.net', 'example.com/m']) {
+      w.answers.set(`https://proxy.golang.org/${path}/@latest`, { status: 200, body: { Version: 'v0.1.0', Time: '2020-01-01T00:00:00Z' } })
+      w.answers.set(`https://proxy.golang.org/${path}/@v/list`, { status: 200, body: '' })
+    }
+    expect(await $.tool.call({ tool: 'Bash', command: 'go get go.example.net/lib' })).toEqual({ result: 'ok' })
+    expect(await $.tool.call({ tool: 'Bash', command: 'go install example.com/m/a/b/c/d/e@latest' })).toEqual({ result: 'ok' })
+    expect((await $.tool.call({ tool: 'Bash', command: 'go get example.com/none/a/b/c/d/e' })).deny).toContain('does not exist on the registry')
+    // A path deeper than the mod asks for is unchecked, not missing.
+    const deep = await $.tool.call({ tool: 'Bash', command: `go get example.com/m/${'d/'.repeat(20)}e` })
+    expect(deep.context?.[0]).toContain('none of its first 16 parent paths is a module')
+  })
+
   test('a network failure lets the install run with a note; the skip prefix and off check nothing', async ($, on) => {
     const w = world(on)
     w.down = true

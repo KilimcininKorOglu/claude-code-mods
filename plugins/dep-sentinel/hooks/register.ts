@@ -40,8 +40,8 @@ const USAGE = 'expects nothing (the status), on, off or mode note | deny'
 /** crates.io refuses a request without a User-Agent. */
 const HEADERS = { 'User-Agent': 'dep-sentinel (Claude Code mod; github.com/KilimcininKorOglu/claude-code-mods)', Accept: 'application/json' }
 
-/** A Go install names a package; its module is the path or one of its first few parents. */
-const GO_PARENT_TRIES = 4
+/** A Go install names a package; its module is the path or one of its parents, of which this many are asked for. */
+const GO_PARENT_TRIES = 16
 
 /** One package's check: reasons to stop it, or why it could not be checked. */
 type Outcome = { reasons: Reason[]; failure?: Failure }
@@ -108,17 +108,18 @@ async function fetchText($: EngineInterface, url: string): Promise<{ status: num
   return { status: r.status, text: r.text }
 }
 
-/** A Go module: the path, else the nearest parent the proxy knows. */
+/** A Go module: the path, else the nearest parent the proxy knows, down to the bare host (go.starlark.net). */
 async function goModule($: EngineInterface, p: Install): Promise<Info | undefined> {
   let path = p.name
-  for (let i = 0; i < GO_PARENT_TRIES && path.includes('/'); i++) {
+  for (let i = 0; path !== ''; i++) {
+    if (i === GO_PARENT_TRIES) throw new Error(`none of its first ${GO_PARENT_TRIES} parent paths is a module`)
     const base = registryUrl({ ecosystem: 'Go', name: path }).replace(/@latest$/, '')
     const latest = await fetchText($, `${base}@latest`)
     if (latest.status === 200) {
       const list = (await fetchText($, `${base}@v/list`)).text
       return goInfo(JSON.parse(latest.text), list, await goFirstInfo($, base, list))
     }
-    path = path.slice(0, path.lastIndexOf('/'))
+    path = path.slice(0, Math.max(0, path.lastIndexOf('/')))
   }
   return undefined
 }
