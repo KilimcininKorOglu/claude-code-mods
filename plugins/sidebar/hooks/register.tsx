@@ -188,7 +188,7 @@ async function showPane($: EngineInterface, state: State): Promise<void> {
   state.wanted = true
   try {
     const opened = await $.ui.open({ id: PANE_ID, title: PANE_TITLE })
-    if (!opened.isPlaced) leaveScreen($, state)
+    if (!opened.isPlaced) for (const line of leaveScreen(state)) $.ui.log(line)
   } catch (err) {
     dismiss(state)
     throw err
@@ -203,24 +203,27 @@ function dismiss(state: State): void {
 }
 
 /**
- * Takes no more sections, and says in the transcript what no drawing of the pane has shown yet: its mod was
- * told the line is on the screen.
+ * Takes no more sections, and answers the transcript lines of what no drawing of the pane has shown yet: its
+ * mod was told the line is on the screen.
  */
-export function leaveScreen($: Pick<EngineInterface, 'ui'>, state: State): void {
+export function leaveScreen(state: State): string[] {
   state.open = false
   const unseen = [...ordered(state.board), ...state.stream].filter(one => state.undrawn.has(one.id))
   state.undrawn.clear()
-  for (const one of unseen) $.ui.log(plainLine(one))
+  return unseen.map(plainLine)
 }
 
 /**
  * Takes the pane off a terminal that seats it above the prompt. The mods keep their own lines from this
  * moment on; the calls run on a timer, because a redraw cuts the render's own dispatch.
  */
-function standDown($: EngineInterface, state: State, isFullscreen: boolean): void {
+export function standDown($: EngineInterface, state: State, isFullscreen: boolean): void {
   if (!state.open) return
-  leaveScreen($, state)
-  $.clock.after(0, () => void unseat($, state, isFullscreen))
+  const unseen = leaveScreen(state)
+  $.clock.after(0, () => {
+    for (const line of unseen) $.ui.log(line)
+    void unseat($, state, isFullscreen)
+  })
 }
 
 /**
