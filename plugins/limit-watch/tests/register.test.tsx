@@ -615,6 +615,22 @@ describe('limit-watch', () => {
     expect((await bash()).join()).toContain('5-hour limit passed 80% (now 81%)')
   })
 
+  // The README: the model is told at its next tool result, in the middle of its work. A -p run has no timer.
+  test('a level passed in the middle of a turn reaches the model in that turn, in a session with no timer too', async ($, on) => {
+    const w = world(on)
+    on('session.measure', (_, e) => ({ changed: e.changed }))
+    on('tool.call', { tool: 'Bash' }, () => ({ result: 'ok' }) as never)
+    const measure = async (changed: string[]) => $.session.measure({ context: { window: 200_000 }, rateLimits: [], changed } as never)
+    const bash = async () => ((await $.tool.call({ tool: 'Bash', command: 'ls' } as never)).context ?? []).join()
+    w.setLimits([fiveHour(70)])
+    await $.session.start(session)
+    w.setLimits([fiveHour(81)])
+    await measure(['context'])
+    expect(await bash()).toBe('')
+    await measure(['rateLimits'])
+    expect(await bash()).toContain('5-hour limit passed 80% (now 81%)')
+  })
+
   // Rule 1: a note that waits when the watcher goes off never reaches the model, whichever window turned it off.
   test('a waiting note is dropped once the watcher is off', async ($, on) => {
     const w = world(on)

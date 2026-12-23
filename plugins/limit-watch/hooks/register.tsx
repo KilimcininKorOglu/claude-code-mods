@@ -462,6 +462,14 @@ export const register: Register = on => {
     return r
   })
 
+  // The engine says so when a limit moves a whole point, also in the middle of a turn and in a session with no
+  // timer, so a long turn learns about a passed level while it runs.
+  on('session.measure', async ($, e, next) => {
+    const r = await next(e)
+    if (state.started && e.changed.includes('rateLimits')) await sampleOrLog($, state, 'none')
+    return r
+  })
+
   // A clear, a resume and a fork open a new transcript, which gets the reading again.
   on('classic.SessionStart', async ($, e, next) => {
     const r = await next(e)
