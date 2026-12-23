@@ -14,9 +14,9 @@ const GIT_COMMAND = /\bgit\b/
 
 /**
  * What the hooks share: the repository the session started in, the session id, the token totals, the main
- * loop's last effort setting and the effort that request went out with, the engine's version, the last git state, and the last refresh error.
+ * loop's last effort setting and the effort that request went out with, the engine's version, the last git state, and the last line each failing step wrote.
  */
-type State = { root: string; sid: string; split: Split; seeding: boolean; effort: Effort; sent?: Effort; last?: Split; tailError?: string; version: string; git?: GitState; lastError?: string; followError?: string; others?: OtherSession[]; othersError?: string; follow: Map<string, Follow>; logged?: string; started?: boolean; gen: number }
+type State = { root: string; sid: string; split: Split; seeding: boolean; effort: Effort; sent?: Effort; last?: Split; version: string; git?: GitState; lastErrors: Map<string, string>; others?: OtherSession[]; follow: Map<string, Follow>; logged?: string; started?: boolean; gen: number }
 
 /** A transcript and its size when the reading began. */
 type Transcript = { path: string; size: number }
@@ -29,6 +29,19 @@ type Transcript = { path: string; size: number }
 type Follow = { offset: number; scan: UsageScanner }
 
 const utf8 = new TextEncoder()
+
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err)
+}
+
+/**
+ * Logs a step's failure once in a conversation until that step fails another way. A step that works again
+ * in between keeps its line: `ps` hangs for some seconds many times a day, and each time is no news.
+ */
+function logOnce($: EngineInterface, state: State, step: string, text: string): void {
+  if (text !== state.lastErrors.get(step)) $.ui.log(text)
+  state.lastErrors.set(step, text)
+}
 
 /** Starts following each transcript at the size it has now; one that appears later is read whole. */
 function startFollow(state: State, files: readonly Transcript[]): void {
@@ -72,10 +85,7 @@ async function tryFollow($: EngineInterface, state: State, main: boolean): Promi
   try {
     await followThinking($, state, main)
   } catch (err) {
-    // Its own dedup, not the refresh's lastError, so a persistent failure logs once, not once a turn.
-    const text = `the thinking tokens were not read: ${err instanceof Error ? err.message : String(err)}`
-    if (text !== state.followError) $.ui.log(text)
-    state.followError = text
+    logOnce($, state, 'follow', `the thinking tokens were not read: ${errorText(err)}`)
   }
 }
 
@@ -126,7 +136,7 @@ async function seedTotals($: EngineInterface, state: State, files: readonly Tran
     state.split = sumSplits(seeded, state.split)
   } catch (err) {
     if (state.gen !== gen) return
-    $.ui.log(`the token totals count from the module's load, because the transcripts were not read: ${err instanceof Error ? err.message : String(err)}`)
+    $.ui.log(`the token totals count from the module's load, because the transcripts were not read: ${errorText(err)}`)
   }
   state.seeding = false
   await keepTotals($, state)
@@ -153,7 +163,7 @@ async function startTotals($: EngineInterface, state: State): Promise<void> {
     const gen = state.gen
     $.clock.after(0, () => void seedTotals($, state, files, gen))
   } catch (err) {
-    $.ui.log(`the token totals count from the module's load, because the transcripts were not found: ${err instanceof Error ? err.message : String(err)}`)
+    $.ui.log(`the token totals count from the module's load, because the transcripts were not found: ${errorText(err)}`)
   }
 }
 
@@ -175,9 +185,7 @@ async function beginConversation($: EngineInterface, state: State, sid: string):
   state.sent = undefined
   state.effort = undefined
   state.logged = undefined
-  state.tailError = undefined
-  state.lastError = undefined
-  state.followError = undefined
+  state.lastErrors.clear()
   // startTotals sets split, seeding and the follow map for the new id.
   await startTotals($, state)
   return true
@@ -227,9 +235,7 @@ async function seedFromTail($: EngineInterface, state: State): Promise<void> {
     if (state.effort === undefined && found.effort !== undefined) state.effort = found.effort
     if (state.last === undefined && found.last !== undefined) state.last = found.last
   } catch (err) {
-    const text = `the transcript's last response was not read before the first request: ${err instanceof Error ? err.message : String(err)}`
-    if (text !== state.tailError) $.ui.log(text)
-    state.tailError = text
+    logOnce($, state, 'tail', `the transcript's last response was not read before the first request: ${errorText(err)}`)
   }
 }
 
@@ -242,7 +248,7 @@ async function readGit($: EngineInterface, state: State): Promise<GitState> {
     const r = await $.process.run(['git', 'status', '--porcelain=v2', '--branch'], { cwd: state.root, timeoutMs: GIT_MS, env: { LC_ALL: 'C' } })
     return r.exitCode === 0 ? parseStatus(r.stdout) : failedGit(r.stderr)
   } catch (err) {
-    return { kind: 'error', message: err instanceof Error ? err.message : String(err) }
+    return { kind: 'error', message: errorText(err) }
   }
 }
 
@@ -266,12 +272,9 @@ async function readOthers($: EngineInterface, state: State): Promise<OtherSessio
   try {
     const live = await livePids($, found.map(s => s.pid))
     state.others = found.filter(s => live.has(s.pid))
-    state.othersError = undefined
   } catch (err) {
     // A `ps` that does not finish in time costs this line alone; the rest of the section is still drawn.
-    const text = `the other sessions were not read, the last list stays: ${err instanceof Error ? err.message : String(err)}`
-    if (text !== state.othersError) $.ui.log(text)
-    state.othersError = text
+    logOnce($, state, 'others', `the other sessions were not read, the last list stays: ${errorText(err)}`)
   }
   return state.others ?? []
 }
@@ -306,11 +309,8 @@ async function refresh($: EngineInterface, state: State): Promise<void> {
   if (state.last === undefined) await seedFromTail($, state)
   try {
     await show($, state, await readNow($, state))
-    state.lastError = undefined
   } catch (err) {
-    const text = err instanceof Error ? err.message : String(err)
-    if (text !== state.lastError) $.ui.log(`cannot read the session: ${text}`)
-    state.lastError = text
+    logOnce($, state, 'read', `cannot read the session: ${errorText(err)}`)
   }
 }
 
@@ -342,7 +342,7 @@ async function commandText($: EngineInterface, state: State): Promise<string> {
 }
 
 export const register: Register = on => {
-  const state: State = { root: '', sid: '', split: NO_SPLIT, seeding: false, effort: undefined, version: '', follow: new Map(), gen: 0 }
+  const state: State = { root: '', sid: '', split: NO_SPLIT, seeding: false, effort: undefined, version: '', follow: new Map(), lastErrors: new Map(), gen: 0 }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)

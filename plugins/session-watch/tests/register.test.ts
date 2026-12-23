@@ -307,6 +307,19 @@ describe('session-watch', () => {
     expect(w.logs[0]).toMatch(/^the other sessions were not read, the last list stays: /)
   })
 
+  test('a ps that hangs now and then, and answers in between, is said once in a conversation', async ($, on) => {
+    const w = world(on)
+    const reg = '/Users/u/.claude/sessions'
+    w.files.set(`${reg}/200.json`, JSON.stringify({ pid: 200, sessionId: 's-2', status: 'busy', name: 'cors-fix', cwd: '/x/sso' }))
+    w.live = [200]
+    await started($, w)
+    for (const down of [true, false, true, false, true]) {
+      w.psDown = down
+      await $.turn.complete(turn())
+    }
+    expect(failures(w).filter(l => l.startsWith('the other sessions were not read'))).toHaveLength(1)
+  })
+
   test('kept totals stand without a reading of the transcripts; another session keeps its own, and a value missing a count reads as none', async ($, on) => {
     // The kept counts hold plugin model calls no transcript records, so they stand.
     const kept = { input: 500_000, output: 700, cacheRead: 9000, cacheWrite: 800, thinking: 30 }
