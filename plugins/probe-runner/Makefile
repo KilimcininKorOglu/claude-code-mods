@@ -10,7 +10,9 @@ lint:
 validate:
 	claude plugin validate --strict .
 
+# The script's tests run whole probes in tmux, with a stub in the place of claude.
 test:
 	claude plugin test .
+	python3 -B -m unittest discover -s tests -p '*_test.py'
 
 check: lint validate test

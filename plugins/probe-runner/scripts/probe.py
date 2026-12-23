@@ -37,6 +37,7 @@ def temp_base() -> Path:
 TRUST_TEXT = "trust this folder"
 BUSY_TEXT = "esc to interrupt"
 MAX_TEXT = 600
+LOOK_S = 3.0
 
 
 def tmux(*args: str) -> str:
@@ -50,17 +51,26 @@ def capture(session: str, history: int = 0) -> str:
     return tmux(*args)
 
 
-def prompt_box(pane: str) -> str | None:
-    """The text in the prompt box: the last `❯` line with a rule right under it, or None while no box shows."""
+def has_ended(session: str) -> bool:
+    """Whether the probe's claude has exited; `remain-on-exit` keeps its last screen."""
+    return tmux("display-message", "-p", "-t", session, "#{pane_dead}").strip() != "0"
+
+
+def prompt_box(pane: str) -> tuple[str, str] | None:
+    """The first line in the prompt box and what stands under the box, or None while no box shows.
+
+    The box is what the last two rules enclose; a question or a menu draws one rule and no box.
+    """
     lines = pane.splitlines()
-    for i in range(len(lines) - 2, -1, -1):
-        if lines[i].startswith("❯") and lines[i + 1].startswith("─"):
-            return lines[i][1:].split("│")[0].strip()
-    return None
+    rules = [i for i, line in enumerate(lines) if line.startswith("─")]
+    if len(rules) < 2 or not lines[rules[-2] + 1].startswith("❯"):
+        return None
+    return lines[rules[-2] + 1][1:].split("│")[0].strip(), "\n".join(lines[rules[-1] + 1:])
 
 
 def is_idle(pane: str) -> bool:
-    return BUSY_TEXT not in pane and prompt_box(pane) is not None
+    box = prompt_box(pane)
+    return box is not None and BUSY_TEXT not in box[1]
 
 
 def wait_ready(session: str, timeout: float) -> None:
@@ -68,12 +78,14 @@ def wait_ready(session: str, timeout: float) -> None:
     end = time.time() + timeout
     while time.time() < end:
         pane = capture(session)
+        if has_ended(session):
+            raise RuntimeError("claude ended before it showed its prompt")
         if TRUST_TEXT in pane:
             tmux("send-keys", "-t", session, "Down", "Enter")
         elif is_idle(pane):
             return
         time.sleep(1)
-    raise TimeoutError(f"the session did not show its prompt in {timeout:.0f}s")
+    raise RuntimeError(f"the session did not show its prompt in {timeout:.0f}s")
 
 
 def submit(session: str, text: str) -> None:
@@ -84,23 +96,30 @@ def submit(session: str, text: str) -> None:
         tmux("send-keys", "-t", session, "C-m")
         time.sleep(1.5)
         box = prompt_box(capture(session))
-        if box is None or box == "" or not text.startswith(box[:20]):
+        # The last frame of a claude that ended still shows the box with the step in it.
+        if has_ended(session) or box is None or box[0] == "" or not text.startswith(box[0][:20]):
             return
     raise RuntimeError(f"the step stayed in the prompt box: {text}")
 
 
-def wait_done(session: str, timeout: float) -> bool:
-    """Waits until the pane is idle and unchanged for two looks in a row; False on the timeout."""
+def wait_done(session: str, timeout: float) -> str | None:
+    """Waits until the pane is idle and unchanged between two looks; answers what stopped the wait instead, if anything did."""
     end = time.time() + timeout
     last = ""
-    time.sleep(3)
+    same = 0
+    time.sleep(LOOK_S)
     while time.time() < end:
         pane = capture(session)
-        if is_idle(pane) and pane == last:
-            return True
+        same = same + 1 if pane == last else 0
+        if has_ended(session):
+            return "claude ended in the step"
+        if same >= 1 and is_idle(pane):
+            return None
+        if same >= 3 and prompt_box(pane) is None:
+            return "a question or a menu waits for an answer after the step"
         last = pane
-        time.sleep(3)
-    return False
+        time.sleep(LOOK_S)
+    return f"the step did not finish in {timeout:.0f}s"
 
 
 def pane_text(pane: str) -> str:
@@ -196,9 +215,10 @@ def run_steps(session: str, args: argparse.Namespace) -> list[str]:
         for step in args.step:
             text = " ".join(step.split())
             submit(session, text)
-            if not wait_done(session, args.step_timeout):
-                return [f"step did not finish in {args.step_timeout:.0f}s: {text}"]
-    except (TimeoutError, RuntimeError) as err:
+            stopped_by = wait_done(session, args.step_timeout)
+            if stopped_by is not None:
+                return [f"{stopped_by}: {text}"]
+    except RuntimeError as err:
         return [str(err)]
     return []
 
@@ -219,7 +239,7 @@ def run(args: argparse.Namespace) -> str:
         for d in args.plugin_dir:
             command += ["--plugin-dir", d]
         shell = "CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1 " + shlex.join(command)
-        tmux("new-session", "-d", "-s", session, "-x", "200", "-y", "50", "-c", str(workdir), shell)
+        tmux("new-session", "-d", "-s", session, "-x", "200", "-y", "50", "-c", str(workdir), shell, ";", "set-option", "-t", session, "remain-on-exit", "on")
         notes = run_steps(session, args)
         pane = pane_text(capture(session, 3000))
         stop_session(session)
