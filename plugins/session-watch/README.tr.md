@@ -73,10 +73,12 @@ Satır şunları gösterir: context doluluğu, maliyet, ana loop'un son isteğin
 - Her ana loop turn'ünün sonunda.
 - `git` içeren her Bash komutundan sonra. Böylece bir commit, checkout ya da pull hemen görünür.
 - İnteraktif bir session'da her 10 saniyede bir. Böylece session dışında yapılan bir değişiklik (örneğin başka bir terminaldeki bir checkout) da görünür. Önceki 30 saniyelik timer ile ölçüldü: dışarıdan stage'lenen bir dosya, bir tick içinde `1 untracked` satırını `1 staged` olarak değiştirdi.
-- Bir plugin'in kendi model çağrısından (`$.model.fork`, `$.model.complete`) ya da bir compaction'dan sonra. Böylece memory-save'in turn sonundaki fork'u hemen görünür. Yeniden çizim bir timer'dan çalışır. Bu yüzden çağrıyı yapan taraf git'in çalışmasını beklemez.
+- Bir plugin'in kendi model çağrısından (`$.model.fork`, `$.model.complete`) ya da bir compaction'dan sonra. Böylece memory-save'in turn sonundaki fork'u hemen görünür.
 - `/session-watch` çağrısında. Bu komut section'ın satırlarını da yazar.
 
-Her okuma, session'ın başladığı dizinde bir kez `git status --porcelain=v2 --branch` çalıştırır. Başarısız bir okuma log'a bir kez `cannot read the session: <hata>` olarak yazılır.
+Her okuma, session'ın başladığı dizinde bir kez `git status --porcelain=v2 --branch` çalıştırır. Section bir timer'dan yeniden çizilir ve aynı anda tek bir okuma çalışır. Bu yüzden hiçbir komut, turn sonu ya da session başlangıcı, takılan bir `git` ya da `ps` komutunu beklemez. Bir okuma çalışırken gelen istekler, ondan sonraki tek bir okumayı paylaşır.
+
+`ps` 10 saniye içinde cevap vermezse diğer session'ların son listesi yerinde kalır. Sonraki okuma onları yeniden kontrol eder. Başarısız olan bir adım, bir konuşmada bir kez yazılır: sidebar'ın akışına, sidebar kapalıysa ya da yüklü değilse transcript'e. Düzelip aynı şekilde yeniden başarısız olan bir adım ikinci bir satır yazmaz.
 
 ## Komut
 
@@ -102,8 +104,7 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 `claude plugin validate` ile doğrulandı:
 
     ❯ ./register.ts hooks: session.start, classic.SessionStart, turn.step, turn.complete, model.fork, model.complete, session.compact, tool.call{tool=Bash}, command.run{command=session-watch}
-    ❯ ./register.ts calls: $.clock.after (via countCall, startTotals), $.clock.every, $.command.register, $.env.get (via configDirOf, readTail), $.fs.exists (via readOthers, readTail, transcriptsOf), $.fs.list (via readOthers, transcriptsOf), $.fs.read (via readOthers), $.fs.stat (via tailWithResponse, transcriptsOf), $.process.run (via livePids, readGit, tailWithResponse), $.process.spawn (via followOne, readTotals), $.session.id, $.session.model (via readNow), $.session.root, $.session.usage (via readNow), $.session.version, $.settings.read (via readTail), $.sidebar.set (via show), $.store.get (via keepTotals, startTotals), $.store.set (via keepTotals)
-    ❯ ./register.ts calls: $.ui.log (via readOthers, refresh, seedFromTail, seedTotals, show, startTotals, tryFollow)
+    ❯ ./register.ts calls: $.clock.after (via redrawLater, startTotals), $.clock.every, $.command.register, $.env.get (via configDirOf, readTail), $.fs.exists (via readTail, registered, registryText, transcriptsOf), $.fs.list (via registered, transcriptsOf), $.fs.read (via registryText), $.fs.stat (via tailWithResponse, transcriptsOf), $.process.run (via livePids, readGit, tailWithResponse), $.process.spawn (via followOne, readTotals), $.session.id, $.session.model (via readNow), $.session.root, $.session.usage (via readNow), $.session.version, $.settings.read (via readTail), $.sidebar.set (via show, toPerson), $.store.get (via keepTotals, startTotals), $.store.set (via keepTotals), $.ui.log (via show, toPerson)
     ❯ ./register.ts env writes: nothing
     ❯ ./register.ts env reads: CLAUDE_CODE_EFFORT_LEVEL, CLAUDE_CONFIG_DIR, HOME
 

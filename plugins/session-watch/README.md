@@ -39,10 +39,12 @@ It holds the context fill, the cost, the cache split of the main loop's last req
 - At the end of each main-loop turn.
 - After each Bash command that names `git`, so a commit, checkout or pull shows at once.
 - Every 10 seconds in an interactive session, so a change made outside the session (a checkout in another terminal) shows too. Measured with the earlier 30-second timer: a file staged from outside turned `1 untracked` into `1 staged` within one tick.
-- After a plugin's own model call (`$.model.fork`, `$.model.complete`) or a compaction, so memory-save's fork at a turn's end shows at once. The redraw runs from a timer, so the call's caller does not wait for its git run.
+- After a plugin's own model call (`$.model.fork`, `$.model.complete`) or a compaction, so memory-save's fork at a turn's end shows at once.
 - At `/session-watch`, which also prints the section's lines.
 
-Each reading runs `git status --porcelain=v2 --branch` once in the directory the session started in. A reading that fails is logged once as `cannot read the session: <error>`.
+Each reading runs `git status --porcelain=v2 --branch` once in the directory the session started in. The section is redrawn from a timer, one reading at a time, so no command, turn end or session start waits for a `git` or a `ps` that hangs. What is asked while a reading runs shares one more reading after it.
+
+A `ps` that does not answer within 10 seconds leaves the last list of the other sessions in place, and the next reading checks them again. A step that fails is said once in a conversation, in the sidebar's stream, or in the transcript while the sidebar is closed or not installed. A step that works again and then fails the same way writes no second line.
 
 ## Command
 
@@ -68,8 +70,7 @@ Function hooks are early access. Claude Code loads them by default, so there is 
 Validated with `claude plugin validate`:
 
     ❯ ./register.ts hooks: session.start, classic.SessionStart, turn.step, turn.complete, model.fork, model.complete, session.compact, tool.call{tool=Bash}, command.run{command=session-watch}
-    ❯ ./register.ts calls: $.clock.after (via countCall, startTotals), $.clock.every, $.command.register, $.env.get (via configDirOf, readTail), $.fs.exists (via readOthers, readTail, transcriptsOf), $.fs.list (via readOthers, transcriptsOf), $.fs.read (via readOthers), $.fs.stat (via tailWithResponse, transcriptsOf), $.process.run (via livePids, readGit, tailWithResponse), $.process.spawn (via followOne, readTotals), $.session.id, $.session.model (via readNow), $.session.root, $.session.usage (via readNow), $.session.version, $.settings.read (via readTail), $.sidebar.set (via show), $.store.get (via keepTotals, startTotals), $.store.set (via keepTotals)
-    ❯ ./register.ts calls: $.ui.log (via readOthers, refresh, seedFromTail, seedTotals, show, startTotals, tryFollow)
+    ❯ ./register.ts calls: $.clock.after (via redrawLater, startTotals), $.clock.every, $.command.register, $.env.get (via configDirOf, readTail), $.fs.exists (via readTail, registered, registryText, transcriptsOf), $.fs.list (via registered, transcriptsOf), $.fs.read (via registryText), $.fs.stat (via tailWithResponse, transcriptsOf), $.process.run (via livePids, readGit, tailWithResponse), $.process.spawn (via followOne, readTotals), $.session.id, $.session.model (via readNow), $.session.root, $.session.usage (via readNow), $.session.version, $.settings.read (via readTail), $.sidebar.set (via show, toPerson), $.store.get (via keepTotals, startTotals), $.store.set (via keepTotals), $.ui.log (via show, toPerson)
     ❯ ./register.ts env writes: nothing
     ❯ ./register.ts env reads: CLAUDE_CODE_EFFORT_LEVEL, CLAUDE_CONFIG_DIR, HOME
 
