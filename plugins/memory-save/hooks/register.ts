@@ -22,6 +22,7 @@ import {
   skippedText,
   topicFiles,
   unansweredText,
+  withoutTitle,
   type Part,
   type Reply,
   type TopicAppend,
@@ -41,7 +42,7 @@ type State = {
   skipped: string[]
   /** The ops the last save refused, named to the next fork so it writes them in the documented shape. */
   refused: string[]
-  /** The short form of the last transcript line, drawn faint under the state in the sidebar. */
+  /** The short form of the last event line, drawn faint under the state in the sidebar. */
   event?: string
   /** Whether the person sent a prompt since the last save was asked for. */
   personSpoke: boolean
@@ -157,7 +158,7 @@ async function templated($: EngineInterface, state: State, project: string, dir:
   const repaired = repairSections(project, current)
   await writeWhole($, `${dir}/${BACKUP}`, current)
   await writeWhole($, file, repaired)
-  logEvent($, state, `MEMORY.md: put into the four sections (old copy: ${BACKUP})`)
+  await logEvent($, state, `MEMORY.md: put into the four sections (old copy: ${BACKUP})`)
   return repaired
 }
 
@@ -171,20 +172,29 @@ async function writeTopics($: EngineInterface, project: string, dir: string, top
 /** The section this mod owns in the shared sidebar. */
 const SECTION = { consumer: 'memory-save', key: 'save' }
 
-/** Writes one transcript line and keeps its short form for the sidebar's second line. */
-function logEvent($: EngineInterface, state: State, text: string): void {
-  $.ui.log(text)
+/** Writes one line into the sidebar's stream; false while the pane is closed or its mod is not installed. */
+async function toStream($: EngineInterface, text: string): Promise<boolean> {
+  try {
+    return await $.sidebar.set({ consumer: 'memory-save', key: 'event', title: 'MEMORY.md', lines: [{ text }], until: 'stream' })
+  } catch {
+    return false
+  }
+}
+
+/** Writes one event line, on the sidebar else in the transcript, and keeps its short form for the section's second line. */
+async function logEvent($: EngineInterface, state: State, text: string): Promise<void> {
   state.event = eventShort(text)
+  if (!(await toStream($, withoutTitle(text)))) $.ui.log(text)
 }
 
 /**
  * The save's state, on the shared sidebar while it is open, else in the transcript. The sidebar also
- * gets the last transcript line under the state, faint, because the state says where the save stands
+ * gets the last event line under the state, faint, because the state says where the save stands
  * and the event says what it did. The state comes in parts, each in its own colour, and the clock after
  * them is faint. A sidebar mod that is not installed answers the same as a closed one.
  *
- * `key` names the state (undefined for one that passes, like a save running); `hasEvent` says the
- * transcript already got this state's own event line.
+ * `key` names the state (undefined for one that passes, like a save running); `hasEvent` says this
+ * state's own event line is already written.
  */
 async function report($: EngineInterface, state: State, head: Part[], key?: string, hasEvent = false): Promise<void> {
   const clock: Part = { text: ` · ${clockText(await $.clock.now())}`, kind: 'dim' }
@@ -241,14 +251,14 @@ async function ask($: EngineInterface, state: State, project: string, dir: strin
   // A reply the parser cannot read is left to the next turn: the evidence is kept and the person reads
   // one transcript line, because a save the fork repeats every turn is no reason for an error state.
   await writeWhole($, `${dir}/${FAILED_REPLY}`, reply.text)
-  logEvent($, state, `MEMORY.md: this turn's reply was not read (${parsed.error}); ${u.output_tokens} output tokens, kept in ${FAILED_REPLY}`)
+  await logEvent($, state, `MEMORY.md: this turn's reply was not read (${parsed.error}); ${u.output_tokens} output tokens, kept in ${FAILED_REPLY}`)
   return undefined
 }
 
 /** Reports a save that changed no file, naming the lines it skipped and the ops it refused. */
 async function reportNoChange($: EngineInterface, state: State, skipped: string[], refused: string[]): Promise<void> {
   const parts = [skipped.length > 0 ? skippedText(skipped) : '', refused.length > 0 ? `refused: ${refused.join('; ')}` : ''].filter(p => p !== '')
-  if (parts.length > 0) logEvent($, state, `MEMORY.md: no change; ${parts.join('; ')}`)
+  if (parts.length > 0) await logEvent($, state, `MEMORY.md: no change; ${parts.join('; ')}`)
   return report($, state, noChangeParts(skipped.length, refused.length), 'no change', parts.length > 0)
 }
 
@@ -271,7 +281,7 @@ async function save($: EngineInterface, state: State): Promise<void> {
   if ((await readFile($, file)) !== current) throw new Error('not written: MEMORY.md changed during the save')
   await writeTopics($, project, dir, result.topics)
   await writeWhole($, file, result.text)
-  logEvent($, state, changeText(result.changes, result.topics))
+  await logEvent($, state, changeText(result.changes, result.topics))
   await report($, state, changeParts(result.changes, result.topics), 'changed', true)
 }
 

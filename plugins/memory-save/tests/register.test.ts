@@ -12,12 +12,15 @@ const SIDEBAR: Plugin = {
 
 const withSidebar = (name: string, body: TestBody) => test(name, { plugins: [SIDEBAR] }, body)
 
-type Bar = { open: boolean; sections: { key: string; lines: string[] }[] }
+/** `stream` holds the event entries, `sections` each drawing of the state section. */
+type Bar = { open: boolean; sections: { key: string; lines: string[] }[]; stream: string[] }
 
 function seatSidebar(on: On, bar: Bar): void {
   on('sidebar.set', (_, e) => {
-    const s = e as unknown as { key: string; lines: { text: string }[] }
-    if (bar.open) bar.sections.push({ key: s.key, lines: s.lines.map(l => l.text) })
+    const s = e as unknown as { key: string; until: string; lines: { text: string }[] }
+    const lines = s.lines.map(l => l.text)
+    if (bar.open && s.until === 'stream') bar.stream.push(...lines)
+    else if (bar.open) bar.sections.push({ key: s.key, lines })
     return { value: bar.open }
   })
   on('sidebar.clear', () => ({ value: undefined }))
@@ -214,9 +217,9 @@ describe('memory-save', () => {
     expect(w.lines.every(l => l.startsWith('no change · '))).toBe(true)
   })
 
-  withSidebar('an open sidebar takes the save state and the transcript gets no state line', async ($, on) => {
+  withSidebar('an open sidebar takes the save state and the event line, a closed one leaves both to the transcript', async ($, on) => {
     const w = world(on, { [FILE]: OLD })
-    const bar: Bar = { open: true, sections: [] }
+    const bar: Bar = { open: true, sections: [], stream: [] }
     seatSidebar(on, bar)
     w.replies.push('{"ops":[{"op":"add","section":"CRITICAL RULES","text":"- Use pnpm."}],"topics":[]}')
     await $.session.start(session)
@@ -226,9 +229,16 @@ describe('memory-save', () => {
     expect(bar.sections[0]?.lines).toHaveLength(1)
     expect(bar.sections[0]?.lines[0]).toMatch(/^saving… · \d\d:\d\d$/)
     expect(bar.sections.at(-1)?.lines[0]).toMatch(/^\+1 · \d\d:\d\d$/)
-    // The second line is the transcript line the same save wrote, without the section's own name.
+    // The second line is the event line the same save wrote, without the section's own name.
     expect(bar.sections.at(-1)?.lines[1]).toBe('1 added')
+    expect(bar.stream).toEqual(['1 added'])
     expect(w.lines).toEqual([])
+    expect(w.logs).toEqual([])
+    bar.open = false
+    w.replies.push('{"ops":[{"op":"add","section":"CRITICAL RULES","text":"- Use bun."}],"topics":[]}')
+    await spoken($)
+    await settled(w, 1)
+    expect(w.logs).toEqual(['MEMORY.md: 1 added'])
   })
 
   test('a reload after a cd keeps saving to the memory of the project the session started in', async ($, on) => {

@@ -699,13 +699,14 @@ export function changeText(changes: Changes, topics: TopicAppend[]): string {
 /** How many characters of the last event the sidebar's second line holds. */
 const MAX_EVENT = 120
 
-/**
- * The last transcript line as the sidebar's second line: the section's own title is left off the
- * front, and a long line is cut, because the pane holds one row for it.
- */
+/** An event line without its front, which the title of the sidebar entry already says. */
+export function withoutTitle(text: string): string {
+  return text.replace(/^MEMORY\.md: /, '')
+}
+
+/** The last event line as the section's second line: a long one is cut, because the pane holds one row for it. */
 export function eventShort(text: string): string {
-  const body = text.replace(/^MEMORY\.md: /, '')
-  return cut(body, MAX_EVENT)
+  return cut(withoutTitle(text), MAX_EVENT)
 }
 
 const SHORT_TOPICS = 3
