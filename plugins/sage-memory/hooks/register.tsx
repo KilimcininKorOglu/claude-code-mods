@@ -2118,7 +2118,7 @@ async function allMemories($: EngineInterface, state: State): Promise<Memory[]> 
   const memories: Memory[] = []
   let cursor: string | null | undefined
   do {
-    const page: MemoryPage = await ask($, state, '/memory/list', { statuses: ['active', 'stale'], limit: 500, cursor: cursor ?? undefined, allSessions: true })
+    const page: MemoryPage = await ask($, state, '/memory/list', { statuses: ['active', 'stale'], limit: 500, cursor: cursor ?? undefined })
     memories.push(...page.memories)
     cursor = page.nextCursor
   } while (cursor !== null && cursor !== undefined && memories.length < 10_000)

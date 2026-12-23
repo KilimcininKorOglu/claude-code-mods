@@ -2357,6 +2357,15 @@ describe('triage, compact and capture', () => {
     expect(String((await $.command.run(run('triage'))).text)).toStartWith('triage started')
   })
 
+  withSidebar("a triage rates no session memory of another session, which this one may not change", async ($, on) => {
+    const w = triageWorld(on)
+    await $.session.start(START)
+    await triaged($, w, 'triage')
+    const lists = bodiesOf(w, '/memory/list')
+    expect(lists.length).toBeGreaterThan(0)
+    expect(lists.filter(body => body.allSessions === true)).toEqual([])
+  })
+
   withSidebar('a triage dry run lists every deletion, merge and patch it would make, and writes nothing', async ($, on) => {
     const w = triageWorld(on)
     await $.session.start(START)
@@ -2367,7 +2376,7 @@ describe('triage, compact and capture', () => {
     expect(text).toContain('  delete: g1: "The build writes its bundle into the dist folder before the " (triage: rated 2 (a build detail that changes often))')
     expect(text).toContain('merge: t1 into k1')
     expect(text).toContain('dry run: nothing was written')
-    expect(bodiesOf(w, '/memory/list')[0]).toMatchObject({ statuses: ['active', 'stale'], allSessions: true })
+    expect(bodiesOf(w, '/memory/list')[0]).toMatchObject({ statuses: ['active', 'stale'] })
     expect(bodiesOf(w, '/memory/update').length + bodiesOf(w, '/memory/delete').length + bodiesOf(w, '/candidates/propose').length).toBe(0)
   })
 
