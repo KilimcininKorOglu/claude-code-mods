@@ -53,11 +53,13 @@ export type State = {
   /** The side steps whose failure was already told in this session. */
   told: Set<string>
   dir: string
+  /** The directory the session started in: its name names the log file, and each line carries it. */
+  root: string
   project: string
 }
 
 export function emptyState(): State {
-  return { board: new Map(), stream: [], skip: 0, written: 0, open: false, told: new Set(), dir: '', project: '' }
+  return { board: new Map(), stream: [], skip: 0, written: 0, open: false, told: new Set(), dir: '', root: '', project: '' }
 }
 
 /** Takes down every section and stream entry, because a closed sidebar keeps nothing. */
@@ -184,7 +186,8 @@ async function openLog($: EngineInterface, state: State): Promise<void> {
   const home = (await $.env.get('HOME')) ?? ''
   if (home === '') return
   state.dir = `${home}/${LOG_DIR}`
-  state.project = projectOf(await $.session.root())
+  state.root = await $.session.root()
+  state.project = projectOf(state.root)
 }
 
 /** A log file's text, empty when nothing was written that day. */
@@ -212,7 +215,7 @@ async function restoreLog($: EngineInterface, state: State): Promise<void> {
   let found: Logged[] = []
   for (const name of await logFiles($, state, project)) {
     text = `${await readLogFile($, `${state.dir}/${name}`)}\n${text}`
-    found = readLive(text)
+    found = readLive(text, state.root)
     if (found.length >= LOG_RESTORE) break
   }
   for (const one of found.slice(-LOG_RESTORE)) {
@@ -246,7 +249,7 @@ async function logText($: EngineInterface, state: State): Promise<string> {
   const file = logFileAt(state.dir, state.project, await $.clock.now())
   if (file === '') return 'no log file: HOME was not read'
   try {
-    return tailText(file, readLog(await readLogFile($, file)))
+    return tailText(file, readLog(await readLogFile($, file), state.root))
   } catch (err) {
     return `${file} was not read: ${errorText(err)}`
   }
@@ -288,7 +291,7 @@ export function createSidebar(redraw: () => void, now: () => Promise<number>, wr
         state.stream = pushed(state.stream, entry)
         // A person reading older entries keeps them in view; the divider counts the new one.
         if (state.skip > 0) state.skip += 1
-        await log(logLineOf(entry))
+        await log(logLineOf(entry, state.root))
       } else state.board.set(kept.id, kept)
       redraw()
       return true
@@ -303,7 +306,7 @@ export function createSidebar(redraw: () => void, now: () => Promise<number>, wr
       // An entry this window does not hold (another window wrote it, or this pane was closed then) gets
       // the line too, but only while the log still holds it up, so a clear at every measure writes nothing.
       // A log that cannot be read gets no line: the log is a convenience, and a clear must not fail on it.
-      if (dropped || (await isLive(id).catch(() => false))) await log(clearLineOf(input.consumer, input.key, await now()))
+      if (dropped || (await isLive(id).catch(() => false))) await log(clearLineOf(input.consumer, input.key, await now(), state.root))
     },
     isOpen: async () => state.open,
   }
@@ -436,7 +439,7 @@ export const register: Register = on => {
         read: async (path: string) => String(await below.fs.read(path)),
       }
       try {
-        return await isLiveInLog({ fs, dir: state.dir, project: state.project, at: await below.clock.now(), cache: liveCache }, id)
+        return await isLiveInLog({ fs, dir: state.dir, project: state.project, root: state.root, at: await below.clock.now(), cache: liveCache }, id)
       } catch (err) {
         tell('the log was not read for a closed entry', err)
         return false

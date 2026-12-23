@@ -547,10 +547,19 @@ export function isLogOf(project: string, name: string): boolean {
   return name.startsWith(`${project}-`) && /^\d{4}-\d{2}-\d{2}\.log$/.test(name.slice(project.length + 1))
 }
 
+/** The directory a log line belongs to, written only when it is known. */
+const rootField = (root: string): { root?: string } => (root === '' ? {} : { root })
+
+/**
+ * Whether a log line is of the project at `root`: two directories of one name write one file, and a finding
+ * of one is not the other's. A line that names no directory, such as one an older version wrote, is of both.
+ */
+const isOfRoot = (written: unknown, root: string): boolean => typeof written !== 'string' || root === '' || written === root
+
 /** One line of the log: the entry as data, on one line, so a log is read back line by line. */
-export function logLineOf(entry: Kept): string {
+export function logLineOf(entry: Kept, root = ''): string {
   const { consumer, key, title, lines } = entry
-  return JSON.stringify({ at: entry.at ?? 0, consumer, key, title, lines })
+  return JSON.stringify({ at: entry.at ?? 0, ...rootField(root), consumer, key, title, lines })
 }
 
 /**
@@ -558,46 +567,46 @@ export function logLineOf(entry: Kept): string {
  * this line keeps a later session from taking them back, so a closed finding does not return beside its
  * own closing line.
  */
-export function clearLineOf(consumer: string, key: string, at: number): string {
-  return JSON.stringify({ at, cleared: { consumer, key } })
+export function clearLineOf(consumer: string, key: string, at: number, root = ''): string {
+  return JSON.stringify({ at, ...rootField(root), cleared: { consumer, key } })
 }
 
-/** The section id a clear line took down, or undefined for a line of another shape. */
-function clearedOf(line: string): string | undefined {
+/** The section id a clear line of this project took down, or undefined for a line of another shape. */
+function clearedOf(line: string, root: string): string | undefined {
   try {
-    const read = JSON.parse(line) as { cleared?: { consumer?: unknown; key?: unknown } }
+    const read = JSON.parse(line) as { root?: unknown; cleared?: { consumer?: unknown; key?: unknown } }
     const { consumer, key } = read.cleared ?? {}
-    return isName(consumer) && isName(key) ? sectionId(consumer, key) : undefined
+    return isOfRoot(read.root, root) && isName(consumer) && isName(key) ? sectionId(consumer, key) : undefined
   } catch {
     return undefined
   }
 }
 
 /** The entries a log text still holds up, oldest first: an entry a later clear line took down is left out. */
-export function readLive(text: string): Logged[] {
+export function readLive(text: string, root = ''): Logged[] {
   let out: Logged[] = []
   for (const line of text.split('\n')) {
-    const gone = clearedOf(line)
+    const gone = clearedOf(line, root)
     if (gone !== undefined) {
       out = out.filter(one => sectionId(one.section.consumer, one.section.key) !== gone)
       continue
     }
-    const one = line.trim() === '' ? undefined : loggedOf(line)
+    const one = line.trim() === '' ? undefined : loggedOf(line, root)
     if (one !== undefined) out.push(one)
   }
   return out
 }
 
 /** The section ids a log text still holds up, starting from the ids the older text before it left up. */
-export function liveIdsOf(text: string, from: ReadonlySet<string>): Set<string> {
+export function liveIdsOf(text: string, from: ReadonlySet<string>, root = ''): Set<string> {
   const ids = new Set(from)
   for (const line of text.split('\n')) {
-    const gone = clearedOf(line)
+    const gone = clearedOf(line, root)
     if (gone !== undefined) {
       ids.delete(gone)
       continue
     }
-    const one = line.trim() === '' ? undefined : loggedOf(line)
+    const one = line.trim() === '' ? undefined : loggedOf(line, root)
     if (one !== undefined) ids.add(sectionId(one.section.consumer, one.section.key))
   }
   return ids
@@ -611,19 +620,19 @@ export type LogDir = {
 }
 
 /**
- * What the days before today still hold up, kept under today's file name: those files no longer change,
- * so they are read once a day, and a new day or another project reads them again.
+ * What the days before today still hold up for the project at `root`, kept under today's file name: those
+ * files no longer change, so they are read once a day, and a new day or another project reads them again.
  */
-export type LiveCache = { file: string; ids: ReadonlySet<string> }
+export type LiveCache = { file: string; root?: string; ids: ReadonlySet<string> }
 
-/** One question to the log: where it is, when it is asked, and the cache of the days before. */
-export type LogQuestion = { fs: LogDir; dir: string; project: string; at: number; cache: { live?: LiveCache } }
+/** One question to the log: where it is, whose project asks, when, and the cache of the days before. */
+export type LogQuestion = { fs: LogDir; dir: string; project: string; root?: string; at: number; cache: { live?: LiveCache } }
 
 /** What the project's log files of the days before `file` still hold up, oldest day first. */
 async function olderLive(q: LogQuestion, file: string): Promise<Set<string>> {
   const names = (await q.fs.list(q.dir)).filter(e => e.kind === 'file' && isLogOf(q.project, e.name) && e.name !== file).map(e => e.name)
   let ids = new Set<string>()
-  for (const name of names.sort()) ids = liveIdsOf(String(await q.fs.read(`${q.dir}/${name}`)), ids)
+  for (const name of names.sort()) ids = liveIdsOf(String(await q.fs.read(`${q.dir}/${name}`)), ids, q.root)
   return ids
 }
 
@@ -635,10 +644,12 @@ async function olderLive(q: LogQuestion, file: string): Promise<Set<string>> {
 export async function isLiveInLog(q: LogQuestion, id: string): Promise<boolean> {
   if (q.dir === '' || !(await q.fs.exists(q.dir))) return false
   const file = logName(q.project, q.at)
-  if (q.cache.live?.file !== file) q.cache.live = { file, ids: await olderLive(q, file) }
+  const held = q.cache.live
+  const older = held?.file === file && held.root === q.root ? held.ids : await olderLive(q, file)
+  q.cache.live = { file, root: q.root, ids: older }
   const path = `${q.dir}/${file}`
   const text = (await q.fs.exists(path)) ? String(await q.fs.read(path)) : ''
-  return liveIdsOf(text, q.cache.live.ids).has(id)
+  return liveIdsOf(text, older, q.root).has(id)
 }
 
 /** The part of the engine's file system a log write needs. */
@@ -683,20 +694,20 @@ export function logKept(lines: readonly string[], line: string): string[] {
  * The entries one log file holds, oldest first. A line of another shape is dropped without a word,
  * because a log file is read as untrusted data: a hand-edited or truncated line must not stop a session.
  */
-export function readLog(text: string): Logged[] {
+export function readLog(text: string, root = ''): Logged[] {
   const out: Logged[] = []
   for (const line of text.split('\n')) {
     if (line.trim() === '') continue
-    const one = loggedOf(line)
+    const one = loggedOf(line, root)
     if (one !== undefined) out.push(one)
   }
   return out
 }
 
-function loggedOf(line: string): Logged | undefined {
+function loggedOf(line: string, root: string): Logged | undefined {
   try {
-    const read = JSON.parse(line) as { at?: unknown; consumer?: unknown; key?: unknown; title?: unknown; lines?: unknown }
-    if (typeof read.at !== 'number' || !isName(read.consumer) || !isName(read.key) || typeof read.title !== 'string') return undefined
+    const read = JSON.parse(line) as { at?: unknown; root?: unknown; consumer?: unknown; key?: unknown; title?: unknown; lines?: unknown }
+    if (!isOfRoot(read.root, root) || typeof read.at !== 'number' || !isName(read.consumer) || !isName(read.key) || typeof read.title !== 'string') return undefined
     const lines = listOf(read.lines, lineOf, MAX_SECTION_LINES)
     return { at: read.at, section: { consumer: read.consumer, key: read.key, title: read.title, lines, until: 'stream' } }
   } catch {

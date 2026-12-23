@@ -179,6 +179,19 @@ describe('sidebar', () => {
     expect(await pane.find({ text: 'env-sync: this project (20.09 13:00)' })).toBeDefined()
   })
 
+  test('two directories of one name share a log file and keep their findings and their clears apart', async ($, on) => {
+    const of = (root: string, line: string) => JSON.stringify({ ...JSON.parse(line), root })
+    const clearOf = (root: string) => JSON.stringify({ at: NOW, root, cleared: { consumer: 'env-sync', key: 'note' } })
+    const lines = [of(ROOT, LINE('env-sync', 'mine', NOW)), of('/Users/u/other/app', LINE('edit-loop', 'not mine', NOW)), clearOf('/Users/u/other/app'), LINE('dep-sentinel', 'older version', NOW)]
+    world(on, { open: true }, new Map([[`${LOG_DIR}/app-2026-09-20.log`, `${lines.join('\n')}\n`]]))
+    await started($)
+    const text = (await $.command.run(run('snapshot'))).text ?? ''
+    expect(text).toContain('env-sync: mine')
+    expect(text).toContain('dep-sentinel: older version')
+    expect(text).not.toContain('not mine')
+    expect((await $.command.run(run('log'))).text).not.toContain('not mine')
+  })
+
   test('a restore leaves out an entry a later clear took down, also one a newer day cleared', async ($, on) => {
     // Yesterday's finding closed today: the clear line sits in the newer file, the finding in the older.
     const cleared = JSON.stringify({ at: NOW, cleared: { consumer: 'i18n-watch', key: 'note' } })

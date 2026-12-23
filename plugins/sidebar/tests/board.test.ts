@@ -668,6 +668,16 @@ describe('the question to the log', () => {
     expect(await askOf(disk, D1, {}, 'app-server')(ID)).toBe(true)
   })
 
+  test("an entry of another directory of the same name holds nothing up here, and that directory's clear closes nothing here", async () => {
+    const mine = logLineOf({ ...kept(section({ consumer: 'commit-cadence', key: 'dirty-2', until: 'stream' })), at: D0 }, '/a/app')
+    const disk = diskOf({ [logName('app', D0)]: `${mine}\n`, [logName('app', D1)]: `${clearLineOf('commit-cadence', 'dirty-2', D1, '/b/app')}\n` })
+    const cache: { live?: LiveCache } = {}
+    const ask = (root: string) => isLiveInLog({ fs: disk.fs, dir: DIR, project: 'app', root, at: D1, cache }, ID)
+    expect(await ask('/a/app')).toBe(true)
+    expect(await ask('/b/app')).toBe(false)
+    expect(await ask('/a/app')).toBe(true)
+  })
+
   test('the days before are read once a day, and the file of the day at every question', async () => {
     const day0 = logName('app', D0)
     const day1 = logName('app', D1)
