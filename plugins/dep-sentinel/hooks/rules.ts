@@ -36,7 +36,7 @@ const label = (p: Install): string => `${p.name}${p.version === undefined ? '' :
 export const missingReason = (p: Install): Reason => [part(`${label(p)} `, undefined), part('does not exist on the registry', 'error'), part('; check the name', undefined)]
 
 const isEstablished = (info: Info, now: number): boolean =>
-  info.created !== undefined && now - info.created >= ESTABLISHED_MS && info.versions.length >= ESTABLISHED_VERSIONS
+  info.created !== undefined && now - info.created >= ESTABLISHED_MS && (info.count ?? info.versions.length) >= ESTABLISHED_VERSIONS
 
 function lookAlikeReason(p: Install, info: Info, now: number): Reason | undefined {
   const target = lookAlike(p.ecosystem, p.name)

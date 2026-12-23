@@ -4,9 +4,10 @@ import { pypiName, type Ecosystem, type Install } from './parse'
 
 /**
  * A package as its registry lists it: the latest stable version, every published version, and when it was
- * first published. `module` is the Go module a package path was found in, the name OSV.dev knows.
+ * first published. `module` is the Go module a package path was found in, the name OSV.dev knows. `count` is
+ * the number of versions where the registry tells it apart from the list.
  */
-export type Info = { latest: string; versions: string[]; created?: number; module?: string }
+export type Info = { latest: string; versions: string[]; created?: number; module?: string; count?: number }
 
 type Json = Record<string, unknown>
 
@@ -125,6 +126,19 @@ export function goInfo(latestJson: unknown, list: string, oldestJson?: unknown):
 /** The versions of a Go proxy `@v/list`, oldest first; the first whose `.info` answers gives the first publish time. */
 export const goOldestFirst = (list: string): string[] => [...list.split('\n').map(v => v.trim()).filter(v => v !== '')].sort(compareVersions)
 
+/**
+ * A PyPI document cut at the fetch limit. `info` comes first in it, so the latest version is whole (measured on
+ * ruff's 6 MB and grpcio's 10 MB), and the oldest upload before the cut is at or after the first one. The list
+ * of versions is cut, so it is left out and only its length so far is told. A quote inside a text of the
+ * document is escaped, so no text of the package's author reads as one of these keys.
+ */
+export function pypiCutInfo(text: string): Info | undefined {
+  const latest = /[,{]"version":"([\w.!+-]+)"/.exec(text)?.[1]
+  if (latest === undefined) return undefined
+  const created = earliest([...text.matchAll(/"upload_time_iso_8601":"([^"]+)"/g)].map(m => time(m[1])))
+  return { latest, versions: [], count: [...text.matchAll(/"\d[\w.!+-]*":\[/g)].length, ...(created === undefined ? {} : { created }) }
+}
+
 export function cratesInfo(json: unknown): Info | undefined {
   const doc = obj(json)
   const crate = obj(doc['crate'])
@@ -132,7 +146,8 @@ export function cratesInfo(json: unknown): Info | undefined {
   if (latest === undefined) return undefined
   const versions = (Array.isArray(doc['versions']) ? doc['versions'] : []).map(obj).filter(v => v['yanked'] !== true).map(v => str(v['num']) ?? '')
   const created = time(crate['created_at'])
-  return { latest, versions: versions.filter(v => v !== ''), ...(created === undefined ? {} : { created }) }
+  const count = crate['num_versions']
+  return { latest, versions: versions.filter(v => v !== ''), ...(typeof count === 'number' ? { count } : {}), ...(created === undefined ? {} : { created }) }
 }
 
 export function packagistInfo(json: unknown, name: string): Info | undefined {

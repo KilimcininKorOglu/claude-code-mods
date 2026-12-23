@@ -1,7 +1,7 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
 import { planOf, type Install, type Plan } from './parse'
-import { cratesInfo, FETCH_BODY_LIMIT, goInfo, goOldestFirst, isUnpublished, npmInfo, npmViewInfo, osvVulns, packagistInfo, pypiInfo, reachedFetchLimit, registryUrl, type Info } from './registry'
+import { cratesInfo, FETCH_BODY_LIMIT, goInfo, goOldestFirst, isUnpublished, npmInfo, npmViewInfo, osvVulns, packagistInfo, pypiCutInfo, pypiInfo, reachedFetchLimit, registryUrl, type Info } from './registry'
 import {
   bareError,
   checkedLog,
@@ -154,18 +154,21 @@ async function npmView($: EngineInterface, p: Install): Promise<Info> {
   return info
 }
 
-/**
- * The registry's answer for a package, or undefined when the registry does not know it. An npm document
- * cut at the fetch limit is read through `npm view`; another registry's cut document is named as such.
- */
+/** What is known of a package whose document was cut at the fetch limit; one no other way reads is named as such. */
+async function cutInfo($: EngineInterface, p: Install, text: string): Promise<Info> {
+  if (p.ecosystem === 'npm') return npmView($, p)
+  // crates.io leaves the version list out when no include is asked for: 1 KB for swc_core's 10 MB (measured).
+  const info = p.ecosystem === 'crates.io' ? cratesInfo(JSON.parse((await fetchText($, `${registryUrl(p)}?include=`)).text)) : pypiCutInfo(text)
+  if (info === undefined || p.ecosystem === 'Packagist') throw new Error(`the ${p.ecosystem} document of ${p.name} passed the ${FETCH_BODY_LIMIT} bytes a fetch reads`)
+  return info
+}
+
+/** The registry's answer for a package, or undefined when the registry does not know it. */
 async function lookUp($: EngineInterface, p: Install): Promise<Info | undefined> {
   if (p.ecosystem === 'Go') return goModule($, p)
   const r = await fetchText($, registryUrl(p))
   if (r.status !== 200) return undefined
-  if (reachedFetchLimit(r.text)) {
-    if (p.ecosystem === 'npm') return npmView($, p)
-    throw new Error(`the ${p.ecosystem} document of ${p.name} passed the ${FETCH_BODY_LIMIT} bytes a fetch reads`)
-  }
+  if (reachedFetchLimit(r.text)) return cutInfo($, p, r.text)
   const json = JSON.parse(r.text) as unknown
   if (isUnpublished(json)) return undefined
   const read = { npm: npmInfo, PyPI: pypiInfo, 'crates.io': cratesInfo, Packagist: (j: unknown) => packagistInfo(j, p.name) }[p.ecosystem]

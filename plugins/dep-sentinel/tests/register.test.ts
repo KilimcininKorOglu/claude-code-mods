@@ -181,6 +181,20 @@ describe('dep-sentinel', () => {
     expect(r.context?.join('\n')).toMatch(/rollup \(npm view exited 1: npm error code E404\)/)
   })
 
+  // Measured: ruff (6 MB), grpcio (10 MB) and swc_core (10 MB) pass the limit too, so they stayed unchecked at every install.
+  test('a PyPI and a crates.io document cut at the fetch limit are read without their version list', async ($, on) => {
+    const w = world(on)
+    const filler = 'x'.repeat(4 * 1024 * 1024)
+    const file = (time: string) => `[{"filename":"f","upload_time_iso_8601":"${time}"}]`
+    w.answers.set('https://pypi.org/pypi/big/json', { status: 200, body: `{"info":{"description":"a \\"version\\":\\"9.9.9\\" b","name":"big","version":"2.0.0"},"last_serial":1,"releases":{"1.0.0":${file('2020-01-01T00:00:00Z')},"2.0.0":${file('2026-01-01T00:00:00Z')},"3.0.0a1":[{"comment_text":"${filler}` })
+    w.answers.set('https://crates.io/api/v1/crates/big', { status: 200, body: `{"versions":[{"num":"${filler}` })
+    w.answers.set('https://crates.io/api/v1/crates/big?include=', { status: 200, body: { crate: { max_stable_version: '2.0.0', created_at: '2020-01-01T00:00:00Z', num_versions: 40 }, versions: null } })
+    expect(await $.tool.call({ tool: 'Bash', command: 'pip install big && cargo add big' })).toEqual({ result: 'ok' })
+    const r = await $.tool.call({ tool: 'Bash', command: 'pip install big==1.0.0 && cargo install big@1.0.0' })
+    expect(r.deny).toContain('big@1.0.0 (PyPI) is not the latest version: the latest is 2.0.0')
+    expect(r.deny).toContain('big@1.0.0 (crates.io) is not the latest version: the latest is 2.0.0')
+  })
+
   withSidebar('an open sidebar takes the unchecked and skipped packages, and the transcript stays clean', async ($, on) => {
     const w = world(on)
     const bar: Bar = { open: true, sections: [], cleared: [] }
