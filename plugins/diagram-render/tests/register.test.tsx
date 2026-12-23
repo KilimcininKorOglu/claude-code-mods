@@ -24,7 +24,13 @@ const turn = (answer: string): TurnCompleteInput => ({ answer, durationMs: 10, i
  * meets: `slow` is one the engine cut at its time limit; `store` is the store every window shares, which a
  * test writes as another window.
  */
-type World = { argv: string[]; cwds: (string | undefined)[]; written: Map<string, string>; logs: string[]; mmdc: 'found' | 'missing' | 'slow'; browser?: 'none'; clock: MockClock; store: Map<string, unknown> }
+type World = { argv: string[]; cwds: (string | undefined)[]; written: Map<string, string>; logs: string[]; mmdc: 'found' | 'missing' | 'slow'; browser?: 'none'; onRun?: (argv: readonly string[]) => Promise<void>; clock: MockClock; store: Map<string, unknown> }
+
+/** What mmdc prints for a render that fails, or nothing: no browser, or a block that ends in an open arrow. */
+function renderError(w: World, input: string): string {
+  if (w.browser === 'none') return '\nError: Could not find chrome-headless-shell (ver. 158.0.8127.88). This can occur if either\n 1. you did not perform an installation'
+  return (w.written.get(input) ?? '').trimEnd().endsWith('-->') ? 'Error: Parse error on line 2:' : ''
+}
 
 function world(on: On): World {
   const w: World = { argv: [], cwds: [], written: new Map(), logs: [], mmdc: 'found', clock: mock.clock(on, { now: 0 }), store: new Map() }
@@ -40,13 +46,13 @@ function world(on: On): World {
   on('fs.write', (_, e) => { w.written.set(e.path, e.text); return { value: undefined } })
   on('fs.read', () => ({ value: { base64: pngHead(800, 400) } }) as never)
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
-  on('process.run', (_, e) => {
+  on('process.run', async (_, e) => {
     w.argv.push(e.argv.join(' '))
     w.cwds.push(e.init?.cwd)
+    await w.onRun?.(e.argv)
     if (w.mmdc !== 'found') return { deny: w.mmdc === 'missing' ? 'failed to start: ENOENT: Executable not found in $PATH: "mmdc"' : 'aborted: still running after 20000ms' }
-    if (w.browser === 'none' && e.argv.includes('-i')) return { value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 1, stdout: '', stderr: '\nError: Could not find chrome-headless-shell (ver. 158.0.8127.88). This can occur if either\n 1. you did not perform an installation' } }
-    const bad = e.argv.includes('-i') && (w.written.get(e.argv[2] ?? '') ?? '').trimEnd().endsWith('-->')
-    return { value: bad ? { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 1, stdout: '', stderr: 'Error: Parse error on line 2:' } : { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: '11.4.0', stderr: '' } }
+    const stderr = e.argv.includes('-i') ? renderError(w, e.argv[2] ?? '') : ''
+    return { value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: stderr === '' ? 0 : 1, stdout: '', stderr } }
   })
   on('ui.render', { component: 'AssistantMessage' }, ($, e) => {
     const { Text } = $.ui.resolve(e)
@@ -159,6 +165,24 @@ describe('diagram-render', () => {
     expect(w.argv.filter(a => a.includes(' -i '))).toHaveLength(1)
     // The blocks themselves are not at fault.
     expect((await $.command.run(run(''))).text).toBe('on; mmdc without a browser; 0 rendered, 0 failed this session')
+  })
+
+  test('off while a diagram renders stops the rest, and nothing is written', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.onRun = async argv => {
+      if (argv.includes('-i')) await $.command.run(run('off'))
+    }
+    await $.turn.complete(turn(`${BAD}\n\n${GOOD}\n\n${OTHER}`))
+    await w.clock.settle()
+    expect(w.argv.filter(a => a.includes(' -i '))).toHaveLength(1)
+    expect(w.logs).toEqual([])
+    // What was waiting did not survive the off.
+    w.onRun = undefined
+    await $.command.run(run('on'))
+    await $.turn.complete(turn('no diagram here'))
+    await w.clock.settle()
+    expect((await $.command.run(run(''))).text).toBe('on; mmdc found; 0 rendered, 0 failed this session')
   })
 
   test('an mmdc cut at its time limit is not called missing, and the diagram comes at the next turn end', async ($, on) => {

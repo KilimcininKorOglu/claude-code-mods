@@ -41,6 +41,7 @@ type State = {
 async function readSettings($: EngineInterface, state: State): Promise<void> {
   const was = state.enabled
   state.enabled = (await $.store.get(ENABLED_KEY)) !== false
+  if (!state.enabled) state.wanted.clear()
   if (state.enabled !== was) $.ui.invalidate('ui.render')
 }
 
@@ -64,6 +65,7 @@ function runMmdc($: EngineInterface, args: readonly string[], timeoutMs: number)
 async function mmdcReady($: EngineInterface, state: State): Promise<boolean> {
   if (state.mmdc !== undefined) return state.mmdc === 'found'
   const failure = await runMmdc($, ['--version'], CHECK_TIMEOUT_MS).then(r => (r.exitCode === 0 ? undefined : failureLine(`${r.stderr}\n${r.stdout}`)), errorText)
+  if (!state.enabled) return false
   if (failure === undefined) state.mmdc = 'found'
   else if (failure.includes('ENOENT')) stop($, state, 'missing', INSTALL_HINT)
   else if (state.unanswered !== failure) {
@@ -117,10 +119,14 @@ async function drain($: EngineInterface, state: State): Promise<void> {
     if (!(await mmdcReady($, state))) return
     for (const [hash, source] of state.wanted) {
       state.wanted.delete(hash)
-      await renderOne($, state, hash, source).then(
-        picture => { state.ready.set(hash, picture); $.ui.invalidate('ui.render') },
-        (err: unknown) => refused($, state, hash, errorText(err)),
-      )
+      const drawn = await renderOne($, state, hash, source).catch(errorText)
+      // Turned off while mmdc ran: the mod writes nothing, and `on` queues the block again at its redraw.
+      if (!state.enabled) return
+      if (typeof drawn === 'string') refused($, state, hash, drawn)
+      else {
+        state.ready.set(hash, drawn)
+        $.ui.invalidate('ui.render')
+      }
     }
   } finally {
     state.busy = false
@@ -141,6 +147,7 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
   if (word === 'on' || word === 'off') {
     await $.store.set(ENABLED_KEY, word === 'on')
     state.enabled = word === 'on'
+    if (!state.enabled) state.wanted.clear()
     // `on` is also how the person has mmdc looked for again after installing it.
     if (state.mmdc !== 'found') state.mmdc = undefined
     $.ui.invalidate('ui.render')
