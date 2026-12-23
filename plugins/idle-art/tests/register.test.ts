@@ -254,11 +254,13 @@ describe('register', () => {
     expect((await $.command.run(run('constructor'))).text).toBe('on · style constructor · shows 3s into a turn')
   })
 
-  test('a path keeps every space', async ($, on) => {
+  test('a path keeps every space, and a pasted picture in place of a path is explained', async ($, on) => {
     const w = world(on)
     w.files.set('/work/My  GIFs/a b.gif', TWO_FRAMES)
     await $.session.start(start)
     expect((await $.command.run(run(' import  My  GIFs/a b.gif  spaces '))).text).toContain('saved spaces: 2 frames')
+    // Claude Code puts `[Image #1]` where a picture's path was pasted or dropped on the prompt.
+    expect((await $.command.run(run('import [Image #1] drag'))).text).toContain('Type the path by hand')
     expect(w.store.clips).toEqual(['spaces'])
   })
 

@@ -1,5 +1,5 @@
 import type { EngineInterface, Register, Timer } from 'claude-code'
-import { BAND_ROWS, CLIP_COLUMNS, clipNames, configOf, editNames, helpText, isStyle, parseArgs, pickStyle, sceneOf, statusText, STYLES, unknownText, type Action, type Config } from './config'
+import { BAND_ROWS, CLIP_COLUMNS, clipNames, configOf, editNames, helpText, isPastedImage, isStyle, parseArgs, pickStyle, sceneOf, statusText, STYLES, unknownText, type Action, type Config } from './config'
 import { clipFromGif, isClip, type Clip } from './clip'
 import { bytesOf } from './gif'
 import type { NextMessage, SceneProps } from './scene'
@@ -216,6 +216,7 @@ async function writeClipNames($: EngineInterface, state: State, name: string, ke
 
 /** Turns a GIF into a clip, keeps it in the store under its name, and says what was kept. */
 async function importGif($: EngineInterface, state: State, typed: string, name: string): Promise<string> {
+  if (isPastedImage(typed)) return `cannot import ${typed}: Claude Code put the picture in place of the path you pasted. Type the path by hand, or paste the whole command at once.`
   const path = await resolvePath($, typed)
   let clip: Clip
   let dropped: number

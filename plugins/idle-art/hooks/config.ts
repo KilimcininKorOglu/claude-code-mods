@@ -100,6 +100,11 @@ function importAction(rest: string[], args: string): Action {
   return { kind: 'import', path: args.slice(args.search(/\s/), -name.length).trim(), name: name.toLowerCase() }
 }
 
+/** Whether a typed path is the mark Claude Code puts where the path of a picture was pasted or dropped. */
+export function isPastedImage(path: string): boolean {
+  return /^\[Image #\d+\]$/.test(path)
+}
+
 function removeAction(rest: string[]): Action {
   if (rest.length !== 1) return { kind: 'error', text: `remove takes one clip name. Usage: ${USAGE}` }
   return { kind: 'remove', name: (rest[0] as string).toLowerCase() }
