@@ -186,7 +186,7 @@ export function halfBlocks(bmp: Bitmap, columns: number, rows: number): string {
 /**
  * The block characters a cell is drawn with, by how finely they split it. The finer sextant (U+1FB00)
  * and octant (U+1CD00) families lie beyond the Basic Multilingual Plane, which `Raster` refuses
- * (measured on 2.1.283: "holds code point 118089, beyond the Basic Multilingual Plane").
+ * (measured: "holds code point 118089, beyond the Basic Multilingual Plane").
  */
 export type Glyphs = 'half' | 'quadrant'
 
