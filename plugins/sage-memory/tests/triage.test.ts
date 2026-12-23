@@ -75,6 +75,12 @@ describe('triage', () => {
   test('a reply without a 1-5 score is no rating; a low rating deletes, and importance 0.9 is left to a person', () => {
     expect(ratingOf('I think it is fine')).toBe(undefined)
     expect(ratingOf('4 | useful')).toEqual({ score: 4, reason: 'useful' })
+    // A number in a sentence or a list is no score: a rating of 1 or 2 deletes the memory.
+    for (const reply of ['The memory names 2 files and is still valid.', 'It is 1 day old, so I cannot rate it.', '1. The path exists.\n2. The rule holds.', '3.5 | unsure', '10 | great']) expect(ratingOf(reply)).toBe(undefined)
+    expect(ratingOf('It was used 1 time and names a live path.\n\n4 | useful')).toEqual({ score: 4, reason: 'useful' })
+    expect(ratingOf('**2** | a progress note')).toEqual({ score: 2, reason: 'a progress note' })
+    expect(ratingOf('5/5: a rule')).toEqual({ score: 5, reason: 'a rule' })
+    expect(ratingOf('3')).toEqual({ score: 3, reason: '3' })
     const gray = { total: 45, band: 'gray' as const }
     expect(actionOf(memory('a'), gray, { score: 2, reason: '' })).toBe('delete')
     expect(patchOf(memory('a'), 'delete', { score: 2, reason: '' })).toEqual({})

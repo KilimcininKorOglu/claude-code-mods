@@ -138,13 +138,26 @@ export function ratePrompt(m: Memory, score: Score, now: number): string {
 
 export type Rating = { score: 1 | 2 | 3 | 4 | 5; reason: string }
 
-/** The rating in a reply, or undefined for a reply with no 1-5 score: no verdict, no action. */
+/** The lines of a reply that hold text. A model that reasons first ends with its verdict, so the last line is read before the first. */
+function verdictLines(raw: string): string[] {
+  const lines = raw.split('\n').map(line => line.trim()).filter(line => line !== '')
+  return [lines.at(-1), lines[0]].filter((line): line is string => line !== undefined)
+}
+
+/** A score of 1 to 5 at a line's start, bare or in markdown, as `2`, `**2**` or `2/5`. */
+const SCORE = '^[^\\p{L}\\p{N}]*([1-5])(?:\\s*/\\s*5)?[*_`]*\\s*'
+/** The asked form, `<score> | <reason>`, then a lone score, then a score set off from its reason by a colon or a dash. */
+const RATINGS = [new RegExp(`${SCORE}\\|(.*)$`, 'u'), new RegExp(`${SCORE}$`, 'u'), new RegExp(`${SCORE}[:–—-]\\s+(.*)$`, 'u')]
+
+/**
+ * The rating in a reply, or undefined for a reply that states no 1-5 score of its own: no verdict, no
+ * action. A number inside a sentence is no score, because a rating of 1 or 2 deletes the memory.
+ */
 export function ratingOf(raw: string): Rating | undefined {
-  const text = raw.trim()
-  const found = /^[^\d]*([1-5])/.exec(text)
-  if (found?.[1] === undefined) return undefined
-  const reason = /^[^\d]*[1-5]\s*[|\-:.]\s*(.+)/s.exec(text)?.[1]?.trim() ?? text
-  return { score: Number(found[1]) as Rating['score'], reason: cutAt(reason, 200) }
+  const lines = verdictLines(raw)
+  const found = RATINGS.flatMap(form => lines.map(line => form.exec(line))).find(match => match !== null)
+  if (found === undefined || found === null) return undefined
+  return { score: Number(found[1]) as Rating['score'], reason: cutAt(found[2]?.trim() || raw.trim(), 200) }
 }
 
 export type Action = 'keep' | 'keep_llm_override' | 'doubt' | 'stale' | 'delete' | 'investigate'
