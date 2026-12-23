@@ -35,12 +35,11 @@ const run = (args: string): CommandRunInput => ({
  * logged lines, `drop` to make the engine drop a submitted prompt, `submitFails` to make it throw, the
  * clock, and the store every window shares, which a test writes as another window.
  */
-type World = { sent: string[]; asUser: number; logs: string[]; drop?: string; submitFails?: true; clock: MockClock; limits: SessionRateLimit[]; lastText: string; store: Map<string, unknown> }
+type World = { sent: string[]; asUser: number; logs: string[]; drop?: string; submitFails?: true; clock: MockClock; limits: SessionRateLimit[]; store: Map<string, unknown> }
 
 function world(on: On): World {
-  const w: World = { sent: [], asUser: 0, logs: [], clock: mock.clock(on), limits: [], lastText: 'API Error: 529 Overloaded.', store: new Map() }
+  const w: World = { sent: [], asUser: 0, logs: [], clock: mock.clock(on), limits: [], store: new Map() }
   on('session.usage', () => ({ value: { startedAt: 0, context: { window: 200_000 }, rateLimits: w.limits } }))
-  on('session.messages', () => ({ value: [{ role: 'assistant', text: w.lastText, toolUses: [] }] }) as never)
   on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
   on('store.set', (_, e) => {
     w.store.set(e.key, e.value)
@@ -51,6 +50,7 @@ function world(on: On): World {
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
   on('classic.SessionStart', () => ({}) as never)
+  on('classic.StopFailure', () => ({}) as never)
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('prompt.submit', (_, e) => {
     if (w.submitFails === true) throw new Error('the engine refused the prompt')
@@ -76,8 +76,12 @@ async function ended($: Engine, w: World, reason: 'answer' | 'aborted' | 'error'
   await w.clock.advance(MAX_DELAY_MS)
 }
 
-/** One main-loop turn an API error ended, with the continue prompt still waiting. */
-async function fails($: Engine): Promise<void> {
+/**
+ * One main-loop turn an API error of kind `error` ended, as the engine raises it: `StopFailure`, then the
+ * turn's end. The continue prompt still waits.
+ */
+async function fails($: Engine, error = 'server_error', text = 'API Error: 529 Overloaded.'): Promise<void> {
+  await $.classic.StopFailure({ hook_event_name: 'StopFailure', error, last_assistant_message: text, session_id: 's1', transcript_path: '/Users/u/s1.jsonl', cwd: '/Users/u/app' } as never)
   await $.turn.complete({ answer: '', durationMs: 10, isAborted: false, turnId: 't1', reason: 'error' })
 }
 
@@ -108,12 +112,20 @@ describe('error-poke', () => {
     await started($)
     const now = w.clock.now()
     w.limits = [{ kind: 'five_hour', percentUsed: 100, resetsAt: new Date(now + 2 * 3_600_000).toISOString() }]
-    w.lastText = "You've hit your session limit · resets 2:00pm (Europe/Istanbul)"
-    await $.turn.complete({ answer: '', durationMs: 10, isAborted: false, turnId: 't1', reason: 'error' })
+    await fails($, 'rate_limit', "You've hit your session limit · resets 2:00pm (Europe/Istanbul)")
     expect(w.logs.at(-1)).toMatch(/^the turn hit the 5h usage limit, continuing at \d\d:\d\d \(in 2 h 1 min\) \(1\/99\)$/)
     await w.clock.advance(2 * 3_600_000)
     expect(w.sent).toEqual([])
     await w.clock.advance(RESET_MARGIN_MS)
+    expect(w.sent).toEqual([POKE_TEXT])
+  })
+
+  test('a lost connection while a limit is full, as with usage credits, takes the usual wait', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.limits = [{ kind: 'five_hour', percentUsed: 100, resetsAt: new Date(w.clock.now() + 2 * 3_600_000).toISOString() }]
+    await fails($, 'server_error', 'API Error: Connection lost mid-response. The response above may be incomplete.')
+    await w.clock.advance(5_000)
     expect(w.sent).toEqual([POKE_TEXT])
   })
 

@@ -11,7 +11,8 @@ const USAGE = 'expects nothing (the status), on, off or limit <n>'
  * The on/off setting, the limit, the prompts sent since the last prompt of the person, how the last turn
  * ended, and the continue prompt waiting on its timer, so a prompt of the person or `off` can cancel it.
  * `epoch` counts what ended a stretch: work still in flight then belongs to a stretch that is over.
- * `queued` holds what the person sent while the running turn was still at work.
+ * `queued` holds what the person sent while the running turn was still at work, and `failure` the kind and
+ * the text of the error that just ended a turn, because `turn.complete` names neither.
  */
 type State = {
   enabled: boolean
@@ -22,7 +23,10 @@ type State = {
   pending?: Timer
   epoch: number
   queued: string[]
+  failure?: Failure
 }
+
+type Failure = { error: string; text: string }
 
 /**
  * The finding the person reads: an entry in the shared sidebar's stream while it is open, else the
@@ -54,14 +58,14 @@ function sendPoke($: EngineInterface): void {
 }
 
 /**
- * Whether a usage limit stopped the turn, read from the session's limits and the last assistant text,
- * because the turn's end names no cause. A read that fails is said once and leaves the backoff in place.
+ * Until when a usage limit holds the continue prompt back, read from the session's limits and the error's
+ * text. Only a rate-limit error is held: a full limit stops no request while usage credits pay for it, so a
+ * lost connection there takes the usual wait. A read that fails is said once and leaves that wait in place.
  */
-async function readLimitWait($: EngineInterface, now: number): Promise<LimitWait | undefined> {
+async function readLimitWait($: EngineInterface, failure: Failure | undefined, now: number): Promise<LimitWait | undefined> {
+  if (failure?.error !== 'rate_limit') return undefined
   try {
-    const limits = (await $.session.usage()).rateLimits
-    const last = (await $.session.messages()).findLast(m => m.role === 'assistant')?.text ?? ''
-    return limitWait(limits, last, now)
+    return limitWait((await $.session.usage()).rateLimits, failure.text, now)
   } catch (err) {
     await toPerson($, 'limit-read', 'usage limits not read', eventLines('the usage limits were not read, the usual wait applies', String(err)))
     return undefined
@@ -69,7 +73,7 @@ async function readLimitWait($: EngineInterface, now: number): Promise<LimitWait
 }
 
 /** Acts on one main-loop turn that ended: a continue prompt, the limit, or nothing. */
-async function afterTurn($: EngineInterface, state: State, reason: string): Promise<void> {
+async function afterTurn($: EngineInterface, state: State, reason: string, failure: Failure | undefined): Promise<void> {
   const decision = decide(reason, state.pokes, state.max)
   if (decision === 'idle') return
   if (decision === 'limit') {
@@ -81,7 +85,7 @@ async function afterTurn($: EngineInterface, state: State, reason: string): Prom
   state.pokes += 1
   const epoch = state.epoch
   const now = await $.clock.now()
-  const wait = await readLimitWait($, now)
+  const wait = await readLimitWait($, failure, now)
   if (epoch !== state.epoch) return
   state.pending?.cancel()
   state.pending = $.clock.after(wait === undefined ? pokeDelay(state.pokes) : wait.until - now, () => {
@@ -207,12 +211,20 @@ export const register: Register = on => {
     return next(e)
   })
 
+  // It comes just before the turn.complete of the same turn (measured: 1 to 12 ms).
+  on('classic.StopFailure', async (_, e, next) => {
+    if (e.agent_id === undefined) state.failure = { error: e.error, text: e.last_assistant_message ?? '' }
+    return next(e)
+  })
+
   on('turn.complete', async ($, e, next) => {
     const r = await next(e)
     if (e.agentId !== undefined) return r
+    const failure = state.failure
+    state.failure = undefined
     state.lastReason = e.reason
     await readSettings($, state)
-    if (state.enabled) await afterTurn($, state, e.reason)
+    if (state.enabled) await afterTurn($, state, e.reason, failure)
     return r
   })
 }
