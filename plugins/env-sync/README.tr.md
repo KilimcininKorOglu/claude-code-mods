@@ -8,7 +8,7 @@ Model koda `process.env.STRIPE_KEY` ekler ve commit eder. Ancak `.env.example` d
 
 1. Mod Bash tool'unu izler. `git commit` çalıştıran komutlar kontrol edilir. `git -C <dizin> commit`, önünde git'in global seçenekleri olan biçimler ve tırnak, backquote ya da bash'in kurduğu bir kelime içindeki commit'ler de kontrol edilir (`bash -c "git commit"`, `g"i"t commit`). Kontrol git'i gate ile aynı üç şekilde okur. `--dry-run`, `--help` ya da commit'in yalnızca adını geçiren bir metin de okunur, ama bir şey söylemez, çünkü `HEAD` ilerlemez.
 2. Komut çalışmadan önce mod, commit'in çalışabileceği bütün dizinleri listeler. Liste session'ın diziniyle başlar. Metindeki her `cd`, `pushd` ve commit'in `git -C` değeri, listedeki her dizinden yeni bir dizine götürür ve bu dizin de listeye eklenir. Mod bunları metindeki sırayla uygular. Tırnak, backquote ve `eval` içindekiler de okunur. Bir `cd` yalnızca bash'in komut adı okuduğu yerde sayılır: `git add ci/cd` ve `echo cd` dizin değiştirmez. Her dizin kelimesi bash'in okuduğu gibi okunur (`"my dir"/sub`, `my\ dir`, `~/app`). Yalın bir `cd` home dizinine gider. Shell'in hangi `cd` komutunu nerede çalıştıracağı metinden anlaşılmaz (subshell, `$(...)`, heredoc, bir `if` dalı). Bu yüzden mod her `cd` komutunu izler ve shell'in commit yaptığı dizin her zaman listede olur. Mod listedeki her dizinin repository'sini ve `HEAD` değerini kaydeder. Henüz olmayan bir dizin, üstündeki ilk mevcut dizinden okunur. Böylece komutun bir repository içinde oluşturduğu dizin o repository'ye ait sayılır. Dizin henüz bir repository değilse bu bir hata sayılmaz, çünkü komut onu oluşturabilir.
-3. Komuttan sonra mod listedeki her dizini git'e tekrar sorar. Başarısız olan bir komuttan sonra da sorar, çünkü commit'ten sonraki bir adım başarısız olmuş olabilir (`git commit -m x && npm test`). `HEAD` değeri değişen her repository'de komutun yaptığı commit'leri git'in reflog'u gösterir. Bunların hepsi kontrol edilir: bir komuttaki iki commit ve iki repository'deki commit'ler. Tek başına bir checkout, pull ya da clone commit sayılmaz. Reflog tutmayan bir repository'de `HEAD`'in geldiği commit kontrol edilir. Sonra mod, kök dizindeki ilk referans dosyasını okur: `.env.example`, bu dosya yoksa `.env.sample`, o da yoksa `.env.dist`. Böyle bir dosyası olmayan bir repository'de hiçbir şey yapılmaz.
+3. Komuttan sonra mod listedeki her dizini git'e tekrar sorar. Başarısız olan bir komuttan sonra da sorar, çünkü commit'ten sonraki bir adım başarısız olmuş olabilir (`git commit -m x && npm test`). `HEAD` değeri değişen her repository'de komutun yaptığı commit'leri git'in reflog'u gösterir. Bunların hepsi kontrol edilir: bir komuttaki iki commit ve iki repository'deki commit'ler. Tek başına bir checkout, pull ya da clone commit sayılmaz. Reflog tutmayan bir repository'de `HEAD`'in geldiği commit kontrol edilir. Değişen her dosya, en yakın referans dosyasına göre kontrol edilir. Mod önce dosyanın kendi dizinine, sonra repository köküne kadar üstteki dizinlere bakar. Bir dizinde şu adlardan ilk bulunan geçerlidir: `.env.example`, `.env.sample`, `.env.dist`, `.env.template`, `.env.local.example`. Kendi referans dosyası olan bir monorepo paketi yalnızca o dosyaya göre kontrol edilir. Bu yüzden sadece kökteki dosyada listelenen bir değişken o pakette eksik sayılır. Köke kadar hiçbir referans dosyası bulunmayan bir dosya kontrol edilmez.
 4. Mod eklenen satırları `git show` ile okur. Sizin diff ve log ayarlarınız bunu değiştirmez. Satırlarda şu env okumalarını arar:
 
    | Dil                    | Okumalar                                                                                                                                |
@@ -33,17 +33,21 @@ Model koda `process.env.STRIPE_KEY` ekler ve commit eder. Ancak `.env.example` d
 
        env-sync: this commit reads env variables .env.example lacks: STRIPE_KEY (src/pay.ts:12) · REDIS_URL (app/cache.py:4). Add them to .env.example with a placeholder value, never a real secret.
 
-   Her değişken sadece bir kez, eklendiği ilk satırla birlikte yazılır. En fazla 10 değişken adıyla yazılır. Geri kalanı sayı olarak verilir.
+   Her değişken her referans dosyası için bir kez, eklendiği ilk satırla birlikte yazılır. Her referans dosyası için en fazla 10 değişken adıyla yazılır. Geri kalanı sayı olarak verilir. Birden fazla referans dosyasında eksik değişken varsa model her dosya için ayrı bir not okur.
 6. Aynı anda transcript'e tek bir satır yazılır. Bu sayede modele ne söylendiğini görürsünüz. Satırda talimat yoktur, sadece değişkenler vardır:
 
        env-sync: env variables .env.example lacks: STRIPE_KEY (src/pay.ts:12) · REDIS_URL (app/cache.py:4)
 
+   Birden fazla referans dosyası aynı satırda yazılır:
+
+       env-sync: env variables apps/web/.env.example lacks: STRIPE_KEY (apps/web/src/pay.ts:12); .env.example lacks: REDIS_URL (app/cache.py:4)
+
    Not ve satır ayrı kanallardan gider. Model satırı görmez, siz de notu görmezsiniz.
-7. [sidebar](../sidebar) açıksa değişkenler transcript yerine sidebar'ın stream'ine yazılır. Her değişken için bir satır yazılır ve transcript temiz kalır. Değişkenin adı kırmızı, okunduğu yer gri renktedir. Kayıt, yeni kayıtlar onu pane'den çıkarana kadar görünür. Sidebar yoksa satır yukarıdaki gibi transcript'e yazılır.
-8. Mod sorunu bellekteki eski bir cevaba göre tutmaz. Her ölçüm iki kaynağı da yeniden okur. Ölçüm, sonraki her commit'ten sonra ve korunan bir git komutundan önce yapılır. Bu yüzden sorun iki yoldan kapanır:
+7. [sidebar](../sidebar) açıksa değişkenler transcript yerine sidebar'ın stream'ine yazılır. Her değişken için bir satır yazılır ve transcript temiz kalır. Değişkenin adı kırmızı, okunduğu yer gri renktedir. Birden fazla referans dosyası varsa satır, değişkenin eksik olduğu dosyayı da yazar. Kayıt, yeni kayıtlar onu pane'den çıkarana kadar görünür. Sidebar yoksa satır yukarıdaki gibi transcript'e yazılır.
+8. Mod sorunu bellekteki eski bir cevaba göre tutmaz. Her ölçüm iki kaynağı da yeniden okur ve en yakın referans dosyasını yeniden arar. Ölçüm, sonraki her commit'ten sonra ve korunan bir git komutundan önce yapılır. Bu yüzden sorun iki yoldan kapanır:
 
    - Referans dosyası artık değişkeni listeler.
-   - Eklenen satırlarında değişkeni okuyan dosya artık değişkeni okumaz. Bunun nedeni kodun değişmesi ya da geri alınmasıdır. Silinen bir dosya da hiçbir şey okumaz. Commit okumayı başka bir dosyaya taşıdıysa (örneğin dosyanın adı değiştiyse) sorun açık kalır ve o dosyayı gösterir.
+   - Eklenen satırlarında değişkeni okuyan dosya artık değişkeni okumaz. Bunun nedeni kodun değişmesi ya da geri alınmasıdır. Silinen bir dosya da hiçbir şey okumaz. Commit okumayı aynı referans dosyasına bağlı başka bir dosyaya taşıdıysa (örneğin dosyanın adı değiştiyse) sorun açık kalır ve o dosyayı gösterir.
 
    Çözülen bir değişken sorundan hemen çıkarılır. Hiçbir değişken kalmayınca kayıt silinir. Yeşil bir kayıt nedeni söyler:
 
@@ -52,8 +56,8 @@ Model koda `process.env.STRIPE_KEY` ekler ve commit eder. Ancak `.env.example` d
 
    Sidebar kapalıysa aynı metin transcript'e tek bir satır olarak yazılır. Model bunların hiçbirini okumaz, çünkü sorun modelin kendi yaptığı işle kapanmıştır. Bir not, modelin az önce yaptığı işi sadece tekrarlardı. Yerinde duran ancak okunamayan bir dosya, değişkeni açık tutar, çünkü okunamayan bir dosya hiçbir şeyi kanıtlamaz.
 
-   Her repository kendi sorununu tutar. Her sorun, shell sonradan nereye giderse gitsin, geldiği repository'de ölçülür. Başka bir repository'ye giden bir `cd` sorunu kapatmaz ve onu orada ölçmez. Her repository'nin sidebar'da ayrı bir bölümü vardır. Bu yüzden bir repository'nin sorunu kapanınca diğerinin kaydı yerinde kalır. Her metin, session'ın başladığı repository'nin referans dosyasını sadece adıyla yazar. Başka bir repository'nin referans dosyası tam yoluyla yazılır (`/Users/you/lib/.env.example`). Böylece ne siz ne de model değişkeni yanlış dosyaya eklersiniz.
-9. Modelin kapatmadığı bir sorun, her ana loop turn'ünün sonunda yeniden ölçülür. Hâlâ açık olan sorunlar, bir sonraki prompt'unuzla birlikte modele gönderilir. Her repository için bir not gider:
+   Her repository kendi sorununu tutar. Her sorun, shell sonradan nereye giderse gitsin, geldiği repository'de ölçülür. Başka bir repository'ye giden bir `cd` sorunu kapatmaz ve onu orada ölçmez. Her repository'nin sidebar'da ayrı bir bölümü vardır. Bu yüzden bir repository'nin sorunu kapanınca diğerinin kaydı yerinde kalır. İki referans dosyasında birden eksik olan bir ad iki kez açık sayılır. Onu bir dosyaya eklemek diğerini kapatmaz. Her metin, session'ın başladığı repository'deki bir referans dosyasını kökten başlayan yoluyla yazar (`.env.example`, `apps/web/.env.example`). Başka bir repository'nin referans dosyası tam yoluyla yazılır (`/Users/you/lib/.env.example`). Böylece ne siz ne de model değişkeni yanlış dosyaya eklersiniz.
+9. Modelin kapatmadığı bir sorun, her ana loop turn'ünün sonunda yeniden ölçülür. Hâlâ açık olan sorunlar, bir sonraki prompt'unuzla birlikte modele gönderilir. Her referans dosyası için bir not gider:
 
        env-sync: .env.example still lacks 1 env variable(s) the code reads: STRIPE_KEY (src/pay.ts). Add them to .env.example with a placeholder value, or take the reads out.
 
@@ -93,20 +97,21 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 `claude plugin validate` ile doğrulandı:
 
     ❯ ./register.ts hooks: session.start, command.run{command=env-sync}, turn.complete, prompt.submit, tool.call{tool=Bash}
-    ❯ ./register.ts calls: $.command.register (via startSteps), $.env.get (via beforeCommit), $.fs.exists (via referenceFile, standingDir, stillRead), $.fs.read (via commitNote, listedNow, stillRead), $.process.run (via git, homeRootOf, repoAt), $.session.cwd (via beforeCommit), $.session.root (via labelOf, repoAt, startSteps), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via logOnce, toPerson)
+    ❯ ./register.ts calls: $.command.register (via startSteps), $.env.get (via beforeCommit), $.fs.exists (via referenceIn, standingDir, stillRead), $.fs.read (via listedIn, stillRead), $.process.run (via git, homeRootOf, repoAt), $.session.cwd (via beforeCommit), $.session.root (via grouped, repoAt, startSteps), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via logOnce, toPerson)
 
 Reach L2: mod process çalıştırır.
 
-    1. Okur:         Bash komutunun metnini; içindeki bir `~` için HOME değişkenini; repository kökündeki referans dosyasını; açık bir sorunun geldiği her dosyayı yeniden, kendi repository'sinde, turn sonunda da; git ile commit'in eklediği satırları
-    2. Çalıştırır:   argv ile salt okunur git rev-parse, git reflog ve git show: `git commit` geçen bir komutta listedeki her dizin için komuttan önce ve sonra birer rev-parse, sonra commit yapılan her repository'de birer reflog ve show; session başında bir kez git rev-parse; turn sonunda ve gate'te hiçbir şey çalıştırmaz
-    3. Gönderir:     commit'in sonucundan sonra modele bir not; sorunu açık kalan her repository için bir sonraki prompt'la bir not daha; transcript'e bir satır; makineden dışarı hiçbir şey çıkmaz
+    1. Okur:         Bash komutunun metnini; içindeki bir `~` için HOME değişkenini; değişen her dosyanın üstündeki en yakın referans dosyasını, hiçbir zaman repository kökünün üstüne çıkmadan; açık bir sorunun geldiği her dosyayı yeniden, kendi repository'sinde, turn sonunda da; git ile commit'in eklediği satırları
+    2. Çalıştırır:   argv ile salt okunur git rev-parse, git reflog ve git show: `git commit` geçen bir komutta listedeki her dizin için komuttan önce ve sonra birer rev-parse, sonra commit yapılan her repository'de birer reflog ve show, kökte referans dosyası yoksa önce değişen dosyaların adları için bir show daha; session başında bir kez git rev-parse; turn sonunda ve gate'te hiçbir şey çalıştırmaz
+    3. Gönderir:     commit'in sonucundan sonra modele her referans dosyası için bir not; sorunu açık kalan her referans dosyası için bir sonraki prompt'la bir not daha; transcript'e bir satır; makineden dışarı hiçbir şey çıkmaz
     4. Saklar:       açık/kapalı ayarını ve modu $.store içinde
     5. Düşman girdi: dizin komutun metninden gelir ve git'e hiçbir zaman bir shell üzerinden değil, sadece çalışma dizini olarak verilir; not sadece değişken adlarını yazar, .env.example içindeki hiçbir değeri yazmaz
 
 ## Sınırlar
 
 - Bir config katmanı ile okunan bir değişken (Laravel `config('x')`, bir settings sınıfı, `dotenv` şema dosyaları) fark edilmez. Çalışma anında oluşturulan bir ad (`process.env[name]`) ve birkaç satıra yazılmış bir `const { ... } = process.env` da fark edilmez.
-- Sadece repository kökündeki referans dosyası okunur. Kendi `.env.example` dosyası olan bir monorepo paketi, kök dizindeki dosyaya göre kontrol edilir.
+- Referans dosyası diskten okunur. Git'in yok saydığı bir dosya da okunur. Bu yüzden yok sayılan bir `apps/web/.env.template`, kökteki commit edilmiş `.env.example` dosyasından önce gelir.
+- Mod, ortak bir paketi hangi uygulamanın yüklediğini bilmez. `packages/db` içinde okunan ve sadece `apps/web/.env.example` dosyasında listelenen bir değişken, `packages/db` dizininin üstündeki en yakın referans dosyasında eksik sayılır. Böyle bir dosya yoksa değişken kontrol edilmez.
 - Mod komutu metin olarak okur. Gate metni üç şekilde okur: yazıldığı gibi, tırnaklar ve ters eğik çizgiler çıkarılmış olarak ve her tırnak içindeki parçayı ayrı bir komut olarak. Ancak shell'in çalışma anında oluşturduğu bir ad (`$g commit`, `$(...)`), bir script ve bir git alias'ı (`git ci`) fark edilmez ve gate'ten geçer. Commit'ten sonraki kontrol de bunları görmez.
 - Dizinini shell'in önce değiştirdiği bir `cd` ya da `git -C` (`cd $D`, `cd ~other/x`, `cd pkg-*`, `cd {a,b}`, bir backquote) moda gerçek dizini vermez. Bu commit kontrol edilmez ve sarı satır bu kelimeyi gösterir, örneğin `the commit's directory is not known: cd $D`. Tek tırnak içindeki bir kelime olduğu gibi okunur. Böyle bir `cd`'den sonra commit'in yalnızca adını geçiren bir metin (`cd $D && echo "git commit"`) de aynı sarı satırı yazar, çünkü bu metin bir commit'ten ayırt edilemez. Commit çalıştırmayan tırnaklı bir metindeki (commit mesajı, `echo`) böyle bir kelime dizin olarak okunmaz.
 - 16'dan fazla dizin adı geçen bir komut kontrol edilmez ve sarı satır `the command names more than 16 directories` der.

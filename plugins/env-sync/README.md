@@ -8,7 +8,7 @@ The model adds `process.env.STRIPE_KEY` to the code, commits, and `.env.example`
 
 1. It watches the Bash tool. A command that runs `git commit` is checked, also `git -C <dir> commit`, with git's global options in front, or inside quotes, a backquote or a word bash builds (`bash -c "git commit"`, `g"i"t commit`): the check reads git the three ways the gate does. A `--dry-run`, a `--help` or a text that only names a commit is read too and says nothing, because `HEAD` does not move.
 2. Before the command runs, it lists every directory the commit may run in: the session's directory, and each directory a `cd`, `pushd` or the commit's `git -C` in the text leads to from one already listed, taken in the order the text gives them, also inside quotes, backquotes and an `eval`. A `cd` counts only where bash reads a command name (`git add ci/cd` and `echo cd` move nothing), and each directory word is read as bash reads it (`"my dir"/sub`, `my\ dir`, `~/app`); a bare `cd` goes home. Text alone cannot tell which `cd` the shell runs or where (a subshell, `$(...)`, a heredoc, an `if` branch), so every one is followed, and the directory the shell commits in is always on the list. It records the repository and `HEAD` of each listed directory; a directory that is not there yet is read through the nearest one above it that is, so a directory the command makes inside a repository belongs to that repository. A directory that is no repository yet is no failure: the command may make it.
-3. After the command it asks git about each listed directory again, also when the command failed, because a step after the commit may have failed (`git commit -m x && npm test`). In each repository whose `HEAD` moved, git's reflog names the commits the command made, and every one of them is checked: two commits of one command, and commits in two repositories. A checkout, a pull or a clone alone makes no commit. In a repository that keeps no reflog, the commit `HEAD` moved to is checked. It then reads the first reference file at the root: `.env.example`, else `.env.sample`, else `.env.dist`. A repository without one gets nothing.
+3. After the command it asks git about each listed directory again, also when the command failed, because a step after the commit may have failed (`git commit -m x && npm test`). In each repository whose `HEAD` moved, git's reflog names the commits the command made, and every one of them is checked: two commits of one command, and commits in two repositories. A checkout, a pull or a clone alone makes no commit. In a repository that keeps no reflog, the commit `HEAD` moved to is checked. Each changed file is checked against the nearest reference file: the one in its own directory, else in the nearest directory above it, up to the repository root. In one directory the first of these names counts: `.env.example`, `.env.sample`, `.env.dist`, `.env.template`, `.env.local.example`. A monorepo package with a reference file of its own is checked against that file alone, so a variable that only the root file lists counts as missing there. A file with no reference file up to the root is not checked.
 4. It reads the added lines with `git show`, whatever your diff and log settings are, and looks for these env reads:
 
    | Language               | Reads                                                                                                                                    |
@@ -33,17 +33,21 @@ The model adds `process.env.STRIPE_KEY` to the code, commits, and `.env.example`
 
        env-sync: this commit reads env variables .env.example lacks: STRIPE_KEY (src/pay.ts:12) · REDIS_URL (app/cache.py:4). Add them to .env.example with a placeholder value, never a real secret.
 
-   Each variable is named once, at its first added line. At most 10 are named, the rest are counted.
+   Each variable is named once per reference file, at its first added line. At most 10 are named per reference file, the rest are counted. When several reference files lack a variable, the model reads one note for each.
 6. At the same moment you get one line in the transcript, so you see what the model was told. It holds the variables alone, without the instruction:
 
        env-sync: env variables .env.example lacks: STRIPE_KEY (src/pay.ts:12) · REDIS_URL (app/cache.py:4)
 
+   Several reference files share the one line:
+
+       env-sync: env variables apps/web/.env.example lacks: STRIPE_KEY (apps/web/src/pay.ts:12); .env.example lacks: REDIS_URL (app/cache.py:4)
+
    The note and the line are separate channels: the model never reads the line, and you never read the note.
-7. With the [sidebar](../sidebar) open, the variables go into its stream instead, one line per variable (the name red, where it is read faint), and the transcript stays clean. The entry stays until newer ones push it off the pane. Without the sidebar, the line lands in the transcript as above.
-8. A finding is never a remembered answer. Each measure, after every later commit and before a guarded git command, reads both sources again, so a finding closes in two ways:
+7. With the [sidebar](../sidebar) open, the variables go into its stream instead, one line per variable (the name red, where it is read faint, and with several reference files also the file that lacks it), and the transcript stays clean. The entry stays until newer ones push it off the pane. Without the sidebar, the line lands in the transcript as above.
+8. A finding is never a remembered answer. Each measure, after every later commit and before a guarded git command, reads both sources again and looks for the nearest reference file again, so a finding closes in two ways:
 
    - the reference file now lists the variable;
-   - the file whose added lines read it no longer reads it, because the code was changed or reverted. A file that is gone reads nothing either. When the commit moved the read to another file, a renamed one for example, the finding stays open and names that file.
+   - the file whose added lines read it no longer reads it, because the code was changed or reverted. A file that is gone reads nothing either. When the commit moved the read to another file with the same reference file, a renamed one for example, the finding stays open and names that file.
 
    A variable that settled leaves the finding at once, and the entry is cleared when nothing is left. A green entry says why:
 
@@ -52,8 +56,8 @@ The model adds `process.env.STRIPE_KEY` to the code, commits, and `.env.example`
 
    With the sidebar closed the same text is one transcript line. The model reads none of this: the finding closed through its own work, so a note would only repeat what it just did. A file that is there but cannot be read keeps its variable open, because an unread file proves nothing.
 
-   Each repository keeps a finding of its own, and each finding is measured in the repository it came from, wherever the shell went since. A `cd` into another repository neither closes nor measures it there. Each repository has its own sidebar section, so closing one leaves the other's entry standing. Every text names the reference file of the repository the session started in by its bare name, and that of any other repository by its full path (`/Users/you/lib/.env.example`), so neither you nor the model adds the variable to the wrong file.
-9. A finding the model did not close is measured again at the end of each main-loop turn, and whatever is left reaches the model with your next prompt, one note per repository:
+   Each repository keeps a finding of its own, and each finding is measured in the repository it came from, wherever the shell went since. A `cd` into another repository neither closes nor measures it there. Each repository has its own sidebar section, so closing one leaves the other's entry standing. A name that two reference files lack is open twice, and adding it to one file leaves the other open. Every text names a reference file of the repository the session started in by its path from the root (`.env.example`, `apps/web/.env.example`), and that of any other repository by its full path (`/Users/you/lib/.env.example`), so neither you nor the model adds the variable to the wrong file.
+9. A finding the model did not close is measured again at the end of each main-loop turn, and whatever is left reaches the model with your next prompt, one note per reference file:
 
        env-sync: .env.example still lacks 1 env variable(s) the code reads: STRIPE_KEY (src/pay.ts). Add them to .env.example with a placeholder value, or take the reads out.
 
@@ -93,20 +97,21 @@ Function hooks are early access. Claude Code loads them by default, so there is 
 Validated with `claude plugin validate`:
 
     ❯ ./register.ts hooks: session.start, command.run{command=env-sync}, turn.complete, prompt.submit, tool.call{tool=Bash}
-    ❯ ./register.ts calls: $.command.register (via startSteps), $.env.get (via beforeCommit), $.fs.exists (via referenceFile, standingDir, stillRead), $.fs.read (via commitNote, listedNow, stillRead), $.process.run (via git, homeRootOf, repoAt), $.session.cwd (via beforeCommit), $.session.root (via labelOf, repoAt, startSteps), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via logOnce, toPerson)
+    ❯ ./register.ts calls: $.command.register (via startSteps), $.env.get (via beforeCommit), $.fs.exists (via referenceIn, standingDir, stillRead), $.fs.read (via listedIn, stillRead), $.process.run (via git, homeRootOf, repoAt), $.session.cwd (via beforeCommit), $.session.root (via grouped, repoAt, startSteps), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via logOnce, toPerson)
 
 Reach L2: it runs processes.
 
-    1. Reads:    the Bash command text; HOME, for a `~` in it; the reference file at the repository root; each file an open finding came from, again, in its own repository, also at the turn's end; through git, the commit's added lines
-    2. Runs:     git rev-parse, git reflog and git show, read-only, by argv: for a command that names `git commit`, rev-parse before and after it in each listed directory, then one reflog and one show in each repository it committed in; git rev-parse once at the session start; nothing at the turn's end or at the gate
-    3. Sends:    a note to the model after the commit's result, one more per repository with the next prompt while a finding stands there, and one line to the transcript; nothing leaves the machine
+    1. Reads:    the Bash command text; HOME, for a `~` in it; the nearest reference file above each changed file, never above the repository root; each file an open finding came from, again, in its own repository, also at the turn's end; through git, the commit's added lines
+    2. Runs:     git rev-parse, git reflog and git show, read-only, by argv: for a command that names `git commit`, rev-parse before and after it in each listed directory, then one reflog and one show in each repository it committed in, and where the root holds no reference file a show of the changed files' names first; git rev-parse once at the session start; nothing at the turn's end or at the gate
+    3. Sends:    a note to the model per reference file after the commit's result, one more per reference file with the next prompt while a finding stands there, and one line to the transcript; nothing leaves the machine
     4. Persists: in $.store, the on/off setting and the mode
     5. Hostile input: the directory comes from the command text and reaches git only as the working directory, never through a shell; the note names variables, never a value from .env.example
 
 ## Limits
 
 - A variable read through a config layer (Laravel `config('x')`, a settings class, `dotenv` schema files) is not seen, and neither is a name built at run time (`process.env[name]`) or a `const { ... } = process.env` written over several lines.
-- Only the reference file at the repository root is read. A monorepo package with its own `.env.example` is checked against the root file.
+- A reference file is read from the disk, also when git ignores it. An ignored `apps/web/.env.template` comes before a committed `.env.example` at the root.
+- The mod does not know which app loads a shared package. A variable that `packages/db` reads and only `apps/web/.env.example` lists counts as missing in the nearest reference file above `packages/db`, and is not checked when there is none.
 - The mod reads the command as text. The gate reads it three ways (as written, with quotes and backslashes removed, and each quoted run as a command of its own), but a name the shell builds at run time (`$g commit`, `$(...)`), a script and a git alias (`git ci`) are not seen and pass the gate. The check after a commit does not see them either.
 - A `cd` or `git -C` whose directory the shell rewrites first (`cd $D`, `cd ~other/x`, `cd pkg-*`, `cd {a,b}`, a backquote) names no directory the mod can tell. That commit is not checked, and the yellow line names the word, for example `the commit's directory is not known: cd $D`. A single-quoted word stays literal. A text that only names a commit after such a `cd` (`cd $D && echo "git commit"`) writes the same yellow line, because the text cannot be told from a commit. Such a word inside a quoted text that runs no commit (a commit message, an `echo`) is not read as a directory.
 - A command that names more than 16 directories is not checked, and the yellow line says `the command names more than 16 directories`.
