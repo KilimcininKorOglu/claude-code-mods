@@ -130,6 +130,20 @@ describe('desk-notify', () => {
     expect(w.sent).toEqual([])
   })
 
+  test('a claude -p run waits for nobody, so it sends nothing, runs nothing and writes nothing', async ($, on) => {
+    const w = world(on)
+    w.uname = 'FreeBSD'
+    await $.session.start({ surface: null, isInteractive: false, cwd: START })
+    await ask($, w)
+    await $.classic.Stop({ stop_hook_active: false })
+    await $.classic.StopFailure({ error: 'server_error' } as never)
+    await w.clock.settle()
+    expect(w.sent).toEqual([])
+    expect(w.logs).toEqual([])
+    // The status still answers the one who asks for it.
+    expect((await $.command.run(run(''))).text).toContain('stop on')
+  })
+
   test('a turn a Stop hook keeps going is announced once, when it ends', async ($, on) => {
     const w = world(on)
     await started($)

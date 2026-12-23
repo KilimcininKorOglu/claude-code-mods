@@ -10,9 +10,9 @@ const WAITING_MS = 1_000
 /**
  * The desktop and the project the notifications name, each undefined until it could be read, each event's
  * setting, the last failure of the notification command, and the last line each reading step wrote, so a
- * failure that repeats is written once.
+ * failure that repeats is written once. `isInteractive` is false in a `claude -p` run, which waits for nobody.
  */
-type State = { desktop?: Desktop; project?: string; on: Record<Event, boolean>; lastError?: string; told: Map<string, string> }
+type State = { desktop?: Desktop; project?: string; on: Record<Event, boolean>; lastError?: string; told: Map<string, string>; isInteractive: boolean }
 
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
@@ -70,6 +70,7 @@ async function whileWaiting<R>($: EngineInterface, state: State, event: Event, n
 }
 
 async function notify($: EngineInterface, state: State, event: Event, notice: (project: string) => Notice): Promise<void> {
+  if (!state.isInteractive) return
   await readSettings($, state)
   if (!state.on[event]) return
   const desktop = await readDesktop($, state)
@@ -153,9 +154,10 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
 }
 
 export const register: Register = on => {
-  const state: State = { on: { ask: true, plan: true, stop: true }, told: new Map() }
+  const state: State = { on: { ask: true, plan: true, stop: true }, told: new Map(), isInteractive: true }
 
   on('session.start', async ($, e, next) => {
+    state.isInteractive = e.isInteractive
     const r = await next(e)
     await $.command.register({
       name: 'desk-notify',
@@ -165,6 +167,7 @@ export const register: Register = on => {
     })
     state.desktop = undefined
     state.project = undefined
+    if (!state.isInteractive) return r
     await readSettings($, state)
     if (!EVENTS.some(ev => state.on[ev])) return r
     await readDesktop($, state)
