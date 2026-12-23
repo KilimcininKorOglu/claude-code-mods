@@ -183,7 +183,7 @@ describe('env-sync', () => {
     expect(w.argv).toEqual([
       `git -C ${ROOT}/src rev-parse --show-toplevel --verify -q HEAD`,
       `git -C ${ROOT}/src rev-parse --show-toplevel --verify -q HEAD`,
-      'git show --format= --unified=0 --no-color --no-ext-diff HEAD',
+      'git -c core.quotePath=false show --format= --unified=0 --no-color --no-ext-diff HEAD',
     ])
     expect(w.logs).toEqual(['env variables .env.example lacks: STRIPE_KEY (src/pay.ts:1)'])
   })
@@ -412,7 +412,7 @@ describe('env-sync', () => {
     for (const command of ['rg "git commit" .', 'git commit --dry-run', 'git log --grep "git commit"']) {
       expect((await $.tool.call({ tool: 'Bash', command })).context, command).toBe(undefined)
     }
-    expect(w.argv.filter(a => a.startsWith('git show'))).toEqual([])
+    expect(w.argv.filter(a => a.includes(' show '))).toEqual([])
     expect(w.logs).toEqual([])
     await $.tool.call({ tool: 'Bash', command: 'cd "$D" && bash -c "git commit -m pay"' })
     expect(w.logs).toEqual(['the commit\'s env reads were not checked: the commit\'s directory is not known: cd "$D"'])
@@ -427,7 +427,7 @@ describe('env-sync', () => {
     }
     w.next = w.head
     expect((await $.tool.call({ tool: 'Bash', command: 'git commit --dry-run' })).context).toBe(undefined)
-    expect(w.argv.filter(a => a.startsWith('git show'))).toHaveLength(2)
+    expect(w.argv.filter(a => a.includes(' show '))).toHaveLength(2)
   })
 
   // HEAD of a repository that was not there before says nothing about a commit: a clone has one too.
@@ -437,7 +437,7 @@ describe('env-sync', () => {
     w.reflog = 'clone: from https://example.com/app.git'
     const r = await $.tool.call({ tool: 'Bash', command: 'git clone https://example.com/app.git; cd app; git commit -m pay; true' })
     expect(r.context).toBe(undefined)
-    expect(w.argv.filter(a => a.startsWith('git show'))).toEqual([])
+    expect(w.argv.filter(a => a.includes(' show '))).toEqual([])
     expect(w.logs).toEqual([])
   })
 
@@ -466,7 +466,7 @@ describe('env-sync', () => {
     expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m x' })).context).toBe(undefined)
     w.notRepo = true
     expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m x' })).context).toBe(undefined)
-    expect(w.argv.filter(a => a.startsWith('git show'))).toEqual([])
+    expect(w.argv.filter(a => a.includes(' show '))).toEqual([])
     expect((await $.command.run(run('off'))).text).toBe('off: commits are not checked')
     const before = w.argv.length
     await $.tool.call({ tool: 'Bash', command: 'git commit -m x' })

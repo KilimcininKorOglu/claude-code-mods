@@ -7,6 +7,9 @@ const MODE_KEY = 'mode'
 
 const USAGE = 'expects nothing (the status), on, off or mode note | deny'
 
+/** The git call that prints a commit's added lines; a name outside ASCII stays as it is on disk. */
+const SHOW = ['-c', 'core.quotePath=false', 'show', '--format=', '--unified=0', '--no-color', '--no-ext-diff']
+
 /** The sidebar section of a commit the mod could not check, apart from every repository's finding. */
 const UNCHECKED_KEY = 'unchecked'
 
@@ -310,7 +313,7 @@ async function committedRoots($: EngineInterface, state: State, before: Before):
 async function commitNote($: EngineInterface, state: State, root: string): Promise<string | undefined> {
   const reference = await referenceFile($, root)
   if (reference === undefined) return undefined
-  const diff = await git($, root, ['show', '--format=', '--unified=0', '--no-color', '--no-ext-diff', 'HEAD'])
+  const diff = await git($, root, [...SHOW, 'HEAD'])
   if (!diff.ok) throw new Error('git show HEAD failed')
   await measure($, state, root)
   const listed = listedNames(await $.fs.read(`${root}/${reference}`))

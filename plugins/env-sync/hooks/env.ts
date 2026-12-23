@@ -326,9 +326,18 @@ export function lineReads(text: string): string[] {
   return [...names, ...server].filter(n => n !== '' && !SYSTEM.has(n))
 }
 
+/**
+ * The path a `+++` line names: git ends a name that holds a blank with a tab, and writes one that holds a quote
+ * or a backslash in quotes, with a backslash before each.
+ */
+function pathOf(line: string): string {
+  const word = line.slice(4).replace(/\t$/, '')
+  return (word.startsWith('"') ? word.slice(1, -1).replace(/\\(["\\])/g, '$1') : word).replace(/^b\//, '')
+}
+
 /** The file a `+++` line names, undefined for a deleted file or a prose file. */
 function newFile(line: string): string | undefined {
-  const path = line.slice(4).replace(/^b\//, '')
+  const path = pathOf(line)
   return path === '/dev/null' || PROSE.test(path) ? undefined : path
 }
 

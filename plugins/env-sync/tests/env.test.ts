@@ -58,6 +58,18 @@ describe('env reads', () => {
     ])
   })
 
+  // The `+++` lines are git's own, byte for byte (`git -c core.quotePath=false show`): a tab ends a name that holds
+  // a blank, and quotes hold one with a quote in it. A name read wrongly is no file on disk, so its finding closed.
+  test('a file name with a blank, a quote or a letter outside ASCII is read as it is on disk', () => {
+    const diff = [
+      '+++ b/src/my file.ts\t', '@@ -0,0 +1 @@', '+const a = process.env.KEY_A',
+      '+++ b/src/ödeme.ts', '@@ -0,0 +1 @@', '+const b = process.env.KEY_B',
+      '+++ "b/src/a\\"b\\\\c.ts"', '@@ -0,0 +1 @@', '+const c = process.env.KEY_C',
+      '+++ b/docs/read me.md\t', '@@ -0,0 +1 @@', '+process.env.KEY_D',
+    ].join('\n')
+    expect(diffReads(diff).map(r => r.file)).toEqual(['src/my file.ts', 'src/ödeme.ts', 'src/a"b\\c.ts'])
+  })
+
   test('reads the names a reference file lists', () => {
     const names = listedNames('A=1\nexport B=\n# C=placeholder\n  #D =x\n# just a comment\nE\nlower_case=1\n')
     expect([...names].sort()).toEqual(['A', 'B', 'C', 'D', 'lower_case'])
