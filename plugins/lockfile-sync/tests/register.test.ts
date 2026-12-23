@@ -117,13 +117,17 @@ function topOf(w: World, dir: string): string | undefined {
 /** Whether a directory is on disk, as git needs it to start there: only the directories the world lists are. */
 const dirExists = (w: World, dir: string): boolean => w.dirs.has(dir)
 
+/** The names of the commit's added and changed files, each ended by a NUL as `-z` ends it and never quoted. */
+const namesOf = (r: RepoState): string => r.names.split('\n').filter(l => l !== '' && !l.startsWith('D')).map(l => `${l.split('\t')[1]}\0`).join('')
+
 /** What the world's `git show` answers, the only call `showFails` breaks; undefined for one it does not know. */
 function gitShow(w: World, r: RepoState, cmd: string): Ran | undefined {
   const isCargo = cmd.endsWith('Cargo.toml')
   const answers: [string, string][] = [
     // git quotes a path with a byte over 127 unless core.quotepath=false; `quoted` is that form when the test sets it.
-    ['git -c core.quotepath=false show --format= --name-status ', r.names],
+    ['git -c core.quotepath=false show --format= --name-status ', r.names.includes('"') ? (r.quoted ?? '') : r.names],
     ['git show --format= --name-status ', r.quoted ?? r.names],
+    ['git show --root --no-renames --diff-filter=d --format= --name-only -z ', namesOf(r)],
     ['git show --format= --unified=20 ', isCargo ? CARGO_DIFF : DEP_DIFF],
     ['git show HEAD:', isCargo ? CARGO : MANIFEST],
   ]
@@ -154,7 +158,8 @@ function repoAnswer(w: World, dir: string): Ran {
 /** A git call that names its repository with `-C`, the reflog, or any other one run in its directory. */
 function gitAnswer(w: World, argv: readonly string[], cwd: string): Ran {
   if (argv[1] === '-C') return repoAnswer(w, argv[2] ?? '')
-  const cmd = argv.join(' ')
+  // The option changes how git reads a path that holds a pattern's characters, and no path below holds one.
+  const cmd = argv.filter(a => a !== '--literal-pathspecs').join(' ')
   // A call the world does not know fails, so no wrong answer hides which call the code made.
   return gitIn(w, cmd, cwd) ?? failed(`the test world knows no answer for: ${cmd}`)
 }
@@ -252,12 +257,12 @@ describe('lockfile-sync', () => {
     expect(w.argv).toEqual([
       `git -C ${ROOT} rev-parse --show-toplevel --verify -q HEAD`,
       `git -C ${ROOT} rev-parse --show-toplevel --verify -q HEAD`,
-      'git reflog -1 --format=%gs',
-      'git -c core.quotepath=false show --format= --name-status --no-renames HEAD',
-      'git diff --quiet HEAD -- package.json package-lock.json',
+      'git --literal-pathspecs reflog -1 --format=%gs',
+      'git --literal-pathspecs show --root --no-renames --diff-filter=d --format= --name-only -z HEAD',
+      'git --literal-pathspecs diff --quiet HEAD -- package.json package-lock.json',
       'npm ci --dry-run --ignore-scripts',
-      'git show --format= --unified=20 --no-color --no-ext-diff HEAD -- package.json',
-      'git show HEAD:package.json',
+      'git --literal-pathspecs show --format= --unified=20 --no-color --no-ext-diff HEAD -- package.json',
+      'git --literal-pathspecs show HEAD:package.json',
     ])
     expect(w.logs).toEqual(['this commit changes package.json but not package-lock.json'])
   })
@@ -271,6 +276,16 @@ describe('lockfile-sync', () => {
     const r = await $.tool.call({ tool: 'Bash', command: 'git commit -m bump' })
     expect(r.context?.[0]).toContain('changes düzen/package.json but not package-lock.json')
   })
+
+  // git quotes a name that holds a quote or a backslash whatever core.quotepath says, unless `-z` ends each name.
+  test('a manifest in a directory whose name holds a quote is read', async ($, on) => {
+    const w = world(on)
+    w.names = 'M\ta"b/package.json\n'
+    w.quoted = 'M\t"a\\"b/package.json"\n'
+    const r = await $.tool.call({ tool: 'Bash', command: 'git commit -m bump' })
+    expect(r.context?.[0]).toContain('changes a"b/package.json but not package-lock.json')
+  })
+
 
   // Rule 8: a git that cannot name the repository at the session start leaves files shown against the session's
   // directory; the person learns it once while the mod is on, and nothing while off (rule 1).
@@ -831,7 +846,7 @@ describe('lockfile-sync', () => {
     expect(r.context).toEqual([NOTE])
     expect(w.logs).toEqual([
       'this commit changes package.json but not package-lock.json',
-      "the commit's lockfiles were not checked: git show --name-status HEAD failed",
+      "the commit's lockfiles were not checked: git show HEAD failed",
     ])
   })
 
@@ -845,7 +860,7 @@ describe('lockfile-sync', () => {
     const r = await $.tool.call({ tool: 'Bash', command: `git commit -m a && cd ${ROOT} && git commit -m b` })
     expect(r.context).toEqual([NOTE])
     expect(w.logs).toEqual([
-      "the commit's lockfiles were not checked: git show --name-status HEAD failed",
+      "the commit's lockfiles were not checked: git show HEAD failed",
       'this commit changes package.json but not package-lock.json',
     ])
   })
@@ -874,7 +889,7 @@ describe('lockfile-sync', () => {
     w.commits = [ROOT, LIB]
     w.gitFailsAfter.add(ROOT)
     const r = await $.tool.call({ tool: 'Bash', command: `git commit -m a && cd ${LIB} && git commit -m b` })
-    expect(w.argv).toContain('git reflog -1 --format=%gs')
+    expect(w.argv).toContain('git --literal-pathspecs reflog -1 --format=%gs')
     expect(r.context).toEqual([LIB_NOTE])
     expect(unchecked(w)).toHaveLength(1)
   })
@@ -1121,7 +1136,7 @@ describe('lockfile-sync', () => {
     expect(await $.tool.call({ tool: 'Bash', command: 'git commit -m x' })).toEqual({ result: 'ok' })
     w.next = 'fff'
     await $.tool.call({ tool: 'Bash', command: 'git commit -m y' })
-    expect(w.logs).toEqual(["the commit's lockfiles were not checked: git show --name-status HEAD failed"])
+    expect(w.logs).toEqual(["the commit's lockfiles were not checked: git show HEAD failed"])
   })
 
   withSidebar('a commit in a directory the shell expands is not checked, and the reason is a yellow sidebar entry', async ($, on) => {

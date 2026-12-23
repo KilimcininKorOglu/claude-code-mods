@@ -303,14 +303,6 @@ export const LOCKS: Record<string, string[]> = {
 
 const baseName = (path: string): string => path.split('/').at(-1) ?? path
 
-/** The files a `git show --name-status` lists as added or modified; a deleted file is left out. */
-export function changedFiles(nameStatus: string): string[] {
-  return nameStatus.split('\n').flatMap(line => {
-    const [status = '', ...paths] = line.split('\t')
-    return status === '' || status.startsWith('D') ? [] : [paths.at(-1) ?? '']
-  }).filter(p => p !== '')
-}
-
 /** Whether the file is a manifest: a name of the table's own, not one every object holds (`constructor`). */
 export function isManifest(path: string): boolean {
   return Object.hasOwn(LOCKS, baseName(path))

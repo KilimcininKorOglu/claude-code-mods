@@ -1,7 +1,7 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
 import { checkFor, lockDir, type Verdict } from './checks'
-import { bareError, changedFiles, commitDirs, denyText, doneLines, doneLog, doneTitle, errorText, failsClosed, goneLines, goneLog, isCommit, isGuarded, isHomeRoot, isManifest, labeled, lockCandidates, logText, modeOf, noteText, openNote, repoOf, sectionKey, sidebarLines, touchesDependencies, type Line, type Mode, type Repo, type Settled, type Stale } from './pairs'
+import { bareError, commitDirs, denyText, doneLines, doneLog, doneTitle, errorText, failsClosed, goneLines, goneLog, isCommit, isGuarded, isHomeRoot, isManifest, labeled, lockCandidates, logText, modeOf, noteText, openNote, repoOf, sectionKey, sidebarLines, touchesDependencies, type Line, type Mode, type Repo, type Settled, type Stale } from './pairs'
 
 const ENABLED_KEY = 'enabled'
 const MODE_KEY = 'mode'
@@ -116,8 +116,15 @@ async function report($: EngineInterface, state: State, err: unknown): Promise<v
   await toPerson($, 'unchecked', 'not checked', [{ text: line, kind: 'warn' }], line)
 }
 
+/**
+ * The git call that names the files a commit added or changed, each ended by a NUL, so no name is quoted. The first
+ * commit of a repository names its files too, whatever `log.showRoot` says.
+ */
+const NAMES = ['show', '--root', '--no-renames', '--diff-filter=d', '--format=', '--name-only', '-z']
+
+/** One git call in the repository, each path in it meant as written (`app/[id]/package.json` is no pattern). */
 async function git($: EngineInterface, root: string, args: string[]): Promise<{ ok: boolean; out: string }> {
-  const r = await $.process.run(['git', ...args], { cwd: root, timeoutMs: 10_000 })
+  const r = await $.process.run(['git', '--literal-pathspecs', ...args], { cwd: root, timeoutMs: 10_000 })
   return { ok: r.exitCode === 0, out: r.stdout }
 }
 
@@ -395,11 +402,9 @@ async function committedRoots($: EngineInterface, state: State, before: Before):
 
 /** The note for the commit the command made in this repository, or undefined when every changed manifest has its lockfile along. */
 async function commitNote($: EngineInterface, state: State, root: string): Promise<string | undefined> {
-  // `-c core.quotepath=false` so a path with a byte over 127 (a non-ASCII directory) comes raw, not git-quoted
-  // as "d\303\274...", which would break a manifest's base name and leave the commit unchecked.
-  const names = await git($, root, ['-c', 'core.quotepath=false', 'show', '--format=', '--name-status', '--no-renames', 'HEAD'])
-  if (!names.ok) throw new Error('git show --name-status HEAD failed')
-  const files = changedFiles(names.out)
+  const names = await git($, root, [...NAMES, 'HEAD'])
+  if (!names.ok) throw new Error('git show HEAD failed')
+  const files = names.out.split('\0').filter(name => name !== '')
   const changed = new Set(files)
   await closeResolved($, state, root, changed, await settled($, state, root, pairsIn(state, root)))
   const stale: Stale[] = []

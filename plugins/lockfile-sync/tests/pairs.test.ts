@@ -1,6 +1,6 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 
-import { changedFiles, commitDirs, denyText, isCommit, isGuarded, isManifest, lockCandidates, modeOf, noteText, repoOf, sectionKey, type Stale, touchesDependencies } from '../hooks/pairs'
+import { commitDirs, denyText, isCommit, isGuarded, isManifest, lockCandidates, modeOf, noteText, repoOf, sectionKey, type Stale, touchesDependencies } from '../hooks/pairs'
 
 tier('user')
 
@@ -180,10 +180,6 @@ describe('commits', () => {
 })
 
 describe('pairs', () => {
-  test('lists added and modified files, not deleted ones', () => {
-    expect(changedFiles('M\tpackage.json\nA\tapps/web/package.json\nD\tgo.mod\n')).toEqual(['package.json', 'apps/web/package.json'])
-  })
-
   test('a manifest is known by its file name, and a name every object holds is none', () => {
     expect(isManifest('apps/web/package.json')).toBe(true)
     for (const path of ['package-lock.json', 'constructor', 'src/toString', '__proto__']) expect(isManifest(path), path).toBe(false)
