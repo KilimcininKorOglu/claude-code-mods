@@ -223,15 +223,18 @@ export function dropConsumers(board: Board, consumers: ReadonlySet<string>): boo
 
 const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 
+/** A character the screen draws two columns wide: an emoji, a flag, or an East Asian wide or fullwidth letter. */
+const WIDE = /[\p{Emoji_Presentation}\p{Regional_Indicator}\ufe0f\u1100-\u115f\u2e80-\u303e\u3041-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6\u{20000}-\u{3fffd}]/u
+
 /**
- * The first `count` characters of `text` as the screen draws them: a flag, a joined emoji or a letter
- * with a separate accent is one, so a cut never splits one. It reads no further than it keeps.
+ * The start of `text` that fits `columns` columns of the screen: a flag, a joined emoji or a letter
+ * with a separate accent stays whole, so a cut never splits one. It reads no further than it keeps.
  */
-export function headOf(text: string, count: number): string {
-  let seen = 0
-  for (const { index } of GRAPHEMES.segment(text)) {
-    if (seen === count) return text.slice(0, index)
-    seen++
+export function headOf(text: string, columns: number): string {
+  let used = 0
+  for (const { index, segment } of GRAPHEMES.segment(text)) {
+    used += WIDE.test(segment) ? 2 : 1
+    if (used > columns) return text.slice(0, index)
   }
   return text
 }
