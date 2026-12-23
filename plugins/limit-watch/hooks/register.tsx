@@ -28,6 +28,7 @@ import {
   toolText,
   warningText,
   type Noted,
+  type ScopedRecord,
   type Track,
   type Tracks,
 } from './limits'
@@ -62,10 +63,12 @@ const USAGE_URL = 'https://api.anthropic.com/api/oauth/usage'
 const USAGE_BETA = 'oauth-2025-04-20'
 /** The account reads the usage endpoint at most this often over all its sessions, and never by the idle timer. */
 const SCOPED_MS = 5 * 60_000
+/** A tool call and a command wait for the endpoint's answer, so a slow one is given up. */
+const ENDPOINT_TIMEOUT_MS = 10_000
 /** The store key of the shared last read of the usage endpoint. */
 const SCOPED_KEY = 'scoped'
 
-/** How a sample treats the usage endpoint: not at all, or when the account's last read is old enough. */
+/** How a sample treats the usage endpoint: not at all, or asked first when the account's last read is old enough. */
 type ScopedRead = 'none' | 'due'
 
 /** A usage endpoint answer that was not a success, with the wait a 429 asked for. */
@@ -80,7 +83,7 @@ type Elements = ReturnType<EngineInterface['ui']['resolve']>
 /**
  * What the hooks share: the last reading, the tracks kept in the store, the stored on/off setting with
  * whether a drawing of it stands, what the last transcript line stood for, the last timer error, and the
- * per-model limits with the time of their last read and its last error.
+ * account's last read of the per-model limits with the last error this session logged about it.
  */
 type State = {
   limits: readonly SessionRateLimit[]
@@ -89,8 +92,7 @@ type State = {
   drawn: boolean
   logged?: string
   lastError?: string
-  scoped: readonly SessionRateLimit[]
-  scopedReadAt?: number
+  scoped?: ScopedRecord
   scopedError?: string
   noted: Record<string, Noted>
   /** The level each limit's note waits to tell. Its text is built when it goes, because a prompt can come hours later. */
@@ -212,7 +214,7 @@ async function bearerHandle($: EngineInterface): Promise<string | undefined> {
 
 /** Reads the per-model weekly limits from the usage endpoint. */
 async function fetchScoped($: EngineInterface, auth: string): Promise<SessionRateLimit[]> {
-  const response = await $.http.fetch(USAGE_URL, { auth, headers: { 'anthropic-beta': USAGE_BETA } })
+  const response = await $.http.fetch(USAGE_URL, { auth, headers: { 'anthropic-beta': USAGE_BETA }, timeoutMs: ENDPOINT_TIMEOUT_MS })
   if (!response.ok) throw new EndpointError(response.status, response.headers['retry-after'])
   const limits = scopedLimits(JSON.parse(response.text))
   if (limits === undefined) throw new Error('the answer has no limits list')
@@ -220,35 +222,35 @@ async function fetchScoped($: EngineInterface, auth: string): Promise<SessionRat
 }
 
 /**
- * Reads the per-model limits again when `read` asks for it and the account's last read, shared through
- * the store, is old enough. Every sample first takes what the store holds, so a read another session
- * made, or one from before a reload, shows here without a request of its own. The attempt is stored
- * before the request goes, so the other sessions skip theirs. A session with no first-party credential
- * neither takes the shared limits, which are another account's, nor writes over them.
+ * What the account's last read of the usage endpoint left in the store, so a read another session made, or
+ * one from before a reload, shows here without a request of its own. A session with no first-party
+ * credential takes nothing, because those limits are another account's.
  */
-async function refreshScoped($: EngineInterface, state: State, now: number, read: ScopedRead): Promise<void> {
+async function sharedScoped($: EngineInterface): Promise<ScopedRecord | undefined> {
+  return (await bearerHandle($)) === undefined ? undefined : parseScopedRecord(await $.store.get(SCOPED_KEY))
+}
+
+/**
+ * Reads the per-model limits again when the account's last read is old enough, stores them for every
+ * session, and answers whether it asked. The attempt is stored before the request goes, so the other
+ * sessions skip theirs.
+ */
+async function readEndpoint($: EngineInterface, state: State): Promise<boolean> {
   const auth = await bearerHandle($)
-  if (auth === undefined) {
-    state.scoped = []
-    return
-  }
+  if (auth === undefined) return false
+  const now = await $.clock.now()
   const shared = parseScopedRecord(await $.store.get(SCOPED_KEY))
-  if (shared !== undefined) {
-    state.scoped = shared.limits
-    state.scopedReadAt = shared.readAt
-  }
-  if (read === 'none' || !isScopedDue(shared, now, SCOPED_MS)) return
-  await $.store.set(SCOPED_KEY, { ...shared, at: now, limits: state.scoped, until: undefined })
+  if (!state.enabled || !isScopedDue(shared, now, SCOPED_MS)) return false
+  await $.store.set(SCOPED_KEY, { ...shared, at: now, limits: shared?.limits ?? [], until: undefined })
   try {
     const limits = await fetchScoped($, auth)
-    if (!state.enabled) return
-    state.scoped = limits
-    state.scopedReadAt = now
+    if (!state.enabled) return false
     state.scopedError = undefined
     await $.store.set(SCOPED_KEY, { at: now, readAt: now, limits })
   } catch (err) {
-    if (state.enabled) await scopedFailed($, state, now, err)
+    if (state.enabled) await scopedFailed($, state, shared, now, err)
   }
+  return true
 }
 
 /**
@@ -257,26 +259,24 @@ async function refreshScoped($: EngineInterface, state: State, now: number, read
  * the per-model limits, so an old reading is never shown as the current one; the limits
  * `$.session.usage()` reports stay.
  */
-async function scopedFailed($: EngineInterface, state: State, now: number, err: unknown): Promise<void> {
-  const text = errorText(err)
-  if (err instanceof EndpointError && err.status === 429) {
-    const until = now + retryAfterMs(err.retryAfter, now)
-    await $.store.set(SCOPED_KEY, { at: now, readAt: state.scopedReadAt, limits: state.scoped, until })
-    if (text !== state.scopedError) $.ui.log(`cannot read the per-model limits: ${text}; ${keptText(state, until, now)}`)
-  } else {
-    state.scoped = []
-    state.scopedReadAt = undefined
-    await $.store.set(SCOPED_KEY, { at: now, limits: [] })
-    if (text !== state.scopedError) $.ui.log(`cannot read the per-model limits: ${text}`)
-  }
-  state.scopedError = text
+async function scopedFailed($: EngineInterface, state: State, last: ScopedRecord | undefined, now: number, err: unknown): Promise<void> {
+  const error = errorText(err)
+  const isRepeated = error === state.scopedError
+  state.scopedError = error
+  const { record: left, text } = afterFailure(last, now, err)
+  await $.store.set(SCOPED_KEY, left)
+  if (!isRepeated) $.ui.log(text)
 }
 
-/** What stays during a 429 wait, and when the next read goes. */
-function keptText(state: State, until: number, now: number): string {
+/** The record a failed read leaves, and its line for the person. */
+function afterFailure(last: ScopedRecord | undefined, now: number, err: unknown): { record: ScopedRecord; text: string } {
+  const text = `cannot read the per-model limits: ${errorText(err)}`
+  if (!(err instanceof EndpointError) || err.status !== 429) return { record: { at: now, limits: [] }, text }
+  const until = now + retryAfterMs(err.retryAfter, now)
+  const limits = last?.limits ?? []
   const next = `the next read is at ${clockText(until, now)}`
-  if (state.scopedReadAt === undefined || state.scoped.length === 0) return next
-  return `the reading of ${clockText(state.scopedReadAt, now)} stays, and ${next}`
+  const kept = last?.readAt === undefined || limits.length === 0 ? next : `the reading of ${clockText(last.readAt, now)} stays, and ${next}`
+  return { record: { at: now, readAt: last?.readAt, limits, until }, text: `${text}; ${kept}` }
 }
 
 /**
@@ -291,13 +291,15 @@ async function sample($: EngineInterface, state: State, read: ScopedRead): Promi
     await clearDrawings($, state)
     return
   }
+  if (read === 'due') await readEndpoint($, state)
   const usage = await $.session.usage()
   const now = await $.clock.now()
-  await refreshScoped($, state, now, read)
+  const scoped = await sharedScoped($)
   const stored = parseTracks(await $.store.get(TRACKS_KEY)) ?? {}
   // An `off` that landed while these reads ran leaves nothing to write.
   if (!state.enabled) return
-  state.limits = [...usage.rateLimits, ...state.scoped]
+  state.scoped = scoped
+  state.limits = [...usage.rateLimits, ...(scoped?.limits ?? [])]
   // A reset is a new state even when the colour stays, so the next transcript line is due.
   if (state.limits.some(l => isCycleStart(state.tracks[l.kind], l))) state.logged = undefined
   state.tracks = mergeWarned(record(state.tracks, state.limits, now), stored)
@@ -322,9 +324,30 @@ async function sampleOrLog($: EngineInterface, state: State, read: ScopedRead): 
     await sample($, state, read)
     state.lastError = undefined
   } catch (err) {
-    const text = failedText(err)
-    if (state.enabled && text !== state.lastError) $.ui.log(text)
-    state.lastError = text
+    logFailure($, state, err)
+  }
+}
+
+function logFailure($: EngineInterface, state: State, err: unknown): void {
+  const text = failedText(err)
+  if (state.enabled && text !== state.lastError) $.ui.log(text)
+  state.lastError = text
+}
+
+/**
+ * Samples at once, and reads the usage endpoint on a timer after it when that is due: an endpoint that answers
+ * late would hold the session's start or the end of its turn (measured: an 8 s answer held the first prompt 8 s).
+ */
+async function sampleAndRead($: EngineInterface, state: State): Promise<void> {
+  await sampleOrLog($, state, 'none')
+  if (state.enabled) $.clock.after(0, () => void readAndSample($, state))
+}
+
+async function readAndSample($: EngineInterface, state: State): Promise<void> {
+  try {
+    if (await readEndpoint($, state)) await sample($, state, 'none')
+  } catch (err) {
+    logFailure($, state, err)
   }
 }
 
@@ -377,12 +400,14 @@ async function serveTool($: EngineInterface, state: State): Promise<string> {
   if (!state.enabled) return TOOL_OFF
   const now = await $.clock.now()
   const text = toolText(state.limits, state.tracks, now)
-  if (state.scopedError === undefined || state.scopedReadAt === undefined || state.scoped.length === 0) return text
-  return `${text}\nThe per-model limits are as read at ${clockText(state.scopedReadAt, now)}; the last read of the usage endpoint failed: ${state.scopedError}.`
+  const { scoped } = state
+  // Only a 429 keeps the limits of an older read, and its wait stands in the record.
+  if (scoped?.until === undefined || scoped.readAt === undefined || scoped.limits.length === 0) return text
+  return `${text}\nThe per-model limits are as read at ${clockText(scoped.readAt, now)}; the last read of the usage endpoint failed: HTTP 429.`
 }
 
 export const register: Register = on => {
-  const state: State = { limits: [], tracks: {}, enabled: true, drawn: false, scoped: [], noted: {}, pending: {}, started: false, declared: false }
+  const state: State = { limits: [], tracks: {}, enabled: true, drawn: false, noted: {}, pending: {}, started: false, declared: false }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
@@ -402,7 +427,7 @@ export const register: Register = on => {
     // before the first read, so a first read that fails does not leave the session without one. The
     // idle timer never reads the usage endpoint; only a session's own activity does.
     if (e.isInteractive) $.clock.every(TICK_MS, () => void sampleOrLog($, state, 'none'))
-    if (state.enabled) await sampleOrLog($, state, 'due')
+    if (state.enabled) await sampleAndRead($, state)
     state.started = true
     return r
   })
@@ -418,7 +443,7 @@ export const register: Register = on => {
 
   on('turn.complete', async ($, e, next) => {
     const r = await next(e)
-    if (e.agentId === undefined) await sampleOrLog($, state, 'due')
+    if (e.agentId === undefined) await sampleAndRead($, state)
     return r
   })
 

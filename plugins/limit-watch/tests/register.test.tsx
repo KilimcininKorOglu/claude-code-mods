@@ -653,11 +653,31 @@ describe('limit-watch', () => {
     w.auth = { handle: 'h1', kind: 'bearer' }
     w.setLimits([fiveHour(23)])
     await $.session.start(session)
+    await w.clock.advance(0)
     // The engine sets the credential header from the handle; the mod sends the handle and the beta header only.
     expect(w.fetches).toEqual([{ url: 'https://api.anthropic.com/api/oauth/usage', auth: 'h1', beta: 'oauth-2025-04-20' }])
     expect(w.logs.at(-1)).toMatch(new RegExp(`^5h 23%, resets ${CLOCK} · 7d Fable 25%, resets ${CLOCK}`))
     const text = String((await $.tool.call({ tool: 'mcp__limit-watch__limits' } as never)).result)
     expect(text).toContain('- Fable 7-day limit: 25% used, resets')
+  })
+
+  // Rule 7. Measured: an 8 s answer held the first prompt of the session 8 s.
+  test('a usage endpoint that does not answer holds neither the start of the session nor the end of a turn', async ($, on) => {
+    const w = world(on)
+    w.auth = { handle: 'h1', kind: 'bearer' }
+    let release = (): void => undefined
+    w.hold = new Promise(resolve => {
+      release = resolve
+    })
+    w.setLimits([fiveHour(23)])
+    await $.session.start(session)
+    expect(w.logs).toHaveLength(1)
+    await $.turn.complete(turn())
+    await w.clock.advance(0)
+    expect(w.fetches).toHaveLength(1)
+    release()
+    await w.clock.settle()
+    expect(w.logs.at(-1)).toContain('7d Fable 25%')
   })
 
   test('the usage endpoint is read at most every five minutes, never by the idle timer, and the tool keeps the interval', async ($, on) => {
@@ -687,6 +707,7 @@ describe('limit-watch', () => {
     expect(before).toContain('- Fable 7-day limit: 44% used')
     await w.clock.advance(5 * 60_000)
     await $.turn.complete(turn())
+    await w.clock.advance(0)
     expect(w.fetches).toHaveLength(1)
     const after = String((await $.tool.call({ tool: 'mcp__limit-watch__limits' } as never)).result)
     expect(w.fetches).toHaveLength(1)
@@ -701,6 +722,7 @@ describe('limit-watch', () => {
     await w.clock.advance(5 * 60_000)
     w.usage = { status: 429, body: 'rate limited', retryAfter: '1800' }
     await $.turn.complete(turn())
+    await w.clock.advance(0)
     expect(w.fetches).toHaveLength(2)
     const failures = w.logs.filter(l => l.startsWith('cannot'))
     expect(failures).toHaveLength(1)
@@ -712,11 +734,13 @@ describe('limit-watch', () => {
     // The wait is stored, so it holds past the five minutes and for a session that starts now.
     await w.clock.advance(20 * 60_000)
     await $.turn.complete(turn())
+    await w.clock.advance(0)
     expect(w.fetches).toHaveLength(2)
     expect(w.store.scoped).toMatchObject({ until: T0 + 5 * 60_000 + 1_800_000 })
     await w.clock.advance(11 * 60_000)
     w.usage = { status: 200, body: usageBody(30) }
     await $.turn.complete(turn())
+    await w.clock.advance(0)
     expect(w.fetches).toHaveLength(3)
     expect(String((await $.tool.call({ tool: 'mcp__limit-watch__limits' } as never)).result)).toContain('- Fable 7-day limit: 30% used')
   })
@@ -746,6 +770,7 @@ describe('limit-watch', () => {
     w.auth = { handle: 'h1', kind: 'bearer' }
     w.setLimits([fiveHour(23)])
     await $.session.start(session)
+    await w.clock.advance(0)
     expect(w.logs.at(-1)).toContain('7d Fable 25%')
     w.usage.status = 500
     await w.clock.advance(5 * 60_000)
