@@ -7,6 +7,11 @@ export type Event = (typeof EVENTS)[number]
 /** The desktop the notification is shown on; each has its own command. */
 export type Platform = 'darwin' | 'linux' | 'windows'
 
+/** A desktop that was read: its platform, or `none` where the mod has no notification command. */
+export type Desktop = Platform | 'none'
+
+export const NO_COMMAND_TEXT = 'no notification command on this system; nothing is sent'
+
 /** One notification: a title, a body and a small line under the title. */
 export type Notice = { title: string; message: string; subtitle: string }
 
@@ -154,10 +159,15 @@ export function projectNameOf(commonDir: string, top: string, cwd: string): stri
   return (top === '' ? cwd : top).replace(/\/+$/, '').split('/').at(-1) ?? cwd
 }
 
-/** The `/desk-notify` status: the platform and each event with its setting. */
-export function statusText(platform: Platform | undefined, on: Record<Event, boolean>): string {
-  const head = platform === undefined ? 'no notification command on this system; nothing is sent' : `notifications on ${platform}`
-  return [head, ...EVENTS.map(ev => `${ev} ${on[ev] ? 'on' : 'off'}: ${EVENT_TEXT[ev]}`)].join('\n')
+/** What the status says of the desktop; undefined is one that could not be read. */
+function desktopText(desktop: Desktop | undefined): string {
+  if (desktop === undefined) return 'the desktop could not be read; the next notification reads it again'
+  return desktop === 'none' ? NO_COMMAND_TEXT : `notifications on ${desktop}`
+}
+
+/** The `/desk-notify` status: the desktop and each event with its setting. */
+export function statusText(desktop: Desktop | undefined, on: Record<Event, boolean>): string {
+  return [desktopText(desktop),...EVENTS.map(ev => `${ev} ${on[ev] ? 'on' : 'off'}: ${EVENT_TEXT[ev]}`)].join('\n')
 }
 
 /** The event and setting a `/desk-notify <event> on|off` argument names, or undefined when it names none. */

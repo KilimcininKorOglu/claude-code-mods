@@ -29,11 +29,18 @@ type World = {
   tops?: string[]
   /** What a Stop hook beneath the mod sends the model back to work with. */
   stopBlock?: string
+  /** The call that fails at the moment, as one cut at its time limit does. */
+  failing?: 'store' | 'uname' | 'git'
+  /** What happens while the notification command runs. */
+  onNotify?: () => Promise<void>
 }
 
 const START = '/Users/u/app/sub'
 
 const answer = (exitCode: number, stdout: string, stderr: string) => ({ value: { exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false } })
+
+/** The directory a process runs in: the one it was given, else the shell's. */
+const dirOf = (w: World, e: unknown): string => (e as { init?: { cwd?: string } }).init?.cwd ?? w.cwd ?? w.root ?? START
 
 /** What git answers in `dir`: the world's fixed repository, or the deepest of `tops` that holds `dir`. */
 function gitAnswer(w: World, rest: readonly string[], dir: string) {
@@ -46,7 +53,7 @@ function gitAnswer(w: World, rest: readonly string[], dir: string) {
 
 function world(on: On, env: Record<string, string> = {}, store: Record<string, unknown> = {}): World {
   const w: World = { uname: 'Darwin', commonDir: '/Users/u/app/.git', top: '/Users/u/app', notifyExit: 0, sent: [], logs: [], clock: mock.clock(on), store: new Map(Object.entries(store)) }
-  on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
+  on('store.get', (_, e) => (w.failing === 'store' ? { deny: 'timed out' } : { value: w.store.get(e.key) }))
   on('store.set', (_, e) => {
     w.store.set(e.key, e.value)
     return { value: undefined }
@@ -58,12 +65,14 @@ function world(on: On, env: Record<string, string> = {}, store: Record<string, u
   on('session.cwd', () => ({ value: w.cwd ?? w.root ?? START }))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
-  on('process.run', (_, e) => {
+  on('process.run', async (_, e) => {
     const [cmd, ...rest] = e.argv
+    if (cmd === w.failing) return { deny: 'timed out' }
     if (cmd === 'uname') return answer(0, `${w.uname}\n`, '')
-    if (cmd === 'git') return gitAnswer(w, rest, (e as unknown as { init?: { cwd?: string } }).init?.cwd ?? w.cwd ?? w.root ?? START)
+    if (cmd === 'git') return gitAnswer(w, rest, dirOf(w, e))
     if (w.notifyExit === 'throw') throw new Error(`${cmd}: not found`)
     w.sent.push([...e.argv])
+    await w.onNotify?.()
     return answer(w.notifyExit, '', w.notifyExit === 0 ? '' : 'daemon down')
   })
   on('tool.call', { tool: /^(AskUserQuestion|ExitPlanMode)$/ }, () => ({ result: 'answered' }) as never)
@@ -198,6 +207,56 @@ describe('desk-notify', () => {
     await ask($)
     await w.clock.settle()
     expect(w.sent).toEqual([['notify-send', 'Question awaiting your answer', 'Claude Code\napp']])
+  })
+
+  test('a start whose uname, git or store fails is told once, and the next question is announced', async ($, on) => {
+    const w = world(on)
+    for (const failing of ['uname', 'git', 'store'] as const) {
+      w.failing = failing
+      w.logs.length = 0
+      w.sent.length = 0
+      await started($)
+      await ask($)
+      await w.clock.settle()
+      expect(w.logs.filter(line => line.includes('timed out')), failing).toHaveLength(1)
+      w.failing = undefined
+      w.sent.length = 0
+      await ask($)
+      await w.clock.settle()
+      expect(w.sent.map(a => a[2]), failing).toEqual(['display notification "app" with title "Question awaiting your answer" subtitle "Claude Code"'])
+      expect((await $.command.run(run(''))).text, failing).toContain('notifications on darwin')
+    }
+  })
+
+  test('a question is announced with the last settings while the store cannot be read', async ($, on) => {
+    const w = world(on, {}, { plan: false })
+    await started($)
+    w.failing = 'store'
+    await ask($)
+    await plan($)
+    await w.clock.settle()
+    expect(w.sent.map(a => a[2])).toEqual(['display notification "app" with title "Question awaiting your answer" subtitle "Claude Code"'])
+  })
+
+  test('with every event off a start runs nothing and writes nothing', async ($, on) => {
+    const w = world(on, {}, { ask: false, plan: false, stop: false })
+    w.uname = 'FreeBSD'
+    await started($)
+    await ask($)
+    await w.clock.settle()
+    expect(w.logs).toEqual([])
+    expect(w.sent).toEqual([])
+  })
+
+  test('a notification that fails after its event was turned off writes nothing', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.notifyExit = 1
+    w.onNotify = async () => { await $.command.run(run('ask off')) }
+    await ask($)
+    await w.clock.settle()
+    expect(w.sent).toHaveLength(1)
+    expect(w.logs).toEqual([])
   })
 
   test('a failing notification command is reported once, and a system without one sends nothing', async ($, on) => {
