@@ -125,7 +125,7 @@ Reach L2: mod git ve kill (sadece `kill -0` olarak) çalıştırır.
 - Modül yüklenmeden önce yapılan bir plugin model çağrısı ya da compaction hiçbir kayıt bırakmaz. Bu yüzden mod yüklenmeden önce açılmış bir session bunları hiçbir zaman saymaz.
 - Transcript'lerin boyutlarının okunduğu anda çalışan bir istek iki kez sayılabilir. Bu, cevabının bir kısmı transcript'e önceden yazılmışsa olur.
 - Esc ile durdurduğunuz bir cevap, gerçekte ürettiğinden az output token'ı ile sayılır, çünkü ne bir hook ne de transcript daha fazlasını verir. Ölçüm: 2245 karakterlik durdurulmuş bir cevap 2 output token'ı olarak sayıldı. `/cost` ise geri kalanı tahmin eder.
-- `--fork-session` ile başlayan bir session'da `/cost` ve `cost` satırı önceki konuşmanın maliyetinden devam eder. Tokens satırı ise sıfırdan sayar, çünkü hiçbir hook önceki konuşmanın hangisi olduğunu vermez.
+- `--fork-session` ile başlayan bir session'da `/cost` ve `cost` satırı önceki konuşmanın maliyetinden devam eder. Tokens satırı ise sıfırdan sayar, çünkü hiçbir hook önceki konuşmanın hangisi olduğunu vermez. Bu session'ın toplamları saklanan son 20 session arasından çıktıysa, resume edildiğinde önceki konuşmadan kopyalanan cevaplar da sayılır, çünkü transcript'te onları ayıran bir işaret yoktur. `/branch` onları işaretler, bu yüzden orada sayılmazlar.
 - Bir cevabın satırı Claude Code'un son okumasından sonra yazılabilir (örneğin bir `-p` çalıştırmasının sonunda). Session resume edildiğinde bu cevabın thinking token'ları `TH` değerine girmez.
 - Effort satırı:
   - Session'ın ayarı her ana loop isteğinden önce okunur. İsteğin gerçekten gönderildiği effort ise istekten sonra zincirin trace'inden okunur (`next.trace`, en alttaki halkanın input'u).
