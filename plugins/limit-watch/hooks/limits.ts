@@ -326,9 +326,12 @@ export function retryAfterMs(value: string | undefined, now: number): number {
   return Math.min(6 * HOUR, Math.max(MINUTE, asked))
 }
 
-/** Whether a session reads the endpoint now: not while a wait runs, and not before the interval passed. */
+/**
+ * Whether a session reads the endpoint now: not while a wait runs, and not before the interval passed. A record
+ * from the future was written before the clock was set back, and would stop every read until that time.
+ */
 export function isScopedDue(record: ScopedRecord | undefined, now: number, interval: number): boolean {
-  if (record === undefined) return true
+  if (record === undefined || record.at > now) return true
   if (record.until !== undefined && now < record.until) return false
   return now - record.at >= interval
 }

@@ -852,6 +852,20 @@ describe('limit-watch', () => {
     expect(after).toContain('- Fable 7-day limit: 25% used')
   })
 
+  test('a clock that was set back does not stop the reads and the samples until the old time', async ($, on) => {
+    const later = T0 + 48 * 3_600_000
+    const w = world(on, {
+      scoped: { at: later, readAt: later, limits: [], until: later + 1_800_000 },
+      tracks: { five_hour: { resetsAt: RESET, samples: [{ at: later, percent: 23 }], warned: [] } },
+    })
+    w.auth = { handle: 'h1', kind: 'bearer' }
+    w.setLimits([fiveHour(23)])
+    await $.session.start(session)
+    await w.clock.advance(0)
+    expect(w.fetches).toHaveLength(1)
+    expect((w.store.tracks as Record<string, { samples: unknown[] }>).five_hour?.samples).toEqual([{ at: T0, percent: 23 }])
+  })
+
   test('a 429 keeps the last reading with its time and waits as long as Retry-After asks, in every session', async ($, on) => {
     const w = world(on)
     w.auth = { handle: 'h1', kind: 'bearer' }
