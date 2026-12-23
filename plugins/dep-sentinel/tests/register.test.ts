@@ -136,6 +136,18 @@ describe('dep-sentinel', () => {
     expect(w.ran).toEqual([])
   })
 
+  // pip(1), npm-config(7): the command's own registry serves the package, so the public 404 says nothing about it.
+  test('a package of a registry the command names is not stopped as missing, and one the public registry knows is still checked', async ($, on) => {
+    const w = world(on)
+    w.osv = OSV_BAD
+    for (const command of ['npm i @corp/ui --registry https://npm.example.com', 'pip install --extra-index-url=https://pypi.example.com/simple corp-lib', 'cargo add corp-crate --registry corp']) {
+      expect((await $.tool.call({ tool: 'Bash', command })).deny, command).toBe(undefined)
+    }
+    // npm's -f is --force, which names no registry.
+    expect((await $.tool.call({ tool: 'Bash', command: 'npm i -f no-such-package-x' })).deny).toContain('does not exist on the registry')
+    expect((await $.tool.call({ tool: 'Bash', command: 'npm i lodash@4.17.15 --registry https://npm.example.com' })).deny).toContain('is not the latest version')
+  })
+
   // Measured: the engine's fetch cuts rollup's 6 MB document at 4,194,304 bytes and still answers 200.
   test('an npm document cut at the fetch limit is read through npm view, and a failing npm view leaves the package unchecked', async ($, on) => {
     const w = world(on)

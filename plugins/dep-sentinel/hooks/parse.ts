@@ -2,8 +2,11 @@
 
 export type Ecosystem = 'npm' | 'PyPI' | 'Go' | 'crates.io' | 'Packagist'
 
-/** One package to install: its name as the registry knows it, and the version asked for when one is. */
-export type Install = { ecosystem: Ecosystem; name: string; version?: string; exact: boolean }
+/**
+ * One package to install: its name as the registry knows it, and the version asked for when one is.
+ * `elsewhere` when the command names a registry of its own, which may hold a package the public one does not.
+ */
+export type Install = { ecosystem: Ecosystem; name: string; version?: string; exact: boolean; elsewhere?: true }
 
 /** What a command installs; `skipped` when it carries the DEP_SENTINEL_SKIP=1 prefix. */
 export type Plan = { skipped: boolean; installs: Install[] }
@@ -217,6 +220,9 @@ const INSTALLERS = new Map<string, Installer>([
   ['composer', { verbs: [['require'], ['global', 'require']], valued: flags('-d --working-dir --ignore-platform-req --prefer-install --audit-format'), spec: composerSpec }],
 ])
 
+/** The options by which any of the tools names a registry of its own. */
+const REGISTRY_FLAGS = flags('--registry -i --index-url --extra-index-url --index --default-index -f --find-links --source')
+
 /** The tool a command runs and its arguments; `.venv/bin/pip`, `pip3.12` and `python3 -m pip` are pip. */
 function toolOf(argv: readonly string[]): { tool: string; args: readonly string[] } {
   const [first = '', ...args] = argv
@@ -227,6 +233,9 @@ function toolOf(argv: readonly string[]): { tool: string; args: readonly string[
 /** Whether an argument is one of the options, with its value in the next word or after a `=`. */
 const hasFlag = (args: readonly string[], options: ReadonlySet<string> | undefined): boolean => args.some(a => options?.has(a.split('=')[0] ?? '') === true)
 
+/** Whether the command names a registry; `-f` is one only to a tool that gives it a value (npm's `-f` is `--force`). */
+const hasRegistry = (args: readonly string[], valued: ReadonlySet<string>): boolean => hasFlag(args, new Set([...REGISTRY_FLAGS].filter(f => valued.has(f))))
+
 function installsOf(argv: readonly string[]): Install[] {
   const { tool, args } = toolOf(argv)
   const installer = INSTALLERS.get(tool)
@@ -235,7 +244,8 @@ function installsOf(argv: readonly string[]): Install[] {
   const verb = installer.verbs.find(v => v.every((w, i) => (w === '*' ? words[i] !== undefined : words[i] === w)))
   if (verb === undefined) return []
   const specs = words.slice(verb.length)
-  return specs.map((s, i) => installer.spec(s, specs[i + 1], verb.at(-1))).filter((p): p is Install => p !== undefined)
+  const installs = specs.map((s, i) => installer.spec(s, specs[i + 1], verb.at(-1))).filter((p): p is Install => p !== undefined)
+  return hasRegistry(args, installer.valued) ? installs.map(p => ({ ...p, elsewhere: true })) : installs
 }
 
 /** The packages a command installs, each name and version once, and whether it carries the skip prefix. */

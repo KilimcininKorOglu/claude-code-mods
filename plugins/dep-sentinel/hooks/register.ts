@@ -181,7 +181,8 @@ async function osvCheck($: EngineInterface, p: Install, version: string): Promis
 async function checkOne($: EngineInterface, p: Install, now: number): Promise<Outcome> {
   try {
     const info = await lookUp($, p)
-    if (info === undefined) return { reasons: [missingReason(p)] }
+    // A package of the registry the command names is private to it: the public one has nothing to say about it.
+    if (info === undefined) return { reasons: p.elsewhere === true ? [] : [missingReason(p)] }
     const vuln = await osvCheck($, p, targetVersion(p, info))
     return { reasons: [...registryReasonParts(p, info, now), ...(vuln === undefined ? [] : [vuln])] }
   } catch (err) {
