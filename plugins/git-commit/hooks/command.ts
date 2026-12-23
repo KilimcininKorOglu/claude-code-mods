@@ -145,7 +145,7 @@ function segmentsOf(text: string): string[][] {
 /**
  * One git call of a command. `where` is the directory it runs in, relative to the directory the command
  * starts in ('' for that directory itself) or absolute, and null when a `cd` went somewhere the command
- * text does not say (`cd -`, `cd ~`, `cd $DIR`). `fromXargs` marks a call whose last arguments `xargs` reads
+ * text does not say (`cd -`, `cd $DIR`) or the call names its repository another way (`--git-dir`, `GIT_DIR=`). `fromXargs` marks a call whose last arguments `xargs` reads
  * when the command runs.
  */
 export type GitCall = { env: string[]; configs: string[]; where: string | null; sub: string; args: string[]; fromXargs: boolean }
@@ -182,43 +182,52 @@ function commandStart(words: readonly string[]): { env: string[]; at: number; fr
 /** git's own options that take the next word as their value. */
 const GIT_VALUES = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--config-env', '--super-prefix'])
 
-type GitHead = { dir: string; configs: string[]; at: number }
+/** An option or a variable that names the repository apart from the directory git runs in. */
+const OTHER_REPO = /^--(?:git-dir|work-tree)(?:=|$)/
+const REPO_ENV = /^GIT_(?:DIR|WORK_TREE|INDEX_FILE)=/
 
-/** git's own options before the subcommand, from `start`: the `-C` directories, the `-c` settings, and where the subcommand is. */
-function gitOptions(words: readonly string[], start: number): GitHead {
-  const head: GitHead = { dir: '', configs: [], at: start }
+/**
+ * The directory a `cd` or `-C` word leads to from `base`, or null when the command text does not say.
+ * `home` is what the shell puts in place of `~`.
+ */
+function dirAfter(base: string | null, word: string, home: string | undefined): string | null {
+  if (/^~(?:\/|$)/.test(word)) return home ? joinPath(home, word.slice(2)) : null
+  if (word === '-' || word.startsWith('~') || word.includes('$')) return null
+  if (word.startsWith('/')) return joinPath('', word)
+  return base === null ? null : joinPath(base, word)
+}
+
+type GitHead = { where: string | null; configs: string[]; at: number }
+
+/** git's own options before the subcommand, from `start`: the directory `-C` leads to, the `-c` settings, and where the subcommand is. */
+function gitOptions(words: readonly string[], start: number, cwd: string | null, home: string | undefined): GitHead {
+  const head: GitHead = { where: cwd, configs: [], at: start }
+  let isElsewhere = false
   while ((words[head.at] ?? '').startsWith('-')) {
     const option = words[head.at++] ?? ''
+    isElsewhere ||= OTHER_REPO.test(option)
     if (!GIT_VALUES.has(option)) continue
     const value = words[head.at++] ?? ''
-    if (option === '-C') head.dir = joinPath(head.dir, value)
+    if (option === '-C') head.where = dirAfter(head.where, value, home)
     else if (option === '-c') head.configs.push(value)
   }
-  return head
+  return isElsewhere ? { ...head, where: null } : head
 }
 
 /** The git call of one simple command, or undefined when it runs no git subcommand. */
-function gitCall(words: readonly string[], cwd: string | null): GitCall | undefined {
+function gitCall(words: readonly string[], cwd: string | null, home: string | undefined): GitCall | undefined {
   const { env, at, fromXargs } = commandStart(words)
   if (!/(^|\/)git$/.test(words[at] ?? '')) return undefined
-  const head = gitOptions(words, at + 1)
+  const head = gitOptions(words, at + 1, cwd, home)
   const sub = words[head.at]
   if (sub === undefined) return undefined
-  const where = cwd === null || /[$~]/.test(head.dir) ? null : joinPath(cwd, head.dir)
+  const where = env.some(v => REPO_ENV.test(v)) ? null : head.where
   return { env, configs: head.configs, where, sub, args: words.slice(head.at + 1), fromXargs }
 }
 
-/** The directory after a `cd`, or null when the command text does not say where it goes. */
-function cdTarget(words: readonly string[], cwd: string | null): string | null {
-  const target = words[1]
-  if (cwd === null || target === undefined || words.length > 2) return null
-  if (target === '-' || target.startsWith('~') || target.includes('$')) return null
-  return joinPath(cwd, target)
-}
-
-/** The directory after a segment: a `cd` moves it, and a subshell's end brings back the one it started in. */
-function cwdAfter(words: readonly string[], cwd: string | null, outer: (string | null)[]): string | null {
-  if (words[0] === 'cd') return cdTarget(words, cwd)
+/** The directory after a segment: a `cd` moves it (home when it names none), and a subshell's end brings back the one it started in. */
+function cwdAfter(words: readonly string[], cwd: string | null, outer: (string | null)[], home: string | undefined): string | null {
+  if (words[0] === 'cd') return words.length > 2 ? null : dirAfter(cwd, words[1] ?? '~', home)
   if (!isParen(words)) return cwd
   if (words[0] === '(') {
     outer.push(cwd)
@@ -228,14 +237,14 @@ function cwdAfter(words: readonly string[], cwd: string | null, outer: (string |
   return back === undefined ? cwd : back
 }
 
-/** The git calls of a command in the order they run, each with the directory it runs in. */
-export function gitCalls(command: string): GitCall[] {
+/** The git calls of a command in the order they run, each with the directory it runs in; `home` resolves `~`. */
+export function gitCalls(command: string, home?: string): GitCall[] {
   const calls: GitCall[] = []
   const outer: (string | null)[] = []
   let cwd: string | null = ''
   for (const words of segmentsOf(command)) {
-    cwd = cwdAfter(words, cwd, outer)
-    const call = gitCall(words, cwd)
+    cwd = cwdAfter(words, cwd, outer, home)
+    const call = gitCall(words, cwd, home)
     if (call !== undefined) calls.push(call)
   }
   return calls

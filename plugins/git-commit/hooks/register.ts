@@ -323,7 +323,7 @@ async function dropTemps($: EngineInterface, run: Run): Promise<void> {
 
 /** Every rule of the skill a Bash command breaks, call by call, in the order the calls run. */
 async function judge($: EngineInterface, state: State, command: string, loop: string): Promise<Finding[]> {
-  const calls = gitCalls(command)
+  const calls = gitCalls(command, await $.env.get('HOME'))
   if (!calls.some(c => RULED.has(c.sub))) return []
   const run: Run = { loop, start: await $.session.cwd(), heredocs: heredocsOf(command), used: new Set(), hasCommit: calls.some(c => c.sub === 'commit'), scratches: new Map(), temps: [], replayFailed: false }
   try {

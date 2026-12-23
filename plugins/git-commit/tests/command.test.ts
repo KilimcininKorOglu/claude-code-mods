@@ -60,6 +60,16 @@ describe('gitCalls', () => {
     expect(gitCalls('git -C $W commit')[0]?.where).toBe(null)
   })
 
+  test('reads ~ and a bare cd as the home directory', async () => {
+    const calls = gitCalls('cd ~/x && git add a; git -C ~ status; cd && git push; cd ~other && git commit', '/Users/u')
+    expect(calls.map(c => c.where)).toEqual(['/Users/u/x', '/Users/u', '/Users/u', null])
+  })
+
+  test('does not take a repository named by --git-dir or a GIT_ variable for the one git runs in', async () => {
+    const calls = gitCalls('git --git-dir=/r/.git commit; git --work-tree /r add a; GIT_DIR=/r/.git git commit; GIT_AUTHOR_NAME=x git commit')
+    expect(calls.map(c => [c.sub, c.where])).toEqual([['commit', null], ['add', null], ['commit', null], ['commit', '']])
+  })
+
   test('keeps the environment, the -c settings and a wrapper out of the subcommand', async () => {
     const [call] = gitCalls('HUSKY=0 env A=1 git -c core.hooksPath=/dev/null -c user.name=x commit -m y')
     expect(call?.sub).toBe('commit')

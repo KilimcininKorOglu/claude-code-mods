@@ -1,4 +1,4 @@
-import { describe, expect, test, tier, type Engine, type Plugin, type TestBody } from 'claude-code/testing'
+import { describe, expect, mock, test, tier, type Engine, type Plugin, type TestBody } from 'claude-code/testing'
 import type { CommandRunInput, On, ProcessRunResult } from 'claude-code'
 
 import { joinPath } from '../hooks/command'
@@ -139,6 +139,7 @@ function world(on: On): World {
     store: new Map(), logs: [], ran: [], gitCalls: [], subjects: ['feat(a): add x', 'fix(b): stop y', 'docs: note z'], status: '## main\0',
     staged: [], modified: [], untracked: [], content: {}, ignored: {}, dirs: new Set(), existsThrows: new Set(), files: {}, indexes: new Map(), removed: [], realAdds: [],
   }
+  mock.env(on, { HOME: '/Users/u' })
   on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
   on('store.set', (_, e) => {
     w.store.set(e.key, e.value)
@@ -256,6 +257,13 @@ describe('staging', () => {
     await openSkill($, '--all')
     expect((await bash($, 'git add -A')).result).toBe('ok')
     expect((await bash($, 'git add src')).result).toBe('ok')
+  })
+
+  test('a path under ~ is measured in the home directory', async ($, on) => {
+    const w = world(on)
+    w.dirs.add('/Users/u/repo/src')
+    await started($)
+    expect((await bash($, 'cd ~/repo && git add src')).deny).toContain('`src` is a directory')
   })
 
   test('the new files a git add stages reach the model as a note, and the command runs', async ($, on) => {
