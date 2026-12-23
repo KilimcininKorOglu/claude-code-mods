@@ -22,7 +22,7 @@ const GIT_COMMAND = /\bgit\b/
  * What the hooks share: the repository the session started in, the session id, its transcript, the token totals, the main
  * loop's last effort setting and the effort that request went out with, the engine's version, the last git state, and the last line each failing step wrote.
  */
-type State = { root: string; sid: string; path: string; split: Split; seeding: boolean; effort: Effort; sent?: Effort; last?: Split; version: string; git?: GitState; lastErrors: Map<string, string>; others?: OtherSession[]; follow: Map<string, Follow>; following?: Promise<void>; logged?: string; started?: boolean; drawing: boolean; redrawAsked: boolean; screensDue: number; gen: number }
+type State = { root: string; sid: string; path: string; split: Split; seeding: boolean; effort: Effort; sent?: Effort; last?: Split; version: string; git?: GitState; lastErrors: Map<string, string>; others?: OtherSession[]; follow: Map<string, Follow>; following?: Promise<void>; logged?: string; started?: boolean; drawing: boolean; redrawAsked: boolean; screensDue: number; gen: number; begun: number }
 
 /** A transcript and its size when the reading began. */
 type Transcript = { path: string; size: number }
@@ -64,12 +64,12 @@ async function logOnce($: EngineInterface, state: State, step: string, text: str
 
 /** Starts following each transcript at the size it has now; one that appears later is read whole. */
 function startFollow(state: State, files: readonly Transcript[]): void {
-  state.follow = new Map(files.map(f => [f.path, { offset: f.size, scan: usageScannerOf() }]))
+  state.follow = new Map(files.map(f => [f.path, { offset: f.size, scan: usageScannerOf(state.begun) }]))
 }
 
 /** Reads what one transcript gained since the last read; a line still being written waits for the rest. */
 async function followOne($: EngineInterface, state: State, f: Transcript): Promise<void> {
-  const cur = state.follow.get(f.path) ?? { offset: 0, scan: usageScannerOf() }
+  const cur = state.follow.get(f.path) ?? { offset: 0, scan: usageScannerOf(state.begun) }
   state.follow.set(f.path, cur)
   while (cur.offset < f.size) {
     const length = Math.min(PIECE_BYTES, f.size - cur.offset)
@@ -179,15 +179,18 @@ async function seedTotals($: EngineInterface, state: State, files: readonly Tran
 }
 
 /**
- * The totals this session kept, or a reading of its transcripts started for a session with none. The
+ * The totals this session kept, or a reading of its transcripts started for a session with none. A fork
+ * starts from zero, as its cost does, because the responses its transcript begins with are its parent's. The
  * sizes are read now, so a request that ends after this point is counted once, by `turn.step`.
  */
-async function startTotals($: EngineInterface, state: State): Promise<void> {
+async function startTotals($: EngineInterface, state: State, isFork: boolean): Promise<void> {
   // A new conversation is not mid-seed until the reading below starts, so a switch to a kept id or a throw
   // leaves seeding off and the per-request keepTotals running.
   state.seeding = false
-  const kept = storedSplits(await $.store.get(TOTALS_KEY))[state.sid]
+  const kept = isFork ? NO_SPLIT : storedSplits(await $.store.get(TOTALS_KEY))[state.sid]
   state.split = kept ?? NO_SPLIT
+  // Kept at once, so a reload before the fork's first request does not read its parent's responses.
+  if (isFork) await keepTotals($, state)
   try {
     const files = await transcriptsOf($, state)
     startFollow(state, files)
@@ -209,13 +212,14 @@ async function startTotals($: EngineInterface, state: State): Promise<void> {
  * conversation state, so a refresh re-reads them. A reload's second start names the same id and changes
  * nothing.
  */
-async function beginConversation($: EngineInterface, state: State, sid: string, path: string): Promise<void> {
+async function beginConversation($: EngineInterface, state: State, sid: string, path: string, isFork: boolean): Promise<void> {
   if (state.sid === sid) return
   // Keep the old conversation's totals only when there is one and they are whole; a switch mid-seed would
   // store a partial count its own timer then drops on the generation check, leaving the id stuck with it.
   if (state.sid !== '' && !state.seeding) await keepTotals($, state)
   state.sid = sid
   state.path = path
+  state.begun = await $.clock.now()
   state.gen += 1
   state.last = undefined
   state.sent = undefined
@@ -223,7 +227,7 @@ async function beginConversation($: EngineInterface, state: State, sid: string, 
   state.logged = undefined
   state.lastErrors.clear()
   // startTotals sets split, seeding and the follow map for the new id.
-  await startTotals($, state)
+  await startTotals($, state, isFork)
 }
 
 /**
@@ -422,7 +426,7 @@ async function commandText($: EngineInterface, state: State): Promise<string> {
 }
 
 export const register: Register = on => {
-  const state: State = { root: '', sid: '', path: '', split: NO_SPLIT, seeding: false, effort: undefined, version: '', follow: new Map(), lastErrors: new Map(), drawing: false, redrawAsked: false, screensDue: 0, gen: 0 }
+  const state: State = { root: '', sid: '', path: '', split: NO_SPLIT, seeding: false, effort: undefined, version: '', follow: new Map(), lastErrors: new Map(), drawing: false, redrawAsked: false, screensDue: 0, gen: 0, begun: 0 }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
@@ -430,7 +434,7 @@ export const register: Register = on => {
     state.version = (await $.session.version()).version
     // A reload runs session.start again; beginConversation seeds only for a new id, so a reload of the
     // same conversation keeps the totals it holds and reads no transcript again.
-    await beginConversation($, state, await $.session.id(), (await $.session.info()).transcriptPath)
+    await beginConversation($, state, await $.session.id(), (await $.session.info()).transcriptPath, false)
     // The command and the timer are re-declared each start, as the other state mods do, so a reload that
     // dropped them restores them; `started` lets classic.SessionStart seed only after this ran.
     state.started = true
@@ -452,7 +456,7 @@ export const register: Register = on => {
       state.screensDue -= 1
       void draw($, state)
     })
-    await beginConversation($, state, e.session_id, e.transcript_path)
+    await beginConversation($, state, e.session_id, e.transcript_path, e.source === 'fork')
     return r
   })
 

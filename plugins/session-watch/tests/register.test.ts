@@ -82,6 +82,9 @@ function listOf(w: World, dir: string) {
   return [...kinds].map(([name, kind]) => ({ name, kind, size: 0, mtimeMs: 1, isLink: false }))
 }
 
+/** A transcript row with the time it was written. */
+const written = (row: string, ms: number): string => `${JSON.stringify({ ...(JSON.parse(row) as object), timestamp: new Date(ms).toISOString() })}\n`
+
 /** A file's text, or the range of it that was asked for; a file that is gone, or what `tailFail` gained, cannot be read. */
 function readOf(w: World, e: { path: string; offset?: number; length?: number }) {
   const { path, offset = 0, length = Infinity } = e
@@ -589,6 +592,29 @@ describe('session-watch', () => {
     await asked($, w)
     expect(failures(w)).toEqual(['the token totals were not kept: no implementation for store.set'])
     expect((await $.command.run(run)).text?.split('\n')[1]).toContain('I 2k')
+  })
+
+  test('a /branch counts from zero, as its cost does, without the responses its transcript begins with', async ($, on) => {
+    const w = world(on)
+    await started($, w)
+    const copied = written(response('msg_1', 100, 200, 30), T0 - 60_000)
+    w.files.set(`${DIR}/s-new.jsonl`, copied)
+    await $.classic.SessionStart(begins('fork', 's-new'))
+    await w.clock.advance(1000)
+    expect(w.store.totals).toMatchObject({ 's-new': { input: 0, output: 0, thinking: 0 } })
+    await asked($, w)
+    w.files.set(`${DIR}/s-new.jsonl`, copied + written(response('msg_2', 1000, 500, 12), T0 + 2000))
+    await ended($, w)
+    expect(w.store.totals).toMatchObject({ 's-new': { input: 1000, output: 500, thinking: 12 } })
+  })
+
+  test('a --fork-session start, whose transcript is written at its first request, counts no thinking of its parent', async ($, on) => {
+    const w = world(on)
+    await started($, w)
+    await asked($, w)
+    w.files.set(MAIN, written(response('msg_1', 100, 200, 30), T0 - 60_000) + written(response('msg_2', 1000, 500, 12), T0 + 2000))
+    await ended($, w)
+    expect(w.store.totals).toMatchObject({ [SID]: { input: 1000, output: 500, thinking: 12 } })
   })
 
   test('a /branch writes its first line once the new transcript is on the screen, not into the one it replaces', async ($, on) => {
