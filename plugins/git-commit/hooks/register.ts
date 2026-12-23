@@ -2,7 +2,7 @@ import type {} from '../types/sidebar'
 import type { EngineInterface, ProcessRunResult, Register, ToolCallResult } from 'claude-code'
 import { gitCalls, heredocsOf, joinPath, writesFile, type GitCall, type Heredoc } from './command'
 import { parseStatus, readNumstat, stateBlock } from './context'
-import { note, type Finding } from './finding'
+import { deny, note, type Finding } from './finding'
 import { addArgs, checkoutKind, commitArgs, indexChange, isBranchChange, isConfigWrite, isDryCommit, isInteractiveRebase, pushArgs, withHead, type Parsed } from './gitargs'
 import { messageFindings, messageOf, styleOf } from './message'
 import { addFlagFindings, argumentsOf, blanketFinding, blanketReason, branchFindings, commitFlagFindings, configFindings, denyText, hookSkipFindings, ignoreHits, ignoredFindings, logText, noteText, optionsOf, pathspecFindings, pushFindings, rebaseFindings, secretLineFindings, secretNameFindings, sizeFindings, SKILL, spreadFindings, typedSkill, untrackedFindings } from './rules'
@@ -405,6 +405,17 @@ async function onBash($: EngineInterface, state: State, command: string, loop: s
   return { ...r, context: [...(r.context ?? []), noteText(findings)] }
 }
 
+/**
+ * A gate that failed before the command ran. The engine would skip it and run the command unchecked, so in
+ * the `deny` mode a git call the mod rules on stops here; any other command runs.
+ */
+async function gateFailed($: EngineInterface, state: State, command: string, error: unknown, run: () => Promise<ToolCallResult>): Promise<ToolCallResult> {
+  if (!state.enabled || state.mode === 'note' || !gitCalls(command).some(c => RULED.has(c.sub))) return run()
+  const failed = [deny('check failed', `The mod could not check this command (${String(error)}), so it did not run. Run it again; when it stops again, tell the user.`)]
+  await toPerson($, failed, true)
+  return { deny: denyText(failed) }
+}
+
 /** The repository state appended to the skill's text; undefined outside a repository. */
 async function repoBlock($: EngineInterface, options: ReadonlySet<string>): Promise<string | undefined> {
   const top = await topOf($, await $.session.cwd())
@@ -485,6 +496,8 @@ export const register: Register = on => {
   on('attribution.text', { kind: 'commit' }, async (_, e, next) => (state.enabled ? { text: '' } : next(e)))
 
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => onBash($, state, e.command, e.agentId ?? MAIN, () => next(e)))
+    // A failure after the command ran keeps its result.
+    .catch(($, e, next) => (next.called ? next(e) : gateFailed($, state, e.command, next.error, () => next(e))))
 
   on('turn.complete', async (_, e, next) => {
     const r = await next(e)

@@ -49,6 +49,7 @@ type World = {
   realAdds: string[][]
   noprefix: boolean
   cutPatch: boolean
+  storeThrows: boolean
 }
 
 type Git = { args: string[]; cwd: string; index?: string; stdin: string }
@@ -158,10 +159,13 @@ function hostAnswer(w: World, argv: readonly string[]): Answer {
 function world(on: On): World {
   const w: World = {
     store: new Map(), logs: [], ran: [], gitCalls: [], subjects: ['feat(a): add x', 'fix(b): stop y', 'docs: note z'], status: '## main\0',
-    staged: [], modified: [], untracked: [], content: {}, ignored: {}, dirs: new Set(), existsThrows: new Set(), files: {}, indexes: new Map(), trees: new Map(), removed: [], realAdds: [], noprefix: false, cutPatch: false,
+    staged: [], modified: [], untracked: [], content: {}, ignored: {}, dirs: new Set(), existsThrows: new Set(), files: {}, indexes: new Map(), trees: new Map(), removed: [], realAdds: [], noprefix: false, cutPatch: false, storeThrows: false,
   }
   mock.env(on, { HOME: '/Users/u' })
-  on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
+  on('store.get', (_, e) => {
+    if (w.storeThrows) throw new Error('refused')
+    return { value: w.store.get(e.key) }
+  })
   on('store.set', (_, e) => {
     w.store.set(e.key, e.value)
     return { value: undefined }
@@ -539,6 +543,21 @@ describe('mode, settings and the other channels', () => {
     expect(r.result).toBe('ok')
     expect(r.context?.[0]).toContain('this command broke the git-commit:commit skill (the mode is note, so it ran)')
     expect(w.logs).toEqual(['noted: skill not opened'])
+  })
+
+  test('a check that fails stops the calls the mod rules on, and runs every other command', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await openSkill($)
+    w.storeThrows = true
+    expect((await bash($, COMMIT)).deny).toContain('The mod could not check this command')
+    expect(w.logs).toEqual(['stopped: check failed'])
+    expect((await bash($, 'git status')).result).toBe('ok')
+    expect(w.ran).toEqual(['git status'])
+    w.storeThrows = false
+    await $.command.run(run('mode note'))
+    w.storeThrows = true
+    expect((await bash($, COMMIT)).result).toBe('ok')
   })
 
   test('the command shows and sets the state', async ($, on) => {
