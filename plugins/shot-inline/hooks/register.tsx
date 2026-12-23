@@ -192,7 +192,7 @@ export const register: Register = on => {
     await readSettings($, state)
     // The start directory: a reload after a Bash cd starts the session in the shell's directory.
     state.root = await $.session.root()
-    state.graphics = hasGraphics((await $.env.get('TERM')) ?? '', (await $.env.get('TERM_PROGRAM')) ?? '', (await $.env.get('KITTY_WINDOW_ID')) ?? '')
+    state.graphics = hasGraphics((await $.env.get('TERM')) ?? '')
     return r
   })
 

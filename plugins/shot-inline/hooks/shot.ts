@@ -111,12 +111,12 @@ function hash(text: string): string {
   return h.toString(16).padStart(8, '0')
 }
 
-/** The terminal draws a picture only with the kitty graphics protocol (kitty, Ghostty). */
-export function hasGraphics(term: string, termProgram: string, kittyWindow: string): boolean {
-  if (kittyWindow !== '') return true
-  const name = `${term} ${termProgram}`.toLowerCase()
-  return name.includes('kitty') || name.includes('ghostty')
-}
+/**
+ * Whether Claude Code draws pixels here with the kitty graphics protocol. It does so under these two names
+ * in TERM only (measured): KITTY_WINDOW_ID and TERM_PROGRAM change nothing, and both leak into tmux and
+ * into an editor started from such a terminal, where only the picture's path would be drawn.
+ */
+export const hasGraphics = (term: string): boolean => term === 'xterm-kitty' || term === 'xterm-ghostty'
 
 /** Upper half block: the cell's top pixel is its foreground, its bottom pixel its background. */
 const UPPER_HALF = 0x2580

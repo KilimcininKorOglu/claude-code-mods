@@ -73,12 +73,9 @@ describe('shot', () => {
   })
 
   test('names the terminals that draw a picture themselves', async () => {
-    expect(hasGraphics('xterm-kitty', '', '')).toBe(true)
-    expect(hasGraphics('xterm-256color', 'ghostty', '')).toBe(true)
-    expect(hasGraphics('xterm-256color', '', '3')).toBe(true)
-    for (const [term, program] of [['xterm-256color', 'vscode'], ['xterm-256color', 'Apple_Terminal'], ['xterm-256color', 'iTerm.app'], ['screen', '']]) {
-      expect(hasGraphics(term ?? '', program ?? '', ''), `${term} ${program}`).toBe(false)
-    }
+    expect(hasGraphics('xterm-kitty')).toBe(true)
+    expect(hasGraphics('xterm-ghostty')).toBe(true)
+    for (const term of ['xterm-256color', 'tmux-256color', 'screen', '']) expect(hasGraphics(term), term).toBe(false)
   })
 
   test('reads a BMP header and reads a pixel from its rows', async () => {

@@ -61,7 +61,9 @@ function world(on: On, graphics = true): World {
   // The directory the session started in, which a Bash cd does not move.
   on('session.root', () => ({ value: ROOT }))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
-  on('env.get', (_, e) => ({ value: e.name === 'TMPDIR' ? '/tmp/t/' : (e.name === 'KITTY_WINDOW_ID' && graphics ? '3' : '') }))
+  // KITTY_WINDOW_ID is set in both: it leaks into tmux and into an editor started from kitty.
+  const env: Record<string, string> = { TMPDIR: '/tmp/t/', KITTY_WINDOW_ID: '3', TERM: graphics ? 'xterm-kitty' : 'xterm-256color' }
+  on('env.get', (_, e) => ({ value: env[e.name] }))
   on('fs.exists', (_, e) => ({ value: w.files.has(e.path) }))
   on('fs.stat', (_, e) => ({ value: { kind: 'file' as const, size: w.files.get(e.path)?.size ?? 0, mtimeMs: 7, isLink: false } }))
   on('fs.read', (_, e) => {
