@@ -32,6 +32,15 @@ describe('env reads', () => {
     for (const line of reads) expect(lineReads(line), line).toEqual(['KEY'])
   })
 
+  // A comment runs nothing. ECMAScript's `#field` and a pointer write in Go or Rust start a line of code.
+  test('a comment line reads nothing, and a line of code that starts like one does', () => {
+    const comments = ['// const k = process.env.KEY', '  * Set process.env.KEY first.', '/** process.env.KEY */', "# KEY = os.getenv('KEY')", "\t## os.getenv('KEY')"]
+    for (const line of comments) expect(lineReads(line), line).toEqual([])
+    const code = ['  #key = process.env.KEY', '*key = os.Getenv("KEY")', 'const k = process.env.KEY // the key', "url = 'http://a' + process.env.KEY"]
+    for (const line of code) expect(lineReads(line), line).toEqual(['KEY'])
+    expect(lineReads("# os.getenv('GONE')\nkey = os.getenv('KEY')\n")).toEqual(['KEY'])
+  })
+
   test('reads every language form and skips system and request names', () => {
     const lines = [
       'const a = process.env.STRIPE_KEY; const b = process.env["DB_URL"]; import.meta.env.VITE_API',

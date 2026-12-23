@@ -366,9 +366,16 @@ function namesRead(text: string, re: RegExp): string[] {
   return [...text.matchAll(re)].filter(m => !isWrite(text, m)).map(m => m[1] ?? '')
 }
 
-/** The variables one line reads. */
-export function lineReads(text: string): string[] {
-  if (!MAY_READ.test(text)) return []
+/**
+ * A line that is a comment as a whole: `//`, a doc comment's lines, or `#` with a blank, `!` or `#` after it, because
+ * `#key = ...` is a private field and `*p = ...` sets through a pointer.
+ */
+const COMMENT_LINE = /^[ \t]*(?:\/\/|\/\*\*|\*[ \t/]|#[ \t!#]).*$/gm
+
+/** The variables the text reads; a comment line reads none. */
+export function lineReads(line: string): string[] {
+  if (!MAY_READ.test(line)) return []
+  const text = line.replace(COMMENT_LINE, '')
   const names = READS.flatMap(re => namesRead(text, re))
   const server = namesRead(text, SERVER_READ).filter(n => !SERVER_VALUE.test(n))
   return [...names, ...server].filter(n => n !== '' && !SYSTEM.has(n))
