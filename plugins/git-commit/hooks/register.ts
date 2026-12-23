@@ -62,9 +62,12 @@ async function readSettings($: EngineInterface, state: State): Promise<void> {
   state.mode = (await $.store.get(MODE_KEY)) === 'note' ? 'note' : 'deny'
 }
 
-/** Runs git in the C locale, with the index `index` names; undefined when git did not start or timed out. */
+/**
+ * Runs git in the C locale, with the index `index` names; undefined when git did not start or timed out. No
+ * optional lock: `git status` would else lock and rewrite the real index under a git command that runs beside it.
+ */
 async function git($: EngineInterface, args: readonly string[], cwd: string, index?: string, stdin?: string): Promise<ProcessRunResult | undefined> {
-  const env: Record<string, string> = index === undefined ? { LC_ALL: 'C' } : { LC_ALL: 'C', GIT_INDEX_FILE: index }
+  const env: Record<string, string> = { LC_ALL: 'C', GIT_OPTIONAL_LOCKS: '0', ...(index === undefined ? {} : { GIT_INDEX_FILE: index }) }
   try {
     return await $.process.run(['git', ...args], { cwd, env, ...(stdin === undefined ? {} : { stdin }) })
   } catch {

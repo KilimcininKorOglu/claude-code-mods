@@ -26,13 +26,14 @@ const AWS = 'AKIA' + 'ABCDEFGHIJKLMNOP'
  * A repository in memory. `staged` is the real index; `indexes` holds each temporary index file by path,
  * and `trees` each tree written from one, as the paths that differ from HEAD;
  * `content` is the added lines per path; `realAdds` records a `git add` that ran without a temporary index,
- * which the mod must never run.
+ * which the mod must never run, and `locking` a git call that may lock the real index.
  */
 type World = {
   store: Map<string, unknown>
   logs: string[]
   ran: string[]
   gitCalls: string[][]
+  locking: string[][]
   subjects: string[]
   status: string
   staged: string[]
@@ -151,6 +152,11 @@ function gitAnswer(w: World, g: Git): Answer {
   return answer === undefined ? ok() : answer(w, { ...g, args: g.args.slice(at) })
 }
 
+function recordGit(w: World, argv: readonly string[], env: Record<string, string | null> | undefined): void {
+  w.gitCalls.push([...argv])
+  if (env?.GIT_OPTIONAL_LOCKS !== '0') w.locking.push([...argv])
+}
+
 function hostAnswer(w: World, argv: readonly string[]): Answer {
   if (argv[0] === 'cp') w.indexes.set(argv[2] ?? '', new Set(w.staged))
   if (argv[0] === 'rm') w.removed.push(...argv.slice(2))
@@ -159,7 +165,7 @@ function hostAnswer(w: World, argv: readonly string[]): Answer {
 
 function world(on: On): World {
   const w: World = {
-    store: new Map(), logs: [], ran: [], gitCalls: [], subjects: ['feat(a): add x', 'fix(b): stop y', 'docs: note z'], status: '## main\0',
+    store: new Map(), logs: [], ran: [], gitCalls: [], locking: [], subjects: ['feat(a): add x', 'fix(b): stop y', 'docs: note z'], status: '## main\0',
     staged: [], modified: [], untracked: [], content: {}, ignored: {}, dirs: new Set(), existsThrows: new Set(), files: {}, indexes: new Map(), trees: new Map(), removed: [], realAdds: [], noprefix: false, cutPatch: false, storeThrows: false, offDuringRun: false,
   }
   mock.env(on, { HOME: '/Users/u' })
@@ -190,7 +196,7 @@ function world(on: On): World {
   })
   on('process.run', (_, e) => {
     if (e.argv[0] !== 'git') return { value: hostAnswer(w, e.argv) }
-    w.gitCalls.push([...e.argv])
+    recordGit(w, e.argv, e.init?.env)
     const g: Git = { args: e.argv.slice(1), cwd: e.init?.cwd ?? ROOT, index: e.init?.env?.GIT_INDEX_FILE, stdin: e.init?.stdin ?? '' }
     return { value: gitAnswer(w, g) }
   })
@@ -618,6 +624,7 @@ describe('mode, settings and the other channels', () => {
     expect(r.text).toContain('Options this skill was opened with: --push')
     expect(r.text).toContain('  fix(b): stop y')
     expect(r.text).toContain('staged .env is a file name that holds credentials')
+    expect(w.locking).toEqual([])
   })
 
   test('a mod turned off in another window writes no note after the command, and adds no state to the skill', async ($, on) => {
