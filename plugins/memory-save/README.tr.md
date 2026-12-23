@@ -107,10 +107,12 @@ Sonucu template'e uymayan bir kayıt hiçbir zaman yazılmaz.
 - Hiçbir yeni madde 600 karakterden uzun değildir. Maddesi daha uzun olan bir `add` ya da `replace` tek başına reddedilir: diğer op'lar yazılır, durum reddedileni sayar (`+1 1 refused`), olay satırı onu adlandırır ve sonraki kayıt fork'tan böyle bir maddeyi bölmesini ya da ayrıntısını bir topic dosyasına taşımasını ister.
 - Fork çalışırken `MEMORY.md` değişmedi.
 
-İki durumda hiçbir şey yazılmaz ve kaydın durumu bir hata gösterir:
+Devam edemeyen bir kaydın durumu bir hata gösterir:
 
 - Fork okunacak bir metin döndürmedi: status ve türüyle bir API hatası, metin içermeyen bir cevap ya da kesilen bir çağrı.
 - Fork çalışırken `MEMORY.md` değişti.
+- Git cevap vermedi.
+- Bir dosya okunamadı ya da yazılamadı.
 
 Cevaptaki JSON object'i, son `}` işaretinden geriye doğru, adlandırılmış alanlardan oluşan bir object açan ve parse edilebilen ilk `{` işaretine kadar okunur. JSON'dan önce bir cümle yazan bir cevap da okunur. Cümlesi kendi süslü parantezlerini içeren bir cevap da okunur, örneğin bir `{ tool: 'Edit' }` matcher'ı.
 
@@ -163,7 +165,7 @@ Reach L2: mod dosya yazar, git çalıştırır ve Claude'a bir fork mesajı gön
 - Her kayıt bir fork gerektirir: transcript cache read olarak, mevcut dosya ve kurallar input olarak, cevap output olarak sayılır.
 - Başarısız bir kayıt yeniden denenmez. Bir sonraki turn yeniden kaydeder.
 - Bir fork metin olmadan dönebilir: bir API hatasında ya da bir abort ile kesildiğinde. Bu durumda durum satırı nedeni gösterir.
-- `claude -p` ile çalışan bir komut memory'yi yükler ama hiçbir şey kaydetmez, çünkü fork başlamadan biter.
+- `claude -p` ile çalışan tek prompt'luk bir komut memory'yi yükler ama hiçbir şey kaydetmez, çünkü fork başlamadan biter.
 - Bir turn sürerken gönderdiğiniz bir prompt fazladan bir kayda neden olabilir. Mod, prompt'un o turn'e mi katıldığını yoksa kendi turn'ünü mü başlattığını göremez.
 - Memory sadece projenin adıyla bulunur. Aynı adı taşıyan iki repository tek bir memory'yi paylaşır.
 - `## ` ile başlayan bir satır, bir kod bloğunun içinde de section olarak okunur.

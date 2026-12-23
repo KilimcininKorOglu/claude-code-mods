@@ -80,7 +80,7 @@ A save whose result is not in the template is never written.
 - No new bullet is longer than 600 characters. An `add` or `replace` whose bullet is longer is refused alone: the other ops are written, the state counts it (`+1 1 refused`), the event line names it, and the next save tells the fork to split such a bullet or move its detail to a topic file.
 - `MEMORY.md` did not change while the fork ran.
 
-Two cases are left that write nothing and show an error as the state: the fork gave no text to read (an API error with its status and kind, a reply with no text, or a cut call), and `MEMORY.md` changed while the fork ran.
+A save that cannot go on shows an error as the state: the fork gave no text to read (an API error with its status and kind, a reply with no text, or a cut call), `MEMORY.md` changed while the fork ran, git gave no answer, or a file could not be read or written.
 
 The reply's JSON object is read from the last `}` back to the first `{` that opens an object of named fields and parses. A reply that writes a sentence before the JSON is still read, also one whose sentence holds braces of its own, for example a `{ tool: 'Edit' }` matcher.
 
@@ -133,7 +133,7 @@ Reach L2, writes files, runs git and drives Claude.
 - Every save costs one fork: the transcript as cache reads, the current file and the rules as input, and the answer as output.
 - A save that fails is not retried. The next turn saves again.
 - A fork can come back without text: on an API error, or cut by an abort. The state then names the reason.
-- A `claude -p` run loads the memory but saves nothing, because it ends before the fork can start.
+- A `claude -p` run with one prompt loads the memory but saves nothing, because it ends before the fork can start.
 - A prompt you send while a turn still runs can cost one spare save, because the mod cannot see whether it joined that turn or starts its own.
 - The memory is found by the project's name alone. Two repositories with one name share one memory.
 - A line that starts with `## ` is read as a section, also inside a code block.
