@@ -311,8 +311,9 @@ export function changedFiles(nameStatus: string): string[] {
   }).filter(p => p !== '')
 }
 
+/** Whether the file is a manifest: a name of the table's own, not one every object holds (`constructor`). */
 export function isManifest(path: string): boolean {
-  return baseName(path) in LOCKS
+  return Object.hasOwn(LOCKS, baseName(path))
 }
 
 /** The lockfile paths a manifest may use, nearest directory first up to the repository root (a workspace keeps one at the root). */

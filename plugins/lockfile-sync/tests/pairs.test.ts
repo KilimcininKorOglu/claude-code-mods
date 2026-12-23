@@ -182,8 +182,11 @@ describe('commits', () => {
 describe('pairs', () => {
   test('lists added and modified files, not deleted ones', () => {
     expect(changedFiles('M\tpackage.json\nA\tapps/web/package.json\nD\tgo.mod\n')).toEqual(['package.json', 'apps/web/package.json'])
+  })
+
+  test('a manifest is known by its file name, and a name every object holds is none', () => {
     expect(isManifest('apps/web/package.json')).toBe(true)
-    expect(isManifest('package-lock.json')).toBe(false)
+    for (const path of ['package-lock.json', 'constructor', 'src/toString', '__proto__']) expect(isManifest(path), path).toBe(false)
   })
 
   test('looks for the lockfile from the manifest directory up to the root', () => {
