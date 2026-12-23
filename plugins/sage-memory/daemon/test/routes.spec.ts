@@ -227,6 +227,10 @@ describe('what a request is refused for', () => {
       assert.deepEqual([other.status, other.error], [403, `${memory.id} is a session memory of another session, so this session cannot change it`])
       assert.equal((await d.value<UpdateResult>('/memory/update', { project: d.alpha, id: memory.id, patch: { importance: 0.9 }, sessionId: 's1' })).memory.importance, 0.9)
       assert.equal((await d.value<UpdateResult>('/memory/update', { project: d.alpha, id: memory.id, patch: { importance: 0.7 } })).memory.importance, 0.7)
+      const deleted = await d.ask('/memory/delete', { project: d.alpha, id: memory.id, force: true, sessionId: 's2' })
+      assert.deepEqual([deleted.status, deleted.error], [403, `${memory.id} is a session memory of another session, so this session cannot change it`])
+      assert.equal((await d.value<Memory>('/memory/get', { project: d.alpha, id: memory.id })).status, 'active', 'the refused delete left it')
+      assert.deepEqual(await d.value('/memory/delete', { project: d.alpha, id: memory.id, force: true }), { deleted: true })
     }))
 
   test('a delete needs force, and a deleted memory refuses a patch with 409 until it is recovered', () =>

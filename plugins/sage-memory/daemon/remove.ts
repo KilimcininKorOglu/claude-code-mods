@@ -1,7 +1,7 @@
 import type { Memory, Scope } from '../hooks/shared/model.ts'
 import { conflict, refused } from './errors.ts'
 import { clearReferences, dropEdges, edgeCount } from './graph.ts'
-import { mustRead, type Op } from './op.ts'
+import { checkOwner, mustRead, type Op } from './op.ts'
 import { audit, selectMemories, writeMemory } from './rows.ts'
 
 /**
@@ -47,6 +47,7 @@ export type DeleteRequest = DeleteGrant & { id: string; reason: string; neverRem
 export function deleteMemory(op: Op, request: DeleteRequest): boolean {
   const memory = mustRead(op, request.id)
   if (memory.status === 'deleted') return false
+  checkOwner(memory, request.sessionId)
   checkGrant(memory, request)
   const removedEdges = tombstone(op, memory, request.neverRemind === true)
   const detail = { reason: request.reason, force: request.force === true, removedEdges, contextPolicy: request.neverRemind === true ? 'never' : memory.contextPolicy }
