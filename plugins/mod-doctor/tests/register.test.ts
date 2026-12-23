@@ -299,6 +299,8 @@ describe('mod-doctor', () => {
     const w = world(on, RECORD)
     await started($)
     expect((await $.command.run(run('marketplace a b'))).text).toContain('marketplace expects a name')
+    // A mistyped word is not read as the word and a name.
+    expect((await $.command.run(run('marketplaces'))).text).toContain('expects nothing (the status), on, off or marketplace')
     expect(w.store.get('marketplace')).toBe(undefined)
     await $.command.run(run('marketplace nobody-mods'))
     expect((await $.command.run(run(''))).text).toBe('no installed plugin of nobody-mods was read; the marketplace name may be another one')

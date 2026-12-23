@@ -241,7 +241,7 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
   const arg = args.trim()
   await readSettings($, state)
   if (arg === 'on' || arg === 'off') return setEnabled($, state, arg === 'on')
-  if (arg.startsWith('marketplace')) return setScope($, state, arg.slice(11).trim())
+  if (/^marketplace(\s|$)/.test(arg)) return setScope($, state, arg.slice(11).trim())
   if (arg !== '' && arg !== 'status') return USAGE
   // While off the status answer measures and draws nothing; it names the setting and the scope (rule 1).
   if (!state.enabled) return offStatusText(state.scope)
