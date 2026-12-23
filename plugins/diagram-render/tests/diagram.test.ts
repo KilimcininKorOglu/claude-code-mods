@@ -1,6 +1,6 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 
-import { blockHash, cells, failureLine, mermaidBlocks } from '../hooks/diagram'
+import { blockHash, cells, failureLine, mermaidBlocks, sourcesOf } from '../hooks/diagram'
 
 tier('user')
 
@@ -26,6 +26,13 @@ describe('diagram', () => {
     expect(blockHash('graph TD\n  A-->B')).not.toBe(blockHash('graph TD\n  A-->C'))
     expect(cells({ width: 800, height: 400 }, 100)).toEqual({ columns: 100, rows: 25 })
     expect(cells({ width: 300, height: 900 }, 100)).toEqual({ columns: 20, rows: 30 })
+  })
+
+  test('a reply carries at most 2 MiB of pictures itself and names the file of the rest', async () => {
+    const picture = (file: string, bytes: number) => ({ file, base64: 'A'.repeat(Math.ceil(bytes / 3) * 4), size: { width: 8, height: 8 } })
+    const [big, small, over] = [picture('/t/big.png', 1_500_000), picture('/t/small.png', 300_000), picture('/t/over.png', 2_100_000)]
+    expect(sourcesOf([big, big, small])).toEqual([{ png: big.base64 }, { file: '/t/big.png', format: 'png' }, { png: small.base64 }])
+    expect(sourcesOf([over])).toEqual([{ file: '/t/over.png', format: 'png' }])
   })
 
   test('shows the line of an mmdc failure that names the error', async () => {

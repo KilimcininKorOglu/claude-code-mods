@@ -5,9 +5,9 @@ tier('user')
 
 const u32 = (n: number): number[] => [(n >>> 24) & 0xff, (n >>> 16) & 0xff, (n >>> 8) & 0xff, n & 0xff]
 
-/** The head of a PNG: signature, IHDR length and type, width, height. */
+/** The head of a PNG, as far as the engine reads one: signature and the whole IHDR chunk. */
 const pngHead = (width: number, height: number): string =>
-  btoa(String.fromCharCode(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...u32(13), ...[...'IHDR'].map(c => c.charCodeAt(0)), ...u32(width), ...u32(height), 8, 6, 0, 0, 0))
+  btoa(String.fromCharCode(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...u32(13), ...[...'IHDR'].map(c => c.charCodeAt(0)), ...u32(width), ...u32(height), 8, 6, 0, 0, 0, ...u32(0)))
 
 const run = (args: string): CommandRunInput => ({
   command: 'diagram-render', args, origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 },
@@ -80,6 +80,8 @@ describe('diagram-render', () => {
     expect(image?.props.columns).toBe(80)
     expect(image?.props.rows).toBe(20)
     expect(image?.props.alt).toBe('mermaid diagram 1')
+    // The bytes, not the file's name: across ssh, in tmux and in iTerm2 the terminal cannot open the file.
+    expect(image?.props.source).toEqual({ png: pngHead(800, 400) })
     await $.turn.complete(turn(GOOD))
     await w.clock.settle()
     expect(w.argv).toHaveLength(2)

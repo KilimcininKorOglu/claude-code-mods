@@ -80,6 +80,26 @@ export function pngSize(base64: string): Size | undefined {
   return size.width > 0 && size.height > 0 ? size : undefined
 }
 
+/** The most picture bytes a drawn reply carries itself; the engine refuses a drawing that holds more. */
+export const INLINE_BYTES = 2 * 1024 * 1024
+
+/** A rendered diagram: its file, the file's first INLINE_BYTES + 1 bytes, and its size in pixels. */
+export type Picture = { file: string; base64: string; size: Size }
+
+/**
+ * What each picture of one reply is drawn from: its bytes while they fit, else its file. Only a terminal
+ * on this machine can open a file; the bytes reach iTerm2, tmux and a terminal across ssh too.
+ */
+export function sourcesOf(pictures: readonly Picture[]): ({ png: string } | { file: string; format: 'png' })[] {
+  let left = INLINE_BYTES
+  return pictures.map(p => {
+    const bytes = Math.floor((p.base64.replace(/=+$/, '').length * 3) / 4)
+    if (bytes > left) return { file: p.file, format: 'png' as const }
+    left -= bytes
+    return { png: p.base64 }
+  })
+}
+
 /** The tallest diagram, in rows. */
 export const MAX_ROWS = 30
 

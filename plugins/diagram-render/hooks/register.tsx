@@ -1,5 +1,5 @@
 import type { EngineInterface, ProcessRunResult, Register } from 'claude-code'
-import { blockHash, cells, failureLine, mermaidBlocks, pngSize, type Size } from './diagram'
+import { blockHash, cells, failureLine, INLINE_BYTES, mermaidBlocks, pngSize, sourcesOf, type Picture } from './diagram'
 
 const ENABLED_KEY = 'enabled'
 
@@ -25,7 +25,7 @@ const CHECK_TIMEOUT_MS = 20_000
 type State = {
   enabled: boolean
   wanted: Map<string, string>
-  ready: Map<string, { png: string; size: Size }>
+  ready: Map<string, Picture>
   failed: Set<string>
   busy: boolean
   mmdc?: 'found' | 'missing' | 'without a browser'
@@ -99,16 +99,17 @@ async function workDir($: EngineInterface, state: State): Promise<string> {
  * hands the browser a proxy nobody listens on and no name lookup: a block can name a picture on the web,
  * and its address would carry text of the conversation off the machine.
  */
-async function renderOne($: EngineInterface, state: State, hash: string, source: string): Promise<{ png: string; size: Size }> {
+async function renderOne($: EngineInterface, state: State, hash: string, source: string): Promise<Picture> {
   const dir = await workDir($, state)
   const input = `${dir}/${hash}.mmd`
   const png = `${dir}/${hash}.png`
   await $.fs.write(input, `${source}\n`)
   const r = await runMmdc($, ['-i', input, '-o', png, '-b', 'transparent', '-t', 'dark', '-q', '-p', `${$.plugin.root}/hooks/puppeteer.json`], RENDER_TIMEOUT_MS)
   if (r.exitCode !== 0) throw new Error(failureLine(`${r.stderr}\n${r.stdout}`))
-  const size = pngSize((await $.fs.read(png, { as: 'bytes' })).base64)
+  const { base64 } = await $.fs.read(png, { as: 'bytes', length: INLINE_BYTES + 1 })
+  const size = pngSize(base64)
   if (size === undefined) throw new Error(`${png} is not a PNG`)
-  return { png, size }
+  return { file: png, base64, size }
 }
 
 /** Renders the waiting blocks one at a time, in the background; a failed block is logged and not tried again. */
@@ -192,6 +193,7 @@ export const register: Register = on => {
     const pictures = blocks.map(blockHash).map(h => state.ready.get(h)).filter(p => p !== undefined)
     const drawn = await next(e)
     if (pictures.length === 0) return drawn
+    const sources = sourcesOf(pictures)
     const { Box, Image } = $.ui.resolve(e)
     const maxColumns = Math.min(100, Math.max(10, (e.viewport?.columns ?? 84) - 4))
     return (
@@ -199,7 +201,7 @@ export const register: Register = on => {
         {drawn}
         {pictures.map((p, i) => {
           const box = cells(p.size, maxColumns)
-          return <Image key={`diagram:${i}`} source={{ file: p.png, format: 'png' }} columns={box.columns} rows={box.rows} alt={`mermaid diagram ${i + 1}`} />
+          return <Image key={`diagram:${i}`} source={sources[i] ?? { file: p.file, format: 'png' }} columns={box.columns} rows={box.rows} alt={`mermaid diagram ${i + 1}`} />
         })}
       </Box>
     )
