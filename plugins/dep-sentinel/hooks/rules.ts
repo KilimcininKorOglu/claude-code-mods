@@ -233,9 +233,12 @@ export function skippedLines(packages: readonly Skipped[]): Line[] {
   })
 }
 
-/** The note the model reads after an install the skip prefix let through although OSV.dev lists a vulnerability. */
+/**
+ * The note the model reads after an install the skip prefix let through although OSV.dev lists a vulnerability.
+ * It claims no finished install, because the person may have refused the command at its permission prompt.
+ */
 export function skippedNote(vulns: readonly string[]): string {
-  return `dep-sentinel: the DEP_SENTINEL_SKIP=1 prefix let this install run, and OSV.dev knows a problem with it: ${vulns.join(' · ')}. Tell the user.`
+  return `dep-sentinel did not stop this install, because of its DEP_SENTINEL_SKIP=1 prefix, but OSV.dev knows a problem with it: ${vulns.join(' · ')}. Tell the user.`
 }
 
 /** One sidebar line per reason, each coloured by its parts. */
