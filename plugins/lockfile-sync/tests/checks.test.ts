@@ -47,6 +47,14 @@ describe('checks', () => {
     expect(judge('mix.lock', ran(1, '', '** (Mix) Your mix.lock is out of date and must be updated without the --check-locked flag'))).toBe('behind')
   })
 
+  // The texts of cargo 1.82 and pnpm 10, and of a crate that is a workspace of its own without a lockfile.
+  test('an older cargo and a changed pnpm override are behind, a crate that keeps no lockfile is not', () => {
+    expect(judge('Cargo.lock', ran(101, '', 'error: the lock file /x/Cargo.lock needs to be updated but --locked was passed to prevent this'))).toBe('behind')
+    expect(judge('Cargo.lock', ran(101, '', 'error: cannot create the lock file /x/tool/Cargo.lock because --locked was passed to prevent this'))).toBe('in-sync')
+    const pnpm = ' ERR_PNPM_LOCKFILE_CONFIG_MISMATCH  Cannot proceed with the frozen installation. The current "overrides" configuration doesn\'t match the value found in the lockfile'
+    expect(judge('pnpm-lock.yaml', ran(1, pnpm))).toBe('behind')
+  })
+
   test('go.sum is behind only when tidy would change it, not for an untidy go.mod alone', () => {
     expect(judge('go.sum', ran(0, ''))).toBe('in-sync')
     expect(judge('go.sum', ran(1, 'diff current/go.sum tidy/go.sum\n--- current/go.sum\n+++ tidy/go.sum\n'))).toBe('behind')

@@ -29,6 +29,15 @@ function failsWith(pattern: RegExp): (ran: Ran) => Verdict {
   }
 }
 
+/**
+ * Cargo words a lockfile that is behind in two ways, by its version. A crate with a workspace of its own and no
+ * lockfile in it cannot have one created: no lockfile waits for that crate, so none is behind.
+ */
+function judgeCargo(ran: Ran): Verdict {
+  if (ran.stderr.includes('cannot create the lock file')) return 'in-sync'
+  return failsWith(/cannot update the lock file|the lock file .+ needs to be updated/)(ran)
+}
+
 /** `go mod tidy -diff` fails for an untidy go.mod too; only a go.sum hunk means the lockfile is behind. */
 function judgeGo(ran: Ran): Verdict {
   if (ran.exitCode === 0) return 'in-sync'
@@ -68,9 +77,9 @@ const BUN: LockCheck = { tool: 'bun', argv: () => ['bun', 'install', '--frozen-l
 
 /** The check per lockfile name. A lockfile without an entry is judged by the manifest's diff alone. */
 const LOCK_CHECK: Record<string, LockCheck> = {
-  'Cargo.lock': { tool: 'cargo', argv: m => ['cargo', 'metadata', '--locked', '--format-version', '1', '--manifest-path', m], judge: failsWith(/cannot update the lock file/) },
+  'Cargo.lock': { tool: 'cargo', argv: m => ['cargo', 'metadata', '--locked', '--format-version', '1', '--manifest-path', m], judge: judgeCargo },
   'package-lock.json': NPM,
-  'pnpm-lock.yaml': { tool: 'pnpm', argv: () => ['pnpm', 'install', '--frozen-lockfile', '--lockfile-only', '--ignore-pnpmfile', '--ignore-scripts'], judge: failsWith(/don't match specifiers/) },
+  'pnpm-lock.yaml': { tool: 'pnpm', argv: () => ['pnpm', 'install', '--frozen-lockfile', '--lockfile-only', '--ignore-pnpmfile', '--ignore-scripts'], judge: failsWith(/don't match specifiers|ERR_PNPM_LOCKFILE_CONFIG_MISMATCH/) },
   'bun.lock': BUN,
   'bun.lockb': BUN,
   'yarn.lock': { tool: 'yarn', argv: () => ['yarn', 'check'], judge: judgeYarn },
