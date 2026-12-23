@@ -12,9 +12,10 @@ const run = (args: string): CommandRunInput => ({
 /**
  * `argv` holds each process the mod ran; `exists` the manifests on disk; `tools` the declared tools;
  * `prompts` each prompt that entered, `prompt <text>` when sent as the person's own words, `plain <text>`
- * with the plugin frame; `drop` makes the engine drop every prompt with that reason.
+ * with the plugin frame; `drop` makes the engine drop every prompt with that reason; `cut` fails the probe
+ * the way the engine does at its time limit.
  */
-type World = { clock: MockClock; argv: string[][]; exists: Set<string>; tools: string[]; prompts: string[]; logs: string[]; drop?: string }
+type World = { clock: MockClock; argv: string[][]; exists: Set<string>; tools: string[]; prompts: string[]; logs: string[]; drop?: string; cut?: string }
 
 /** The session starts in a linked worktree at /tree/sub, and its shell has moved to /elsewhere. */
 function answerRun(argv: readonly string[], cwd: string | undefined): { exitCode: number; stdout: string } {
@@ -33,7 +34,10 @@ function world(on: On): World {
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('tool.register', (_, e) => { w.tools.push(e.name); return { value: { tool: `mcp__probe-runner__${e.name}` } } })
   on('process.run', (_, e) => {
-    if (e.argv[0] !== 'git') w.argv.push([...e.argv])
+    if (e.argv[0] !== 'git') {
+      w.argv.push([...e.argv])
+      if (w.cut !== undefined) return { deny: w.cut }
+    }
     return { value: { ...answerRun(e.argv, e.init?.cwd), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('prompt.submit', (_, e) => {
@@ -116,5 +120,14 @@ describe('probe-runner', () => {
     await w.clock.settle()
     expect(w.prompts).toEqual([])
     expect(w.logs).toEqual(['the report was dropped: a stop is pending'])
+  })
+
+  test('a probe the engine cuts off answers why, and does not fail the tool call', async ($, on) => {
+    const w = world(on)
+    w.cut = 'still running after 600000ms'
+    await $.session.start(start)
+    const r = await $.tool.call({ tool: 'mcp__probe-runner__probe', plugins: ['pin-note'], steps: ['/pin-note on'] })
+    expect(r.result).toContain('the probe did not run: ')
+    expect(r.result).toContain('still running after 600000ms')
   })
 })

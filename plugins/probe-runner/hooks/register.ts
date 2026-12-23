@@ -1,8 +1,10 @@
 import type { EngineInterface, Register } from 'claude-code'
 import { INPUT_SCHEMA, parseArgs, pluginDir, probeOf, scriptArgv, TOOL_DESCRIPTION, TOOL_NAME, type Probe } from './probe'
 
-/** A probe ends at ten minutes, the most `$.process.run` waits. */
+/** The most `$.process.run` waits. The script ends itself a minute earlier, so it can still report and clean up. */
 const PROBE_MS = 600_000
+
+const messageOf = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
 /**
  * The root of the repository the session started in, or that directory itself where git names none. A wrong
@@ -28,13 +30,15 @@ async function pluginDirs($: EngineInterface, probe: Probe): Promise<string[] | 
 
 /** Runs one probe and answers its report, or why it did not run. */
 async function runProbe($: EngineInterface, probe: Probe): Promise<string> {
-  const dirs = await pluginDirs($, probe)
-  if (typeof dirs === 'string') return dirs
-  const r = await $.process.run(scriptArgv(`${$.plugin.root}/scripts/probe.py`, probe, dirs), { timeoutMs: PROBE_MS })
-  return r.exitCode === 0 ? r.stdout : `the probe failed (exit ${r.exitCode}): ${r.stderr.trim() || r.stdout.trim()}`
+  try {
+    const dirs = await pluginDirs($, probe)
+    if (typeof dirs === 'string') return dirs
+    const r = await $.process.run(scriptArgv(`${$.plugin.root}/scripts/probe.py`, probe, dirs), { timeoutMs: PROBE_MS })
+    return r.exitCode === 0 ? r.stdout : `the probe failed (exit ${r.exitCode}): ${r.stderr.trim() || r.stdout.trim()}`
+  } catch (err) {
+    return `the probe did not run: ${messageOf(err)}`
+  }
 }
-
-const messageOf = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
 /**
  * The person's probe runs in the background; its report reaches the model as the person's own words
@@ -42,7 +46,7 @@ const messageOf = (err: unknown): string => (err instanceof Error ? err.message 
  */
 function runInBackground($: EngineInterface, probe: Probe): void {
   $.clock.after(0, async () => {
-    const report = await runProbe($, probe).catch((err: unknown) => `the probe did not run: ${messageOf(err)}`)
+    const report = await runProbe($, probe)
     try {
       const res = await $.prompt.submit({ text: report, asUser: true })
       if (res.drop !== undefined) $.ui.log(`the report was dropped: ${res.drop}`)
