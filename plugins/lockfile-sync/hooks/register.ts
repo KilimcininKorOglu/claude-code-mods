@@ -180,7 +180,7 @@ async function beforeCommit($: EngineInterface, state: State, command: string): 
   return { dirs, heads, unread }
 }
 
-/** A manifest or lockfile in the working tree; an empty answer leaves every changed line counted. */
+/** A manifest or lockfile in the working tree; empty when it cannot be read. */
 async function treeText($: EngineInterface, root: string, path: string): Promise<string> {
   try {
     return await $.fs.read(`${root}/${path}`)
@@ -225,7 +225,7 @@ async function lockVerdict($: EngineInterface, state: State, root: string, pair:
     const ran = await $.process.run(check.argv(`${root}/${pair.manifest}`), init)
     return { verdict: check.judge(ran, lockText), tool: check.tool }
   } catch (err) {
-    logOnce($, state, 'package manager', `${check.tool} did not run: ${errorText(err)}; the manifest's diff decides`)
+    logOnce($, state, 'package manager', `${check.tool} did not run: ${errorText(err)}; the manifest's dependencies decide`)
     return { verdict: 'unknown' }
   }
 }
@@ -272,7 +272,7 @@ function judgedPair({ manifest, lock }: Stale, at: PairAt): Stale {
 
 /**
  * Whether the fix is in the working tree and only waits for a commit: the lockfile differs from HEAD, or the manifest
- * asks for no more than it did at the commit that last wrote the lockfile.
+ * has the same dependencies as at the commit that last wrote the lockfile.
  */
 async function isWritten($: EngineInterface, root: string, { manifest, lock }: Stale, at: PairAt): Promise<boolean> {
   const code = at.off.get(lock)
@@ -331,8 +331,8 @@ type Outcome = { kind: 'open'; pair: Stale } | { kind: 'updated' } | { kind: 'se
 /**
  * Measures one open pair against HEAD, because HEAD is what a push sends: a fix that is only in the working tree
  * leaves the pair open and marks it written. A pair closes when its package manager reads it as in step; where that
- * proves nothing, when a commit wrote the lockfile, or when the manifest asks for no more than at the lockfile's last
- * commit. A pair whose manifest or lockfile the project no longer keeps closes too.
+ * proves nothing, when a commit wrote the lockfile, or when the manifest has the same dependencies as at the lockfile's
+ * last commit. A pair whose manifest or lockfile the project no longer keeps closes too.
  */
 async function measurePair($: EngineInterface, state: State, root: string, pair: Stale): Promise<Outcome> {
   const at = await pairAt($, root, pair)

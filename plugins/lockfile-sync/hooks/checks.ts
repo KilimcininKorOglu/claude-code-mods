@@ -1,7 +1,7 @@
 /**
  * Which package manager command says whether a lockfile still fits its manifest, and how its answer reads.
  * Every command here was measured to write no file into the repository: a check that installs, links or
- * rewrites the lockfile is not listed, and its lockfile stays with the manifest's diff alone.
+ * rewrites the lockfile is not listed, and its lockfile is judged by the manifest's dependencies alone.
  */
 
 /** What a package manager says of a lockfile: it fits, it is behind, or the answer proves nothing. */
@@ -85,7 +85,7 @@ const BUN: LockCheck = { tool: 'bun', argv: () => ['bun', 'install', '--frozen-l
  */
 const CARGO_ENV = { RUSTC: 'rustc', RUSTC_WRAPPER: '', RUSTC_WORKSPACE_WRAPPER: '' }
 
-/** The check per lockfile name. A lockfile without an entry is judged by the manifest's diff alone. */
+/** The check per lockfile name. A lockfile without an entry is judged by the manifest's dependencies alone. */
 const LOCK_CHECK: Record<string, LockCheck> = {
   'Cargo.lock': { tool: 'cargo', argv: m => ['cargo', 'metadata', '--locked', '--format-version', '1', '--manifest-path', m], env: () => CARGO_ENV, judge: judgeCargo },
   'package-lock.json': NPM,

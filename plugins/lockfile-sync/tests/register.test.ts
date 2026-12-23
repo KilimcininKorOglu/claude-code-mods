@@ -1275,7 +1275,7 @@ describe('lockfile-sync', () => {
     w.next = 'ccc'
     await $.tool.call({ tool: 'Bash', command: 'git commit -m again' })
     // The test engine reports a world hook that throws as a missing implementation; the host says why the tool did not start.
-    expect(w.logs.filter(l => l.startsWith('npm did not run'))).toEqual(["npm did not run: no implementation for process.run; the manifest's diff decides"])
+    expect(w.logs.filter(l => l.startsWith('npm did not run'))).toEqual(["npm did not run: no implementation for process.run; the manifest's dependencies decide"])
   })
 
   test('a git error is logged once and the commit result stays', async ($, on) => {
