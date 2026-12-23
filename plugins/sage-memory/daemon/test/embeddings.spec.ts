@@ -699,6 +699,25 @@ describe('the setup job', () => {
     stores.closeAll()
   })
 
+  test('a setup stopped while the model downloads opens no store after it', async () => {
+    const dir = tempDir()
+    const stores = createStores(dir)
+    const alpha = projectRef(dir, 'alpha')
+    await rememberIn(stores.project(alpha), alpha.root, POOL)
+    stores.closeAll()
+    const fake = fakeRuntime()
+    let release = (): void => undefined
+    fake.hold = new Promise<void>(done => { release = done })
+    const setup = createSetup({ dir, runtime: fake, embeddings: createEmbeddings(fake), stores })
+    setup.start()
+    await waitFor(() => fake.loads.length === 1, 5000, 'the download')
+    const stopped = setup.stop()
+    release()
+    await stopped
+    const job = setup.job()
+    assert.deepEqual([job.state, job.state === 'failed' && job.error, stores.names()], ['failed', 'the setup was stopped', []])
+  })
+
   test('a project.json that names another store leaves that store out, and the index step still finishes', async () => {
     const dir = tempDir()
     const stores = createStores(dir)

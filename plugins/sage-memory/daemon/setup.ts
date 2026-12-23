@@ -31,6 +31,8 @@ async function work(context: SetupContext, report: Report, signal: AbortSignal):
   if (!context.runtime.packageReady()) await context.runtime.install(line => report('install', line), signal)
   report('download', 'the model')
   if (context.embeddings.state().state !== 'ready' || !context.runtime.installed()) await context.embeddings.load(true, detail => report('download', detail))
+  // Nothing stops a download, so a daemon that closed meanwhile must not open the stores again here.
+  if (signal.aborted) throw new Error('the setup was stopped')
   report('index', 'the stores on disk')
   const stores = storesOnDisk(context)
   let indexed = 0
