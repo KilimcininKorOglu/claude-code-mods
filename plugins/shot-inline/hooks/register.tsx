@@ -39,15 +39,21 @@ type Shot = { png: string; size: Size; source: string; bytes: number }
 /** The box of cells a picture is drawn in. */
 type Box = { columns: number; rows: number }
 
-type State = {
+/** The pictures of one conversation, by tool row. */
+type Shown = {
   shots: Map<string, Shot>
-  enabled: boolean
   /**
    * The block cells of each picture at the newest box it was drawn in, keyed by the tool row: one
    * grid per picture, dropped with its picture, so a resize replaces a grid instead of adding one.
    * Without a grid the drawing failed at that box, and a redraw does not try it again.
    */
   grids: Map<string, { box: string; grid: string | undefined }>
+}
+
+type State = {
+  /** Replaced whole with the conversation, so a call that ends later writes into the one it belongs to. */
+  shown: Shown
+  enabled: boolean
   /** The directory the session started in, read before a Bash `cd` can move it. */
   root: string
   /** How the terminal gets the picture itself. */
@@ -59,12 +65,15 @@ type State = {
   lastError?: string
 }
 
+const noneShown = (): Shown => ({ shots: new Map(), grids: new Map() })
+
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
-/** Logs an error once until a different one comes. */
+/** Logs an error once until a different one comes; the mod may have been turned off while the work ran. */
 function report($: EngineInterface, state: State, err: unknown): void {
+  if (!state.enabled) return
   const text = errorText(err)
   if (text !== state.lastError) $.ui.log(`a picture was not drawn: ${text}`)
   state.lastError = text
@@ -163,35 +172,41 @@ async function imageOf($: EngineInterface, state: State, shot: Shot, isFullscree
 
 /** The block cells for one picture at one box, kept while the picture is and until the box or the glyphs change. */
 async function gridFor($: EngineInterface, state: State, id: string, shot: Shot, box: Box, key: string): Promise<string | undefined> {
-  const kept = state.grids.get(id)
+  const { grids } = state.shown
+  const kept = grids.get(id)
   if (kept?.box === key) return kept.grid
   try {
     const grid = blockCells(await pixelsFor($, state, shot, box), box.columns, box.rows, state.glyphs)
-    state.grids.set(id, { box: key, grid })
+    grids.set(id, { box: key, grid })
     return grid
   } catch (err) {
     if (isCut(errorText(err))) return undefined
-    state.grids.set(id, { box: key, grid: undefined })
+    grids.set(id, { box: key, grid: undefined })
     report($, state, err)
     return undefined
   }
+}
+
+/** Adds a picture and drops the oldest one past MAX_SHOTS. */
+function addShot(shown: Shown, id: string, shot: Shot): void {
+  shown.shots.set(id, shot)
+  if (shown.shots.size <= MAX_SHOTS) return
+  const oldest = shown.shots.keys().next().value ?? ''
+  shown.shots.delete(oldest)
+  shown.grids.delete(oldest)
 }
 
 /**
  * Keeps the picture for a tool row and redraws the rows. A relative path is read against `base`: the
  * directory the tool itself ran in. A file last written before `since` is passed over.
  */
-async function remember($: EngineInterface, state: State, id: string, paths: readonly string[], base: string, since = 0): Promise<void> {
+async function remember($: EngineInterface, state: State, shown: Shown, id: string, paths: readonly string[], base: string, since = 0): Promise<void> {
   try {
     for (const path of paths) {
       const shot = await prepare($, state, id, absolute(path, base), since)
       if (shot === undefined) continue
-      state.shots.set(id, shot)
-      if (state.shots.size > MAX_SHOTS) {
-        const oldest = state.shots.keys().next().value ?? ''
-        state.shots.delete(oldest)
-        state.grids.delete(oldest)
-      }
+      if (!state.enabled) return
+      addShot(shown, id, shot)
       $.ui.invalidate('ui.render')
       return
     }
@@ -247,11 +262,11 @@ async function runCommand($: EngineInterface, state: State, args: string, isFull
     return word === 'on' ? 'on: saved and read pictures draw under their tool row' : 'off: no picture is drawn'
   }
   if (word.startsWith('glyphs')) return setGlyphs($, state, word.slice('glyphs'.length).trim())
-  return word === '' ? `${state.enabled ? 'on' : 'off'}; ${state.shots.size} picture(s) this session; ${drawingText(state, isFullscreen)}` : USAGE
+  return word === '' ? `${state.enabled ? 'on' : 'off'}; ${state.shown.shots.size} picture(s) in this conversation; ${drawingText(state, isFullscreen)}` : USAGE
 }
 
 export const register: Register = on => {
-  const state: State = { shots: new Map(), enabled: true, grids: new Map(), root: '', pixels: 'none', glyphs: DEFAULT_GLYPHS, bmps: 0 }
+  const state: State = { shown: noneShown(), enabled: true, root: '', pixels: 'none', glyphs: DEFAULT_GLYPHS, bmps: 0 }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
@@ -263,13 +278,20 @@ export const register: Register = on => {
     return r
   })
 
+  // A compaction leaves the rows on the screen; every other source brings another conversation's.
+  on('classic.SessionStart', async ($, e, next) => {
+    if (e.source !== 'compact') state.shown = noneShown()
+    return next(e)
+  })
+
   // The engine prints the plugin name in front of command text and log lines, so the texts do not repeat it.
   on('command.run', { command: 'shot-inline' }, async ($, e) => ({ text: await runCommand($, state, String(e.args ?? ''), e.presentation.isFullscreen) }))
 
   on('tool.call', { tool: 'Read' }, async ($, e, next) => {
+    const { shown } = state
     const r = await next(e)
     if (!answered(r) || !isImagePath(e.file_path) || !(await readSettings($, state))) return r
-    await remember($, state, e.tool_use_id, [e.file_path], await $.session.cwd())
+    await remember($, state, shown, e.tool_use_id, [e.file_path], await $.session.cwd())
     return r
   })
 
@@ -277,27 +299,29 @@ export const register: Register = on => {
     const paths = commandImagePaths(e.command)
     if (paths.length === 0) return next(e)
     // The model sees no picture a command only names (`ls`, `rm`, `git add`), so one the command wrote is drawn.
+    const { shown } = state
     const startedAt = await $.clock.now()
     // Read before the command runs: its own `cd` may move the shell.
     const dir = commandDir(e.command, await $.session.cwd())
     const r = await next(e)
     if (!answered(r) || !(await readSettings($, state))) return r
-    await remember($, state, e.tool_use_id, paths, dir, startedAt - MTIME_SLACK_MS)
+    await remember($, state, shown, e.tool_use_id, paths, dir, startedAt - MTIME_SLACK_MS)
     return r
   })
 
   on('tool.call', { tool: SCREENSHOT_TOOL }, async ($, e, next) => {
+    const { shown } = state
     const r = await next(e)
     const path = answered(r) ? screenshotPath(r.text ?? '') : undefined
     if (path === undefined || !(await readSettings($, state))) return r
     // The Playwright server writes a relative path under the directory it started in, the session's own,
     // which a Bash `cd` does not move.
-    await remember($, state, e.tool_use_id, [path], state.root)
+    await remember($, state, shown, e.tool_use_id, [path], state.root)
     return r
   })
 
   on('ui.render', { component: 'ToolUse' }, async ($, e, next) => {
-    const shot = state.enabled && e.surface === 'terminal' ? state.shots.get(e.requestId) : undefined
+    const shot = state.enabled && e.surface === 'terminal' ? state.shown.shots.get(e.requestId) : undefined
     if (shot === undefined || e.surface !== 'terminal') return next(e)
     const drawn = await next(e)
     const { Box, Image, Raster } = $.ui.resolve(e)

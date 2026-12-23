@@ -38,7 +38,7 @@ function bmp24(width: number, height: number): string {
  * Files on a fake disk, the commands run, the lines logged, and the store every window shares, which a
  * test writes as another window.
  */
-type World = { files: Map<string, { base64: string; size: number; mtimeMs?: number }>; argv: string[]; clock: ReturnType<typeof mock.clock>; logs: string[]; failNext: boolean; deny?: string; bmpFails?: boolean; reads: string[]; cwd: string; store: Map<string, unknown> }
+type World = { files: Map<string, { base64: string; size: number; mtimeMs?: number }>; argv: string[]; clock: ReturnType<typeof mock.clock>; logs: string[]; failNext: boolean; deny?: string; bmpFails?: boolean; reads: string[]; cwd: string; beforeRead?: () => Promise<void>; duringCopy?: () => Promise<void>; copyFails?: boolean; store: Map<string, unknown> }
 
 /** The time in every test world. */
 const NOW = 1_800_000_000_000
@@ -70,7 +70,9 @@ function world(on: On, graphics = true, terminal: Record<string, string> = {}): 
   on('env.get', (_, e) => ({ value: env[e.name] }))
   on('fs.exists', (_, e) => ({ value: w.files.has(e.path) }))
   on('fs.stat', (_, e) => ({ value: { kind: 'file' as const, size: w.files.get(e.path)?.size ?? 0, mtimeMs: w.files.get(e.path)?.mtimeMs ?? NOW - 60_000, isLink: false } }))
-  on('fs.copy', (_, e) => {
+  on('fs.copy', async (_, e) => {
+    await w.duringCopy?.()
+    if (w.copyFails === true) return { deny: 'no space left' }
     w.files.set(e.to, { ...(w.files.get(e.from) ?? { base64: '', size: 0 }) })
     return { value: undefined }
   })
@@ -91,7 +93,11 @@ function world(on: On, graphics = true, terminal: Record<string, string> = {}): 
     if (e.argv[0] === 'sips') sipsWrites(w, e.argv)
     return { value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: '', stderr: '' } }
   })
-  on('tool.call', { tool: 'Read' }, () => ({ result: 'image' }) as never)
+  on('classic.SessionStart', () => ({}) as never)
+  on('tool.call', { tool: 'Read' }, async () => {
+    await w.beforeRead?.()
+    return { result: 'image' } as never
+  })
   on('tool.call', { tool: 'Bash' }, () => ({ result: 'ok' }) as never)
   // A RegExp, because a literal MCP tool name typechecks only while that server is connected to the session /plugin-types ran in.
   on('tool.call', { tool: /^mcp__plugin_playwright_playwright__browser_take_screenshot$/ }, () => ({ result: 'r', text: '### Result\n- [Screenshot of viewport](.playwright-mcp/shot.png)' }) as never)
@@ -221,7 +227,7 @@ describe('shot-inline', () => {
     await ui.unmount()
     await row($, 't8')
     expect(w.argv.filter(a => a.includes('format bmp'))).toHaveLength(sipsRuns)
-    expect((await $.command.run(run(''))).text).toBe('on; 1 picture(s) this session; this terminal draws no picture itself, so a picture is drawn as quadrant block cells')
+    expect((await $.command.run(run(''))).text).toBe('on; 1 picture(s) in this conversation; this terminal draws no picture itself, so a picture is drawn as quadrant block cells')
   })
 
   test('the BMP of a drawing is removed, also when the drawing was cut before it was read', async ($, on) => {
@@ -274,7 +280,7 @@ describe('shot-inline', () => {
     // `Image` takes at most 2 MiB, so a larger picture is made smaller, in its own shape.
     const large = await (await row($, 'i2', 'terminal', 84, true)).find({ type: 'Image' })
     expect([large?.props.source, large?.props.columns, large?.props.rows]).toEqual([{ png: pngHead(1280, 1280) }, 48, 24])
-    expect((await $.command.run(run(''))).text).toBe('on; 2 picture(s) this session; this terminal draws the picture itself under /tui fullscreen only, so a picture is drawn as quadrant block cells')
+    expect((await $.command.run(run(''))).text).toBe('on; 2 picture(s) in this conversation; this terminal draws the picture itself under /tui fullscreen only, so a picture is drawn as quadrant block cells')
   })
 
   test('a setting another window stored applies here at the next hook that acts on it', async ($, on) => {
@@ -295,7 +301,36 @@ describe('shot-inline', () => {
     w.store.set('enabled', false)
     await $.tool.call({ tool: 'Read', file_path: `${ROOT}/tiny.png`, tool_use_id: 't13' } as never)
     expect(await shown.find({ type: 'Raster' })).toBe(undefined)
-    expect((await $.command.run(run(''))).text).toBe('off; 1 picture(s) this session; this terminal draws no picture itself, so a picture is drawn as half block cells')
+    expect((await $.command.run(run(''))).text).toBe('off; 1 picture(s) in this conversation; this terminal draws no picture itself, so a picture is drawn as half block cells')
+  })
+
+  test('a new conversation starts with no pictures, also from a call of the one before', async ($, on) => {
+    const w = world(on)
+    const read = (id: string) => $.tool.call({ tool: 'Read', file_path: `${ROOT}/.playwright-mcp/shot.png`, tool_use_id: id } as never)
+    const begins = (source: string) => $.classic.SessionStart({ source, session_id: 's2' } as never)
+    await started($)
+    await read('c1')
+    await begins('compact')
+    expect((await $.command.run(run(''))).text).toMatch(/^on; 1 picture/)
+    // The call is still running when the person clears the conversation.
+    w.beforeRead = async () => { await begins('clear') }
+    await read('c2')
+    expect((await $.command.run(run(''))).text).toMatch(/^on; 0 picture/)
+  })
+
+  test('a call that ends after the mod was turned off keeps and says nothing', async ($, on) => {
+    const w = world(on)
+    await started($)
+    // The person turns the mod off while the copy is made; the second copy fails as well.
+    w.duringCopy = async () => { await $.command.run(run('off')) }
+    const read = (id: string) => $.tool.call({ tool: 'Read', file_path: `${ROOT}/.playwright-mcp/shot.png`, tool_use_id: id } as never)
+    await read('o1')
+    expect((await $.command.run(run(''))).text).toMatch(/^off; 0 picture/)
+    await $.command.run(run('on'))
+    w.copyFails = true
+    await read('o2')
+    expect((await $.command.run(run(''))).text).toMatch(/^off; 0 picture/)
+    expect(w.logs).toEqual([])
   })
 
   test('a resize replaces a picture\'s cells instead of keeping one grid per size', async ($, on) => {
