@@ -64,13 +64,17 @@ async function workDir($: EngineInterface, state: State): Promise<string> {
   return state.dir
 }
 
-/** Renders one block to `<hash>.png` and answers its size, or throws with mmdc's reason. */
+/**
+ * Renders one block to `<hash>.png` and answers its size, or throws with mmdc's reason. The settings file
+ * hands the browser a proxy nobody listens on and no name lookup: a block can name a picture on the web,
+ * and its address would carry text of the conversation off the machine.
+ */
 async function renderOne($: EngineInterface, state: State, hash: string, source: string): Promise<{ png: string; size: Size }> {
   const dir = await workDir($, state)
   const input = `${dir}/${hash}.mmd`
   const png = `${dir}/${hash}.png`
   await $.fs.write(input, `${source}\n`)
-  const r = await runMmdc($, ['-i', input, '-o', png, '-b', 'transparent', '-t', 'dark', '-q'], RENDER_TIMEOUT_MS)
+  const r = await runMmdc($, ['-i', input, '-o', png, '-b', 'transparent', '-t', 'dark', '-q', '-p', `${$.plugin.root}/hooks/puppeteer.json`], RENDER_TIMEOUT_MS)
   if (r.exitCode !== 0) throw new Error(failureLine(`${r.stderr}\n${r.stdout}`))
   const size = pngSize((await $.fs.read(png, { as: 'bytes' })).base64)
   if (size === undefined) throw new Error(`${png} is not a PNG`)

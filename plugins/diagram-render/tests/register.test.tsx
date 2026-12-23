@@ -66,7 +66,7 @@ describe('diagram-render', () => {
     await $.turn.complete(turn(`Here:\n\n${GOOD}`))
     await w.clock.settle()
     expect(w.argv[0]).toBe('mmdc --version')
-    expect(w.argv[1]).toMatch(/^mmdc -i \/tmp\/t\/diagram-render\/[0-9a-f]{8}\.mmd -o \/tmp\/t\/diagram-render\/[0-9a-f]{8}\.png -b transparent -t dark -q$/)
+    expect(w.argv[1]).toMatch(/^mmdc -i \/tmp\/t\/diagram-render\/[0-9a-f]{8}\.mmd -o \/tmp\/t\/diagram-render\/[0-9a-f]{8}\.png -b transparent -t dark -q -p \/.+\/hooks\/puppeteer\.json$/)
     const image = await (await reply($, 'm1', `Here:\n\n${GOOD}`)).find({ type: 'Image' })
     expect(image?.props.columns).toBe(80)
     expect(image?.props.rows).toBe(20)
