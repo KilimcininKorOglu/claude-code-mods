@@ -344,7 +344,7 @@ describe('memory-save', () => {
     await settled(w, 1)
     expect(w.files.get(FILE)).toBe(OLD)
     expect(w.lines).toEqual([])
-    expect(w.logs.at(-1)).toContain("this turn's reply was not read (reply has no JSON object); 2 output tokens")
+    expect(w.logs.at(-1)).toContain("this turn's reply was not read (reply has no JSON object with ops or topics); 2 output tokens")
   })
 
   test('keeps a reply that is not valid JSON, the last one only, so its cause can be read', async ($, on) => {

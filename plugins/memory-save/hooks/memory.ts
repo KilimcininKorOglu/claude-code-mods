@@ -396,20 +396,19 @@ function parseSpan(span: string): Record<string, unknown> | string {
 }
 
 /**
- * The reply's own JSON object. The span always ends at the last `}`, and the first start that parses is
- * the outermost object, so a reply that writes a sentence before the JSON is still read.
+ * The reply's own JSON object: the first one that parses up to the last `}` and names ops or topics, so a
+ * reply that writes a sentence before the JSON is still read. In a reply cut short only the object of its
+ * last op parses; read as the reply it would say that nothing was learned.
  */
 function decode(text: string): Record<string, unknown> | string {
   const end = text.lastIndexOf('}')
-  const starts = objectStarts(text).filter(i => i < end).slice(0, MAX_SPANS)
-  if (starts.length === 0) return 'reply has no JSON object'
-  let last = 'reply has no JSON object'
-  for (const start of starts) {
+  const errors: string[] = []
+  for (const start of objectStarts(text).filter(i => i < end).slice(0, MAX_SPANS)) {
     const value = parseSpan(text.slice(start, end + 1))
-    if (typeof value !== 'string') return value
-    last = value
+    if (typeof value === 'string') errors.push(value)
+    else if ('ops' in value || 'topics' in value) return value
   }
-  return last
+  return errors[0] ?? 'reply has no JSON object with ops or topics'
 }
 
 /** A fork result with no text to read, by the reason the engine gives. */

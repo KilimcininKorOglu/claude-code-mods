@@ -85,8 +85,17 @@ describe('parseReply', () => {
   })
 
   test('refuses text that is not JSON', async () => {
-    expect(parseReply('Nothing new.')).toEqual({ ok: false, error: 'reply has no JSON object' })
+    expect(parseReply('Nothing new.')).toEqual({ ok: false, error: 'reply has no JSON object with ops or topics' })
     expect(parseReply('{ops: }').ok).toBe(false)
+  })
+
+  test('refuses a reply cut short after a complete op, and an object that names neither ops nor topics', async () => {
+    for (const cut of ['{"ops":[{"op":"add","section":"Active Warnings","text":"- a"},{"op":"remove","line":"- W."}', '{"ops":[],"topics":[{"file":"history.md","append":"x"}']) {
+      const r = parseReply(cut)
+      expect(r.ok, cut).toBe(false)
+      if (!r.ok) expect(r.error).toContain('reply is not valid JSON')
+    }
+    expect(parseReply('{"answer":"done"}').ok).toBe(false)
   })
 
   test('names a multi-line bullet and an unknown op in refused, and keeps the other ops', async () => {
