@@ -320,6 +320,16 @@ describe('effort-auto', () => {
     expect(w.asked).toEqual([])
     expect(w.sent).toEqual(['high', 'high'])
   })
+
+  test('a turn no prompt started does not run at the level of a dropped prompt', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.drop = 'held by a hook beneath'
+    await prompt($, 'redesign the cache layer')
+    // A `!` command starts its turn with no prompt.submit.
+    await step($)
+    expect(w.sent).toEqual(['high'])
+  })
 })
 
 /** sidebar as an inline plugin: it adds `$.sidebar`, whose calls the world answers. */

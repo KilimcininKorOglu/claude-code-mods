@@ -213,7 +213,10 @@ export const register: Register = on => {
     if (e.turnId === undefined) {
       state.rating = state.enabled && isRated(e) && cacheSafe ? await rate($, e.text, state.allowed) : undefined
     }
-    return next(e)
+    const r = await next(e)
+    // A `!` command starts its turn with no prompt.submit, so it would run at a dropped prompt's level.
+    if (r.drop !== undefined && e.turnId === undefined) state.rating = undefined
+    return r
   })
 
   // A main-loop request of a rated turn runs at the rated effort, on a model whose cache survives the change.
