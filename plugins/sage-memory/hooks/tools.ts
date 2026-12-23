@@ -117,7 +117,7 @@ export const TOOLS: readonly ToolDef[] = [
   {
     name: 'for_file',
     listed: true,
-    description: 'Every memory on a file: anchored to it or its directory, anchored to its symbols (those in lineStart-lineEnd first), and the ones that mention it. Call it before you change the file.',
+    description: 'Every memory on a file: anchored to it, to a glob it matches or to its directory, anchored to its symbols (those in lineStart-lineEnd first), and the ones that mention it. Call it before you change the file.',
     inputSchema: object(
       {
         path: text('Project-relative file path.'),

@@ -132,6 +132,23 @@ describe('memories for a file', () => {
   })
 })
 
+describe('the anchor that ties a memory to a file', () => {
+  test('the strongest one counts, whatever its place in the list, and a glob that matches the file is one', async () => {
+    const w = world()
+    const directory = { type: 'directory', path: 'src' } as const
+    const both = (await w.remember({ text: 'The entry wires the router before the store', anchors: [directory, { type: 'file', path: 'src/app.ts' }] })).memory
+    const cursor = (await w.remember({ text: 'main() must stay synchronous for the harness', anchors: [directory, { type: 'symbol', path: 'src/app.ts', symbol: 'main', lineStart: 1, lineEnd: 3 }] })).memory
+    const glob = (await w.remember({ text: 'Every exported function carries a doc comment', anchors: [{ type: 'glob', pattern: '*.ts' }] })).memory
+    await w.remember({ text: 'Every stylesheet keeps its colors in variables', anchors: [{ type: 'glob', pattern: '*.css' }] })
+    const options = { lineStart: 2, lineEnd: 2, limit: 10, includeSuperseded: true, includeDeleted: false }
+    const grouped = groupFileMatches('src/app.ts', fileMatches(w.op(), 'src/app.ts', options), 10)
+    assert.deepEqual(grouped.primaryMatches.map(m => m.memory.id), [both.id, glob.id])
+    assert.deepEqual(grouped.symbolMatches.map(m => [m.memory.id, m.matchStrength]), [[cursor.id, 0.95]])
+    assert.equal(grouped.totalCount, 3)
+    w.close()
+  })
+})
+
 describe('listing', () => {
   const options = (fields: Partial<ListOptions> = {}): ListOptions => ({ statuses: ['active', 'stale'], limit: 2, ...fields })
 

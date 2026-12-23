@@ -1,11 +1,12 @@
 import type { Anchor, Candidate, FileMatch, FileMatchVia, FileMemories, HeldBack, Memory, PendingReview, Status } from '../hooks/shared/model.ts'
 import type { Op } from './op.ts'
 import { descending } from './order.ts'
+import { globMatches } from './remind.ts'
 import { readMemory, selectCandidates, selectMemories, sql } from './rows.ts'
 
 /**
  * The memories about one file, grouped by how they match it, as an editor shows them beside the
- * file: anchored to it or a directory above it, anchored to a symbol in it (a symbol under the
+ * file: anchored to it, to a pattern it matches or to a directory above it, anchored to a symbol in it (a symbol under the
  * cursor first), or naming it in their text. Ported from SAGE's `findMemoriesForFile`; reading
  * never changes the store.
  */
@@ -51,13 +52,15 @@ function holdsFile(anchor: Anchor, target: string): boolean {
   return anchor.path === '.' || target.startsWith(`${anchor.path}/`)
 }
 
+function matchOfAnchor(anchor: Anchor, target: string, options: ForFileOptions): Found | undefined {
+  if (anchor.type === 'glob') return globMatches(anchor.pattern ?? '', target) ? { via: 'anchor_file', strength: 0.85 } : undefined
+  if (anchor.path === target) return anchor.type === 'symbol' ? symbolMatch(overlaps(options, anchor.lineStart, anchor.lineEnd)) : { via: 'anchor_file', strength: 0.9 }
+  return anchor.path && holdsFile(anchor, target) ? { via: 'anchor_directory', strength: 0.5 } : undefined
+}
+
+/** The strongest match among a memory's anchors, whatever order they were written in. */
 function anchorMatch(memory: Memory, target: string, options: ForFileOptions): Found | undefined {
-  for (const anchor of memory.anchors) {
-    if (anchor.path === target && anchor.type === 'symbol') return symbolMatch(overlaps(options, anchor.lineStart, anchor.lineEnd))
-    if (anchor.path === target) return { via: 'anchor_file', strength: 0.9 }
-    if (anchor.path && holdsFile(anchor, target)) return { via: 'anchor_directory', strength: 0.5 }
-  }
-  return undefined
+  return memory.anchors.flatMap(anchor => matchOfAnchor(anchor, target, options) ?? []).sort((left, right) => right.strength - left.strength)[0]
 }
 
 function matchOf(memory: Memory, target: string, basename: string, options: ForFileOptions): Found | undefined {
