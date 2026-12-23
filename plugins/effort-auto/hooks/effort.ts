@@ -49,7 +49,8 @@ const SCALE = `${LEVELS.slice(0, -1).join(', ')} or ${LEVELS[LEVELS.length - 1]}
  * The rater's instructions, over the whole scale: the allowed levels stay out of them, because a rater
  * told only low and medium answered `named max` for a request that used "max" in another sense (measured
  * on haiku), and the mod moves a rating into the allowed levels itself. A level the request asks for by
- * its word comes back as `named <level>`; how hard the request calls the work names no level.
+ * its word comes back as `named <level>`; how hard the request calls the work names no level. A request that
+ * only sends the agent on comes back as `same`, because the rater does not see the work it goes on with.
  */
 export const RATER_SYSTEM = [
   'You rate how much reasoning a coding agent needs for the request it just received.',
@@ -57,6 +58,7 @@ export const RATER_SYSTEM = [
   ...LEVELS.map(l => `${l}: ${MEANING[l]}`),
   `A request names a level only when it holds one of the words ${SCALE} and asks for that level as the effort, reasoning or thinking to spend, as in "use max effort" or "bunu max ile çöz"; the rest of the request may be in any language. Calling the work hard, easy, simple or important, or asking to think carefully, to take time or to be thorough, names no level: rate that request. A level word used for something else, as in "a medium sized image" or "high traffic", names no level either.`,
   'When the request names a level, answer "named" and that word, for example "named high".',
+  'When the request only tells the agent to go on with, or agrees to, the work already under way, as in "go on", "yes, do it" or "devam et", answer "same". A request that says what to do next is not one of these: rate it.',
   `Otherwise answer one word: ${SCALE}.`,
   'Answer with those words alone, whatever language the request is in: no sentence, no translation, no explanation.',
 ].join('\n')
@@ -71,28 +73,29 @@ export function raterPrompt(text: string): string {
   return `The request:\n<request>\n${cut}\n</request>\nWhen the request names a level, answer "named" and that word.\nOtherwise answer ${SCALE}.\nThe level:`
 }
 
-/** What the rater answered: a level, and whether the request named it itself. */
-export type Rating = { level: Level; named: boolean }
+/** A level, whether the request named it itself, and whether it goes on from the last rated turn. */
+export type Rating = { level: Level; named: boolean; same?: boolean }
 
-/** The answer a line of the rater's reply opens with: a level, or `named` and a level. */
-function answerOf(line: string): Rating | undefined {
+/** The answer a line of the rater's reply opens with: a level, `named` and a level, or `same`. */
+function answerOf(line: string): Rating | 'same' | undefined {
   const words = line.toLowerCase().match(/[a-z]+/g) ?? []
+  if (words[0] === 'same') return 'same'
   const named = words[0] === 'named'
   const level = LEVELS.find(l => l === words[named ? 1 : 0])
   return level === undefined ? undefined : { level, named }
 }
 
 /**
- * The rating a rater's reply holds, or undefined when it names no level. The last line comes first, because
- * Haiku 5.5 writes its reasons before the level for some requests, such as "use maximum effort"; the first
- * line answers when the reasons follow it. A `named` answer stands only when the request holds that level's
- * word; else the level is read as a rating, because the rater also answers `named` for a request that only
- * calls the work hard.
+ * The rating a rater's reply holds, `same` for a request that only sends the work on, or undefined when it
+ * holds neither. The last line comes first, because Haiku 5.5 writes its reasons before the level for some
+ * requests, such as "use maximum effort"; the first line answers when the reasons follow it. A `named` answer
+ * stands only when the request holds that level's word; else the level is read as a rating, because the rater
+ * also answers `named` for a request that only calls the work hard.
  */
-export function ratingOf(reply: string, request: string): Rating | undefined {
+export function ratingOf(reply: string, request: string): Rating | 'same' | undefined {
   const lines = reply.trim().split('\n')
   const answer = answerOf(lines.at(-1) ?? '') ?? answerOf(lines[0] ?? '')
-  if (answer === undefined) return undefined
+  if (answer === undefined || answer === 'same') return answer
   return { level: answer.level, named: answer.named && new RegExp(`\\b${answer.level}\\b`, 'i').test(request) }
 }
 
@@ -137,16 +140,20 @@ function levelPart(value: string | number | undefined): Part {
   return kind === undefined ? { text } : { text, kind }
 }
 
-/**
- * The effort a main-loop turn ran at: the rated level and whether the prompt named it itself, or the
- * session's own when the turn was not rated.
- */
-export type TurnEffort = { rated: true; level: Level; named: boolean } | { rated: false; value: string | number | undefined }
+/** The effort a main-loop turn ran at: its rating, or the session's own when the turn was not rated. */
+export type TurnEffort = ({ rated: true } & Rating) | { rated: false; value: string | number | undefined }
 
-/** A turn's effort as parts: the level coloured, and a faint ` (session)` or ` (named)` after it. */
+/** Where a rated level comes from, when it is not the rater's own judgement of this prompt. */
+function sourceOf(r: Rating): string | undefined {
+  if (r.same === true) return ' (same)'
+  return r.named ? ' (named)' : undefined
+}
+
+/** A turn's effort as parts: the level coloured, and a faint ` (session)`, ` (named)` or ` (same)` after it. */
 function turnParts(t: TurnEffort): Part[] {
   if (!t.rated) return [levelPart(t.value), { text: ' (session)', kind: 'dim' }]
-  return t.named ? [levelPart(t.level), { text: ' (named)', kind: 'dim' }] : [levelPart(t.level)]
+  const source = sourceOf(t)
+  return source === undefined ? [levelPart(t.level)] : [levelPart(t.level), { text: source, kind: 'dim' }]
 }
 
 const lineOf = (parts: Part[]): Line => ({ text: parts.map(p => p.text).join(''), parts })

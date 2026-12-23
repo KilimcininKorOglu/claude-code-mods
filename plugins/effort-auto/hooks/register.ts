@@ -15,14 +15,15 @@ type Pin = { level: Level; checked: boolean }
 
 /**
  * The on/off setting and the allowed levels as the store held them at the last read, the rating of the
- * person's last prompt, the effort of the running and of the last ended main-loop turn, the session's
- * effort as the last main-loop request carried it, whether the sidebar holds the section now, and the
- * level of each subagent a rated turn started.
+ * person's last prompt, the rating of the last rated turn that started in this conversation, the effort of
+ * the running and of the last ended main-loop turn, the session's effort as the last main-loop request
+ * carried it, whether the sidebar holds the section now, and the level of each subagent a rated turn started.
  */
 type State = {
   enabled: boolean
   allowed: Level[]
   rating?: Rating
+  kept?: Rating
   current?: TurnEffort
   last?: TurnEffort
   session?: string | number
@@ -70,9 +71,10 @@ async function dropLine($: EngineInterface, state: State): Promise<void> {
   }
 }
 
-/** Forgets the rating, the running turn and every subagent's level, and drops the section. */
+/** Forgets the rating, the one kept, the running turn and every subagent's level, and drops the section. */
 async function turnOff($: EngineInterface, state: State): Promise<void> {
   state.rating = undefined
+  state.kept = undefined
   state.current = undefined
   state.pins.clear()
   await dropLine($, state)
@@ -100,6 +102,7 @@ const RATER_REFUSED: ModelCompleteResult = { isAnswered: false, reason: 'api-err
  * The level a prompt's turn runs at and whether the prompt named it, or undefined when the rater did not
  * answer with a level. The rater rates on the whole scale; a rated level the person does not allow is
  * moved to the nearest allowed one, and so is a level the rater calls named that the prompt does not hold.
+ * A prompt that only sends the work on takes the level of the last rated turn, and none before the first.
  * An answer that comes after the mod was turned off writes and rates nothing.
  */
 async function rate($: EngineInterface, state: State, text: string): Promise<Rating | undefined> {
@@ -114,6 +117,7 @@ async function rate($: EngineInterface, state: State, text: string): Promise<Rat
     $.ui.log(`the rater answered "${r.text.slice(0, 40)}", so this turn keeps the session's effort`)
     return undefined
   }
+  if (rating === 'same') return state.kept && { ...state.kept, level: levelFor(state.kept, state.allowed), same: true }
   return { level: levelFor(rating, state.allowed), named: rating.named }
 }
 
@@ -206,6 +210,7 @@ export const register: Register = on => {
     const r = await next(e)
     if (e.agent_id !== undefined || !NEW_CONVERSATION.includes(e.source)) return r
     state.rating = undefined
+    state.kept = undefined
     state.current = undefined
     state.last = undefined
     await readSettings($, state)
@@ -246,7 +251,9 @@ export const register: Register = on => {
     const rating = keepsCacheAcrossEffort(e.model) ? state.rating : undefined
     if (state.current === undefined) {
       state.session = e.effort
-      state.current = rating === undefined ? { rated: false, value: e.effort } : { rated: true, level: rating.level, named: rating.named }
+      state.current = rating === undefined ? { rated: false, value: e.effort } : { rated: true, ...rating }
+      // Kept here, not at the prompt: a prompt a hook beneath drops starts no turn to go on from.
+      state.kept = rating ?? state.kept
       await drawLine($, state, rating !== undefined)
     }
     // A later request at another effort: a skill the model ran names its own, and keeps it.

@@ -88,6 +88,13 @@ describe('effort', () => {
     expect(ratingOf('high\n\nThe place of the bug is known.', 'fix it')).toEqual({ level: 'high', named: false })
   })
 
+  test('a request that only sends the work on comes back as same, also after the rater\'s reasons', () => {
+    expect(ratingOf('same', 'devam et')).toBe('same')
+    expect(ratingOf('Same.\n', 'go on')).toBe('same')
+    expect(ratingOf('The request only agrees to the work under way.\n\nsame', 'evet yap')).toBe('same')
+    expect(ratingOf('The same high load again.\n\nxhigh', 'why does it fail')).toEqual({ level: 'xhigh', named: false })
+  })
+
   test('a level the rater calls named that the request does not hold as a word is read as a rating', () => {
     // Measured on haiku: "zor bir iş" (hard work) came back as "named max" or "named high".
     expect(ratingOf('named max', 'zor bir iş: dosyaları say')).toEqual({ level: 'max', named: false })
@@ -232,6 +239,69 @@ describe('effort-auto', () => {
     expect((await $.command.run(run('levels low hi'))).text).toContain('"hi" is none of them')
     await $.command.run(run('levels all'))
     expect((await $.command.run(run(''))).text).toBe('on · allowed low, medium, high, xhigh, max')
+  })
+
+  test('a prompt that only sends the work on runs at the last rated turn\'s level, within the levels allowed now', async ($, on) => {
+    const w = world(on)
+    const turn = async (text: string, reply: string) => {
+      w.reply = reply
+      await prompt($, text)
+      await step($)
+      await turnEnds($)
+    }
+    await started($)
+    // Nothing was rated yet, so there is no level to go on from, and no line says so.
+    await turn('devam et', 'same')
+    expect(w.logs).toEqual([])
+    await turn('oturum neden düşüyor?', 'xhigh')
+    // A turn that is not rated in between, and a prompt that a hook drops, leave the level to go on from.
+    await prompt($, 'task done', 'task-notification')
+    await step($)
+    await turnEnds($)
+    w.drop = 'held by a hook beneath'
+    w.reply = 'low'
+    await prompt($, 'thanks')
+    w.drop = undefined
+    await turn('devam et', 'same')
+    await turn('go on', 'same')
+    await $.command.run(run('levels low medium'))
+    await turn('devam et', 'same')
+    await turn('bunu max ile çöz', 'named max')
+    await turn('devam et', 'same')
+    expect(w.sent).toEqual(['high', 'xhigh', 'high', 'xhigh', 'xhigh', 'medium', 'max', 'max'])
+    expect(w.logs.at(-2)).toBe('this turn max (named) · session high')
+    expect(w.logs.at(-1)).toBe('this turn max (same) · session high')
+  })
+
+  test('a new conversation and an off leave no level to go on from', async ($, on) => {
+    const w = world(on)
+    const rated = async () => {
+      w.reply = 'max'
+      await prompt($, 'hard work')
+      await step($)
+      await turnEnds($)
+      w.reply = 'same'
+    }
+    await started($)
+    for (const source of ['clear', 'resume', 'fork']) {
+      await rated()
+      await $.classic.SessionStart({ source, session_id: source } as never)
+      await prompt($, 'devam et')
+      await step($)
+      await turnEnds($)
+    }
+    await rated()
+    await $.command.run(run('off'))
+    await $.command.run(run('on'))
+    await prompt($, 'devam et')
+    await step($)
+    await turnEnds($)
+    // A compaction goes on with the same work.
+    await rated()
+    await $.classic.SessionStart({ source: 'compact', session_id: 'fork' } as never)
+    await prompt($, 'devam et')
+    await step($)
+    expect(w.sent).toEqual(['max', 'high', 'max', 'high', 'max', 'high', 'max', 'high', 'max', 'max'])
   })
 
   test('a notification, a prompt typed over a running turn, and a rater that fails or answers no level keep the session\'s effort', async ($, on) => {
