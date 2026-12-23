@@ -165,9 +165,12 @@ export function rowText(mod: Mod): string {
   return `${mod.name} ${mod.installed} → ${mod.offered}`
 }
 
-/** The commands that bring the outdated plugins up to date, as one line. */
+/**
+ * The commands that bring the outdated plugins up to date, as one line. Each plugin gets its own, because
+ * `claude plugin update` takes one name: of several it updates the first, ignores the rest and exits 0.
+ */
 export function fixText(mods: readonly Mod[]): string {
-  return `claude plugin update ${mods.map(m => `${m.name}@${m.marketplace}`).join(' ')}`
+  return mods.map(m => `claude plugin update ${m.name}@${m.marketplace}`).join('; ')
 }
 
 /** How the sidebar colours a line or a part of one. */

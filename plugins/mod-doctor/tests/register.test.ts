@@ -156,7 +156,8 @@ describe('mod-doctor', () => {
     expect(w.logs).toEqual(['2 plugin(s) are behind their clone: sidebar 0.4.1 → 0.5.0, turkish-native 1.0.0 → 1.2.0'])
     const text = (await $.command.run(run(''))).text
     expect(text).toContain('on · every marketplace · 2 of 4 plugin(s) behind')
-    expect(text).toContain('claude plugin update sidebar@kilimcininkoroglu-mods turkish-native@turkish-native')
+    // `claude plugin update` takes one plugin, so each one gets its own command.
+    expect(text).toContain('claude plugin update sidebar@kilimcininkoroglu-mods; claude plugin update turkish-native@turkish-native')
   })
 
   test('one marketplace alone is read when the person names it', async ($, on) => {
