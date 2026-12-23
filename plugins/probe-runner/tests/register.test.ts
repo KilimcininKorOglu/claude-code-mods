@@ -76,7 +76,7 @@ describe('arguments', () => {
   })
 
   test('the script gets each plugin directory and each step as its own argument', () => {
-    expect(scriptArgv('/p/probe.py', { plugins: ['a'], steps: ['s 1', 's 2'], model: 'sonnet' }, ['/r/a'])).toEqual(['python3', '/p/probe.py', '--model', 'sonnet', '--plugin-dir', '/r/a', '--step', 's 1', '--step', 's 2'])
+    expect(scriptArgv('/p/probe.py', { plugins: ['a'], steps: ['s 1', '--help'], model: 'sonnet' }, ['/r/a'])).toEqual(['python3', '/p/probe.py', '--model=sonnet', '--plugin-dir=/r/a', '--step=s 1', '--step=--help'])
   })
 })
 
@@ -87,7 +87,7 @@ describe('probe-runner', () => {
     expect(w.tools).toEqual(['probe'])
     const r = await $.tool.call({ tool: 'mcp__probe-runner__probe', plugins: ['pin-note'], steps: ['/pin-note on'] })
     expect(r.result).toBe('# probe report')
-    expect(w.argv[0]?.slice(2)).toEqual(['--model', 'sonnet', '--plugin-dir', '/tree/plugins/pin-note', '--step', '/pin-note on'])
+    expect(w.argv[0]?.slice(2)).toEqual(['--model=sonnet', '--plugin-dir=/tree/plugins/pin-note', '--step=/pin-note on'])
   })
 
   test('a plugin with no manifest is refused before anything runs', async ($, on) => {
@@ -104,7 +104,7 @@ describe('probe-runner', () => {
     await $.session.start(start)
     await $.command.run(run('pin-note /pin-note on'))
     await w.clock.settle()
-    expect(w.argv[0]?.slice(2)).toEqual(['--model', 'sonnet', '--plugin-dir', '/tree/plugins/pin-note', '--step', '/pin-note on'])
+    expect(w.argv[0]?.slice(2)).toEqual(['--model=sonnet', '--plugin-dir=/tree/plugins/pin-note', '--step=/pin-note on'])
     expect(w.prompts).toEqual(['prompt # probe report'])
   })
 

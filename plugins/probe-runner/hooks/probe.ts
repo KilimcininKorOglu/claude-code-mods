@@ -39,9 +39,9 @@ export function pluginDir(name: string, root: string, cwd: string, home: string)
   return name.includes('/') ? `${cwd}/${name}` : `${root}/plugins/${name}`
 }
 
-/** The script's argument vector. */
+/** The script's argument vector. Each value stands behind its `=`, so a step such as `--help` is no option of the script. */
 export function scriptArgv(script: string, probe: Probe, dirs: readonly string[]): string[] {
-  return ['python3', script, '--model', probe.model, ...dirs.flatMap(d => ['--plugin-dir', d]), ...probe.steps.flatMap(s => ['--step', s])]
+  return ['python3', script, `--model=${probe.model}`, ...dirs.map(d => `--plugin-dir=${d}`), ...probe.steps.map(s => `--step=${s}`)]
 }
 
 export const TOOL_NAME = 'probe'
