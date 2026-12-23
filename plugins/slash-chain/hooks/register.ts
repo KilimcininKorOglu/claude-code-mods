@@ -54,7 +54,7 @@ type Running = {
 }
 
 /** `tasks` are the background tasks that ran when the main loop last stopped. */
-type State = { enabled: boolean; isHeadless: boolean; tasks: ReadonlySet<string>; running?: Running }
+type State = { enabled: boolean; hasTool: boolean; isHeadless: boolean; tasks: ReadonlySet<string>; running?: Running }
 
 type Next = (e: CommandRunInput) => Promise<CommandRunResult>
 
@@ -159,6 +159,16 @@ async function readSettings($: EngineInterface, state: State): Promise<void> {
   state.enabled = (await $.store.get(ENABLED_KEY)) !== false
 }
 
+/**
+ * Declares the `fail` tool while the mod is on: at the session's start, or at the next turn's start when it was
+ * turned on later, so the tool list the prompt cache holds changes at most once.
+ */
+async function declareTool($: EngineInterface, state: State): Promise<void> {
+  if (state.hasTool || !state.enabled) return
+  await $.tool.register({ name: FAIL_TOOL, description: FAIL_DESCRIPTION, inputSchema: FAIL_SCHEMA })
+  state.hasTool = true
+}
+
 /** The typed first command of a chain runs with its own arguments alone; the steps after it wait their turn. */
 async function runFirst($: EngineInterface, state: State, e: CommandRunInput, next: Next): Promise<CommandRunResult> {
   const chain = parseChain(e.args)
@@ -202,8 +212,10 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
  * The model's report that the step it was handed failed: the chain stops before the next step. Only a step
  * that handed the main loop a prompt can be reported, because only that step waits on the model's turn.
  */
-function failStep($: EngineInterface, state: State, e: ToolCallInput): ToolCallResult {
+async function failStep($: EngineInterface, state: State, e: ToolCallInput): Promise<ToolCallResult> {
+  await readSettings($, state)
   const r = state.running
+  if (r === undefined && !state.enabled) return { deny: 'off, so no chain runs and there is nothing to stop' }
   if (r === undefined || !r.sawPrompt || e.agentId !== undefined) return { deny: 'no slash-chain step waits on this turn, so there is nothing to stop' }
   const reason = reasonOf(e as Record<string, unknown>)
   if (reason === undefined) return { deny: 'reason is required: say in one sentence why the step failed' }
@@ -236,16 +248,23 @@ function isFork(e: SkillPromptInput): boolean {
 }
 
 export const register: Register = on => {
-  const state: State = { enabled: true, isHeadless: false, tasks: new Set() }
+  const state: State = { enabled: true, hasTool: false, isHeadless: false, tasks: new Set() }
 
   on('session.start', async ($, e, next) => {
     state.isHeadless = !e.isInteractive
     const r = await next(e)
     await readSettings($, state)
     await $.command.register({ name: COMMAND, description: 'Runs /a && /b one after another: status, stop, on, off (slash-chain)', argumentHint: '[stop | on | off]', immediate: true })
-    // Declared once at the start, so the tool list the prompt cache holds does not change mid-session.
-    await $.tool.register({ name: FAIL_TOOL, description: FAIL_DESCRIPTION, inputSchema: FAIL_SCHEMA })
+    await declareTool($, state)
     return r
+  })
+
+  on('turn.start', async ($, e, next) => {
+    if (e.agentId === undefined && !state.hasTool) {
+      await readSettings($, state)
+      await declareTool($, state)
+    }
+    return next(e)
   })
 
   // The steps were typed for the conversation the person leaves; a compaction leaves none.

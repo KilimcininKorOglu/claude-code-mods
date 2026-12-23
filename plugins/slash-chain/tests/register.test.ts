@@ -32,6 +32,7 @@ function world($: Engine, on: On): { w: World; clock: ReturnType<typeof mock.clo
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('classic.SessionStart', () => ({}))
   on('classic.Stop', () => ({}))
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
@@ -383,6 +384,23 @@ describe('slash-chain', () => {
     expect(w.ran.length).toBe(4)
     await settle(clock)
     expect(w.ran.slice(3)).toEqual(['context', 'cost'])
+  })
+
+  test('the fail tool is declared only while the mod is on, once, and a call while off says so', async ($, on) => {
+    const { w } = world($, on)
+    w.store.set('enabled', false)
+    await started($)
+    await $.turn.start({ text: 'x', turnId: 't1' })
+    expect(w.tools).toEqual([])
+    // Another window turned it on; a subagent's turn does not change the tool list.
+    w.store.set('enabled', true)
+    await $.turn.start({ text: 'x', turnId: 't2', agentId: 'a1' })
+    expect(w.tools).toEqual([])
+    await $.turn.start({ text: 'x', turnId: 't3' })
+    await $.turn.start({ text: 'x', turnId: 't4' })
+    expect(w.tools).toEqual(['fail'])
+    w.store.set('enabled', false)
+    expect((await $.tool.call({ tool: 'mcp__slash-chain__fail', reason: 'x' })).deny).toBe('off, so no chain runs and there is nothing to stop')
   })
 
   test('a setting another window stored applies here at the next hook that acts on it', async ($, on) => {
