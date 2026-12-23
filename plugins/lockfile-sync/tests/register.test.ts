@@ -1,4 +1,4 @@
-import { describe, expect, test, tier, type Plugin, type TestBody } from 'claude-code/testing'
+import { describe, expect, mock, test, tier, type Plugin, type TestBody } from 'claude-code/testing'
 import type { CommandRunInput, On } from 'claude-code'
 
 tier('user')
@@ -184,6 +184,7 @@ function world(on: On): World {
     tool: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 2, stdout: '', stderr: 'unrelated' }, treeMoved: false, store: new Map(), reflog: 'commit: bump',
     gitFailsBefore: new Set(), gitFailsAfter: new Set(), committed: false,
   }
+  mock.env(on, { HOME: '/Users/u' })
   on('store.get', (_, e) => {
     if (w.storeFails === true) throw new Error('the store file is locked')
     return { value: w.store.get(e.key) }
@@ -810,6 +811,13 @@ describe('lockfile-sync', () => {
     w.commits = [ROOT, LIB]
     const r = await $.tool.call({ tool: 'Bash', command: `git commit -m a && cd ${LIB} && git commit -m b` })
     expect(r.context).toEqual([NOTE, `lockfile-sync: this commit changes ${LIB}/package.json but not ${LIB}/package-lock.json. Run the package manager's install so the lockfile matches, and commit it.`])
+  })
+
+  test('a commit in a directory named from the home directory is checked there', async ($, on) => {
+    const w = world(on)
+    w.files.add(`${LIB}/package-lock.json`)
+    w.commits = [LIB]
+    expect((await $.tool.call({ tool: 'Bash', command: 'cd ~/lib && git commit -m bump' })).context).toEqual([LIB_NOTE])
   })
 
   // A git error in one repository leaves the other repository's note standing: its finding already reached the

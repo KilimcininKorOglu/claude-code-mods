@@ -149,7 +149,7 @@ async function standingDir($: EngineInterface, dir: string): Promise<string> {
 async function beforeCommit($: EngineInterface, state: State, command: string): Promise<Before | undefined> {
   let dirs: string[]
   try {
-    dirs = commitDirs(command, await $.session.cwd())
+    dirs = commitDirs(command, await $.session.cwd(), await $.env.get('HOME'))
   } catch (err) {
     await report($, state, err)
     return undefined

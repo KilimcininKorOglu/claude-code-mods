@@ -110,6 +110,21 @@ describe('commits', () => {
     expect(commitDirs('bash -c "cd a && git commit -m x"; bash -c "cd b && git commit -m y"', '/r')).toEqual(expect.arrayContaining(['/r/a', '/r/b']))
   })
 
+  // bash(1), tilde expansion: `~` and `~/x` are $HOME, a bare cd goes there, and `~user` is another person's home.
+  test('a home directory is followed, and one no home is known for leaves the commit unchecked', () => {
+    const home = '/Users/u'
+    expect(commitDirs('cd ~/app && git commit -m x', '/r', home)).toContain('/Users/u/app')
+    expect(commitDirs('git -C ~/"my app" commit -m x', '/r', home)).toContain('/Users/u/my app')
+    expect(commitDirs('cd ~ && git commit -m x', '/r', home)).toContain('/Users/u')
+    expect(commitDirs('cd && git commit -m x', '/r', home)).toContain('/Users/u')
+    for (const command of ['cd ~root/app && git commit -m x', 'cd "~/app"-$D && git commit -m x']) {
+      expect(() => commitDirs(command, '/r', home), command).toThrow("the commit's directory is not known")
+    }
+    // Quoted, the tilde is a plain character.
+    expect(commitDirs('cd "~/app" && git commit -m x', '/r', home)).toContain('/r/~/app')
+    expect(() => commitDirs('cd ~/app && git commit -m x', '/r', '')).toThrow("the commit's directory is not known: cd ~/app")
+  })
+
   // The hook's own code has 40 s, and a command text has no length limit.
   test('a long command with many directory changes and quotes is read in one pass', () => {
     const long = `${'cd - "x"; '.repeat(4000)}git commit -m x`
@@ -118,12 +133,12 @@ describe('commits', () => {
     expect(performance.now() - start).toBeLessThan(2000)
   })
 
-  test('a directory the shell expands first, or a bare cd home, leaves the commit unchecked', () => {
+  test('a directory the shell expands first, or a home that is not known, leaves the commit unchecked', () => {
     expect(() => commitDirs('cd $D && git commit -m x', '/r')).toThrow("the commit's directory is not known: cd $D")
     expect(() => commitDirs('cd `mktemp -d` && git commit -m x', '/r')).toThrow("the commit's directory is not known: cd `mktemp")
     expect(() => commitDirs('git -C ~/app commit -m x', '/r')).toThrow("the commit's directory is not known: git -C ~/app")
     expect(() => commitDirs('bash -c "cd $D && git commit -m x"', '/r')).toThrow("the commit's directory is not known: cd $D")
-    expect(() => commitDirs('cd && git commit -m x', '/r')).toThrow("the commit's directory is not known: cd")
+    expect(() => commitDirs('cd && git commit -m x', '/r')).toThrow("the commit's directory is not known: cd ~")
   })
 
   // A commit message or an echo is text, not a command that moves the shell: it adds no error.
