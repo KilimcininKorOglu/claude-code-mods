@@ -1,6 +1,6 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 
-import { absolute, allBytes, base64, blockCells, cells, commandDir, commandImagePaths, copyName, halfBlocks, hasGraphics, headBytes, isCut, pngSize, quadrant, readBmp, screenshotPath, splitCell } from '../hooks/shot'
+import { absolute, allBytes, base64, blockCells, cells, CLEAR, commandDir, commandImagePaths, copyName, halfBlocks, hasGraphics, headBytes, isCut, pngSize, quadrant, readBmp, screenshotPath, splitCell } from '../hooks/shot'
 
 tier('user')
 
@@ -103,6 +103,16 @@ describe('shot', () => {
     // Red spreads 0..200, blue barely: the two red pixels are the glyph.
     expect(splitCell([0x000010, 0xc80012, 0x000011, 0xc80013])).toEqual({ mask: 0b1010, fg: 0xc80013, bg: 0x000011 })
     expect(splitCell([0x333333, 0x333333, 0x333333, 0x333333])).toEqual({ mask: 0, fg: 0x333333, bg: 0x333333 })
+  })
+
+  test('a transparent pixel shows the terminal\'s background, not black', async () => {
+    // One column: a transparent pixel above a black one, 32 bits a pixel, top row first.
+    const bmp = { width: 1, height: 2, offset: 0, topDown: true, step: 4, stride: 4, bytes: Uint8Array.of(0, 0, 0, 0, 0, 0, 0, 255) }
+    const words = (grid: string) => [...new Uint32Array(allBytes(grid).slice().buffer)]
+    expect(words(blockCells(bmp, 1, 1, 'half'))).toEqual([0x2584, 0x000000, CLEAR])
+    expect(words(blockCells({ ...bmp, height: 1 }, 1, 1, 'half'))).toEqual([0x20, CLEAR, CLEAR])
+    expect(splitCell([CLEAR, 0x102030, CLEAR, 0x102030])).toEqual({ mask: 0b1010, fg: 0x102030, bg: CLEAR })
+    expect(splitCell([CLEAR, CLEAR, CLEAR, CLEAR])).toEqual({ mask: 0, fg: CLEAR, bg: CLEAR })
   })
 
   test('names the quadrant character of each mask', async () => {

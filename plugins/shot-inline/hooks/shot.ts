@@ -113,6 +113,12 @@ export const isCut = (message: string): boolean => /\) aborted$|The operation wa
 /** Upper half block: the cell's top pixel is its foreground, its bottom pixel its background. */
 const UPPER_HALF = 0x2580
 
+/** Lower half block, for a cell whose top pixel alone is transparent: only a background can be the terminal's own. */
+const LOWER_HALF = 0x2584
+
+/** An empty cell. */
+const BLANK = 0x20
+
 /** A BMP as `sips -s format bmp` writes one: 24 or 32 bits a pixel, uncompressed, BGR(A). */
 export type Bitmap = { width: number; height: number; offset: number; topDown: boolean; step: number; stride: number; bytes: Uint8Array }
 
@@ -129,11 +135,15 @@ export function readBmp(bytes: Uint8Array): Bitmap | undefined {
   return { width, height: Math.abs(signedHeight), offset: u32le(bytes, 10), topDown: signedHeight < 0, step, stride: Math.ceil((width * step) / 4) * 4, bytes }
 }
 
-/** One pixel as `0x00RRGGBB`; a point outside the picture reads its nearest edge. */
+/** The terminal's own colour, as `RasterProps.cells` names it: what a transparent pixel shows. */
+export const CLEAR = 0x01000000
+
+/** One pixel as `0x00RRGGBB`, or CLEAR for one more than half transparent; a point outside the picture reads its nearest edge. */
 export function pixel(bmp: Bitmap, x: number, y: number): number {
   const col = Math.min(Math.max(x, 0), bmp.width - 1)
   const row = Math.min(Math.max(y, 0), bmp.height - 1)
   const at = bmp.offset + (bmp.topDown ? row : bmp.height - 1 - row) * bmp.stride + col * bmp.step
+  if (bmp.step === 4 && (bmp.bytes[at + 3] ?? 0) < 128) return CLEAR
   return ((bmp.bytes[at + 2] ?? 0) << 16) | ((bmp.bytes[at + 1] ?? 0) << 8) | (bmp.bytes[at] ?? 0)
 }
 
@@ -142,10 +152,9 @@ export function halfBlocks(bmp: Bitmap, columns: number, rows: number): string {
   const words = new Uint32Array(columns * rows * 3)
   for (let y = 0; y < rows; y++) {
     for (let x = 0; x < columns; x++) {
-      const at = (y * columns + x) * 3
-      words[at] = UPPER_HALF
-      words[at + 1] = pixel(bmp, x, y * 2)
-      words[at + 2] = pixel(bmp, x, y * 2 + 1)
+      const top = pixel(bmp, x, y * 2)
+      const bottom = pixel(bmp, x, y * 2 + 1)
+      words.set(top === CLEAR ? [bottom === CLEAR ? BLANK : LOWER_HALF, bottom, CLEAR] : [UPPER_HALF, top, bottom], (y * columns + x) * 3)
     }
   }
   return base64(new Uint8Array(words.buffer))
@@ -199,9 +208,14 @@ function mean(pixels: readonly number[]): number {
 
 /**
  * One cell's pixels as two colours: split at the middle of the channel that spreads widest, the higher
- * side lit in the glyph's colour, the lower the background. A cell of one colour lights nothing.
+ * side lit in the glyph's colour, the lower the background. A cell of one colour lights nothing. With a
+ * transparent pixel in it, the cell is split at the transparency instead.
  */
 export function splitCell(pixels: readonly number[]): { mask: number; fg: number; bg: number } {
+  const solid = pixels.filter(p => p !== CLEAR)
+  if (solid.length < pixels.length) {
+    return { mask: pixels.reduce((m, p, i) => (p === CLEAR ? m : m | (1 << i)), 0), fg: solid.length === 0 ? CLEAR : mean(solid), bg: CLEAR }
+  }
   const { k, low, high } = widest(pixels)
   const middle = (low + high) / 2
   let mask = 0
