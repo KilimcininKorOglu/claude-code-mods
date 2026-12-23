@@ -124,7 +124,7 @@ describe('dep-sentinel', () => {
     const w = world(on)
     w.osv = OSV_BAD
     const r = await $.tool.call({ tool: 'Bash', command: 'npm install lodash@4.17.15' })
-    expect(r.deny).toBe('dep-sentinel stopped this install: lodash@4.17.15 (npm) is not the latest version: the latest is 4.17.21 · lodash@4.17.15 has 1 known vulnerability(ies) on OSV.dev: GHSA-29mw-wpgm-hmr9; fixed in 4.17.21. Install the latest version or the right name instead. If the user needs exactly this, tell them why, then run the same command again with the DEP_SENTINEL_SKIP=1 prefix.')
+    expect(r.deny).toBe('stopped this install: lodash@4.17.15 (npm) is not the latest version: the latest is 4.17.21 · lodash@4.17.15 has 1 known vulnerability(ies) on OSV.dev: GHSA-29mw-wpgm-hmr9; fixed in 4.17.21. Install the latest version or the right name instead. If the user needs exactly this, tell them why, then run the same command again with the DEP_SENTINEL_SKIP=1 prefix.')
     expect(w.ran).toEqual([])
   })
 
@@ -133,7 +133,7 @@ describe('dep-sentinel', () => {
     expect(await $.tool.call({ tool: 'Bash', command: 'npm i lodash' })).toEqual({ result: 'ok' })
     expect(w.asked).toEqual(['https://registry.npmjs.org/lodash', 'https://api.osv.dev/v1/query'])
     const r = await $.tool.call({ tool: 'Bash', command: 'npm i lodash-utilz-x' })
-    expect(r.deny).toMatch(/^dep-sentinel stopped this install: lodash-utilz-x \(npm\) does not exist on the registry; check the name\./)
+    expect(r.deny).toMatch(/^stopped this install: lodash-utilz-x \(npm\) does not exist on the registry; check the name\./)
   })
 
   // Measured: the registry answers 200 for web3-essential with `time.unpublished` and no version, and npm install answers 404.

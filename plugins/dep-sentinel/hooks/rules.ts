@@ -83,7 +83,7 @@ export function registryReasonParts(p: Install, info: Info, now: number): Reason
 
 /** The `deny` text the model reads. */
 export function denyText(reasons: readonly string[]): string {
-  return `dep-sentinel stopped this install: ${reasons.join(' · ')}. Install the latest version or the right name instead. If the user needs exactly this, tell them why, then run the same command again with the DEP_SENTINEL_SKIP=1 prefix.`
+  return `stopped this install: ${reasons.join(' · ')}. Install the latest version or the right name instead. If the user needs exactly this, tell them why, then run the same command again with the DEP_SENTINEL_SKIP=1 prefix.`
 }
 
 /** One shell word, a quoted run counted with it, so `user.name="A B"` is one word. */

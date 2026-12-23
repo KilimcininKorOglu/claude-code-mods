@@ -153,7 +153,7 @@ async function npmView($: EngineInterface, p: Install): Promise<Info> {
   const r = await $.process.run(['npm', 'view', p.name, 'time.created', 'dist-tags.latest', 'versions', '--json'], { timeoutMs: NPM_VIEW_MS })
   if (r.exitCode !== 0) throw new Error(`npm view exited ${r.exitCode}: ${r.stderr.split('\n')[0] ?? ''}`)
   const info = npmViewInfo(JSON.parse(r.stdout))
-  if (info === undefined) throw new Error(`npm view answered for ${p.name} in a shape dep-sentinel does not read`)
+  if (info === undefined) throw new Error(`npm view answered for ${p.name} in a shape the check does not read`)
   return info
 }
 
@@ -176,7 +176,7 @@ async function lookUp($: EngineInterface, p: Install): Promise<Info | undefined>
   if (isUnpublished(json)) return undefined
   const read = { npm: npmInfo, PyPI: pypiInfo, 'crates.io': cratesInfo, Packagist: (j: unknown) => packagistInfo(j, p.name) }[p.ecosystem]
   const info = read(json)
-  if (info === undefined) throw new Error(`${p.ecosystem} answered for ${p.name} in a shape dep-sentinel does not read`)
+  if (info === undefined) throw new Error(`${p.ecosystem} answered for ${p.name} in a shape the check does not read`)
   return info
 }
 

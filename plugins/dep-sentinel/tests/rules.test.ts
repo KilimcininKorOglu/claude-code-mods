@@ -101,7 +101,7 @@ describe('rules', () => {
     expect(vulnReason({ ecosystem: 'npm', name: 'lodash', exact: true }, '4.17.15', { ids: ['GHSA-1', 'GHSA-2'], fixed: ['4.17.12', '4.17.21'] }))
       .toBe('lodash@4.17.15 has 2 known vulnerability(ies) on OSV.dev: GHSA-1, GHSA-2; fixed in 4.17.21')
     expect(vulnReason({ ecosystem: 'npm', name: 'x', exact: false }, '1.0.0', { ids: [], fixed: [] })).toBe(undefined)
-    expect(denyText(['a', 'b'])).toBe('dep-sentinel stopped this install: a · b. Install the latest version or the right name instead. If the user needs exactly this, tell them why, then run the same command again with the DEP_SENTINEL_SKIP=1 prefix.')
+    expect(denyText(['a', 'b'])).toBe('stopped this install: a · b. Install the latest version or the right name instead. If the user needs exactly this, tell them why, then run the same command again with the DEP_SENTINEL_SKIP=1 prefix.')
   })
 
   test('the sidebar colours the old version, the latest, the vulnerabilities, the fix and the age', async () => {
