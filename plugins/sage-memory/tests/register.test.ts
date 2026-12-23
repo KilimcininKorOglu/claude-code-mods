@@ -1543,6 +1543,8 @@ describe('memory tools', () => {
       'the model deleted m5: review',
       'the model archived m6: review',
     ])
+    // The accepted proposal is the one memory these calls added.
+    expect(w.lines.filter(line => line.startsWith('daemon ready')).at(-1)).toMatch(/added 1 · used 0/)
   })
 
   withSidebar('what the model adds, merges, rewrites, deletes or forgets is named with only its verb coloured, and an addition counts', async ($, on) => {

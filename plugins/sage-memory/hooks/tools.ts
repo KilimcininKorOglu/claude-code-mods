@@ -402,8 +402,9 @@ export function callOf(name: string, input: Input, sessionId: string): Call {
 /** A line about a change the model made; only the verb is coloured: an addition green, a change yellow, a deletion red. */
 const modelLine = (verb: string, kind: 'ok' | 'warn' | 'error', after: string): Line => wordLine('the model ', verb, kind, after)
 
-/** Whether a call wrote a new memory, which the session counts as added. */
+/** Whether a call wrote a new memory (an accepted proposal is one), which the session counts as added. */
 export function addedBy(name: string, value: unknown): boolean {
+  if (name === 'candidates') return (value as { memory?: Memory }).memory !== undefined
   return name === 'remember' && (value as Partial<RememberResult>).outcome === 'added'
 }
 
