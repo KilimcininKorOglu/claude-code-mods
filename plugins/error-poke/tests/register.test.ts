@@ -124,11 +124,23 @@ describe('error-poke', () => {
     const now = w.clock.now()
     w.limits = [{ kind: 'five_hour', percentUsed: 100, resetsAt: new Date(now + 2 * 3_600_000).toISOString() }]
     await fails($, 'rate_limit', "You've hit your session limit · resets 2:00pm (Europe/Istanbul)")
-    expect(w.logs.at(-1)).toMatch(/^the turn hit the 5h usage limit, continuing at \d\d:\d\d \(in 2 h 1 min\) \(1\/99\)$/)
+    expect(w.logs.at(-1)).toMatch(/^the turn hit the 5h usage limit, continuing at \d\d:\d\d \(in 2 h 5 min\) \(1\/99\)$/)
     await w.clock.advance(2 * 3_600_000)
     expect(w.sent).toEqual([])
     await w.clock.advance(RESET_MARGIN_MS)
     expect(w.sent).toEqual([POKE_TEXT])
+  })
+
+  test("Claude Code's own continue after the reset takes the place of the mod's", async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.limits = [{ kind: 'five_hour', percentUsed: 100, resetsAt: new Date(w.clock.now() + 3_600_000).toISOString() }]
+    await fails($, 'rate_limit', "You've hit your 5-hour limit · resets 2:00pm (Europe/Istanbul)")
+    // Two minutes after the reset is later than any of the nine sessions measured (35 to 110 s).
+    await w.clock.advance(3_600_000 + 120_000)
+    await $.prompt.submit({ text: 'Your usage limit has reset.', wait: false, origin: { kind: 'auto-continuation' } })
+    await w.clock.advance(3_600_000)
+    expect(w.sent).toEqual(['Your usage limit has reset.'])
   })
 
   test('a lost connection while a limit is full, as with usage credits, takes the usual wait', async ($, on) => {

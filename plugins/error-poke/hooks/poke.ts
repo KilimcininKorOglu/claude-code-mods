@@ -84,8 +84,12 @@ const NAMED_LIMITS: readonly [kind: string, text: RegExp][] = [
   ['seven_day', /hit your weekly limit/i],
 ]
 
-/** Sent this long after the reset, so the first request does not race the limit's own clock. */
-export const RESET_MARGIN_MS = 60_000
+/**
+ * Sent this long after the reset, because Claude Code continues by itself after a reset less than a day away
+ * (measured: 35 to 110 s after it), and its prompt, which counts as the person's, cancels this one. Sent at
+ * the same time, both went out and the work was continued twice.
+ */
+export const RESET_MARGIN_MS = 300_000
 
 /**
  * Whether the turn died on a usage limit, and until when the continue prompt waits: the reset of the limit
