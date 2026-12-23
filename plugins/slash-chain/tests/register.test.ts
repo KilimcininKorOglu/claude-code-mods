@@ -366,6 +366,20 @@ describe('slash-chain', () => {
     expect(w.ran).toEqual(['tiny', 'exit'])
   })
 
+  test('a forked skill the model starts during a step holds the chain until it ended', async ($, on) => {
+    const { w, clock } = world($, on)
+    on('tool.call', { tool: 'Skill' }, () => ({ result: { success: true, commandName: 'review', status: 'forked', agentId: 'fork-1', result: '', background: true } }))
+    await started($)
+    await $.command.run(typed('tiny', '&& /exit'))
+    await $.tool.call({ tool: 'Skill', skill: 'review' })
+    await turnWith($, ['fork-1'])
+    await settle(clock)
+    expect(w.ran).toEqual(['tiny'])
+    await turnWith($, [])
+    await settle(clock)
+    expect(w.ran).toEqual(['tiny', 'exit'])
+  })
+
   test('a shell that a subagent from before the chain starts during a step does not hold the chain', async ($, on) => {
     const { w, clock } = world($, on)
     await started($)
