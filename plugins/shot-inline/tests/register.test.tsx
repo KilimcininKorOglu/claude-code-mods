@@ -266,6 +266,8 @@ describe('shot-inline', () => {
     await $.tool.call({ tool: 'Read', file_path: `${ROOT}/tiny.png`, tool_use_id: 't8' } as never)
     expect((await $.command.run(run('glyphs half'))).text).toBe('glyphs half: 1x2 pixels a cell where the terminal draws no picture itself')
     expect((await $.command.run(run('glyphs octant'))).text).toBe('glyphs expects half or quadrant; now half')
+    expect((await $.command.run(run('glyphsquadrant'))).text).toBe('expects nothing (the status), on, off, or glyphs half | quadrant')
+    expect(w.store.get('glyphs')).toBe('half')
     expect(cellWords((await (await row($, 't8')).find({ type: 'Raster' }))?.props.cells)).toEqual([0x2580, 0x0a0000, 0x0a0000, 0x2580, 0x140000, 0x140000])
     expect(w.argv.at(-1)).toMatch(/^sips -z 2 2 -s format bmp /)
   })

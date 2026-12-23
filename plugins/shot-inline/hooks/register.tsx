@@ -30,7 +30,7 @@ const MAX_IMAGE_BYTES = 2 * 1024 * 1024
 /** The longer side of such a smaller copy: twice the pixels of 80 columns. */
 const SMALL_SIDE = 1280
 
-/** The newest pictures kept; an older row draws without its picture. */
+/** The newest pictures held in memory. */
 const MAX_SHOTS = 200
 
 /** A picture ready to draw: the row's own PNG copy, its size in pixels and in bytes, and the path the model named. */
@@ -297,7 +297,8 @@ async function runCommand($: EngineInterface, state: State, args: string, isFull
     $.ui.invalidate('ui.render')
     return word === 'on' ? 'on: saved and read pictures draw under their tool row' : 'off: no picture is drawn'
   }
-  if (word.startsWith('glyphs')) return setGlyphs($, state, word.slice('glyphs'.length).trim())
+  const [first, ...rest] = word.split(/\s+/)
+  if (first === 'glyphs') return setGlyphs($, state, rest.join(' '))
   return word === '' ? `${state.enabled ? 'on' : 'off'}; ${state.shown.shots.size} picture(s) in this conversation; ${drawingText(state, isFullscreen)}` : USAGE
 }
 
