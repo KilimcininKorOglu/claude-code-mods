@@ -210,10 +210,10 @@ describe('slash-chain', () => {
   test('a fail call with no step waiting on the turn, from a subagent, or with no reason is refused', async ($, on) => {
     const { w, clock } = world($, on)
     await started($)
-    expect((await $.tool.call({ tool: 'mcp__slash-chain__fail', reason: 'x' })).deny).toBe('no slash-chain step waits on this turn, so there is nothing to stop')
+    expect((await $.tool.call({ tool: 'mcp__slash-chain__fail', reason: 'x' })).deny).toBe('no chained step waits on this turn, so there is nothing to stop')
     await $.command.run(typed('tiny', '&& /context'))
     await settle(clock)
-    expect((await $.tool.call({ tool: 'mcp__slash-chain__fail', reason: 'x', agentId: 'a1' })).deny).toBe('no slash-chain step waits on this turn, so there is nothing to stop')
+    expect((await $.tool.call({ tool: 'mcp__slash-chain__fail', reason: 'x', agentId: 'a1' })).deny).toBe('no chained step waits on this turn, so there is nothing to stop')
     expect((await $.tool.call({ tool: 'mcp__slash-chain__fail', reason: '  ' })).deny).toBe('reason is required: say in one sentence why the step failed')
     await $.turn.complete(turn('answer'))
     await settle(clock)

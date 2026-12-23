@@ -223,7 +223,7 @@ async function failStep($: EngineInterface, state: State, e: ToolCallInput): Pro
   await readSettings($, state)
   const r = state.running
   if (r === undefined && !state.enabled) return { deny: 'off, so no chain runs and there is nothing to stop' }
-  if (r === undefined || !r.sawPrompt || e.agentId !== undefined) return { deny: 'no slash-chain step waits on this turn, so there is nothing to stop' }
+  if (r === undefined || !r.sawPrompt || e.agentId !== undefined) return { deny: 'no chained step waits on this turn, so there is nothing to stop' }
   const reason = reasonOf(e as Record<string, unknown>)
   if (reason === undefined) return { deny: 'reason is required: say in one sentence why the step failed' }
   stop($, state, failedWhy(reason))
