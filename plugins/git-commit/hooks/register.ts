@@ -18,9 +18,10 @@ type Mode = 'note' | 'deny'
 /**
  * The on/off setting and the mode as the store held them at the last read; the skill options each agent
  * loop opened in its current turn (`main` for the main loop, the agent id for a subagent), dropped at that
- * loop's turn end; and the person's last prompt, which says whether a push or a branch operation was asked.
+ * loop's turn end; the options of a typed `/git-commit:commit` whose turn has not started; and the person's
+ * last prompt, which says whether a push or a branch operation was asked.
  */
-type State = { enabled: boolean; mode: Mode; loops: Map<string, Set<string>>; lastPrompt: string }
+type State = { enabled: boolean; mode: Mode; loops: Map<string, Set<string>>; typed?: Set<string>; lastPrompt: string }
 
 /** Prompt origins that are the person's own words. */
 const PERSON = new Set(['composer', 'bridge', 'sdk'])
@@ -468,17 +469,25 @@ export const register: Register = on => {
   on('command.run', { command: 'git-commit' }, async ($, e) => ({ text: await runCommand($, state, String(e.args ?? '')) }))
 
   on('turn.start', async ($, e, next) => {
+    if (e.agentId === undefined && state.typed !== undefined) {
+      state.loops.set(MAIN, state.typed)
+      state.typed = undefined
+    }
     await readSettings($, state)
     return next(e)
   })
 
-  // A typed `/git-commit:commit` opens the main loop's turn, and the person's words say whether a push or a branch operation was asked.
+  /*
+   * The person's words say whether a push or a branch operation was asked. A typed `/git-commit:commit` opens
+   * the turn it starts, not the one still running: sent while a turn runs, it waits for that turn's end.
+   */
   on('prompt.submit', async (_, e, next) => {
     if (!PERSON.has(e.origin?.kind ?? '')) return next(e)
     state.lastPrompt = e.text
-    const typed = typedSkill(e.text)
-    if (typed !== undefined) state.loops.set(MAIN, typed)
-    return next(e)
+    state.typed = typedSkill(e.text) ?? state.typed
+    const r = await next(e)
+    if (r.drop !== undefined) state.typed = undefined
+    return r
   })
 
   // The skill opened through the Skill tool opens the calling loop's turn, with the options its args name.

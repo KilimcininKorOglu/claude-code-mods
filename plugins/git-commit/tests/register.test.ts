@@ -255,8 +255,25 @@ describe('the skill gate', () => {
     world(on)
     await started($)
     await say($, '/git-commit:commit --amend')
+    await $.turn.start({ text: 'x', turnId: 't1' })
     expect((await bash($, `${COMMIT} --amend`)).result).toBe('ok')
     expect((await bash($, `${COMMIT} --no-verify`)).deny).toContain('--no-verify')
+  })
+
+  test('a /git-commit:commit typed while a turn runs opens the turn it starts, not the running one', async ($, on) => {
+    world(on)
+    await started($)
+    await $.turn.start({ text: 'x', turnId: 't1' })
+    await say($, '/git-commit:commit')
+    expect((await bash($, COMMIT)).deny).toContain('skill was opened in this turn')
+    await $.turn.start({ text: 'x', turnId: 'a1', agentId: 'agent-1' } as never)
+    expect((await bash($, COMMIT, 'agent-1')).deny).toContain('skill was opened in this turn')
+    await endTurn($)
+    await $.turn.start({ text: 'x', turnId: 't2' })
+    expect((await bash($, COMMIT)).result).toBe('ok')
+    await endTurn($)
+    await $.turn.start({ text: 'x', turnId: 't3' })
+    expect((await bash($, COMMIT)).deny).toContain('skill was opened in this turn')
   })
 
   test('a flag the skill gates needs the option that opens it', async ($, on) => {
