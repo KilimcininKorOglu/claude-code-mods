@@ -275,7 +275,8 @@ async function commitIndex($: EngineInterface, run: Run, c: Parsed, dir: string,
   return base
 }
 
-const DIFF = ['-c', 'core.quotePath=false', 'diff', '--cached', '--no-renames', '--diff-filter=d', '--no-color', '--no-ext-diff']
+/** The staged diff in one fixed form, whatever the person's git settings and attributes make of it. */
+const DIFF = ['-c', 'core.quotePath=false', 'diff', '--cached', '--no-renames', '--diff-filter=d', '--no-color', '--no-ext-diff', '--no-textconv', '--submodule=short', '--inter-hunk-context=0', '--src-prefix=a/', '--dst-prefix=b/']
 
 /**
  * What the commit holds against the tree it builds on (`tree`, or HEAD's): its paths, its changed lines, its

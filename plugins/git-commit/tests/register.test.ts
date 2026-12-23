@@ -47,6 +47,7 @@ type World = {
   trees: Map<string, Set<string>>
   removed: string[]
   realAdds: string[][]
+  noprefix: boolean
 }
 
 type Git = { args: string[]; cwd: string; index?: string; stdin: string }
@@ -64,10 +65,12 @@ const operands = (args: readonly string[]) => (args.includes('--') ? args.slice(
 /** The paths an index holds changes for: a temporary one, or the real index. */
 const held = (w: World, g: Git) => [...(g.index === undefined ? w.staged : (w.indexes.get(g.index) ?? []))]
 
-function patchOf(w: World, names: readonly string[]): string {
+/** The patch as git writes it: `diff.noprefix` drops `a/` and `b/` unless the call names its prefixes. */
+function patchOf(w: World, g: Git, names: readonly string[]): string {
+  const [a, b] = w.noprefix && !g.args.includes('--dst-prefix=b/') ? ['', ''] : ['a/', 'b/']
   return names.map(p => {
     const lines = w.content[p] ?? ['x']
-    return [`diff --git a/${p} b/${p}`, `--- a/${p}`, `+++ b/${p}`, `@@ -0,0 +1,${lines.length} @@`, ...lines.map(l => `+${l}`)].join('\n')
+    return [`diff --git ${a}${p} ${b}${p}`, `--- ${a}${p}`, `+++ ${b}${p}`, `@@ -0,0 +1,${lines.length} @@`, ...lines.map(l => `+${l}`)].join('\n')
   }).join('\n')
 }
 
@@ -79,7 +82,7 @@ function diffAnswer(w: World, g: Git): Answer {
   const names = held(w, g).filter(p => !base.has(p))
   if (g.args.includes('--name-only')) return ok(names.join('\0'))
   if (g.args.includes('--numstat')) return ok(names.map(p => `${(w.content[p] ?? ['x']).length}\t0\t${p}`).join('\0'))
-  return ok(patchOf(w, names))
+  return ok(patchOf(w, g, names))
 }
 
 function checkIgnore(w: World, g: Git): Answer {
@@ -154,7 +157,7 @@ function hostAnswer(w: World, argv: readonly string[]): Answer {
 function world(on: On): World {
   const w: World = {
     store: new Map(), logs: [], ran: [], gitCalls: [], subjects: ['feat(a): add x', 'fix(b): stop y', 'docs: note z'], status: '## main\0',
-    staged: [], modified: [], untracked: [], content: {}, ignored: {}, dirs: new Set(), existsThrows: new Set(), files: {}, indexes: new Map(), trees: new Map(), removed: [], realAdds: [],
+    staged: [], modified: [], untracked: [], content: {}, ignored: {}, dirs: new Set(), existsThrows: new Set(), files: {}, indexes: new Map(), trees: new Map(), removed: [], realAdds: [], noprefix: false,
   }
   mock.env(on, { HOME: '/Users/u' })
   on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
@@ -335,6 +338,16 @@ describe('what the commit records', () => {
     const denied = await bash($, COMMIT)
     expect(denied.deny).toContain('src/a.ts:1 (AWS access key)')
     expect(denied.deny?.includes(AWS)).toBe(false)
+  })
+
+  test('a secret line is found whatever the person\'s diff.noprefix setting is', async ($, on) => {
+    const w = world(on)
+    w.noprefix = true
+    w.staged = ['src/a.ts']
+    w.content['src/a.ts'] = [`const key = "${AWS}"`]
+    await started($)
+    await openSkill($)
+    expect((await bash($, COMMIT)).deny).toContain('src/a.ts:1 (AWS access key)')
   })
 
   test('an ignored path the index holds stops the commit, and -a is measured with the tracked changes', async ($, on) => {
