@@ -88,4 +88,15 @@ describe('parse', () => {
     expect(names('cargo install ripgrep@14.0.0 --locked')).toEqual(['crates.io:ripgrep@14.0.0!'])
     expect(names('uv tool install ruff && pipx install --python 3.12 black')).toEqual(['PyPI:ruff', 'PyPI:black'])
   })
+
+  test('finds the install behind a program that runs it, a word of the shell and a path to the tool', () => {
+    expect(names('sudo -u bob npm i -g foo')).toEqual(['npm:foo'])
+    expect(names('env -u NODE_ENV CI=1 npm i foo')).toEqual(['npm:foo'])
+    expect(names('timeout -s KILL 60 pip install foo')).toEqual(['PyPI:foo'])
+    expect(names('if npm i foo; then nice -n 5 npm i bar; fi')).toEqual(['npm:foo', 'npm:bar'])
+    expect(names('.venv/bin/pip install foo && .venv/bin/python -m pip install bar')).toEqual(['PyPI:foo', 'PyPI:bar'])
+    expect(names('python3.12 -m pip install foo; pip3.12 install bar')).toEqual(['PyPI:foo', 'PyPI:bar'])
+    expect(planOf('sudo DEP_SENTINEL_SKIP=1 npm i foo').skipped).toBe(true)
+    expect(names('sudo ls npm i foo')).toEqual([])
+  })
 })

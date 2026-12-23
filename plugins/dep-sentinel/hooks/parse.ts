@@ -56,13 +56,49 @@ function simpleCommands(command: string): string[][] {
   return out
 }
 
-/** The simple commands of a command line, each without its leading `VAR=value` words. */
-function commands(command: string): { env: string[]; argv: string[] }[] {
-  return simpleCommands(command).map(all => {
-    const first = all.findIndex(w => !/^[A-Za-z_]\w*=/.test(w))
-    return first === -1 ? { env: all, argv: [] } : { env: all.slice(0, first), argv: all.slice(first) }
-  }).filter(c => c.argv.length > 0)
+/** The words of bash's own that stand in front of a command in the same simple command. */
+const SHELL_WORDS = new Set(['if', 'then', 'elif', 'else', 'while', 'until', 'do', '!', '{'])
+
+/** A program that runs the command after it: its options that take a value, and its own words before the command. */
+type Wrapper = { valued: ReadonlySet<string>; words: number }
+const wrapper = (valued: string, words = 0): Wrapper => ({ valued: new Set(valued.split(' ')), words })
+const WRAPPERS = new Map<string, Wrapper>([
+  ['sudo', wrapper('-u --user -g --group -h --host -p --prompt -C -D --chdir -R -T -U -r -t')],
+  ['doas', wrapper('-u -C')],
+  ['env', wrapper('-u --unset -C --chdir')],
+  ['timeout', wrapper('-s --signal -k --kill-after', 1)],
+  ['nice', wrapper('-n --adjustment')],
+  ['time', wrapper('-f --format -o --output')],
+  ['exec', wrapper('-a')],
+  ['command', wrapper('')],
+  ['nohup', wrapper('')],
+])
+
+/** The program a word names: the last segment of its path. */
+const programOf = (word: string): string => word.slice(word.lastIndexOf('/') + 1)
+
+/** Where the command begins that the wrapper before `from` runs. */
+function afterWrapper(all: readonly string[], from: number, { valued, words }: Wrapper): number {
+  let i = from
+  while (all[i]?.startsWith('-') === true) i += valued.has(all[i] ?? '') ? 2 : 1
+  return i + words
 }
+
+/** A simple command without what stands in front of its program: `VAR=value` words, `if`, `sudo`, `timeout 60`. */
+function unwrapped(all: readonly string[]): { env: string[]; argv: string[] } {
+  const env: string[] = []
+  let i = 0
+  for (let w = all[i]; w !== undefined; w = all[i]) {
+    const found = WRAPPERS.get(programOf(w))
+    if (/^[A-Za-z_]\w*=/.test(w)) env.push(w)
+    else if (found === undefined && !SHELL_WORDS.has(w)) break
+    i = found === undefined ? i + 1 : afterWrapper(all, i + 1, found)
+  }
+  return { env, argv: all.slice(i) }
+}
+
+/** The simple commands of a command line that run a program. */
+const commands = (command: string): { env: string[]; argv: string[] }[] => simpleCommands(command).map(unwrapped).filter(c => c.argv.length > 0)
 
 const EXACT = /^v?\d+\.\d+\.\d+([-+][\w.]+)?$/
 
@@ -132,8 +168,6 @@ const flags = (text: string): ReadonlySet<string> => new Set(list(text))
 
 const PIP_VALUED = '-r --requirement -c --constraint --build-constraint --requirements-from-script -e --editable -t --target --platform --python-version --implementation --abi --root --prefix --src --upgrade-strategy -C --config-settings --progress-bar --root-user-action --report --group --no-binary --only-binary -i --index-url --extra-index-url -f --find-links --python --log --keyring-provider --proxy --retries --timeout --exists-action --trusted-host --cert --client-cert --cache-dir --use-feature --use-deprecated --resume-retries'
 
-const PIP: Installer = { verbs: [['install']], valued: flags(PIP_VALUED), spec: pySpec }
-
 const INSTALLERS = new Map<string, Installer>([
   ['npm', {
     verbs: list('install add i in ins inst insta instal isnt isnta isntal isntall').map(v => [v]),
@@ -151,8 +185,7 @@ const INSTALLERS = new Map<string, Installer>([
     spec: npmSpec,
   }],
   ['yarn', { verbs: [['add'], ['global', 'add'], ['workspace', '*', 'add']], valued: flags('--cwd --registry --mode --mutex --cache-folder --modules-folder --network-timeout'), spec: npmSpec }],
-  ['pip', PIP],
-  ['pip3', PIP],
+  ['pip', { verbs: [['install']], valued: flags(PIP_VALUED), spec: pySpec }],
   ['uv', {
     verbs: [['add'], ['pip', 'install'], ['tool', 'install']],
     valued: flags(`${PIP_VALUED} --requirements --constraints --build-constraints --overrides --excludes -b -m --marker --optional --bounds --rev --tag --branch --extra --package --script -w --with --with-requirements --with-editable --with-executables-from --index --default-index --index-strategy -P --upgrade-package --upgrade-group --resolution --prerelease --fork-strategy --exclude-newer --exclude-newer-package --reinstall-package --refresh-package --link-mode --config-setting --python-platform --torch-backend -p --color --allow-insecure-host --directory --project --config-file`),
@@ -169,10 +202,11 @@ const INSTALLERS = new Map<string, Installer>([
   ['composer', { verbs: [['require'], ['global', 'require']], valued: flags('-d --working-dir --ignore-platform-req --prefer-install --audit-format'), spec: composerSpec }],
 ])
 
-/** The tool a command runs and its arguments; `python -m pip` is pip. */
+/** The tool a command runs and its arguments; `.venv/bin/pip`, `pip3.12` and `python3 -m pip` are pip. */
 function toolOf(argv: readonly string[]): { tool: string; args: readonly string[] } {
-  const [tool = '', ...args] = argv
-  return /^python3?$/.test(tool) && args[0] === '-m' && args[1] === 'pip' ? { tool: 'pip', args: args.slice(2) } : { tool, args }
+  const [first = '', ...args] = argv
+  const tool = programOf(first).replace(/^(pip|python)[\d.]+$/, '$1')
+  return tool === 'python' && args[0] === '-m' && args[1] === 'pip' ? { tool: 'pip', args: args.slice(2) } : { tool, args }
 }
 
 function installsOf(argv: readonly string[]): Install[] {
