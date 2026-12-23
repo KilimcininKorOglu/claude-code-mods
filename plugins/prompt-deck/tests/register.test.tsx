@@ -7,6 +7,8 @@ const run = (args: string): CommandRunInput => ({
   command: 'prompt-deck', args, origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 },
 })
 
+const withImage = (text: string): PromptSubmitInput => ({ ...typed(text), attachments: [{ type: 'image', id: 'i1' }] as unknown as PromptSubmitInput['attachments'] })
+
 const typed = (text: string, origin: PromptOrigin = { kind: 'composer' }): PromptSubmitInput => ({ text, wait: false, origin })
 
 const BAND = { hasSurvey: false, isWorking: false, maxRows: 10, bodyColumns: 100, scroll: { offset: 0 }, view: {} } as unknown as RenderPropsOf['AbovePrompt']
@@ -81,6 +83,8 @@ describe('prompt-deck', () => {
     for (let i = 0; i < 3; i++) await $.prompt.submit(typed(' commitle '))
     await $.prompt.submit(typed('commitle', { kind: 'task-notification' }))
     await $.prompt.submit(typed('/prompt-deck'))
+    // A press sends no image, so a prompt that carried one is not learned.
+    for (let i = 0; i < 4; i++) await $.prompt.submit(withImage('[Image #1] buna bak'))
     const ui = await band($)
     const button = await ui.find({ type: 'Button', key: 'deck:1' })
     expect(button?.props.label).toBe('commitle')

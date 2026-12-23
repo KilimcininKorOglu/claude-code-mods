@@ -193,7 +193,8 @@ export const register: Register = on => {
   on('prompt.submit', async ($, e, next) => {
     if (!isPersons(e.origin)) return next(e)
     await loadDeck($, state)
-    const text = normalize(e.text)
+    // A press sends the text alone, so a prompt that carried an image or a file is no one-press prompt.
+    const text = e.attachments === undefined ? normalize(e.text) : undefined
     if (state.enabled && text !== undefined) await countUse($, state, text)
     return next(e)
   })
