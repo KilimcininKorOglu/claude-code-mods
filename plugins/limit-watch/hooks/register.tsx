@@ -100,6 +100,7 @@ type State = {
   /** The percentages the session itself reported at the last sample. */
   seen?: Record<string, number>
   enabled: boolean
+  /** True from the start, because a module before a reload may have left its section. */
   drawn: boolean
   logged?: string
   lastError?: string
@@ -446,7 +447,7 @@ async function serveTool($: EngineInterface, state: State): Promise<string> {
 }
 
 export const register: Register = on => {
-  const state: State = { limits: [], tracks: {}, enabled: true, drawn: false, noted: {}, pending: {}, started: false, declared: false }
+  const state: State = { limits: [], tracks: {}, enabled: true, drawn: true, noted: {}, pending: {}, started: false, declared: false }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)

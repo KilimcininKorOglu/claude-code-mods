@@ -595,6 +595,17 @@ describe('limit-watch', () => {
     expect(bar.cleared).toEqual(['limit-watch:limits'])
   })
 
+  // Rule 1. The section of the module before a reload stands while the new module has drawn nothing yet.
+  withSidebar('off drops the section even when this module has not drawn one', async ($, on) => {
+    const bar: Bar = { open: true, sections: [], cleared: [] }
+    seatSidebar(on, bar)
+    const w = world(on)
+    w.failUsage = 1
+    await $.session.start(session)
+    await $.command.run({ ...run, args: 'off' })
+    expect(bar.cleared).toEqual(['limit-watch:limits'])
+  })
+
   test('a watcher another window turned off stops here at the next hook that acts on it', async ($, on) => {
     const w = world(on)
     w.setLimits([fiveHour(23)])
