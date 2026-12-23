@@ -1051,6 +1051,12 @@ describe('env-sync', () => {
     expect((await $.tool.call({ tool: 'Bash', command: 'npm test && git commit -m pay' })).context).toBe(undefined)
     expect(w.logs).toEqual([])
     expect((await $.command.run(run(''))).text).toBe('off · mode note · no variable is open')
+    // Another window turns it off while the command runs here.
+    await $.command.run(run('on'))
+    w.next = 'ccc'
+    w.during = () => { w.store.set('enabled', false); return Promise.resolve() }
+    expect((await $.tool.call({ tool: 'Bash', command: 'npm test && git commit -m more' })).context).toBe(undefined)
+    expect(w.logs).toEqual([])
   })
 
   test('only the word mode is the mode command, and the store keeps what it held', async ($, on) => {
