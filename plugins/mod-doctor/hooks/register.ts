@@ -309,7 +309,11 @@ export const register: Register = on => {
       state.count = 0
       state.skipped = 0
       state.failed = false
-      $.clock.after(NEW_TRANSCRIPT_MS, () => void measureAgain($, state))
+      $.clock.after(NEW_TRANSCRIPT_MS, () => {
+        // A measure of the 60 s timer in this second wrote its line to the transcript that was replaced.
+        state.said = ''
+        void measureAgain($, state)
+      })
     }
     return r
   })

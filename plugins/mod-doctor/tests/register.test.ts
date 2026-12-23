@@ -523,10 +523,16 @@ describe('mod-doctor', () => {
     expect(w.logs).toHaveLength(2)
     await clock.advance(1000)
     expect(w.logs).toHaveLength(3)
+    // A measure inside that second writes to the transcript that goes, so the line comes again after it.
+    await $.classic.SessionStart({ source: 'resume' } as never)
+    await $.turn.complete(turn())
+    expect(w.logs).toHaveLength(4)
+    await clock.advance(1000)
+    expect(w.logs).toHaveLength(5)
     // A compaction keeps the conversation, so it does not repeat the finding.
     await $.classic.SessionStart({ source: 'compact' } as never)
     await clock.advance(1000)
-    expect(w.logs).toHaveLength(3)
+    expect(w.logs).toHaveLength(5)
   })
 
   test('while off a settings read that throws is silent', async ($, on) => {
