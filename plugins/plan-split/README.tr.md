@@ -26,7 +26,8 @@ Sidebar'ı sonradan açarsanız section bir sonraki prompt'unuzda görünür.
 Mod açıkken, `planla` kelimesiyle başlayan bir prompt, model onu okumadan plan moduna girer. Bu yüzden modelin `EnterPlanMode` çağırmasına güvenmeniz gerekmez. Plan modu her zamanki gibi biter: plan, `ExitPlanMode` aşamasında onayınıza sunulur ve orada kabul eder, reddeder ya da değiştirirsiniz. Mod bu aşamaya dokunmaz.
 
 - **Eşleşir**: `planla`, `Planla: ...`, `PLANLA ...`. Baştaki boşluk atlanır. Daha uzun bir kelime (`planlama`, `planlaş`) ya da metnin ilerisinde geçen bir `planla` eşleşmez.
-- **Hangi prompt'lar**: yazdığınız prompt ve bir `prompt-deck` tuşunun gönderdiği prompt. Argümanında ne yazarsa yazsın hiçbir slash komutu plan modunu başlatmaz.
+- **Hangi prompt'lar**: kim gönderirse göndersin, bir turn başlatan her prompt. Bunu siz yazabilirsiniz, bir `prompt-deck` tuşu gönderebilir ya da zamanlanmış bir görevden gelebilir. Argümanında ne yazarsa yazsın hiçbir slash komutu plan modunu başlatmaz.
+- **`claude -p`**: böyle bir session'da `EnterPlanMode` tool'u yoktur. Bu yüzden `planla` ile başlayan bir prompt orada gönderilmez. Onun yerine `--permission-mode plan` ile başlatın.
 - **Yalnızca yeni turn**: bir turn sürerken gelen mesaj plan modunu başlatmaz.
 - **Plan modundaysa**: hiçbir şey olmaz. Mod ikinci kez girmez.
 - **Not**: prompt, modele plan modunun açık olduğunu ve hiçbir şeyi değiştirmemesi gerektiğini söyleyen bir satır taşır. Motorun kendi plan modu notu düz bir prompt'ta modele bir istek geç ulaşır. Bu satır olmasa ilk istek korumasız çalışırdı.

@@ -26,7 +26,8 @@ A sidebar you open later gets the section with your next prompt.
 While the mod is on, a prompt that starts with the word `planla` enters plan mode before the model reads it, so you do not rely on the model to call `EnterPlanMode`. Plan mode then ends the usual way: the plan goes to you for approval at `ExitPlanMode`, and you accept, reject or edit it there. The mod does not touch that step.
 
 - **Matches**: `planla`, `Planla: ...`, `PLANLA ...`, after leading space. A longer word (`planlama`, `planlaş`) or a `planla` later in the text does not match.
-- **Which prompts**: a prompt you type, and a prompt a `prompt-deck` key sends. No slash command starts plan mode, whatever its argument says.
+- **Which prompts**: every prompt that starts a turn, whoever sends it: one you type, one a `prompt-deck` key sends, one that arrives on a schedule. No slash command starts plan mode, whatever its argument says.
+- **`claude -p`**: such a session has no `EnterPlanMode` tool, so a prompt that starts with `planla` is dropped there. Start it with `--permission-mode plan` instead.
 - **Only a new turn**: a message that arrives while a turn runs does not start plan mode.
 - **Already in plan mode**: nothing happens; the mod does not enter again.
 - **The note**: the prompt carries one line that tells the model plan mode is on and it must not change anything. The engine's own plan-mode note reaches the model one request later on a plain prompt, so without this line the first request would run unguarded.
