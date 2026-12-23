@@ -23,7 +23,8 @@ const INDEX = `${ROOT}/.git/index`
 const AWS = 'AKIA' + 'ABCDEFGHIJKLMNOP'
 
 /**
- * A repository in memory. `staged` is the real index; `indexes` holds each temporary index file by path;
+ * A repository in memory. `staged` is the real index; `indexes` holds each temporary index file by path,
+ * and `trees` each tree written from one, as the paths that differ from HEAD;
  * `content` is the added lines per path; `realAdds` records a `git add` that ran without a temporary index,
  * which the mod must never run.
  */
@@ -43,6 +44,7 @@ type World = {
   existsThrows: Set<string>
   files: Record<string, string>
   indexes: Map<string, Set<string>>
+  trees: Map<string, Set<string>>
   removed: string[]
   realAdds: string[][]
 }
@@ -69,8 +71,12 @@ function patchOf(w: World, names: readonly string[]): string {
   }).join('\n')
 }
 
+/** The tree a git call names, as the paths that differ from HEAD; HEAD itself has none. */
+const treeIn = (w: World, g: Git) => g.args.map(a => w.trees.get(a.replace('--source=', ''))).find(t => t !== undefined) ?? new Set<string>()
+
 function diffAnswer(w: World, g: Git): Answer {
-  const names = held(w, g)
+  const base = treeIn(w, g)
+  const names = held(w, g).filter(p => !base.has(p))
   if (g.args.includes('--name-only')) return ok(names.join('\0'))
   if (g.args.includes('--numstat')) return ok(names.map(p => `${(w.content[p] ?? ['x']).length}\t0\t${p}`).join('\0'))
   return ok(patchOf(w, names))
@@ -92,7 +98,7 @@ function stage(w: World, g: Git): Answer {
   w.indexes.set(g.index, index)
   const paths = g.args.includes('-u') ? w.modified : operands(g.args.slice(1)).map(p => repoPath(g.cwd, p))
   for (const p of paths) {
-    if (g.args[0] !== 'add') index.delete(p)
+    if (g.args[0] !== 'add' && !treeIn(w, g).has(p)) index.delete(p)
     else index.add(p)
   }
   return ok()
@@ -105,8 +111,16 @@ function revParse(g: Git): Answer {
 }
 
 function readTree(w: World, g: Git): Answer {
-  if (g.index !== undefined) w.indexes.set(g.index, new Set())
+  if (g.index !== undefined) w.indexes.set(g.index, new Set(treeIn(w, g)))
   return ok()
+}
+
+/** `git write-tree` of a temporary index; of the real one it is recorded as a fault. */
+function writeTree(w: World, g: Git): Answer {
+  if (g.index === undefined) w.realAdds.push(g.args)
+  const tree = `tree${w.trees.size + 1}`
+  w.trees.set(tree, new Set(held(w, g)))
+  return ok(`${tree}\n`)
 }
 
 /** Each git subcommand the mod runs, answered from the world; `g.args` starts at the subcommand. */
@@ -122,6 +136,7 @@ const ANSWERS: Record<string, (w: World, g: Git) => Answer> = {
   restore: stage,
   reset: stage,
   'read-tree': readTree,
+  'write-tree': writeTree,
 }
 
 function gitAnswer(w: World, g: Git): Answer {
@@ -139,7 +154,7 @@ function hostAnswer(w: World, argv: readonly string[]): Answer {
 function world(on: On): World {
   const w: World = {
     store: new Map(), logs: [], ran: [], gitCalls: [], subjects: ['feat(a): add x', 'fix(b): stop y', 'docs: note z'], status: '## main\0',
-    staged: [], modified: [], untracked: [], content: {}, ignored: {}, dirs: new Set(), existsThrows: new Set(), files: {}, indexes: new Map(), removed: [], realAdds: [],
+    staged: [], modified: [], untracked: [], content: {}, ignored: {}, dirs: new Set(), existsThrows: new Set(), files: {}, indexes: new Map(), trees: new Map(), removed: [], realAdds: [],
   }
   mock.env(on, { HOME: '/Users/u' })
   on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
@@ -340,6 +355,29 @@ describe('what the commit records', () => {
     expect((await bash($, COMMIT)).deny).toContain('The commit holds `.env`')
     for (const first of ['git restore --staged -- .env', 'git rm .env', 'git reset -q', 'git reset -q HEAD -- .env']) expect((await bash($, `${first} && ${COMMIT}`)).deny, first).toBe(undefined)
     expect((await bash($, `git reset -q && git add .env && ${COMMIT}`)).deny).toContain('The commit holds `.env`')
+    expect(w.realAdds).toEqual([])
+  })
+
+  test('each commit of a command is measured on its own, against the commit before it', async ($, on) => {
+    const w = world(on)
+    w.content['plugins/a/x.ts'] = Array.from({ length: 90 }, (_, i) => `line ${i}`)
+    w.content['plugins/b/y.ts'] = Array.from({ length: 90 }, (_, i) => `line ${i}`)
+    await started($)
+    await openSkill($)
+    const [a, b] = ['plugins/a/x.ts', 'plugins/b/y.ts']
+    const twice = [
+      `git add ${a} && ${COMMIT} && git add ${b} && ${COMMIT}`,
+      `${COMMIT} -- ${a} && ${COMMIT} -- ${b}`,
+      `${COMMIT} -- ${a} && git add ${b} && ${COMMIT}`,
+      `git add ${a} && ${COMMIT} && git add src/c.ts && git reset -q && git add ${b} && ${COMMIT}`,
+      `git add ${a} && ${COMMIT} && git add ${b} .env && git restore --staged -- .env && ${COMMIT}`,
+    ]
+    for (const command of twice) {
+      const r = await bash($, command)
+      expect(r.deny, command).toBe(undefined)
+      expect(r.context, command).toBe(undefined)
+    }
+    expect((await bash($, `git add ${a} && ${COMMIT} && git add .env && ${COMMIT}`)).deny).toContain('The commit holds `.env`')
     expect(w.realAdds).toEqual([])
   })
 

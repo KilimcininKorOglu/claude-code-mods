@@ -91,12 +91,13 @@ describe('indexChange', () => {
   test('repeats what touches only the index, and never what touches the files or HEAD', async () => {
     expect(change('rm a.ts')).toBe('rm --cached a.ts')
     expect(change('rm -r --cached lib')).toBe('rm -r --cached lib')
-    expect(change('restore --staged -- a.ts')).toBe('restore --staged -- a.ts')
+    expect(change('restore --staged -- a.ts')).toBe('restore --source=HEAD --staged -- a.ts')
     expect(change('apply --cached fix.patch')).toBe('apply --cached fix.patch')
     expect(change('update-index --chmod=+x run.sh')).toBe('update-index --chmod=+x run.sh')
     expect(change('reset -q')).toBe('read-tree HEAD')
     expect(change('reset HEAD')).toBe('read-tree HEAD')
     expect(change('reset -q HEAD -- a.ts')).toBe('reset -q HEAD -- a.ts')
+    expect(change('reset -- a.ts')).toBe('reset -q HEAD -- a.ts')
     for (const line of ['reset --soft HEAD~1', 'reset --hard', 'reset HEAD~1', 'restore -SW a.ts', 'apply --index fix.patch', 'mv a.ts b.ts', 'stash', 'stash pop', 'merge --no-commit x', 'checkout HEAD -- a.ts']) expect(change(line), line).toBe('unread')
   })
 

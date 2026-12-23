@@ -227,11 +227,11 @@ const RESET = spec({
  */
 type IndexChange = readonly string[] | 'unread' | undefined
 
-/** `git restore --staged`; with `--worktree` too, only its index half can be repeated. */
+/** `git restore --staged`, with the source it takes when it names none; one that writes files too is not repeated. */
 function restoreChange(args: readonly string[]): IndexChange {
   const p = parseArgs(args, RESTORE)
   if (!p.flags.has('staged')) return undefined
-  return ['worktree', 'patch', 'pathspec-from-file'].some(f => p.flags.has(f)) ? 'unread' : ['restore', ...args]
+  return ['worktree', 'patch', 'pathspec-from-file'].some(f => p.flags.has(f)) ? 'unread' : ['restore', '--source=HEAD', ...args]
 }
 
 /** `git apply --cached <file>...`; `writes` says whether the command itself writes a file first. */
@@ -248,7 +248,13 @@ function resetChange(args: readonly string[]): IndexChange {
   if ([...p.flags].some(f => !['quiet', 'mixed', '--'].includes(f))) return 'unread'
   const [first, ...paths] = p.operands
   if (first === undefined || (first === 'HEAD' && paths.length === 0)) return ['read-tree', 'HEAD']
-  return p.flags.has('--') || first === 'HEAD' ? ['reset', ...args] : 'unread'
+  if (first === 'HEAD') return ['reset', ...args]
+  return args.includes('--') && args.indexOf('--') < args.indexOf(first) ? ['reset', '-q', 'HEAD', '--', first, ...paths] : 'unread'
+}
+
+/** The arguments with HEAD read as `tree`, which an earlier commit of the command leaves as HEAD's. */
+export function withHead(args: readonly string[], tree: string | undefined): string[] {
+  return args.map(a => (tree !== undefined && /^(?:--source=)?HEAD$/.test(a) ? a.replace('HEAD', tree) : a))
 }
 
 /** `git update-index`, whose other options change no content. */

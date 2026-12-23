@@ -3,7 +3,7 @@ import type { EngineInterface, ProcessRunResult, Register, ToolCallResult } from
 import { gitCalls, heredocsOf, joinPath, writesFile, type GitCall, type Heredoc } from './command'
 import { parseStatus, readNumstat, stateBlock } from './context'
 import { note, type Finding } from './finding'
-import { addArgs, checkoutKind, commitArgs, indexChange, isBranchChange, isConfigWrite, isDryCommit, isInteractiveRebase, pushArgs, type Parsed } from './gitargs'
+import { addArgs, checkoutKind, commitArgs, indexChange, isBranchChange, isConfigWrite, isDryCommit, isInteractiveRebase, pushArgs, withHead, type Parsed } from './gitargs'
 import { messageFindings, messageOf, styleOf } from './message'
 import { addFlagFindings, argumentsOf, blanketFinding, blanketReason, branchFindings, commitFlagFindings, configFindings, denyText, hookSkipFindings, ignoreHits, ignoredFindings, logText, noteText, optionsOf, pathspecFindings, pushFindings, rebaseFindings, secretLineFindings, secretNameFindings, sizeFindings, SKILL, spreadFindings, typedSkill, untrackedFindings } from './rules'
 import { isSecretName, secretLines } from './secrets'
@@ -32,8 +32,9 @@ const RULED = new Set(['add', 'rm', 'commit', 'push', 'config', 'rebase', 'merge
 
 /**
  * One command's measure: the loop that runs it, the directory it starts in, its heredocs (and which a
- * commit message used), whether it commits, the scratch index per repository its `git add`s were replayed
- * into, every temporary index file to delete, and whether a replay failed.
+ * commit message used), how many commits it makes, the scratch index per repository its `git add`s were
+ * replayed into, the tree per repository its last measured commit records, every temporary index file to
+ * delete, and whether a replay failed.
  */
 type Run = {
   command: string
@@ -41,8 +42,9 @@ type Run = {
   start: string
   heredocs: Heredoc[]
   used: Set<number>
-  hasCommit: boolean
+  commits: number
   scratches: Map<string, string>
+  trees: Map<string, string>
   temps: string[]
   replayFailed: boolean
 }
@@ -127,7 +129,7 @@ async function scratchIndex($: EngineInterface, run: Run, top: string): Promise<
 async function replay($: EngineInterface, run: Run, dir: string, args: readonly string[]): Promise<void> {
   const top = await topOf($, dir)
   const index = top === undefined ? undefined : await scratchIndex($, run, top)
-  if (index === undefined || !(await gitOk($, args, dir, index))) run.replayFailed = true
+  if (top === undefined || index === undefined || !(await gitOk($, withHead(args, run.trees.get(top)), dir, index))) run.replayFailed = true
 }
 
 /** The directory a call runs in, or undefined when the command text does not say. */
@@ -192,7 +194,7 @@ async function judgeAdd($: EngineInterface, state: State, run: Run, call: GitCal
   }
   if (options?.has('all') !== true) out.push(...(await directoryFindings($, a.operands, dir)))
   out.push(...(await forcedFindings($, a, dir)), ...(await newFileFindings($, a, dir)))
-  if (run.hasCommit && !INTERACTIVE_ADD.some(flag => a.flags.has(flag))) await replay($, run, dir, ['add', ...call.args])
+  if (run.commits > 0 && !INTERACTIVE_ADD.some(flag => a.flags.has(flag))) await replay($, run, dir, ['add', ...call.args])
   return out
 }
 
@@ -233,24 +235,28 @@ async function messageCheck($: EngineInterface, run: Run, call: GitCall, c: Pars
   return messageFindings(message.text, styleOf(top === undefined ? [] : await subjectsOf($, top)))
 }
 
-/** A fresh index holding HEAD's tree (empty before the first commit), for a commit that records only its pathspec. */
+/**
+ * A fresh index for a commit that records only its pathspec, holding the tree it builds on: the one an earlier
+ * commit of the command records, else HEAD's (empty before the first commit).
+ */
 async function headIndex($: EngineInterface, run: Run, top: string): Promise<string | undefined> {
   const real = (await gitOut($, ['rev-parse', '--path-format=absolute', '--git-path', 'index'], top))?.trim()
   if (real === undefined) return undefined
   const index = `${real}.git-commit-only-${crypto.randomUUID()}`
   run.temps.push(index)
   const hasHead = (await gitOut($, ['rev-parse', '--verify', '--quiet', 'HEAD'], top)) !== undefined
-  const read = await git($, ['read-tree', hasHead ? 'HEAD' : '--empty'], top, index)
+  const read = await git($, ['read-tree', run.trees.get(top) ?? (hasHead ? 'HEAD' : '--empty')], top, index)
   return read?.exitCode === 0 ? index : undefined
 }
 
 /**
  * The index the commit's own staging starts from: HEAD's tree for a commit that records only its pathspec,
- * the scratch copy for `-a` or `--include`, else the scratch this command's `git add`s were replayed into,
- * or the real index (`{}`) when it replayed none. Undefined when a temporary index could not be made.
+ * the scratch copy for `-a`, `--include` or a command with several commits, else the scratch this command's
+ * `git add`s were replayed into, or the real index (`{}`) when it replayed none. Undefined when a temporary
+ * index could not be made.
  */
 async function baseIndex($: EngineInterface, run: Run, c: Parsed, top: string): Promise<{ index?: string } | undefined> {
-  const staging = c.operands.length > 0 || c.flags.has('all')
+  const staging = c.operands.length > 0 || c.flags.has('all') || run.commits > 1
   const made = c.operands.length > 0 && !c.flags.has('include') ? await headIndex($, run, top) : staging ? await scratchIndex($, run, top) : run.scratches.get(top)
   if (made !== undefined) return { index: made }
   return staging ? undefined : {}
@@ -271,18 +277,35 @@ async function commitIndex($: EngineInterface, run: Run, c: Parsed, dir: string,
 
 const DIFF = ['-c', 'core.quotePath=false', 'diff', '--cached', '--no-renames', '--diff-filter=d', '--no-color', '--no-ext-diff']
 
-/** What the commit holds: its paths, its changed lines, its zero-context patch; undefined when git did not answer. */
-async function viewOf($: EngineInterface, top: string, index?: string): Promise<{ names: string[]; lines: number; patch: string } | undefined> {
-  const stat = await gitOut($, [...DIFF, '--numstat', '-z'], top, index)
-  const patch = await gitOut($, [...DIFF, '-U0'], top, index)
+/**
+ * What the commit holds against the tree it builds on (`tree`, or HEAD's): its paths, its changed lines, its
+ * zero-context patch; undefined when git did not answer.
+ */
+async function viewOf($: EngineInterface, top: string, index: string | undefined, tree: string | undefined): Promise<{ names: string[]; lines: number; patch: string } | undefined> {
+  const base = tree === undefined ? [] : [tree]
+  const stat = await gitOut($, [...DIFF, '--numstat', '-z', ...base], top, index)
+  const patch = await gitOut($, [...DIFF, '-U0', ...base], top, index)
   return stat === undefined || patch === undefined ? undefined : { ...readNumstat(stat), patch }
+}
+
+/**
+ * Keeps the tree a commit records, so the next commit of the same command is measured against it. A commit
+ * that records only its pathspec leaves those paths staged too.
+ */
+async function keepTree($: EngineInterface, run: Run, c: Parsed, dir: string, top: string, index: string | undefined): Promise<void> {
+  if (run.commits < 2 || index === undefined) return
+  const tree = (await gitOut($, ['write-tree'], top, index))?.trim()
+  if (tree === undefined) run.replayFailed = true
+  else run.trees.set(top, tree)
+  if (c.operands.length > 0) await replay($, run, dir, ['add', '--', ...c.operands])
 }
 
 /** What the commit records: secret files and lines, ignored paths, its size and its spread. */
 async function contentFindings($: EngineInterface, run: Run, c: Parsed, dir: string, top: string): Promise<Finding[]> {
   const picked = run.replayFailed ? undefined : await commitIndex($, run, c, dir, top)
-  const view = picked === undefined ? undefined : await viewOf($, top, picked.index)
+  const view = picked === undefined ? undefined : await viewOf($, top, picked.index, run.trees.get(top))
   if (view === undefined) return [unmeasured('what the commit holds', 'git could not replay or diff this command\'s staging, so secrets and ignored paths were not checked')]
+  await keepTree($, run, c, dir, top, picked?.index)
   const ignored = await ignoredOf($, view.names, top, picked?.index)
   const ignoreFindings = ignored === undefined ? [unmeasured('ignored paths', 'git check-ignore did not answer')] : ignoredFindings(ignored, 'commit')
   return [...secretNameFindings(view.names.filter(isSecretName)), ...secretLineFindings(secretLines(view.patch)), ...ignoreFindings, ...sizeFindings(view.lines), ...spreadFindings(view.names)]
@@ -335,7 +358,7 @@ function judgeArgs(state: State, run: Run, call: GitCall): Finding[] {
 async function judgeCall($: EngineInterface, state: State, run: Run, call: GitCall): Promise<Finding[]> {
   if (call.sub === 'add') return judgeAdd($, state, run, call)
   if (call.sub === 'commit') return judgeCommit($, state, run, call)
-  if (run.hasCommit) await replayChange($, run, call)
+  if (run.commits > 0) await replayChange($, run, call)
   if (call.sub === 'checkout') return judgeCheckout($, state, run, call)
   return judgeArgs(state, run, call)
 }
@@ -351,7 +374,7 @@ async function dropTemps($: EngineInterface, run: Run): Promise<void> {
 async function judge($: EngineInterface, state: State, command: string, loop: string): Promise<Finding[]> {
   const calls = gitCalls(command, await $.env.get('HOME'))
   if (!calls.some(c => RULED.has(c.sub))) return []
-  const run: Run = { command, loop, start: await $.session.cwd(), heredocs: heredocsOf(command), used: new Set(), hasCommit: calls.some(c => c.sub === 'commit'), scratches: new Map(), temps: [], replayFailed: false }
+  const run: Run = { command, loop, start: await $.session.cwd(), heredocs: heredocsOf(command), used: new Set(), commits: calls.filter(c => c.sub === 'commit').length, scratches: new Map(), trees: new Map(), temps: [], replayFailed: false }
   try {
     const out: Finding[] = []
     for (const call of calls) out.push(...(await judgeCall($, state, run, call)))
