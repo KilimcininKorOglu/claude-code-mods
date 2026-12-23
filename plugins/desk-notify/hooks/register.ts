@@ -13,9 +13,8 @@ type Pending = { cancel(): void }
 /**
  * The desktop and the project the notifications name, each undefined until it could be read, each event's
  * setting, the last failure of the notification command, and the last line each reading step wrote, so a
- * failure that repeats is written once. `isInteractive` is false in a `claude -p` run, which waits for nobody.
- * `isPlanOpen` holds while a plan waits for its approval, and `permission` is the timer of a permission prompt
- * that has just opened.
+ * failure that repeats is written once. `isPlanOpen` holds while a plan waits for its approval, and
+ * `permission` is the timer of a permission prompt that has just opened.
  */
 type State = {
   desktop?: Desktop
@@ -23,7 +22,6 @@ type State = {
   on: Record<Event, boolean>
   lastError?: string
   told: Map<string, string>
-  isInteractive: boolean
   isPlanOpen: boolean
   permission?: Pending
 }
@@ -105,12 +103,21 @@ function followPermission($: EngineInterface, state: State, now: SessionState): 
 }
 
 async function notify($: EngineInterface, state: State, event: Event, notice: (project: string) => Notice): Promise<void> {
-  if (!state.isInteractive) return
+  if (!(await isOnScreen($))) return
   await readSettings($, state)
   if (!state.on[event]) return
   const desktop = await readDesktop($, state)
   if (desktop === undefined || desktop === 'none') return
   await send($, state, event, argvFor(desktop, notice(await readProject($, state))))
+}
+
+/**
+ * Whether the session is drawn anywhere: in a terminal, or in an app or on a phone that attached to it. A
+ * `claude -p` run is drawn nowhere and waits for nobody. The start's `isInteractive` does not tell the two
+ * apart, because it is false for every session an app runs through the SDK.
+ */
+async function isOnScreen($: EngineInterface): Promise<boolean> {
+  return (await $.session.surfaces()).length > 0
 }
 
 /** The stdout of a git command, or '' where git answers that it has none, as outside a repository. */
@@ -193,10 +200,9 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
 }
 
 export const register: Register = on => {
-  const state: State = { on: settingsOf({}), told: new Map(), isInteractive: true, isPlanOpen: false }
+  const state: State = { on: settingsOf({}), told: new Map(), isPlanOpen: false }
 
   on('session.start', async ($, e, next) => {
-    state.isInteractive = e.isInteractive
     const r = await next(e)
     await $.command.register({
       name: 'desk-notify',
@@ -206,7 +212,8 @@ export const register: Register = on => {
     })
     state.desktop = undefined
     state.project = undefined
-    if (!state.isInteractive) return r
+    // An app attaches after the start; the first notification reads what is skipped here.
+    if (!(await isOnScreen($))) return r
     await readSettings($, state)
     if (!EVENTS.some(ev => state.on[ev])) return r
     await readDesktop($, state)

@@ -37,6 +37,8 @@ type World = {
   isRefusing?: boolean
   /** Answers the open question or plan. */
   answer?: () => void
+  /** Where the session is drawn, the terminal when unset; nowhere in a `claude -p` run. */
+  surfaces?: ('terminal' | 'desktop')[]
 }
 
 const START = '/Users/u/app/sub'
@@ -87,6 +89,7 @@ function world(on: On, env: Record<string, string> = {}, store: Record<string, u
   on('classic.Stop', () => (w.stopBlock === undefined ? {} : { block: w.stopBlock }))
   on('classic.StopFailure', () => ({}))
   on('session.state', (_, e) => ({ status: e.status }))
+  on('session.surfaces', () => ({ value: w.surfaces ?? ['terminal'] }))
   return w
 }
 
@@ -225,6 +228,7 @@ describe('desk-notify', () => {
   test('a claude -p run waits for nobody, so it sends nothing, runs nothing and writes nothing', async ($, on) => {
     const w = world(on)
     w.uname = 'FreeBSD'
+    w.surfaces = []
     await $.session.start({ surface: null, isInteractive: false, cwd: START })
     await ask($, w)
     await $.classic.Stop({ stop_hook_active: false })
@@ -234,6 +238,17 @@ describe('desk-notify', () => {
     expect(w.logs).toEqual([])
     // The status still answers the one who asks for it.
     expect((await $.command.run(run(''))).text).toContain('stop on')
+  })
+
+  test('a session an app draws is announced, although it starts as a claude -p run does', async ($, on) => {
+    const w = world(on)
+    w.surfaces = []
+    await $.session.start({ surface: null, isInteractive: false, cwd: START })
+    // The app attaches after the start.
+    w.surfaces = ['desktop']
+    await ask($, w)
+    await permission($, w)
+    expect(w.sent).toEqual([['osascript', '-e', 'display notification "app" with title "Question awaiting your answer" subtitle "Claude Code"'], PERMISSION_ARGV])
   })
 
   test('a turn a Stop hook keeps going is announced once, when it ends', async ($, on) => {
