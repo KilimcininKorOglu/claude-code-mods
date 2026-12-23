@@ -88,7 +88,8 @@ type State = {
   scopedReadAt?: number
   scopedError?: string
   noted: Record<string, Noted>
-  pending: string[]
+  /** The level each limit's note waits to tell. Its text is built when it goes, because a prompt can come hours later. */
+  pending: Record<string, number>
 }
 
 /** Logs each threshold the last sample passed for the first time in its cycle, and marks it. */
@@ -107,23 +108,35 @@ function warn($: EngineInterface, state: State, now: number): void {
  * Queues a note for the model about each level a limit passed for the first time in this session's
  * cycle. Only the highest new level is told; the next tool result or prompt of the main loop carries it.
  */
-function queueNotes(state: State, now: number): void {
+function queueNotes(state: State): void {
   for (const limit of state.limits) {
     const { noted, levels } = noteLevels(state.noted[limit.kind], limit)
     state.noted[limit.kind] = noted
     const top = levels.at(0)
-    if (top !== undefined) state.pending.push(modelNoteText(limit, top, now))
+    if (top !== undefined) state.pending[limit.kind] = top
   }
 }
 
-/** A tool result with the notes after its own context texts, so the model reads them right after it. */
+/** A tool result or a prompt with the notes after its own context texts, so the model reads them right after it. */
 function withNotes<R extends { context?: readonly string[] }>(r: R, notes: readonly string[]): R {
-  return { ...r, context: [...(r.context ?? []), ...notes] }
+  return notes.length === 0 ? r : { ...r, context: [...(r.context ?? []), ...notes] }
 }
 
-/** The queued notes, once: the queue is empty afterwards. */
-function takeNotes(state: State): string[] {
-  return state.pending.splice(0)
+/**
+ * The waiting notes as the limits stand now, once: none waits afterwards. A note is dropped when the watcher
+ * is off by now, here or in another window, and when its limit no longer stands at the level it names.
+ */
+async function takeNotes($: EngineInterface, state: State): Promise<string[]> {
+  if (Object.keys(state.pending).length === 0) return []
+  await readSettings($, state)
+  const now = await $.clock.now()
+  const { pending } = state
+  state.pending = {}
+  if (!state.enabled) return []
+  return state.limits.flatMap(limit => {
+    const level = pending[limit.kind]
+    return level === undefined || limit.percentUsed < level ? [] : [modelNoteText(limit, level, now)]
+  })
 }
 
 /** Writes the reading into the shared sidebar; false when the sidebar mod is absent or closed. */
@@ -267,7 +280,7 @@ async function sample($: EngineInterface, state: State, read: ScopedRead): Promi
   state.tracks = record(state.tracks, state.limits, now)
   state.tracks = mergeWarned(state.tracks, parseTracks(await $.store.get(TRACKS_KEY)) ?? {})
   warn($, state, now)
-  queueNotes(state, now)
+  queueNotes(state)
   await $.store.set(TRACKS_KEY, state.tracks)
   if (!(await toSidebar($, state, now))) logChange($, state, now)
   $.ui.invalidate('ui.render')
@@ -336,7 +349,7 @@ async function serveTool($: EngineInterface, state: State): Promise<string> {
 }
 
 export const register: Register = on => {
-  const state: State = { limits: [], tracks: {}, enabled: true, drawn: false, scoped: [], noted: {}, pending: [] }
+  const state: State = { limits: [], tracks: {}, enabled: true, drawn: false, scoped: [], noted: {}, pending: {} }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
@@ -383,15 +396,12 @@ export const register: Register = on => {
   // A passed level reaches the main loop's model at its next tool result, in the middle of its work, or
   // with the next prompt when no tool runs first. A subagent's result does not take it: the main loop
   // decides whether to stop.
-  on('tool.call', async (_, e, next) => {
+  on('tool.call', async ($, e, next) => {
     const r = await next(e)
-    if (e.agentId !== undefined || state.pending.length === 0) return r
-    return withNotes(r, takeNotes(state))
+    if (e.agentId !== undefined) return r
+    return withNotes(r, await takeNotes($, state))
   })
-  on('prompt.submit', async (_, e, next) => {
-    const notes = takeNotes(state)
-    return next(notes.length === 0 ? e : { ...e, context: [...(e.context ?? []), ...notes] })
-  })
+  on('prompt.submit', async ($, e, next) => next(withNotes(e, await takeNotes($, state))))
 
   // The engine prints the plugin name in front of command text and log lines, so the texts do not repeat it.
   on('command.run', { command: 'limit-watch' }, async ($, e) => ({ text: await runCommand($, state, String(e.args ?? '')) }))

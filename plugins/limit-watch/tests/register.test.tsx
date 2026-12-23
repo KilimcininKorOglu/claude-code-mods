@@ -470,6 +470,38 @@ describe('limit-watch', () => {
     expect((await bash()).join()).toContain('5-hour limit passed 80% (now 81%)')
   })
 
+  // Rule 1: a note that waits when the watcher goes off never reaches the model, whichever window turned it off.
+  test('a waiting note is dropped once the watcher is off', async ($, on) => {
+    const w = world(on)
+    on('tool.call', { tool: 'Bash' }, () => ({ result: 'ok' }) as never)
+    const prompts: (readonly string[] | undefined)[] = []
+    on('prompt.submit', (_, e) => {
+      prompts.push(e.context)
+      return { text: e.text }
+    })
+    w.setLimits([fiveHour(85)])
+    await $.session.start(session)
+    await $.command.run({ ...run, args: 'off' })
+    await $.prompt.submit({ text: 'devam', origin: { kind: 'composer' }, wait: false })
+    await $.command.run({ ...run, args: 'on' })
+    w.setLimits([fiveHour(91)])
+    await $.turn.complete(turn())
+    w.store.enabled = false
+    expect((await $.tool.call({ tool: 'Bash', command: 'ls' } as never)).context).toBe(undefined)
+    expect(prompts).toEqual([undefined])
+  })
+
+  // A prompt can come hours after the turn that queued the note, when its limit has long been reset.
+  test('a note whose limit no longer stands at its level is not told', async ($, on) => {
+    const w = world(on)
+    on('tool.call', { tool: 'Bash' }, () => ({ result: 'ok' }) as never)
+    w.setLimits([fiveHour(91)])
+    await $.session.start(session)
+    w.setLimits([fiveHour(3, '2026-09-18T20:00:00Z')])
+    await $.turn.complete(turn())
+    expect((await $.tool.call({ tool: 'Bash', command: 'ls' } as never)).context).toBe(undefined)
+  })
+
   test("another session's stored warning does not keep this session's model from its note", async ($, on) => {
     const stored = { five_hour: { resetsAt: RESET, samples: [{ at: T0 - 60_000, percent: 81 }], warned: [80] } }
     const w = world(on, { tracks: stored })
