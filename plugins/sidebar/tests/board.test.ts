@@ -33,6 +33,30 @@ function boardOf(...sections: SidebarSection[]): Board {
   return board
 }
 
+/** The version of a file in memory, told from its size as the engine tells it from size and times. */
+const versionIn = (files: Map<string, string>, path: string): number => {
+  const text = files.get(path)
+  return text === undefined ? 0 : 1 + text.length
+}
+
+/**
+ * A log directory in memory. A write takes its turn by the version, and puts half of the text there first, as
+ * a real file may be seen half written.
+ */
+function memoryFs(files: Map<string, string>): LogFs {
+  return {
+    version: async path => versionIn(files, path),
+    read: async path => files.get(path) ?? '',
+    write: async (path, text, version) => {
+      if (versionIn(files, path) !== version) return false
+      files.set(path, text.slice(0, text.length / 2))
+      await Promise.resolve()
+      files.set(path, text)
+      return true
+    },
+  }
+}
+
 describe('readSection', () => {
   test('reads a section and keeps its defaults', () => {
     expect(kept(section())).toEqual({
@@ -407,11 +431,7 @@ describe('the log', () => {
 
   test('a write reads the file again, so the lines another session wrote stay', async () => {
     const files = new Map<string, string>()
-    const disk: LogFs = {
-      exists: async path => files.has(path),
-      read: async path => files.get(path) ?? '',
-      write: async (path, text) => { files.set(path, text) },
-    }
+    const disk = memoryFs(files)
     await appendLog(disk, '/l.log', 'first session')
     // Another session of the same project writes the file between two writes of this one.
     files.set('/l.log', `${files.get('/l.log')}second session\n`)
@@ -421,6 +441,18 @@ describe('the log', () => {
     const locked: LogFs = { ...disk, read: async () => { throw new Error('EACCES') } }
     await expect(appendLog(locked, '/l.log', 'lost')).rejects.toThrow('EACCES')
     expect(files.get('/l.log')).toBe('first session\nsecond session\nfirst session again\n')
+  })
+
+  test('two windows that write at once both keep every line, and a file that never holds still is not written over', async () => {
+    const files = new Map([['/l.log', 'before\n']])
+    const disk = memoryFs(files)
+    const window = async (name: string) => { for (let i = 0; i < 20; i++) await appendLog(disk, '/l.log', `${name} ${i}`) }
+    await Promise.all([window('a'), window('b')])
+    const all = ['a', 'b'].flatMap(name => Array.from({ length: 20 }, (_, i) => `${name} ${i}`))
+    expect(new Set(files.get('/l.log')?.trimEnd().split('\n'))).toEqual(new Set(['before', ...all]))
+    const text = files.get('/l.log')
+    await expect(appendLog({ ...disk, write: async () => false }, '/l.log', 'lost')).rejects.toThrow('/l.log changed')
+    expect(files.get('/l.log')).toBe(text)
   })
 })
 
@@ -499,11 +531,7 @@ describe('$.sidebar', () => {
 
   test('entries several mods write at once all reach the log', async () => {
     const files = new Map<string, string>([['/l.log', '']])
-    const disk: LogFs = {
-      exists: async path => files.has(path),
-      read: async path => files.get(path) ?? '',
-      write: async (path, text) => { files.set(path, text) },
-    }
+    const disk = memoryFs(files)
     const bar = createSidebar(() => {}, NOW, line => appendLog(disk, '/l.log', line), stateOf(true), NOT_LIVE)
     await Promise.all(Array.from({ length: 10 }, (_, i) => bar.set(section({ until: 'stream', key: `k${i}` }))))
     expect(readLog(files.get('/l.log') ?? '').map(one => one.section.key)).toEqual(['k0', 'k1', 'k2', 'k3', 'k4', 'k5', 'k6', 'k7', 'k8', 'k9'])
@@ -601,7 +629,8 @@ describe('the question to the log', () => {
         if (text === undefined) throw new Error('ENOENT')
         return text
       },
-      write: async (path, text) => { files.set(path, text) },
+      version: async path => versionIn(files, path),
+      write: async (path, text) => { files.set(path, text); return true },
     }
     return disk
   }

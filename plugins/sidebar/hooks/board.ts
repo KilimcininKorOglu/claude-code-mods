@@ -643,19 +643,30 @@ export async function isLiveInLog(q: LogQuestion, id: string): Promise<boolean> 
 
 /** The part of the engine's file system a log write needs. */
 export type LogFs = {
-  exists(path: string): Promise<boolean>
+  /** The version a file stands at, 0 for one that is not there. */
+  version(path: string): Promise<number>
   read(path: string): Promise<string>
-  write(path: string, text: string): Promise<void>
+  /** Writes only while the file stands at `version`, and answers whether it did. */
+  write(path: string, text: string, version: number): Promise<boolean>
 }
+
+/** Times a write starts again because another window wrote in between; each time one of them gets through. */
+const WRITE_TRIES = 50
 
 /**
  * Adds one line to a log file and keeps its newest `LOG_MAX`. The file is read again right before the
  * write, because another session of the same project writes the same file, and a copy read earlier would
- * write its lines away. A file that is there and cannot be read throws, and is not written over.
+ * write its lines away. A file that is there and cannot be read throws, and is not written over. The write
+ * holds only for the version the read began at: a file another session wrote in between, or was still
+ * writing, is read again.
  */
 export async function appendLog(fs: LogFs, file: string, line: string): Promise<void> {
-  const text = (await fs.exists(file)) ? String(await fs.read(file)) : ''
-  await fs.write(file, `${logKept(logLines(text), line).join('\n')}\n`)
+  for (let i = 0; i < WRITE_TRIES; i++) {
+    const version = await fs.version(file)
+    const text = version === 0 ? '' : await fs.read(file)
+    if (await fs.write(file, `${logKept(logLines(text), line).join('\n')}\n`, version)) return
+  }
+  throw new Error(`${file} changed at each of ${WRITE_TRIES} tries`)
 }
 
 /** The lines of a log file's text, without the empty ones. */

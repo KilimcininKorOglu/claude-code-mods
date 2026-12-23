@@ -399,9 +399,9 @@ export const register: Register = on => {
       try {
         // Each call is spelled at its own site, because the engine refuses a noun of $ passed as a value.
         const disk = {
-          exists: (path: string) => below.fs.exists(path),
+          version: async (path: string) => ((await below.fs.exists(path)) ? ((await below.fs.stat(path)).version ?? 0) : 0),
           read: async (path: string) => String(await below.fs.read(path)),
-          write: (path: string, text: string) => below.fs.write(path, text),
+          write: async (path: string, text: string, version: number) => (await below.fs.write(path, text, { ifVersion: version })).isSet,
         }
         await appendLog(disk, file, line)
       } catch {
