@@ -87,10 +87,14 @@ async function loadStats(key) {
   return `${project.byStatus.active} active in the project · ${global.byStatus.active} active global`
 }
 
-async function fetchNotes(key, query) {
-  if (query) return api('/memory/search', { key, query, limit: 200 })
-  const page = await api('/memory/list', { key, limit: 200 })
-  return Array.isArray(page) ? page : page.memories || []
+// The most one request answers; a longer list goes on with the cursor.
+const PAGE = 100
+
+/** One page of the list, or the best matches of a search, which has no second page. */
+async function fetchNotes(key, query, cursor) {
+  if (!query) return api('/memory/list', { key, limit: PAGE, cursor })
+  const memories = await api('/memory/search', { key, query, limit: PAGE })
+  return { memories, nextCursor: null, total: memories.length }
 }
 
 function metaLine(note) {
@@ -176,6 +180,30 @@ function noteCard(note) {
   return card
 }
 
+/** Adds a page to the list, with a button for the next one while there is one. */
+function showPage(key, view, page) {
+  const list = el('note-list')
+  for (const note of page.memories) list.appendChild(noteCard(note))
+  const shown = list.querySelectorAll('.note').length
+  setStatus(`${shown} of ${page.total} shown.`)
+  if (page.nextCursor === null) return
+  const row = document.createElement('li')
+  const more = actionButton('Load more', '', async () => {
+    more.disabled = true
+    try {
+      const next = await fetchNotes(key, '', page.nextCursor)
+      if (view !== state.view) return
+      row.remove()
+      showPage(key, view, next)
+    } catch (err) {
+      more.disabled = false
+      setStatus(err.message, true)
+    }
+  })
+  row.appendChild(more)
+  list.appendChild(row)
+}
+
 async function refresh() {
   if (!state.project) return
   const key = state.project.key
@@ -184,18 +212,16 @@ async function refresh() {
   list.textContent = ''
   setStatus('Loading…')
   try {
-    const [counts, notes] = await Promise.all([loadStats(key), fetchNotes(key, el('search').value.trim())])
+    const [counts, page] = await Promise.all([loadStats(key), fetchNotes(key, el('search').value.trim())])
     if (view !== state.view) return
     el('counts').textContent = counts
-    if (notes.length === 0) {
+    showPage(key, view, page)
+    if (page.memories.length === 0) {
       const li = document.createElement('li')
       li.className = 'empty'
       li.textContent = 'No notes.'
       list.appendChild(li)
-    } else {
-      for (const note of notes) list.appendChild(noteCard(note))
     }
-    setStatus(`${notes.length} shown.`)
   } catch (err) {
     if (view === state.view) setStatus(err.message, true)
   }
