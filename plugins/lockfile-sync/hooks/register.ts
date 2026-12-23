@@ -122,9 +122,13 @@ async function report($: EngineInterface, state: State, err: unknown): Promise<v
  */
 const NAMES = ['show', '--root', '--no-renames', '--diff-filter=d', '--format=', '--name-only', '-z']
 
-/** One git call in the repository, each path in it meant as written (`app/[id]/package.json` is no pattern). */
+/**
+ * One git call in the repository, each path in it meant as written (`app/[id]/package.json` is no pattern). The
+ * engine keeps the first 4 MiB of an answer, and a cut one is no answer.
+ */
 async function git($: EngineInterface, root: string, args: string[]): Promise<{ ok: boolean; out: string }> {
   const r = await $.process.run(['git', '--literal-pathspecs', ...args], { cwd: root, timeoutMs: 10_000 })
+  if (r.isStdoutTruncated) throw new Error("git's answer is too long to read whole")
   return { ok: r.exitCode === 0, out: r.stdout }
 }
 

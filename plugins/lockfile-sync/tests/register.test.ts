@@ -69,6 +69,8 @@ type World = RepoState & {
   duringTool?: () => Promise<unknown>
   /** What happens while a Bash command runs; one that ends in `&& false` commits and then fails. */
   duringBash?: () => void
+  /** Whether the engine cut what git show printed. */
+  isCut?: true
   /**
    * The store every window shares, which a test writes as another window; `storeFails` makes it unreadable, as
    * when another window holds its file; `registerFails` makes the command table refuse the mod's command;
@@ -217,7 +219,7 @@ function world(on: On): World {
     w.argv.push(cmd)
     if (!dirExists(w, cwd)) throw new Error(`cannot start in ${cwd}: no such directory`)
     if (gitBroken(w, e.argv, cwd)) throw new Error('git: command not found')
-    if (e.argv[0] === 'git') return { value: gitAnswer(w, e.argv, cwd) }
+    if (e.argv[0] === 'git') return { value: { ...gitAnswer(w, e.argv, cwd), isStdoutTruncated: w.isCut === true && e.argv.includes('show') } }
     await w.duringTool?.()
     if (w.tool === 'throws') throw new Error(`${e.argv[0]}: command not found`)
     return { value: w.tool }
@@ -286,6 +288,13 @@ describe('lockfile-sync', () => {
     expect(r.context?.[0]).toContain('changes a"b/package.json but not package-lock.json')
   })
 
+  // The engine keeps the first 4 MiB of a process's output: names after the cut would be lost without a word.
+  test('a commit whose list of names was cut is said unchecked', async ($, on) => {
+    const w = world(on)
+    w.isCut = true
+    expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m bump' })).context).toBe(undefined)
+    expect(w.logs).toEqual(["the commit's lockfiles were not checked: git's answer is too long to read whole"])
+  })
 
   // Rule 8: a git that cannot name the repository at the session start leaves files shown against the session's
   // directory; the person learns it once while the mod is on, and nothing while off (rule 1).
