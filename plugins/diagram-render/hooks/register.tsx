@@ -14,7 +14,8 @@ const CHECK_TIMEOUT_MS = 20_000
 
 /**
  * Blocks drawn in a reply wait in `wanted` until the turn ends; `ready` holds the rendered pictures and
- * `failed` the blocks mmdc refused, so neither is tried again. `hasMmdc` is undefined until checked.
+ * `failed` the blocks mmdc refused, so neither is tried again. `mmdc` is undefined until it answered, and
+ * `unanswered` is the last reason it did not.
  */
 type State = {
   enabled: boolean
@@ -22,7 +23,8 @@ type State = {
   ready: Map<string, { png: string; size: Size }>
   failed: Set<string>
   busy: boolean
-  hasMmdc?: boolean
+  mmdc?: 'found' | 'missing'
+  unanswered?: string
   dir?: string
 }
 
@@ -50,13 +52,27 @@ function runMmdc($: EngineInterface, args: readonly string[], timeoutMs: number)
   return $.process.run(['mmdc', ...args], { cwd: $.plugin.root, timeoutMs })
 }
 
-/** Whether mmdc runs; the answer is kept, and a missing mmdc is said once. */
+/**
+ * Whether mmdc runs. A found and a missing mmdc are kept, the missing one said once. An mmdc that did not
+ * answer (a loaded machine) is said once too, and asked again at the next turn's end.
+ */
 async function mmdcReady($: EngineInterface, state: State): Promise<boolean> {
-  if (state.hasMmdc !== undefined) return state.hasMmdc
-  const found = await runMmdc($, ['--version'], CHECK_TIMEOUT_MS).then(r => r.exitCode === 0, () => false)
-  state.hasMmdc = found
-  if (!found) $.ui.log(INSTALL_HINT)
-  return found
+  if (state.mmdc !== undefined) return state.mmdc === 'found'
+  const failure = await runMmdc($, ['--version'], CHECK_TIMEOUT_MS).then(r => (r.exitCode === 0 ? undefined : failureLine(`${r.stderr}\n${r.stdout}`)), errorText)
+  if (failure === undefined) state.mmdc = 'found'
+  else if (failure.includes('ENOENT')) stop($, state, 'missing', INSTALL_HINT)
+  else if (state.unanswered !== failure) {
+    state.unanswered = failure
+    $.ui.log(`mmdc did not answer, so the diagrams wait for the next turn's end: ${failure}`)
+  }
+  return failure === undefined
+}
+
+/** Ends the renders of this session, says why, and lets the waiting blocks go. */
+function stop($: EngineInterface, state: State, mmdc: 'missing', why: string): void {
+  state.mmdc = mmdc
+  state.wanted.clear()
+  $.ui.log(why)
 }
 
 async function workDir($: EngineInterface, state: State): Promise<string> {
@@ -86,7 +102,7 @@ async function drain($: EngineInterface, state: State): Promise<void> {
   if (state.busy || state.wanted.size === 0) return
   state.busy = true
   try {
-    if (!(await mmdcReady($, state))) return state.wanted.clear()
+    if (!(await mmdcReady($, state))) return
     for (const [hash, source] of state.wanted) {
       state.wanted.delete(hash)
       await renderOne($, state, hash, source).then(
@@ -101,7 +117,7 @@ async function drain($: EngineInterface, state: State): Promise<void> {
 
 /** Queues the blocks of a drawn reply that have no picture yet. */
 function want(state: State, blocks: readonly string[]): void {
-  if (state.hasMmdc === false) return
+  if (state.mmdc !== undefined && state.mmdc !== 'found') return
   for (const source of blocks) {
     const hash = blockHash(source)
     if (!state.ready.has(hash) && !state.failed.has(hash)) state.wanted.set(hash, source)
@@ -113,13 +129,14 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
   if (word === 'on' || word === 'off') {
     await $.store.set(ENABLED_KEY, word === 'on')
     state.enabled = word === 'on'
+    // `on` is also how the person has mmdc looked for again after installing it.
+    if (state.mmdc !== 'found') state.mmdc = undefined
     $.ui.invalidate('ui.render')
     return word === 'on' ? 'on: mermaid blocks render under their reply after each turn' : 'off: mermaid blocks stay text'
   }
   if (word !== '') return USAGE
   await readSettings($, state)
-  const mmdc = state.hasMmdc === undefined ? 'mmdc not checked yet' : state.hasMmdc ? 'mmdc found' : 'mmdc missing'
-  return `${state.enabled ? 'on' : 'off'}; ${mmdc}; ${state.ready.size} rendered, ${state.failed.size} failed this session`
+  return `${state.enabled ? 'on' : 'off'}; mmdc ${state.mmdc ?? 'not checked yet'}; ${state.ready.size} rendered, ${state.failed.size} failed this session`
 }
 
 export const register: Register = on => {

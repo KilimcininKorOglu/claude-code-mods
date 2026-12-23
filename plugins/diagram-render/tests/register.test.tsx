@@ -19,13 +19,14 @@ const BAD = '```mermaid\ngraph TD\n  A-->\n```'
 const turn = (answer: string): TurnCompleteInput => ({ answer, durationMs: 10, isAborted: false, turnId: 't1', reason: 'answer' })
 
 /**
- * The commands run and the directory each ran in, the files written, the lines logged; `mmdc` false means
- * it is not installed; `store` is the store every window shares, which a test writes as another window.
+ * The commands run and the directory each ran in, the files written, the lines logged; `mmdc` is what a run
+ * meets: `slow` is one the engine cut at its time limit; `store` is the store every window shares, which a
+ * test writes as another window.
  */
-type World = { argv: string[]; cwds: (string | undefined)[]; written: Map<string, string>; logs: string[]; mmdc: boolean; clock: MockClock; store: Map<string, unknown> }
+type World = { argv: string[]; cwds: (string | undefined)[]; written: Map<string, string>; logs: string[]; mmdc: 'found' | 'missing' | 'slow'; clock: MockClock; store: Map<string, unknown> }
 
 function world(on: On): World {
-  const w: World = { argv: [], cwds: [], written: new Map(), logs: [], mmdc: true, clock: mock.clock(on, { now: 0 }), store: new Map() }
+  const w: World = { argv: [], cwds: [], written: new Map(), logs: [], mmdc: 'found', clock: mock.clock(on, { now: 0 }), store: new Map() }
   on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
   on('store.set', (_, e) => {
     w.store.set(e.key, e.value)
@@ -41,7 +42,7 @@ function world(on: On): World {
   on('process.run', (_, e) => {
     w.argv.push(e.argv.join(' '))
     w.cwds.push(e.init?.cwd)
-    if (!w.mmdc) return { value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 127, stdout: '', stderr: 'command not found: mmdc' } }
+    if (w.mmdc !== 'found') return { deny: w.mmdc === 'missing' ? 'failed to start: ENOENT: Executable not found in $PATH: "mmdc"' : 'aborted: still running after 20000ms' }
     const bad = e.argv.includes('-i') && (w.written.get(e.argv[2] ?? '') ?? '').trimEnd().endsWith('-->')
     return { value: bad ? { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 1, stdout: '', stderr: 'Error: Parse error on line 2:' } : { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: '11.4.0', stderr: '' } }
   })
@@ -125,7 +126,7 @@ describe('diagram-render', () => {
 
   test('without mmdc it says once how to install it, and off renders nothing', async ($, on) => {
     const w = world(on)
-    w.mmdc = false
+    w.mmdc = 'missing'
     await started($)
     await $.turn.complete(turn(GOOD))
     await w.clock.settle()
@@ -133,7 +134,30 @@ describe('diagram-render', () => {
     await w.clock.settle()
     expect(w.logs).toEqual(['mmdc is not installed, so mermaid blocks stay text: npm i -g @mermaid-js/mermaid-cli'])
     expect(w.argv).toEqual(['mmdc --version'])
+    // The person installs it and says so with `on`, without a restart.
+    w.mmdc = 'found'
+    await $.command.run(run('on'))
+    await $.turn.complete(turn(GOOD))
+    await w.clock.settle()
+    expect((await $.command.run(run(''))).text).toBe('on; mmdc found; 1 rendered, 0 failed this session')
     expect((await $.command.run(run('off'))).text).toBe('off: mermaid blocks stay text')
     expect((await $.command.run(run('x'))).text).toBe('expects nothing (the status), on or off')
+  })
+
+  test('an mmdc cut at its time limit is not called missing, and the diagram comes at the next turn end', async ($, on) => {
+    const w = world(on)
+    w.mmdc = 'slow'
+    await started($)
+    for (let i = 0; i < 2; i++) {
+      await $.turn.complete(turn(GOOD))
+      await w.clock.settle()
+    }
+    expect(w.logs).toHaveLength(1)
+    expect(w.logs[0]).toContain('still running after 20000ms')
+    expect(w.logs[0]).not.toContain('not installed')
+    w.mmdc = 'found'
+    await $.turn.complete(turn('no diagram here'))
+    await w.clock.settle()
+    expect(await (await reply($, 'm5', GOOD)).find({ type: 'Image' })).not.toBe(undefined)
   })
 })
