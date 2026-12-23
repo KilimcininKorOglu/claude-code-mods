@@ -9,10 +9,13 @@ import type { Parsed } from './gitargs'
 /** The message the commit records, or why the command does not say it. */
 export type Message = { text: string } | { unknown: string }
 
+/** Whether a heredoc is inside a `$(...)`: one opened in front of it on its line and not closed there. */
+const isSubstituted = (h: Heredoc): boolean => /\$\([^()]*$/.test(h.opener)
+
 /** The heredoc a `$(cat <<'EOF'` value stands for: the first unused one with that end word. */
 function heredocFor(value: string, heredocs: readonly Heredoc[], used: Set<number>): string | undefined {
   const tag = /<<-?\s*['"]?([A-Za-z_]\w*)/.exec(value)?.[1]
-  const at = heredocs.findIndex((h, i) => !used.has(i) && h.tag === tag && h.opener.includes('$('))
+  const at = heredocs.findIndex((h, i) => !used.has(i) && h.tag === tag && isSubstituted(h))
   if (tag === undefined || at < 0) return undefined
   used.add(at)
   return heredocs[at]?.body
@@ -20,7 +23,7 @@ function heredocFor(value: string, heredocs: readonly Heredoc[], used: Set<numbe
 
 /** The heredoc a `-F -` reads: the first unused one that is not inside a `$(...)`. */
 function stdinHeredoc(heredocs: readonly Heredoc[], used: Set<number>): string | undefined {
-  const at = heredocs.findIndex((h, i) => !used.has(i) && !h.opener.includes('$('))
+  const at = heredocs.findIndex((h, i) => !used.has(i) && !isSubstituted(h))
   if (at < 0) return undefined
   used.add(at)
   return heredocs[at]?.body

@@ -87,6 +87,11 @@ describe('heredocsOf', () => {
     expect(doc?.opener.includes('$(cat')).toBe(true)
   })
 
+  test('does not take a here-string for a heredoc, which would hide the lines after it', async () => {
+    expect(heredocsOf('read x <<<word\ngit push')).toEqual([])
+    expect(gitCalls('read x <<<word\ngit push').map(c => c.sub)).toEqual(['push'])
+  })
+
   test('drops the leading tabs of a <<- body', async () => {
     expect(heredocsOf('cat <<-END\n\tone\n\t\ttwo\n\tEND')[0]?.body).toBe('one\ntwo')
   })

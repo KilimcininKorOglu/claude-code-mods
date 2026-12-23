@@ -31,6 +31,10 @@ describe('messageOf', () => {
     expect(messageIn('git commit -F msg.txt')).toEqual({ unknown: 'the message file msg.txt was not read' })
   })
 
+  test('reads -F - from its heredoc behind another command\'s $(...) on the same line', async () => {
+    expect(messageIn('cd "$(git rev-parse --show-toplevel)" && git commit -F - <<\'MSG\'\ndocs: a\nMSG')).toEqual({ text: 'docs: a' })
+  })
+
   test('adds --trailer values, since git appends them to the message', async () => {
     expect(messageIn('git commit -m "fix: a" --trailer "Co-authored-by: Claude <x>"')).toEqual({ text: 'fix: a\n\nCo-authored-by: Claude <x>' })
   })

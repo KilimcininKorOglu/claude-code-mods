@@ -3,10 +3,11 @@
  * runs in, and the bodies of its heredocs.
  */
 
-/** One heredoc of a command: its end word, the line that opened it and its body. */
+/** One heredoc of a command: its end word, the text in front of it on its line and its body. */
 export type Heredoc = { tag: string; opener: string; body: string }
 
-const HEREDOC = /<<(-?)\s*(['"]?)([A-Za-z_]\w*)\2/
+/** A heredoc's `<<`; the `<<<` of a here-string opens none. */
+const HEREDOC = /(?<!<)<<(?!<)(-?)\s*(['"]?)([A-Za-z_]\w*)\2/
 
 /** Drops the body and the end line of every heredoc, so text inside a commit message is not read as a command. */
 export function stripHeredocs(text: string): string {
@@ -30,7 +31,7 @@ export function heredocsOf(text: string): Heredoc[] {
   for (const line of text.split('\n')) {
     if (open === undefined) {
       const m = HEREDOC.exec(line)
-      if (m !== null) open = { tag: m[3] ?? '', opener: line, tabs: m[1] === '-', lines: [] }
+      if (m !== null) open = { tag: m[3] ?? '', opener: line.slice(0, m.index), tabs: m[1] === '-', lines: [] }
       continue
     }
     if (line.trim() !== open.tag) {
