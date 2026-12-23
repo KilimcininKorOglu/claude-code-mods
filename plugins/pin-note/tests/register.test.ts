@@ -9,12 +9,15 @@ const run = (args: string, origin: CommandRunInput['origin'] = { kind: 'composer
   command: 'pin-note', args, origin, presentation: { isFullscreen: false, columns: 80 },
 })
 
-/** `store` is the mod's store; `logs` holds the transcript lines. */
-type World = { store: Record<string, unknown>; logs: string[] }
+/** `store` is the mod's store, which cannot be read while `isDown`; `logs` holds the transcript lines. */
+type World = { store: Record<string, unknown>; logs: string[]; isDown: boolean }
 
 function world(on: On, store: Record<string, unknown> = {}): World {
-  const w: World = { store: { ...store }, logs: [] }
-  on('store.get', (_, e) => ({ value: w.store[e.key] }))
+  const w: World = { store: { ...store }, logs: [], isDown: false }
+  on('store.get', (_, e) => {
+    if (w.isDown) throw new Error('the store cannot be read')
+    return { value: w.store[e.key] }
+  })
   on('store.set', (_, e) => { w.store[e.key] = e.value; return { value: undefined } })
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -104,6 +107,29 @@ describe('pin-note', () => {
     expect(await command($, 'another')).toBe('off: turn it on with /pin-note on first')
     w.store.enabled = true
     expect((await restart($, 'compact')).additionalContext?.[0]).toContain('1. kept')
+  })
+
+  test('a note another window pinned in the same conversation is kept, listed and sent', async ($, on) => {
+    const w = world(on, { enabled: true, 'pins:s1': ['mine'] })
+    await started($)
+    // The same conversation can be open in two windows, and the other one pinned a note.
+    w.store['pins:s1'] = ['mine', 'theirs']
+    expect((await restart($, 'compact')).additionalContext?.[0]).toContain('1. mine\n2. theirs')
+    w.store['pins:s1'] = ['mine', 'theirs', 'later']
+    await command($, 'new')
+    expect(w.store['pins:s1']).toEqual(['mine', 'theirs', 'later', 'new'])
+    w.store['pins:s1'] = ['theirs', 'later', 'new']
+    expect(await command($, 'drop 1')).toBe('dropped note 1; it is no longer in force:\ntheirs')
+    expect(w.store['pins:s1']).toEqual(['later', 'new'])
+  })
+
+  test('a store that could not be read at the start loses no note pinned afterwards', async ($, on) => {
+    const w = world(on, { enabled: true, 'pins:s1': ['from before'] })
+    w.isDown = true
+    await started($)
+    w.isDown = false
+    expect(await command($, 'pinned later')).toContain('pinned note 2, kept for this session')
+    expect((await restart($, 'compact')).additionalContext?.[0]).toContain('1. from before\n2. pinned later')
   })
 
   test('off keeps the notes but sends none', async ($, on) => {
