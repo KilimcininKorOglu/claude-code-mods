@@ -58,8 +58,12 @@ function world(on: On, store: Record<string, unknown> = {}, files: Map<string, s
       .filter(p => p.startsWith(`${e.path}/`))
       .map(p => ({ name: p.slice(e.path.length + 1), kind: 'file' as const, size: 0, isLink: false, mtimeMs: 0 })),
   }))
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
-  on('store.get', (_, e) => ({ value: w.store[e.key] }))
+  on('store.get', (_, e) => {
+    if (w.locked.has('store')) throw new Error('EACCES')
+    return { value: w.store[e.key] }
+  })
   on('store.set', (_, e) => { w.store[e.key] = e.value; return { value: undefined } })
   on('store.delete', (_, e) => { delete w.store[e.key]; return { value: undefined } })
   on('settings.read', () => ({ value: w.settings }))
@@ -74,6 +78,8 @@ function world(on: On, store: Record<string, unknown> = {}, files: Map<string, s
   on('ui.close', (_, e) => { w.panes = w.panes.filter(p => p.id !== e.id); return { value: undefined } })
   return w
 }
+
+const turn = ($: Engine) => $.turn.start({ text: '', turnId: 't1' })
 
 const started = ($: Engine) => $.session.start({ surface: 'terminal', isInteractive: true, cwd: ROOT })
 
@@ -319,6 +325,32 @@ describe('sidebar', () => {
     await w.clock.settle()
     expect(w.commands).toEqual(['tui fullscreen'])
     expect(w.panes).toEqual([])
+  })
+
+  test('a setting another window stored applies here at the next hook that acts on it', async ($, on) => {
+    const w = world(on, { open: true })
+    await started($)
+    w.store.open = false
+    await turn($)
+    expect(w.panes).toEqual([])
+    expect((await $.command.run(run('status'))).text).toBe('off')
+    w.store.open = true
+    await turn($)
+    expect(w.panes.map(p => p.id)).toEqual([PANE_ID])
+    // The choice is still on after the pane was taken away in this session alone, so no turn opens it again.
+    w.panes = []
+    await turn($)
+    expect(w.panes).toEqual([])
+  })
+
+  test('a choice that cannot be read is told once and leaves the turn and the pane alone', async ($, on) => {
+    const w = world(on, { open: true })
+    await started($)
+    w.locked.add('store')
+    expect(await turn($)).toEqual({ turnId: 't1' })
+    await turn($)
+    expect(w.heard).toEqual([expect.stringContaining("the pane was not brought up to date at the turn's start: ")])
+    expect(w.panes.map(p => p.id)).toEqual([PANE_ID])
   })
 
   test('another surface that seats the pane above its own prompt leaves the terminal pane open', async ($, on) => {

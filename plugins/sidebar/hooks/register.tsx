@@ -59,6 +59,8 @@ export type State = {
   message?: Answer
   /** The side steps whose failure was already told in this session. */
   told: Set<string>
+  /** The stored choice as this session last read or wrote it. */
+  choice: boolean
   dir: string
   /** The directory the session started in: its name names the log file, and each line carries it. */
   root: string
@@ -66,7 +68,7 @@ export type State = {
 }
 
 export function emptyState(): State {
-  return { board: new Map(), stream: [], skip: 0, written: 0, open: false, wanted: false, asked: false, undrawn: new Set(), told: new Set(), dir: '', root: '', project: '' }
+  return { board: new Map(), stream: [], skip: 0, written: 0, open: false, wanted: false, asked: false, undrawn: new Set(), told: new Set(), choice: false, dir: '', root: '', project: '' }
 }
 
 /** Takes down every section and stream entry, because a closed sidebar keeps nothing. */
@@ -241,9 +243,26 @@ function openedText(screen: Screen): string {
   return 'on: the sidebar is open and every mod may write into it'
 }
 
+async function readChoice($: EngineInterface): Promise<boolean> {
+  return (await $.store.get(OPEN_KEY)) === true
+}
+
+/**
+ * Opens or closes the pane when another window changed the stored choice. A pane the person closed by its
+ * own mark stays closed, because that left the choice as it was.
+ */
+async function followChoice($: EngineInterface, state: State): Promise<void> {
+  const choice = await readChoice($)
+  if (choice === state.choice) return
+  state.choice = choice
+  if (choice) await openPane($, state)
+  else await closePane($, state)
+}
+
 /** Turns the sidebar on or off and keeps the choice for the next session. */
 async function setOpen($: EngineInterface, state: State, open: boolean, screen: Screen): Promise<string> {
   await $.store.set(OPEN_KEY, open)
+  state.choice = open
   if (open) {
     // The first drawing of the pane tells where it was seated; on the main screen it asks for the switch,
     // from a timer, because a command.run from inside a command.run hook does not reach the engine.
@@ -543,7 +562,8 @@ export const register: Register = on => {
    */
   on('session.start', async ($, e, next) => {
     await openLog($, state)
-    const open = (await $.store.get(OPEN_KEY)) === true
+    const open = await readChoice($)
+    state.choice = open
     // A run that draws nowhere, such as `claude -p`, has no screen to take a line for.
     if (open && e.surface !== null) await takeSections($, state)
     const r = await next(e)
@@ -592,7 +612,12 @@ export const register: Register = on => {
   })
 
   on('turn.start', async ($, e, next) => {
-    await dropOff($, state)
+    try {
+      await followChoice($, state)
+      await dropOff($, state)
+    } catch (err) {
+      report($, state, "the pane was not brought up to date at the turn's start", err)
+    }
     return next(e)
   })
 
