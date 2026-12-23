@@ -46,7 +46,7 @@ const DIFF = '+++ b/src/pay.ts\n@@ -0,0 +1,2 @@\n+const k = process.env.STRIPE_K
  * The diff call up to the commits. Measured with git: without `--root` and with `log.showRoot=false` a first
  * commit prints nothing, without `--no-renames` a rename prints no line, and `diff.noprefix` drops the `b/`.
  */
-const SHOW = 'git -c core.quotePath=false show --root --no-renames --src-prefix=a/ --dst-prefix=b/ --format= --unified=0 --inter-hunk-context=0 --no-color --no-ext-diff --no-textconv'
+const SHOW = 'git -c core.quotePath=false show --root --no-renames --src-prefix=a/ --dst-prefix=b/ --format= --unified=0 --inter-hunk-context=0 --no-color --no-ext-diff --no-textconv -Genv|ENV|Env|_SERVER'
 
 /** The committed file as it sits on disk, the source every finding is measured against. */
 const PAY = `${ROOT}/src/pay.ts`
@@ -78,13 +78,16 @@ type World = {
   committed: boolean
   /** What git show prints for a commit, by its HEAD; `DIFF` for one that is not here. */
   diffs: Map<string, string>
+  /** Set when the engine cuts git show's output, as it does past 4 MiB. */
+  showCut?: true
 }
 
 /** What git show prints: each named commit's diff, `HEAD` read as the one HEAD is at. */
 function showAnswer(w: World, argv: readonly string[]) {
   if (w.showFails) return answer(128, '')
   const commits = argv.slice(argv.indexOf('--no-ext-diff') + 1).filter(a => !a.startsWith('-'))
-  return answer(0, commits.map(c => w.diffs.get(c === 'HEAD' ? w.head : c) ?? DIFF).join(''))
+  const shown = answer(0, commits.map(c => w.diffs.get(c === 'HEAD' ? w.head : c) ?? DIFF).join(''))
+  return w.showCut === true ? { value: { ...shown.value, isStdoutTruncated: true } } : shown
 }
 
 function answer(exitCode: number, stdout: string) {
@@ -685,6 +688,14 @@ describe('env-sync', () => {
     w.next = 'eee'
     await $.tool.call({ tool: 'Bash', command: 'git commit -m y' })
     expect(w.logs).toEqual(["the commit's env reads were not checked: git show HEAD failed"])
+  })
+
+  // The engine's contract: `isStdoutTruncated` says the output was cut, so the reads past the cut are unknown.
+  test('a diff the engine cut is said unchecked, never read as the whole commit', async ($, on) => {
+    const w = world(on)
+    w.showCut = true
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m vendor' })
+    expect(w.logs).toEqual(["the commit's env reads were not checked: git's answer is too long to read whole"])
   })
 
   withSidebar('a commit in a directory the shell expands is not checked, and the reason is a yellow sidebar entry', async ($, on) => {

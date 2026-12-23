@@ -319,8 +319,13 @@ const PROSE = /\.(md|mdx|markdown|txt|rst|adoc)$/i
 /** An env variable a line reads, with where the line is in the committed tree. */
 export type EnvRead = { name: string; file: string; line: number }
 
+/** What every pattern above holds, so a text without it reads no variable; git takes it as a regular expression too. */
+export const READ_HINT = 'env|ENV|Env|_SERVER'
+const MAY_READ = new RegExp(READ_HINT)
+
 /** The variables one line reads. */
 export function lineReads(text: string): string[] {
+  if (!MAY_READ.test(text)) return []
   const names = READS.flatMap(re => [...text.matchAll(re)].map(m => m[1] ?? ''))
   const server = [...text.matchAll(SERVER_READ)].map(m => m[1] ?? '').filter(n => !SERVER_VALUE.test(n))
   return [...names, ...server].filter(n => n !== '' && !SYSTEM.has(n))

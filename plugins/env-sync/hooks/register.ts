@@ -1,6 +1,6 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
-import { bareError, commitDirs, denyText, diffReads, doneLines, doneLog, doneTitle, errorText, failsClosed, fileReads, isCommit, isGuarded, isHomeRoot, listedNames, logText, modeOf, noteText, openNote, openReads, REFERENCE_FILES, referenceLabel, repoOf, rootKey, sidebarLines, type EnvRead, type Line, type Mode, type Open, type Repo } from './env'
+import { bareError, commitDirs, denyText, diffReads, doneLines, doneLog, doneTitle, errorText, failsClosed, fileReads, isCommit, isGuarded, isHomeRoot, listedNames, logText, modeOf, noteText, openNote, openReads, READ_HINT, REFERENCE_FILES, referenceLabel, repoOf, rootKey, sidebarLines, type EnvRead, type Line, type Mode, type Open, type Repo } from './env'
 
 const ENABLED_KEY = 'enabled'
 const MODE_KEY = 'mode'
@@ -9,11 +9,12 @@ const USAGE = 'expects nothing (the status), on, off or mode note | deny'
 
 /**
  * The git call that prints a commit's added lines. A name outside ASCII stays as it is on disk, a renamed file
- * is shown with every line it holds, and no diff or log setting of the person's changes the output.
+ * is shown with every line it holds, and no diff or log setting of the person's changes the output. Only the files
+ * whose changed lines may read a variable are shown, so a large file beside them does not fill the output.
  */
 const SHOW = [
   '-c', 'core.quotePath=false', 'show', '--root', '--no-renames', '--src-prefix=a/', '--dst-prefix=b/', '--format=', '--unified=0',
-  '--inter-hunk-context=0', '--no-color', '--no-ext-diff', '--no-textconv',
+  '--inter-hunk-context=0', '--no-color', '--no-ext-diff', '--no-textconv', `-G${READ_HINT}`,
 ]
 
 /** The sidebar section of a commit the mod could not check, apart from every repository's finding. */
@@ -86,8 +87,10 @@ async function report($: EngineInterface, state: State, err: unknown): Promise<v
   await toPerson($, UNCHECKED_KEY, 'not checked', [{ text: line, kind: 'warn' }], line)
 }
 
+/** One git call in the repository. The engine keeps the first 4 MiB of an answer, and a cut one is no answer. */
 async function git($: EngineInterface, root: string, args: string[]): Promise<{ ok: boolean; out: string }> {
   const r = await $.process.run(['git', ...args], { cwd: root, timeoutMs: 10_000 })
+  if (r.isStdoutTruncated) throw new Error("git's answer is too long to read whole")
   return { ok: r.exitCode === 0, out: r.stdout }
 }
 
