@@ -150,6 +150,19 @@ describe('shot-inline', () => {
     expect(await (await row($, 't2', 'desktop')).find({ type: 'Image' })).toBe(undefined)
   })
 
+  test('a picture is taken by its content, whatever its name says', async ($, on) => {
+    const w = world(on)
+    w.files.set(`${ROOT}/jpg-inside.png`, { base64: btoa('\xff\xd8\xff\xe0 a JPG, longer than a PNG head'), size: 90 })
+    w.files.set(`${ROOT}/png-inside.jpg`, { base64: pngHead(16, 16), size: 90 })
+    await started($)
+    await $.tool.call({ tool: 'Read', file_path: `${ROOT}/jpg-inside.png`, tool_use_id: 'n1' } as never)
+    expect((await (await row($, 'n1')).find({ type: 'Image' }))?.props.columns).toBe(64)
+    await $.tool.call({ tool: 'Read', file_path: `${ROOT}/png-inside.jpg`, tool_use_id: 'n2' } as never)
+    expect((await (await row($, 'n2')).find({ type: 'Image' }))?.props.columns).toBe(2)
+    expect(w.argv.filter(a => a.startsWith('sips'))).toEqual([`sips -s format png ${ROOT}/jpg-inside.png --out /tmp/t/shot-inline/n1.png`])
+    expect(w.logs).toEqual([])
+  })
+
   test('a command names a missing file, a sips failure is logged once, and off draws nothing', async ($, on) => {
     const w = world(on)
     await started($)

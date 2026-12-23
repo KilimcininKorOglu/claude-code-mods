@@ -4,8 +4,6 @@ const IMAGE = /\.(png|jpe?g)$/i
 
 export const isImagePath = (path: string): boolean => IMAGE.test(path)
 
-export const isPng = (path: string): boolean => /\.png$/i.test(path)
-
 /** The file a Playwright screenshot result links to: `[Screenshot of viewport](.playwright-mcp/page.png)`. */
 export function screenshotPath(result: string): string | undefined {
   return /\]\(([^)\s]+\.(?:png|jpe?g))\)/i.exec(result)?.[1]

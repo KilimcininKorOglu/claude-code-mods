@@ -1,5 +1,5 @@
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
-import { absolute, allBytes, blockCells, cells, commandDir, commandImagePaths, copyName, GLYPHS, hasGraphics, isGlyphs, isImagePath, isPng, pngSize, readBmp, screenshotPath, type Bitmap, type Glyphs, type Size } from './shot'
+import { absolute, allBytes, blockCells, cells, commandDir, commandImagePaths, copyName, GLYPHS, hasGraphics, isGlyphs, isImagePath, pngSize, readBmp, screenshotPath, type Bitmap, type Glyphs, type Size } from './shot'
 
 const ENABLED_KEY = 'enabled'
 const GLYPHS_KEY = 'glyphs'
@@ -79,7 +79,8 @@ async function headSize($: EngineInterface, path: string): Promise<Size | undefi
  */
 async function keepCopy($: EngineInterface, id: string, path: string): Promise<{ png: string; size: Size }> {
   const png = `${await tempDir($)}/${copyName(id)}`
-  if (isPng(path)) await $.fs.copy(path, png)
+  // By its content: a tool saves a JPG under a `.png` name and the other way round, and the model reads both.
+  if ((await headSize($, path)) !== undefined) await $.fs.copy(path, png)
   else await sips($, ['-s', 'format', 'png', path, '--out', png])
   // sips ends well on an empty file and writes nothing.
   const size = (await $.fs.exists(png)) ? await headSize($, png) : undefined
