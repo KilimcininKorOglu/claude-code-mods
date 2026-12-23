@@ -2,7 +2,8 @@ function pad(n: number): string {
   return String(n).padStart(2, '0')
 }
 
-function isSameDay(a: Date, b: Date): boolean {
+/** Whether two times fall on the same local day. */
+export function isSameDay(a: Date, b: Date): boolean {
   return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
 }
 

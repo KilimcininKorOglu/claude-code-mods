@@ -1,5 +1,5 @@
 import type { EngineInterface, Register, RenderElement, RenderInput } from 'claude-code'
-import { emptyIndex, formatSent, indexPiece, type TranscriptIndex } from './time'
+import { emptyIndex, formatSent, indexPiece, isSameDay, type TranscriptIndex } from './time'
 
 interface State {
   /** Time in epoch milliseconds, by the transcript row's uuid, which is also the drawn row's id. */
@@ -14,6 +14,8 @@ interface State {
   prompts: Map<string, number>
   /** The transcript file read last. */
   path: string
+  /** The clock at the last look; 0 before the first one. */
+  day: number
 }
 
 /** The most bytes one `$.fs.read` answers. */
@@ -72,6 +74,14 @@ function timeOf(state: State, id: string, text?: string): number | undefined {
   return at
 }
 
+/** The clock; on a new day every row is drawn again, because yesterday's rows show their date from now on. */
+async function look($: EngineInterface, state: State): Promise<number> {
+  const now = await $.clock.now()
+  if (state.day !== 0 && !isSameDay(new Date(state.day), new Date(now))) $.ui.invalidate('ui.render')
+  state.day = now
+  return now
+}
+
 /** The engine's drawing with the time in a dim line beneath it; a row without a known time stays as it was drawn. */
 async function stamped($: EngineInterface, e: RenderInput, drawn: RenderElement, at: number | undefined): Promise<RenderElement> {
   if (at === undefined) return drawn
@@ -85,10 +95,11 @@ async function stamped($: EngineInterface, e: RenderInput, drawn: RenderElement,
 }
 
 export const register: Register = on => {
-  const state: State = { times: new Map(), stored: new Map(), prompts: new Map(), path: '' }
+  const state: State = { times: new Map(), stored: new Map(), prompts: new Map(), path: '', day: 0 }
 
   // A hooks reload empties the module's memory and raises this event alone.
   on('session.start', async ($, e, next) => {
+    await look($, state)
     $.clock.after(0, () => loadTranscript($, state))
     return next(e)
   })
@@ -107,7 +118,7 @@ export const register: Register = on => {
 
   on('prompt.submit', async ($, e, next) => {
     const text = e.text.trim()
-    const at = await $.clock.now()
+    const at = await look($, state)
     state.prompts.set(text, at)
     const r = await next(e)
     // A prompt a hook dropped is never drawn, so its time must not reach a later row.
@@ -117,7 +128,7 @@ export const register: Register = on => {
 
   // Raised before the row is drawn, with the id it is drawn under.
   on('session.append', { door: ['prompt', 'delivery', 'response'] }, async ($, e, next) => {
-    state.stored.set(e.uuid, await $.clock.now())
+    state.stored.set(e.uuid, await look($, state))
     return next(e)
   })
 

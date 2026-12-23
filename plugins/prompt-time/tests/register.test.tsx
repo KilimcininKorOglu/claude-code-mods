@@ -6,6 +6,7 @@ tier('user')
 // Noon in the machine's own time zone, so the minutes a test adds stay in the same day.
 const START = new Date(2026, 8, 18, 12, 0).getTime()
 const MINUTE = 60_000
+const DAY = 24 * 60 * MINUTE
 const MIB = 1024 * 1024
 
 const prompt = (text: string): PromptSubmitInput => ({ text, wait: false, origin: { kind: 'composer' } })
@@ -19,6 +20,12 @@ function pad(n: number): string {
 /** The label of a message of the same day, in the machine's time zone. */
 function label(at: number): string {
   return `${pad(new Date(at).getHours())}:${pad(new Date(at).getMinutes())}`
+}
+
+/** The label of a message of an earlier day. */
+function dated(at: number): string {
+  const d = new Date(at)
+  return `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()} ${label(at)}`
 }
 
 const LABEL = label(START)
@@ -196,6 +203,17 @@ describe('prompt-time', () => {
     on('turn.start', (_, e) => ({ turnId: e.turnId }))
     await $.turn.start({ text: 'hello', turnId: 't1' })
     expect(await timeUnder(await reply($, 'a0', 'old reply'))).toBe(undefined)
+  })
+
+  test('yesterday\'s rows show their date once the day changed', async ($, on) => {
+    const { clock } = world(on)
+    await $.prompt.submit(prompt('hello'))
+    await store($, 'prompt', 'u1', 'hello')
+    const ui = await draw($, 'u1', 'hello')
+    expect(await timeUnder(ui)).toBe(LABEL)
+    await clock.advance(DAY)
+    await store($, 'response', 'a1', 'still working')
+    expect(await timeUnder(ui)).toBe(dated(START))
   })
 })
 
