@@ -14,14 +14,14 @@ const USAGE = { input_tokens: 90, output_tokens: 2, cache_read_input_tokens: 0, 
 /**
  * `reply` is the rater's answer, or null for a rater that fails; `asked` holds each rating request;
  * `sent` holds the effort each model request went out with; `logs` holds the transcript lines; `store`
- * is the store every window shares, which a test writes as another window; `model` is the session's model;
- * `whileRating` runs while the rater works.
+ * is the store every window shares, which a test writes as another window; `model` is the session's model
+ * and `modelAsked` how often the mod asked for it; `whileRating` runs while the rater works.
  */
-type World = { model: string; whileRating?: () => Promise<unknown>; reply: string | null; refused: boolean; drop?: string; storeFails: boolean; asked: { model: string; effort?: string; system?: string; prompt: string }[]; sent: (string | number | undefined)[]; logs: string[]; store: Map<string, unknown> }
+type World = { model: string; modelAsked: number; whileRating?: () => Promise<unknown>; reply: string | null; refused: boolean; drop?: string; storeFails: boolean; asked: { model: string; effort?: string; system?: string; prompt: string }[]; sent: (string | number | undefined)[]; logs: string[]; store: Map<string, unknown> }
 
 function world(on: On): World {
-  const w: World = { model: 'claude-opus-5-5', reply: 'max', refused: false, storeFails: false, asked: [], sent: [], logs: [], store: new Map() }
-  on('session.model', () => ({ value: w.model }))
+  const w: World = { model: 'claude-opus-5-5', modelAsked: 0, reply: 'max', refused: false, storeFails: false, asked: [], sent: [], logs: [], store: new Map() }
+  on('session.model', () => { w.modelAsked += 1; return { value: w.model } })
   on('store.get', (_, e) => (w.storeFails ? { deny: 'the store cannot be read' } as never : { value: w.store.get(e.key) }))
   on('store.set', (_, e) => {
     w.store.set(e.key, e.value)
@@ -449,6 +449,26 @@ withSidebar('off takes down a section drawn before a hooks reload', async ($, on
   await started($)
   await $.command.run(run('off'))
   expect(cleared).toEqual([{ consumer: 'effort-auto', key: 'effort' }])
+})
+
+withSidebar('an off mod clears its section once and asks for no model, and an on one asks only for a prompt to rate', async ($, on) => {
+  const w = world(on)
+  const cleared: unknown[] = []
+  on('sidebar.clear', (_, e) => { cleared.push(e); return { value: undefined } })
+  on('sidebar.set', () => ({ value: true }))
+  w.store.set('enabled', false)
+  await started($)
+  await prompt($, 'hard work')
+  await prompt($, 'more hard work')
+  await step($)
+  await turnEnds($)
+  expect(cleared).toHaveLength(1)
+  w.store.set('enabled', true)
+  await prompt($, 'task done', 'task-notification')
+  await $.prompt.submit({ text: '/deploy', wait: false, origin: { kind: 'composer' }, command: { name: 'deploy', args: '' } })
+  expect(w.modelAsked).toBe(0)
+  await prompt($, 'hard work')
+  expect(w.modelAsked).toBe(1)
 })
 
 withSidebar('a skill the model runs in a rated turn keeps its own effort, which is not read as the session\'s', async ($, on) => {
