@@ -30,16 +30,19 @@ Context'in ne kadar dolu olduğu, session'ın maliyeti, son isteğin hangi effor
   - Ardından ana loop'un son model isteğinin cache read ve cache write token'ları gelir. Bu istek, context window'u şu anda dolduran istektir. Sonra bu isteğin cache hit oranı gelir (`CH`, tokens satırındakiyle aynı ölçü).
   - İsteğin cache'lenmemiş input'u ve output'u tokens satırında kalır. Cache kullanan bir session'da cache'lenmemiş input birkaç token'dır, çoğu zaman 1 ya da 2.
   - Bir subagent'ın isteğinin kendi context window'u vardır ve bu satırı değiştirmez.
-  - Sadece yüzdeler renklidir. İlk cevaptan önce satır `ctx: no reply yet` gösterir.
+  - Sadece yüzdeler renklidir. İlk cevaptan önce ve bir compaction'dan sonraki cevaba kadar satır `ctx: no reply yet` gösterir.
 - `tokens`: session'ın toplamları.
   - `T` toplam, `I` input, `O` output, `TH` thinking token'ları (`O`'nun bir parçası), `CR` cache read, `CW` cache write ve `CH` cache hit oranıdır.
   - Cache hit oranı, input token'larının cache'ten okunan payıdır: `CR / (I + CR + CW)`. Oran aşağı yuvarlanır. Böylece tek bir soğuk cache write'ı olan bir session hiçbir zaman %100 göstermez.
   - Sadece yüzde renklidir: %90 ve üstü yeşil, %70 ile %90 arası sarı, %70'in altı kırmızı. İlk input'tan önce satır yazılmaz.
-  - Toplamları saklanmamış bir session, toplamlarını bir kez kendi transcript'lerinden okur: ana loop'un ve her subagent'ın transcript'inden. Her model cevabı bir kez sayılır. Ardından her turn kendi token'larını ekler. Bir subagent'ın token'ları da eklenir.
-  - Hiçbir transcript'in kaydetmediği bir istek, döndüğü anda sayılır. Bunlar bir plugin'in kendi model çağrısı (`$.model.fork`, `$.model.complete`, örneğin memory-save'in her turn sonunda çalıştırdığı fork) ve bir compaction özetidir. Ölçüm: 16 input token'lık bir fork ve 14 input token'lık bir completion, `I` değerini 2'den 32'ye çıkardı. Bir fork `turn.complete` tetiklemez. Bu yüzden bir kez sayılır.
+  - Toplamları saklanmamış bir session, toplamlarını bir kez kendi transcript'lerinden okur: ana loop'un ve her subagent'ın transcript'inden (bir workflow'un subagent'ları da dahil). Her model cevabı bir kez sayılır. Ardından her istek, bittiğinde kendi token'larını ekler. Bir subagent'ın istekleri de eklenir.
+  - Bir istek, bittiği anda açık olan konuşmada sayılır. `/cost` da böyle sayar: `/clear` sırasında çalışmaya devam eden bir subagent, yeni konuşmaya sadece `/clear`'dan sonra biten isteklerini ekler.
+  - `/branch` ile ya da `--fork-session` ile başlayan bir konuşma sıfırdan sayar. Önceki konuşmadan kopyalanan cevaplar sayılmaz.
+  - Hiçbir transcript'in kaydetmediği bir istek, döndüğü anda sayılır. Bunlar bir plugin'in kendi model çağrısı (`$.model.fork`, `$.model.complete`, örneğin memory-save'in her turn sonunda çalıştırdığı fork) ve bir compaction özetidir. Ölçüm: 16 input token'lık bir fork ve 14 input token'lık bir completion, `I` değerini 2'den 32'ye çıkardı. Bir fork `turn.step` tetiklemez. Bu yüzden bir kez sayılır.
   - Toplamlar her session için `$.store` içinde saklanır. Böylece yeniden yüklenen bir modül kaldığı yerden devam eder.
-  - Transcript'ler okunurken satır `tokens: reading the transcripts` gösterir. Resume edilen bir session'da ölçüldü: toplamlar, `/cost`'un session modeline ait satırına eşitti: `6 input, 19 output, 222.3k cache read, 21.5k cache write`.
+  - Transcript'ler okunurken satır `tokens: reading the transcripts` gösterir. Resume edilen bir session'da ölçüldü: toplamlar, `/cost`'un session modeline ait satırına eşitti: `6 input, 19 output, 222.3k cache read, 21.5k cache write`. `/branch` sonrasında (`2 input, 36 output`) ve bir subagent çalışırken verilen `/clear` sonrasında da (`4 input, 405 output`) eşitti.
   - Hiçbir hook'un usage değeri thinking token'larını içermez. Ölçüm: bir isteğin hook usage'ı input, output ve cache sayılarını içeriyordu. Transcript satırı ise bunlara ek olarak `output_tokens_details.thinking_tokens: 8` değerini içeriyordu. Bu yüzden `TH` transcript'lerden okunur: önce bir kez baştan sona, ardından sadece her transcript'in son okumadan sonra eklenen kısmı.
+  - Claude Code bir cevabın satırını, cevap bittikten kısa süre sonra yazar (ölçüm: bir saniye içinde). Bu yüzden `TH` diğer sayıları turn sonunda yaklaşık bir saniye, turn sırasında en fazla 10 saniye geriden izler.
   - `TH` eklenmeden önce saklanan toplamlar kendi sayılarını korur, çünkü bu sayılar hiçbir transcript'in kaydetmediği plugin model çağrılarını içerir. Bu toplamlar için transcript'lerden sadece thinking token'ları bir kez okunur.
 - `cost`: session'ın maliyeti, `/cost`'un toplamı olarak ABD doları cinsinden.
 - `model`:
@@ -52,7 +55,7 @@ Context'in ne kadar dolu olduğu, session'ın maliyeti, son isteğin hangi effor
 - `Claude Code`: engine'in sürümü.
 - `sessions`:
   - Bu bilgisayarda çalışan ve aynı hesabın kullanım limitlerini kullanan diğer Claude Code session'ları.
-  - Satır session sayısını, meşgul olanların sayısını sarı renkte ve boşta olanların sayısını gösterir. Ardından her meşgul session, adıyla kendi girintili satırında yazılır (en fazla üçü, geri kalanı `+N more`).
+  - Satır session sayısını, meşgul olanların sayısını sarı renkte ve boşta olanların sayısını gösterir. Cevabınızı bekleyen bir session da boşta sayılır, çünkü limit harcamaz. Ardından her meşgul session, adıyla kendi girintili satırında yazılır (en fazla üçü, geri kalanı `+N more`). 60 karakterden uzun bir ad kısaltılır.
   - Bu bilgi Claude Code'un kayıtlarından okunur: `<config dizini>/sessions/<pid>.json`. Çöken bir session bu dosyayı geride bırakır. Pid'i artık çalışmayan bir dosya tek bir `kill -0` ile bulunur ve dışarıda bırakılır. `kill -0` hiçbir sinyal göndermez.
   - Başka bir session yoksa satır yazılmaz.
 - Git satırı:
@@ -70,7 +73,7 @@ Satır şunları gösterir: context doluluğu, maliyet, ana loop'un son isteğin
 ## Ne zaman okur
 
 - Session başında.
-- Her ana loop turn'ünün sonunda.
+- Her ana loop turn'ünün sonunda ve bir saniye sonra bir kez daha. O sırada turn'ün son cevabı transcript'e yazılmış olur.
 - `git` içeren her Bash komutundan sonra. Böylece bir commit, checkout ya da pull hemen görünür.
 - İnteraktif bir session'da her 10 saniyede bir. Böylece session dışında yapılan bir değişiklik (örneğin başka bir terminaldeki bir checkout) da görünür. Önceki 30 saniyelik timer ile ölçüldü: dışarıdan stage'lenen bir dosya, bir tick içinde `1 untracked` satırını `1 staged` olarak değiştirdi.
 - Bir plugin'in kendi model çağrısından (`$.model.fork`, `$.model.complete`) ya da bir compaction'dan sonra. Böylece memory-save'in turn sonundaki fork'u hemen görünür.
@@ -78,7 +81,7 @@ Satır şunları gösterir: context doluluğu, maliyet, ana loop'un son isteğin
 
 Her okuma, session'ın başladığı dizinde bir kez `git status --porcelain=v2 --branch` çalıştırır. Komut `GIT_OPTIONAL_LOCKS=0` ile çalışır. Böylece bir `git add` ya da commit için gereken index kilidini hiçbir zaman tutmaz. Section bir timer'dan yeniden çizilir ve aynı anda tek bir okuma çalışır. Bu yüzden hiçbir komut, turn sonu ya da session başlangıcı, takılan bir `git` komutunu beklemez. Bir okuma çalışırken gelen istekler, ondan sonraki tek bir okumayı paylaşır.
 
-`kill -0` hata verirse ya da 10 saniye içinde cevap vermezse diğer session'ların son listesi yerinde kalır. Sonraki okuma onları yeniden kontrol eder. Başarısız olan bir adım, bir konuşmada bir kez yazılır: sidebar'ın akışına, sidebar kapalıysa ya da yüklü değilse transcript'e. Düzelip aynı şekilde yeniden başarısız olan bir adım ikinci bir satır yazmaz.
+`kill -0` hata verirse ya da 10 saniye içinde cevap vermezse diğer session'ların son listesi yerinde kalır. Sonraki okuma onları yeniden kontrol eder. Başarısız olan bir adım, bir konuşmada bir kez yazılır: sidebar'ın akışına, sidebar kapalıysa ya da yüklü değilse transcript'e. Düzelip aynı şekilde yeniden başarısız olan bir adım ikinci bir satır yazmaz. Resume edilen ya da dallanan bir konuşmanın ekrana gelmesi bir saniye sürer. Bu sırada oluşan bir hata, konuşma ekrana geldikten sonra yazılır.
 
 ## Komut
 
@@ -104,23 +107,26 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 `claude plugin validate` ile doğrulandı:
 
     ❯ ./register.ts hooks: session.start, classic.SessionStart, turn.step, turn.complete, model.fork, model.complete, session.compact, tool.call{tool=Bash}, command.run{command=session-watch}
-    ❯ ./register.ts calls: $.clock.after, $.clock.every, $.command.register, $.env.get (via configDirOf, readTail), $.fs.exists (via readTail, registered, registryText, transcriptsOf), $.fs.list (via registered, transcriptsOf), $.fs.read (via registryText), $.fs.stat (via tailWithResponse, transcriptsOf), $.process.run (via livePids, readGit, tailWithResponse), $.process.spawn (via followOne, readTotals), $.session.id, $.session.model (via readNow), $.session.root, $.session.usage (via readNow), $.session.version, $.settings.read (via readTail), $.sidebar.set (via show, toPerson), $.store.get (via keepTotals, startTotals), $.store.set (via keepTotals), $.ui.log (via show, toPerson)
+    ❯ ./register.ts calls: $.clock.after, $.clock.every, $.clock.now (via beginConversation), $.command.register, $.env.get (via configDirOf, readTail), $.fs.exists (via readTail, registered, registryText, transcriptsOf), $.fs.list (via registered, transcriptsUnder), $.fs.read (via followOne, readTotals, registryText, tailWithResponse), $.fs.stat (via tailWithResponse, transcriptsOf), $.process.run (via livePids, readGit), $.session.id, $.session.info, $.session.model (via readNow), $.session.root, $.session.usage (via readNow), $.session.version, $.settings.read (via readTail), $.sidebar.set (via show, toPerson), $.store.get (via keepTotals, startTotals), $.store.set (via keepTotals), $.ui.log
     ❯ ./register.ts env writes: nothing
     ❯ ./register.ts env reads: CLAUDE_CODE_EFFORT_LEVEL, CLAUDE_CONFIG_DIR, HOME
 
-Reach L2: mod git, kill (sadece `kill -0` olarak), head ve tail çalıştırır.
+Reach L2: mod git ve kill (sadece `kill -0` olarak) çalıştırır.
 
-    1. Okur:         session'ın usage değerlerini (context, maliyet), modelini, id'sini, başlangıç dizinini ve engine sürümünü; diğer session'ların <config dizini>/sessions/*.json altındaki kayıt dosyalarını (pid, session id, durum, ad, başlangıç dizini; yanlarındaki .key dosyalarını hiçbir zaman); her turn'ün token sayılarını, her plugin model çağrısının ve compaction'ın usage değerini ve her isteğin effort ayarını; session başında bir kez, ana transcript'in son 256 KiB'ındaki (orada cevap yoksa 1 MB, ardından 4 MB) son cevabın kaydettiği effort'u ve token dağılımını, bunlar yoksa CLAUDE_CODE_EFFORT_LEVEL'ı ya da settings'teki effortLevel'ı; git içerip içermediğini görmek için her Bash komutunun metnini; toplamları saklanmamış her session'da bir kez, <config dizini>/projects/ altındaki transcript'leri, sadece model cevaplarının usage alanını
-    2. Çalıştırır:   her okumada session'ın başlangıç dizininde git status --porcelain=v2 --branch; her okumada diğer session'ların pid'leri için kill -0 <pid'ler>, bu komut onların çalıştığını kontrol eder ve sinyal göndermez; her transcript için bir kez head -c <boyut>; hiçbir hook'un vermediği thinking token'ları için ana loop'un her isteğinden sonra onun transcript'inde ve her turn sonunda büyüyen her transcript'te tail -c +<offset>; session başında bir kez, son kaydedilen effort ve dağılım için ana loop'un transcript'inde tail -c 262144, cevap bulunmazsa 1048576 ve 4000000 ile yeniden, bir cevap bulunana kadar her okumada tekrar; interaktif bir session'da 10 saniyelik bir timer
+    1. Okur:         session'ın usage değerlerini (context, maliyet), modelini, id'sini, başlangıç dizinini, transcript yolunu ve engine sürümünü; diğer session'ların <config dizini>/sessions/*.json altındaki kayıt dosyalarını (pid, session id, durum, ad, başlangıç dizini; yanlarındaki .key dosyalarını hiçbir zaman); her isteğin token sayılarını, her plugin model çağrısının ve compaction'ın usage değerini ve her isteğin effort ayarını; session başında ve bir cevap bulunana kadar her okumada, ana transcript'in son 256 KiB'ındaki (orada cevap yoksa 1 MB, ardından 4 MB) son cevabın kaydettiği effort'u ve token dağılımını, bunlar yoksa CLAUDE_CODE_EFFORT_LEVEL'ı ya da settings'teki effortLevel'ı; git içerip içermediğini görmek için her Bash komutunun metnini; session'ın transcript'lerini, sadece model cevaplarının usage alanını: toplamları saklanmamış bir session'da bir kez baştan sona, ardından her okumada, hiçbir hook'un vermediği thinking token'ları için sadece yeni eklenen kısmı
+    2. Çalıştırır:   her okumada session'ın başlangıç dizininde git status --porcelain=v2 --branch; her okumada diğer session'ların pid'leri için kill -0 <pid'ler>, bu komut onların çalıştığını kontrol eder ve sinyal göndermez; interaktif bir session'da 10 saniyelik bir timer
     3. Gönderir:     makineden dışarı hiçbir şey çıkmaz
     4. Saklar:       son 20 session'ın token toplamlarını $.store içinde
-    5. Düşman girdi: git'in çıktısı satır biçimine göre parse edilir ve sadece sayılır; bir transcript satırı JSON olarak parse edilir ve sadece beş token sayısı eklenir, başka tipte bir sayı hiçbir şey eklemez; bir kayıt dosyası JSON olarak parse edilir ve pid'i pozitif, 32 bitlik bir tam sayı değilse ya da session id'si string değilse atlanır; başka biçimde saklanmış bir değer yok sayılır
+    5. Düşman girdi: git'in çıktısı satır biçimine göre parse edilir ve sadece sayılır; bir transcript satırı JSON olarak parse edilir ve sadece beş token sayısı eklenir, başka tipte bir sayı hiçbir şey eklemez; bir kayıt dosyası JSON olarak parse edilir ve pid'i pozitif, 32 bitlik bir tam sayı değilse ya da session id'si string değilse atlanır, içindeki ad kontrol karakterleri olmadan gösterilir; başka biçimde saklanmış bir değer yok sayılır
 
 ## Sınırlar
 
 - Engine'in kendi yan çağrıları (`/cost`'taki `haiku` satırının bir kısmı) hiçbir hook'a ulaşmaz ve sayılmaz. Bir probe session'ında ölçüldü: 902 haiku input token'ının 888'i bu çağrılardan geldi. `$.model.classify` usage vermez ve o da sayılmaz. `cost` her isteği sayar.
 - Modül yüklenmeden önce yapılan bir plugin model çağrısı ya da compaction hiçbir kayıt bırakmaz. Bu yüzden mod yüklenmeden önce açılmış bir session bunları hiçbir zaman saymaz.
-- Transcript'lerin boyutlarının okunduğu anda çalışan bir turn iki kez sayılabilir: o andan önce yazılan cevapları transcript'ten okunur, `turn.complete` de bütün turn'ü ekler.
+- Transcript'lerin boyutlarının okunduğu anda çalışan bir istek iki kez sayılabilir. Bu, cevabının bir kısmı transcript'e önceden yazılmışsa olur.
+- Esc ile durdurduğunuz bir cevap, gerçekte ürettiğinden az output token'ı ile sayılır, çünkü ne bir hook ne de transcript daha fazlasını verir. Ölçüm: 2245 karakterlik durdurulmuş bir cevap 2 output token'ı olarak sayıldı. `/cost` ise geri kalanı tahmin eder.
+- `--fork-session` ile başlayan bir session'da `/cost` ve `cost` satırı önceki konuşmanın maliyetinden devam eder. Tokens satırı ise sıfırdan sayar, çünkü hiçbir hook önceki konuşmanın hangisi olduğunu vermez.
+- Bir cevabın satırı Claude Code'un son okumasından sonra yazılabilir (örneğin bir `-p` çalıştırmasının sonunda). Session resume edildiğinde bu cevabın thinking token'ları `TH` değerine girmez.
 - Effort satırı:
   - Session'ın ayarı her ana loop isteğinden önce okunur. İsteğin gerçekten gönderildiği effort ise istekten sonra zincirin trace'inden okunur (`next.trace`, en alttaki halkanın input'u).
   - Sidebar açıkken ölçüldü: `medium` ayarlı bir session'da effort-auto'nun `low` ile gönderdiği turn `effort low (session medium)` olarak okundu. Puanlanmayan sonraki turn `effort medium` olarak okundu.
@@ -129,7 +135,7 @@ Reach L2: mod git, kill (sadece `kill -0` olarak), head ve tail çalıştırır.
   - Bir subagent'ın kendi ayarı gösterilmez.
 - `git status` session'ın başladığı dizini okur. Bash'te başka bir repository'ye yapılan bir `cd` bu dizini değiştirmez.
 - Git'i adını yazmadan bir script ile çalıştıran bir Bash komutu, git satırını sadece turn sonunda ya da timer'da yeniler.
-- Diğer session'lar `kill` programı ile kontrol edilir. Küçük bir Linux image'ında bu program bulunmayabilir (`debian:stable-slim` içinde yoktur). Mod orada diğer session'ların okunamadığını bir kez yazar ve `sessions` satırını göstermez.
+- Diğer session'lar `kill` programı ile kontrol edilir. Küçük bir Linux image'ında bu program bulunmayabilir (`debian:stable-slim` içinde yoktur). Mod orada diğer session'ların okunamadığını bir kez yazar ve `sessions` satırını göstermez. Çöken bir session'ın pid'ini başka bir program aldıysa o session çalışıyor sayılır.
 
 ## Geliştirme
 
