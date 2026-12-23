@@ -51,6 +51,17 @@ describe('pane headings', () => {
   })
 })
 
+describe('the answer of a button', () => {
+  test("a command's answer that holds an escape sequence is drawn without it", () => {
+    for (const failed of [true, false]) {
+      const state: State = { board: new Map(), stream: [], skip: 0, written: 0, open: true, dir: '', project: '', message: { command: 'x', text: 'a \u001b[31mred\u001b[0m\u0007 word', failed } }
+      const tree = JSON.stringify(paneTree({ Box: 'Box', Button: 'Button', Text: 'Text' } as never, state, 60, 40, () => undefined))
+      expect(tree).toContain('a red  word')
+      expect(tree).not.toContain('\\u00')
+    }
+  })
+})
+
 describe('pane buttons', () => {
   // The pane draws buttons other mods send, and a number in front of each read as a list index, so
   // no button carries a hotkey, in the first section or in a later one.

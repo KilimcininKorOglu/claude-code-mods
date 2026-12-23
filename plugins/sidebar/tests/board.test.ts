@@ -61,6 +61,22 @@ describe('readSection', () => {
     expect(r.until).toBe('session')
   })
 
+  test('no control character or escape sequence of a mod reaches the pane, which draws nothing at all for one', () => {
+    for (const bad of ['\u001b[31mred\u001b[0m', '\u001b]0;title\u0007', '\u0000', '\u0007', '\u007f', '\u009b']) {
+      const r = kept(section({
+        title: `t${bad}t`,
+        lines: [{ text: `a${bad}b` }, { text: '', parts: [{ text: `a${bad}b` }] }, { text: 'x', button: { label: `s${bad}s`, command: 'x' } }],
+        buttons: [{ label: `u${bad}u`, command: 'x' }],
+      }))
+      expect(JSON.stringify([r.title, r.lines.map(l => [l.text, l.parts, l.button?.label]), r.buttons])).not.toMatch(/\\u00|\p{Cc}/u)
+    }
+    expect(kept(section({ lines: [{ text: 'a \u001b[31mred\u001b[0m word' }] })).lines).toEqual([{ text: 'a red word' }])
+  })
+
+  test('a text far longer than any pane is not kept whole', () => {
+    expect(kept(section({ lines: [{ text: 'x'.repeat(5_000_000) }] })).lines[0]?.text.length).toBeLessThan(100_000)
+  })
+
   test('cuts the lines and the buttons to the limits and counts what it left out', () => {
     const r = kept(section({
       lines: Array.from({ length: MAX_SECTION_LINES + 7 }, (_, i) => ({ text: `line ${i}` })),

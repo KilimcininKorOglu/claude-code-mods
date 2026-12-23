@@ -1,7 +1,7 @@
 import type {} from '../types/index'
 import type { EngineInterface, Register } from 'claude-code'
 import type { Sidebar, SidebarSection } from '../types/index.d'
-import { buttonPrefix, clearLineOf, drawn, snapshotText, SNAPSHOT_COLUMNS, dropConsumers, dropTurn, offConsumers, appendLog, isLiveInLog, isLogOf, logFileAt, logLineOf, projectOf, pushed, readLive, readLog, readSection, scrolledTo, sectionId, tailText, type Board, type Drawn, type Kept, type LiveCache, type Logged, type Row, EMPTY_TEXT, LOG_RESTORE, MAX_BOARD_LINES } from './board'
+import { buttonPrefix, clean, clearLineOf, drawn, snapshotText, SNAPSHOT_COLUMNS, dropConsumers, dropTurn, offConsumers, appendLog, isLiveInLog, isLogOf, logFileAt, logLineOf, projectOf, pushed, readLive, readLog, readSection, scrolledTo, sectionId, tailText, type Board, type Drawn, type Kept, type LiveCache, type Logged, type Row, EMPTY_TEXT, LOG_RESTORE, MAX_BOARD_LINES } from './board'
 
 type Elements = ReturnType<EngineInterface['ui']['resolve']>
 
@@ -342,12 +342,13 @@ function sectionTree(els: Elements, one: Drawn, press: (command: string, args?: 
 /** The last button's answer, faint; `did not run` is red, so a failed press stands out from a run one. */
 function answerTree(els: Elements, answer: Answer) {
   const { Text } = els
-  if (!answer.failed) return <Text dimColor>{`/${answer.command}: ${answer.text}`}</Text>
+  const text = clean(answer.text)
+  if (!answer.failed) return <Text dimColor>{`/${answer.command}: ${text}`}</Text>
   return (
     <Text>
       <Text dimColor>{`/${answer.command} `}</Text>
       <Text color="red">did not run</Text>
-      <Text dimColor>{`: ${answer.text}`}</Text>
+      <Text dimColor>{`: ${text}`}</Text>
     </Text>
   )
 }

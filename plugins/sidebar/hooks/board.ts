@@ -46,8 +46,19 @@ export type Kept = {
 
 export type Board = Map<string, Kept>
 
+/** Characters of one text the board keeps; no pane draws a line this long, and the log would hold it all day. */
+const MAX_TEXT = 20_000
+
+/**
+ * A text the pane can draw: on one line, with no escape sequence and no control character, because the
+ * engine refuses the whole tree for one of them and the pane stays blank for every mod.
+ */
+export function clean(text: string): string {
+  return text.slice(0, MAX_TEXT).replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\p{Cc}+/gu, ' ')
+}
+
 function oneLine(text: string): string {
-  return text.replace(/[\n\r\t]+/g, ' ').trimEnd()
+  return clean(text).trimEnd()
 }
 
 function isName(value: unknown): value is string {
@@ -64,7 +75,7 @@ function partOf(value: unknown): SidebarPart | undefined {
   if (typeof value !== 'object' || value === null) return undefined
   const { text, kind } = value as { text?: unknown; kind?: unknown }
   if (typeof text !== 'string' || text === '') return undefined
-  const one = text.replace(/[\n\r\t]+/g, ' ')
+  const one = clean(text)
   return isKind(kind) ? { text: one, kind } : { text: one }
 }
 
