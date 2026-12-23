@@ -1,5 +1,5 @@
-import type { CommandRunInput, CommandRunResult, EngineInterface, Register, ToolCallInput, ToolCallResult } from 'claude-code'
-import { cancelledText, doneText, FAIL_DESCRIPTION, FAIL_SCHEMA, FAIL_TOOL, failedWhy, failNote, parseChain, reasonOf, statusText, stepText, stoppedText, thrownWhy, turnWhy, type Step, type Wait } from './chain'
+import type { CommandRunInput, CommandRunResult, EngineInterface, PromptSubmitInput, Register, ToolCallInput, ToolCallResult } from 'claude-code'
+import { cancelledText, doneText, droppedWhy, FAIL_DESCRIPTION, FAIL_SCHEMA, FAIL_TOOL, failedWhy, failNote, parseChain, reasonOf, statusText, stepText, stoppedText, thrownWhy, turnWhy, type Step, type Wait } from './chain'
 
 const ENABLED_KEY = 'enabled'
 const COMMAND = 'slash-chain'
@@ -10,9 +10,9 @@ const PERSON: ReadonlySet<string> = new Set(['composer', 'bridge'])
 
 /**
  * The running chain: the step that runs, the steps after it, and what the step waits for. A step that
- * handed the model a prompt (`skill.prompt` came while it ran) waits for its turn; one that opened a
- * focused pane waits for that pane to close. `turnEnded` and `paneClosed` hold an end that came before
- * the step's run resolved.
+ * handed the model a prompt waits for its turn; one that opened a focused pane waits for that pane to close.
+ * `submitted` is the prompt command's name as the engine resolved it, set when its line is submitted.
+ * `turnEnded` and `paneClosed` hold an end that came before the step's run resolved.
  */
 type Running = {
   step: Step
@@ -21,6 +21,7 @@ type Running = {
   total: number
   wait: Wait
   sawPrompt: boolean
+  submitted?: string
   turnEnded?: string
   pane?: string
   paneClosed: boolean
@@ -155,9 +156,13 @@ function failStep($: EngineInterface, state: State, e: ToolCallInput): ToolCallR
   return { result: 'The chain stopped; the steps after this one do not run.' }
 }
 
-/** Whether a prompt the person sent belongs to the running step (a prompt command's own text) or is this mod's command. */
-function isOwnPrompt(text: string, r: Running): boolean {
-  return text.startsWith(`/${r.step.command}`) || text.startsWith(`/${COMMAND}`)
+/**
+ * Whether a submission is the running step's own line, which a prompt command submits once. A step after the
+ * first may be typed by an alias, so its line is told by its sender.
+ */
+function isOwnPrompt(e: PromptSubmitInput, r: Running): boolean {
+  if (e.command === undefined || r.submitted !== undefined) return false
+  return e.command.name === r.step.command || (e.origin.kind === 'plugin' && e.origin.name === COMMAND)
 }
 
 export const register: Register = on => {
@@ -226,8 +231,15 @@ export const register: Register = on => {
 
   on('prompt.submit', async ($, e, next) => {
     const r = state.running
-    const kind = (e.origin as { kind?: string } | undefined)?.kind
-    if (r !== undefined && kind !== undefined && PERSON.has(kind) && !isOwnPrompt(e.text, r)) cancel($, state)
-    return next(e)
+    if (r === undefined || !isOwnPrompt(e, r)) {
+      if (PERSON.has(e.origin.kind)) cancel($, state)
+      return next(e)
+    }
+    r.submitted = e.command?.name
+    r.sawPrompt = true
+    const result = await next(e)
+    // A dropped prompt starts no turn, so nothing else would tell the chain that the step did not run.
+    if (result.drop !== undefined && state.running === r) stop($, state, droppedWhy(result.drop))
+    return result
   })
 }

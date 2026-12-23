@@ -1,14 +1,21 @@
 import { describe, expect, mock, test, tier, type Engine, type Plugin } from 'claude-code/testing'
-import type { CommandRunInput, On, PromptOrigin, TurnCompleteInput } from 'claude-code'
+import type { CommandRunInput, On, PromptOrigin, SkillPromptInput, TurnCompleteInput } from 'claude-code'
 
 tier('user')
 
 /**
- * The engine's commands: `tiny` hands the model a prompt as a prompt command does, `boom` throws,
- * every other one answers at once as a local command does. `store` is the store every window shares,
- * which a test writes as another window.
+ * The engine's commands: `tiny` hands the model a prompt as a prompt command does (its line is submitted, then
+ * its text is computed), `boom` throws, every other one answers at once as a local command does. `store` is
+ * the store every window shares, which a test writes as another window. `drop` is what a hook beneath the mod
+ * answers a submission with.
  */
-type World = { ran: string[]; logs: string[]; prompts: string[]; tools: string[]; store: Map<string, unknown> }
+type World = { ran: string[]; logs: string[]; prompts: string[]; tools: string[]; store: Map<string, unknown>; drop?: string }
+
+/** What the engine does with a prompt command: it submits the typed line, and computes the text when no hook dropped it. */
+async function handPrompt($: Engine, w: World, e: CommandRunInput): Promise<void> {
+  const sent = await $.prompt.submit({ text: `/${e.command} ${e.args}`, command: { name: e.command, args: e.args }, origin: e.origin, wait: false })
+  if (sent.drop === undefined) w.prompts.push((await $.skill.prompt(skill('tiny'))).text)
+}
 
 function world($: Engine, on: On): { w: World; clock: ReturnType<typeof mock.clock> } {
   const w: World = { ran: [], logs: [], prompts: [], tools: [], store: new Map() }
@@ -23,14 +30,14 @@ function world($: Engine, on: On): { w: World; clock: ReturnType<typeof mock.clo
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
-  on('prompt.submit', (_, e) => ({ text: e.text }))
+  on('prompt.submit', (_, e) => (w.drop === undefined ? { text: e.text } : { drop: w.drop }))
   on('skill.prompt', (_, e) => ({ text: e.text }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('ui.close', () => ({ value: undefined }))
   on('command.run', async (_, e) => {
     w.ran.push(e.args === '' ? e.command : `${e.command} ${e.args}`)
     if (e.command === 'boom') throw new Error('no such command')
-    if (e.command === 'tiny') w.prompts.push((await $.skill.prompt({ skill: 'tiny', text: 'answer in one word' })).text)
+    if (e.command === 'tiny') await handPrompt($, w, e)
     return {}
   })
   return { w, clock }
@@ -46,6 +53,8 @@ const OPENER: Plugin = {
 }
 
 const typed = (command: string, args: string, kind = 'composer'): CommandRunInput => ({ command, args, origin: { kind } as PromptOrigin, presentation: { isFullscreen: false, columns: 80 } })
+
+const skill = (name: string, frontmatter: SkillPromptInput['frontmatter'] = {}): SkillPromptInput => ({ skill: name, text: 'answer in one word', frontmatter, source: 'userSettings' })
 
 let turns = 0
 const turn = (reason: 'answer' | 'aborted' | 'error', agentId?: string): TurnCompleteInput => ({ answer: 'ok', durationMs: 1, isAborted: reason === 'aborted', turnId: `t${++turns}`, reason, ...(agentId === undefined ? {} : { agentId }) })
@@ -127,7 +136,6 @@ describe('slash-chain', () => {
     const { w, clock } = world($, on)
     await started($)
     await $.command.run(typed('tiny', '&& /context'))
-    await $.prompt.submit({ text: '/tiny', origin: { kind: 'composer' } as PromptOrigin, wait: false })
     expect(w.logs).toEqual(['1/2: /tiny'])
     await $.prompt.submit({ text: 'something else', origin: { kind: 'composer' } as PromptOrigin, wait: false })
     expect(w.logs.at(-1)).toBe('cancelled; not run: /context')
@@ -194,6 +202,28 @@ describe('slash-chain', () => {
     await settle(clock)
     await $.command.run(typed('tiny', ''))
     expect(w.prompts).toEqual(['answer in one word', 'answer in one word'])
+  })
+
+  test('a step whose prompt a hook dropped stops the chain, as the first step and as a later one', async ($, on) => {
+    const { w, clock } = world($, on)
+    await started($)
+    w.drop = 'not in plan mode'
+    await $.command.run(typed('tiny', '&& /context'))
+    await settle(clock)
+    expect(w.ran).toEqual(['tiny'])
+    expect(w.logs.at(-1)).toBe('stopped after /tiny: its prompt was dropped: not in plan mode; not run: /context')
+    await $.command.run(typed('cost', '&& /tiny && /context'))
+    await settle(clock)
+    expect(w.ran).toEqual(['tiny', 'cost', 'tiny'])
+    expect(w.logs.at(-1)).toBe('stopped after /tiny: its prompt was dropped: not in plan mode; not run: /context')
+  })
+
+  test('a command whose name only begins with the step\'s name is the person\'s own prompt', async ($, on) => {
+    const { w } = world($, on)
+    await started($)
+    await $.command.run(typed('tiny', '&& /context'))
+    await $.prompt.submit({ text: '/tinyextra', command: { name: 'tinyextra', args: '' }, origin: { kind: 'composer' } as PromptOrigin, wait: false })
+    expect(w.logs.at(-1)).toMatch(/^cancelled/)
   })
 
   test('a setting another window stored applies here at the next hook that acts on it', async ($, on) => {

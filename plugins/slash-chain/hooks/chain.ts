@@ -54,6 +54,10 @@ export function turnWhy(reason: string): string {
   return `its turn ended with ${reason}`
 }
 
+export function droppedWhy(reason: string): string {
+  return `its prompt was dropped: ${reason}`
+}
+
 export function failedWhy(reason: string): string {
   return `the model reported it failed: ${reason}`
 }
