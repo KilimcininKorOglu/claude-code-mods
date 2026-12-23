@@ -156,6 +156,11 @@ class ProbeTest(unittest.TestCase):
         self.assertIn("goodbye", world.out)
         self.assertLess(world.took, 45)
 
+    def test_a_killed_probe_still_cleans_up(self) -> None:
+        world = self.worlds["killed"]
+        self.assertTrue(wait_until(lambda: world.left() == [] and world.stores() == {"mod_inline-stub.json": "mine"}, 40), [world.left(), world.stores()])
+        self.assertFalse(Path(world.workdir()).exists())
+
     def test_a_second_probe_of_the_same_plugin_is_refused(self) -> None:
         self.assertEqual((self.refused.returncode, self.refused.stdout), (1, ""))
         self.assertIn("another probe of mod is running", self.refused.stderr)

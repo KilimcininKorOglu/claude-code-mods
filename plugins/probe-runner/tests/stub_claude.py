@@ -42,8 +42,8 @@ def leave_traces() -> Path:
 
 
 def hang_up(*_: object) -> None:
-    """The real claude writes its files as it exits, and that takes a moment."""
-    time.sleep(1)
+    """The real claude writes its files as it exits; here that outlasts the time a stopped script has left."""
+    time.sleep(2.5)
     leave_traces()
     os._exit(0)
 

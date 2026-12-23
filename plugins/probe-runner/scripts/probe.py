@@ -10,6 +10,7 @@ session's transcript condensed, and what was deleted.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import fcntl
 import glob
 import json
@@ -37,12 +38,16 @@ def temp_base() -> Path:
     """
     mac = Path("/private/tmp")
     return mac if mac.is_dir() else Path(tempfile.gettempdir()).resolve()
+
+
 TRUST_TEXT = "trust this folder"
 BUSY_TEXT = "esc to interrupt"
 MAX_TEXT = 600
 LOOK_S = 3.0
 # Claude Code reads a long burst of keys as a paste, and a pasted slash command is a prompt.
 CHUNK = 200
+# The engine ends the script at 600 s with no report, so it stops itself before that.
+DEADLINE_S = 540.0
 # What names the calling session. The probe is a session of its own, not a child of that one.
 PARENT_ENV = (
     "CLAUDECODE", "CLAUDE_CODE_BRIDGE_SESSION_ID", "CLAUDE_CODE_CHILD_NOTES_DIR", "CLAUDE_CODE_CHILD_SESSION",
@@ -206,23 +211,19 @@ def transcript_text(encoded: str) -> str:
     return "\n".join(lines) if lines else "no transcript was written"
 
 
-def pane_pid(session: str) -> int | None:
-    out = tmux("display-message", "-p", "-t", session, "#{pane_pid}").strip()
-    return int(out) if out.isdigit() else None
-
-
 def is_running(pid: int) -> bool:
     return subprocess.run(["ps", "-p", str(pid)], capture_output=True, check=False).returncode == 0
 
 
-def stop_session(session: str) -> None:
+def stop_session(session: str, pid: int) -> None:
     """Ends the probe's claude and waits for it: it writes its transcript as it exits, which would bring a deleted directory back."""
-    pid = pane_pid(session)
     tmux("kill-session", "-t", session)
     for _ in range(30):
-        if pid is None or not is_running(pid):
+        if not is_running(pid):
             return
         time.sleep(0.5)
+    with contextlib.suppress(ProcessLookupError):
+        os.kill(pid, signal.SIGKILL)
 
 
 def plugin_name(directory: str) -> str:
@@ -305,10 +306,13 @@ def left_paths(name: str, encoded: str) -> list[Path]:
     ]
 
 
-def clean(workdir: Path, names: list[str]) -> list[str]:
-    """Removes what the session left; answers a line for each thing removed or not removed."""
+def clean(workdir: Path, pid: int, names: list[str]) -> list[str]:
+    """Ends the session and removes what it left; answers a line for each thing removed or not removed."""
     encoded = encoded_path(workdir)
-    lines = [delete(p) for p in [workdir, *left_paths(workdir.name, encoded)]]
+    if pid > 0:
+        stop_session(workdir.name, pid)
+    left = left_paths(workdir.name, encoded)
+    lines = [delete(p) for p in [workdir, *left]]
     lines.append(purge(str(workdir)))
     lines += [delete(p) for p in PROJECTS.glob(f"{encoded}*")]
     for name in names:
@@ -321,14 +325,29 @@ def encoded_path(workdir: Path) -> str:
     return re.sub(r"[^A-Za-z0-9]", "-", str(workdir))
 
 
-def run_steps(session: str, args: argparse.Namespace) -> list[str]:
+def clean_apart(workdir: Path, pid: int, names: list[str], locks: list[IO[str]]) -> str:
+    """Runs the cleanup in a process session of its own: the engine kills a script two seconds after it asked it to end.
+
+    The child inherits the store locks, so they hold until it is done, also when this process is gone.
+    """
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    argv = [sys.executable, __file__, "--clean", json.dumps([str(workdir), pid, names])]
+    r = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False, start_new_session=True, pass_fds=[lock.fileno() for lock in locks])
+    return r.stdout.strip()
+
+
+def run_steps(session: str, args: argparse.Namespace, end: float) -> list[str]:
     """Types each step once the one before has finished; answers why it stopped early, if it did."""
     try:
         wait_ready(session, 60)
         for step in args.step:
             text = " ".join(step.split())
+            left = end - time.time()
+            if left <= 0:
+                return [f"stopped after {DEADLINE_S:.0f}s, before the step: {text}"]
             submit(session, text)
-            stopped_by = wait_done(session, args.step_timeout)
+            stopped_by = wait_done(session, min(args.step_timeout, left))
             if stopped_by is not None:
                 return [f"{stopped_by}: {text}"]
     except RuntimeError as err:
@@ -370,27 +389,29 @@ def run(args: argparse.Namespace) -> str:
     locks = [lock_store(name) for name in names]
     workdir = Path(tempfile.mkdtemp(prefix="probe-runner-", dir=temp_base()))
     session = workdir.name
+    pid = 0
     try:
         for name in names:
             set_aside(name)
         subprocess.run(["git", "init", "-q"], cwd=workdir, check=True)
-        start_session(workdir, args, names)
-        notes = run_steps(session, args)
+        pid = start_session(workdir, args, names)
+        notes = run_steps(session, args, started + DEADLINE_S)
         pane = pane_text(capture(session, 3000))
-        stop_session(session)
+        stop_session(session, pid)
         transcript = transcript_text(encoded_path(workdir))
     finally:
-        stop_session(session)
-        removed = clean(workdir, names)
-        for lock in locks:
-            lock.close()
+        removed = clean_apart(workdir, pid, names, locks)
     parts = [f"# probe {session} · {args.model} · {time.time() - started:.0f}s"]
     parts += [f"note: {n}" for n in notes]
-    parts += ["## pane", pane, "## transcript", transcript, "## deleted", "\n".join(removed)]
+    parts += ["## pane", pane, "## transcript", transcript, "## deleted", removed]
     return "\n\n".join(parts)
 
 
 def main() -> None:
+    if sys.argv[1:2] == ["--clean"]:
+        workdir, pid, names = json.loads(sys.argv[2])
+        print("\n".join(clean(Path(workdir), pid, names)))
+        return
     signal.signal(signal.SIGTERM, stopped)
     signal.signal(signal.SIGHUP, stopped)
     parser = argparse.ArgumentParser(description=__doc__)
