@@ -1,7 +1,7 @@
 import type {} from '../types/index'
 import type { EngineInterface, Register } from 'claude-code'
 import type { Sidebar, SidebarSection } from '../types/index.d'
-import { buttonPrefix, clean, clearLineOf, drawn, snapshotText, SNAPSHOT_COLUMNS, dropConsumers, dropTurn, offConsumers, appendLog, isLiveInLog, isLogOf, logFileAt, logLineOf, projectOf, pushed, readLive, readLog, readSection, scrolledTo, shared, sectionId, tailText, type Board, type Drawn, type Kept, type LiveCache, type Row, EMPTY_TEXT, LOG_RESTORE, MAX_BOARD_LINES, RESTORE_DAYS } from './board'
+import { buttonPrefix, clean, clearLineOf, drawn, snapshotText, SNAPSHOT_COLUMNS, dropConsumers, dropTurn, offConsumers, appendLog, isLiveInLog, isLogOf, logFileAt, logLineOf, ordered, plainLine, projectOf, pushed, readLive, readLog, readSection, scrolledTo, shared, sectionId, tailText, type Board, type Drawn, type Kept, type LiveCache, type Row, EMPTY_TEXT, LOG_RESTORE, MAX_BOARD_LINES, RESTORE_DAYS } from './board'
 
 type Elements = ReturnType<EngineInterface['ui']['resolve']>
 
@@ -35,8 +35,7 @@ type Answer = { command: string; text: string; failed: boolean }
 /**
  * The standing sections other mods wrote, the stream under them (newest first), how many of its newest
  * entries the person scrolled past, the number that keeps each stream entry's id its own, whether the
- * pane is open, whether the surface seats it beside the
- * transcript (learned at the pane's first render), the last button's answer, and the log: the
+ * pane takes sections, the last button's answer, and the log: the
  * directory of every project's logs and this project's name, read once at the session's start. The
  * file is picked by the day of each write, so a session that runs past midnight writes the new day's
  * file, and its lines are not held here: every write reads the file again, because another session
@@ -48,7 +47,10 @@ export type State = {
   skip: number
   written: number
   open: boolean
-  docked?: boolean
+  /** Whether this session wants the pane; one wanted and not `open` waits, undrawn, for a wider terminal. */
+  wanted: boolean
+  /** The ids written since the pane was last drawn. */
+  undrawn: Set<string>
   message?: Answer
   /** The side steps whose failure was already told in this session. */
   told: Set<string>
@@ -59,7 +61,7 @@ export type State = {
 }
 
 export function emptyState(): State {
-  return { board: new Map(), stream: [], skip: 0, written: 0, open: false, told: new Set(), dir: '', root: '', project: '' }
+  return { board: new Map(), stream: [], skip: 0, written: 0, open: false, wanted: false, undrawn: new Set(), told: new Set(), dir: '', root: '', project: '' }
 }
 
 /** Takes down every section and stream entry, because a closed sidebar keeps nothing. */
@@ -68,6 +70,7 @@ function forget(state: State): void {
   state.stream = []
   state.skip = 0
   state.message = undefined
+  state.undrawn.clear()
 }
 
 /**
@@ -119,11 +122,12 @@ async function openPane($: EngineInterface, state: State): Promise<void> {
 
 /**
  * Takes sections from now on, starting with what this project's log last held, because a closed
- * sidebar keeps nothing. The log is read first, so an entry written meanwhile is not read back beside itself.
+ * sidebar keeps nothing; a waiting one kept its own. The log is read first, so an entry written meanwhile is
+ * not read back beside itself.
  */
 async function takeSections($: EngineInterface, state: State): Promise<void> {
   try {
-    await restoreLog($, state)
+    if (!state.wanted) await restoreLog($, state)
   } catch (err) {
     report($, state, 'the log was not read back', err)
   }
@@ -146,21 +150,73 @@ async function switchToFullscreen($: EngineInterface): Promise<void> {
   }
 }
 
-/** Draws the pane; one that does not open takes nothing, so every mod goes back to its own line. */
+/**
+ * Opens the pane. One that does not open takes nothing, so every mod goes back to its own line, and neither
+ * does one the terminal has no room for: the engine keeps that one waiting and draws it once there is.
+ */
 async function showPane($: EngineInterface, state: State): Promise<void> {
+  state.wanted = true
   try {
-    await $.ui.open({ id: PANE_ID, title: PANE_TITLE })
+    const opened = await $.ui.open({ id: PANE_ID, title: PANE_TITLE })
+    if (!opened.isPlaced) leaveScreen($, state)
   } catch (err) {
-    state.open = false
-    forget(state)
+    dismiss(state)
     throw err
   }
 }
 
-async function closePane($: EngineInterface, state: State): Promise<void> {
-  if ((await $.ui.panes()).some(p => p.id === PANE_ID)) await $.ui.close({ id: PANE_ID })
+/** This session wants the pane no more. */
+function dismiss(state: State): void {
+  state.wanted = false
   state.open = false
   forget(state)
+}
+
+/**
+ * Takes no more sections, and says in the transcript what no drawing of the pane has shown yet: its mod was
+ * told the line is on the screen.
+ */
+export function leaveScreen($: Pick<EngineInterface, 'ui'>, state: State): void {
+  state.open = false
+  const unseen = [...ordered(state.board), ...state.stream].filter(one => state.undrawn.has(one.id))
+  state.undrawn.clear()
+  for (const one of unseen) $.ui.log(plainLine(one))
+}
+
+/**
+ * Takes the pane off a terminal that seats it above the prompt. The mods keep their own lines from this
+ * moment on; the calls run on a timer, because a redraw cuts the render's own dispatch.
+ */
+function standDown($: EngineInterface, state: State, isFullscreen: boolean): void {
+  if (!state.open) return
+  leaveScreen($, state)
+  $.clock.after(0, () => void unseat($, state, isFullscreen))
+}
+
+/**
+ * Closes the pane that stood above the prompt. In the fullscreen layout the terminal is only too narrow, so
+ * the pane opens again unasked: the engine keeps it undrawn until the terminal is wide enough.
+ */
+async function unseat($: EngineInterface, state: State, isFullscreen: boolean): Promise<void> {
+  try {
+    await $.ui.close({ id: PANE_ID })
+    if (!state.wanted) return
+    if (isFullscreen) await showPane($, state)
+    else dismiss(state)
+  } catch (err) {
+    report($, state, 'the pane did not leave the prompt', err)
+  }
+}
+
+/** The pane is drawn beside the transcript now, so what it holds is seen and it takes sections (again). */
+function takeScreen(state: State): void {
+  if (state.wanted) state.open = true
+  state.undrawn.clear()
+}
+
+async function closePane($: EngineInterface, state: State): Promise<void> {
+  dismiss(state)
+  if ((await $.ui.panes()).some(p => p.id === PANE_ID)) await $.ui.close({ id: PANE_ID })
 }
 
 /** Turns the sidebar on or off and keeps the choice for the next session. */
@@ -235,6 +291,7 @@ async function dropOff($: EngineInterface, state: State): Promise<void> {
 
 /** What the pane holds now, as plain text; a closed sidebar holds nothing. */
 function snapshotOf(state: State): string {
+  if (!state.open && state.wanted) return 'the terminal is too narrow for the sidebar, so nothing is on it now'
   if (!state.open) return 'the sidebar is closed, so it holds nothing; /sidebar on opens it'
   return snapshotText(drawn(state.board, state.stream, SNAPSHOT_COLUMNS, MAX_BOARD_LINES))
 }
@@ -250,13 +307,19 @@ async function logText($: EngineInterface, state: State): Promise<string> {
   }
 }
 
+/** Whether the pane is up, and what it holds. */
+function statusText(state: State): string {
+  if (state.open) return `on, ${state.board.size} section(s), ${state.stream.length} in the stream`
+  return state.wanted ? 'on, but the terminal is too narrow for it, so each mod shows its own lines until it is wider' : 'off'
+}
+
 async function runCommand($: EngineInterface, state: State, args: string): Promise<string> {
   const word = args.trim()
   if (word === 'on' || word === 'off') return setOpen($, state, word === 'on')
   if (word === 'log') return logText($, state)
   if (word === 'snapshot') return snapshotOf(state)
-  if (word === 'status') return state.open ? `on, ${state.board.size} section(s), ${state.stream.length} in the stream` : 'off'
-  return word === '' ? setOpen($, state, !state.open) : USAGE
+  if (word === 'status') return statusText(state)
+  return word === '' ? setOpen($, state, !state.wanted) : USAGE
 }
 
 /**
@@ -275,7 +338,11 @@ export function createSidebar(redraw: () => void, now: () => Promise<number>, wr
   }
   return {
     set: async (section: SidebarSection) => {
-      if (!state.open) return false
+      if (!state.open) {
+        // A waiting pane still holds its sections; the one this write would replace is out of date now.
+        if (section.until !== 'stream') state.board.delete(sectionId(section.consumer, section.key))
+        return false
+      }
       const kept = readSection(section)
       if (typeof kept === 'string') throw new Error(kept)
       // A stream entry never replaces another, so the same key twice reads as two entries of a log.
@@ -284,10 +351,14 @@ export function createSidebar(redraw: () => void, now: () => Promise<number>, wr
       if (kept.until === 'stream') {
         const entry = { ...kept, id: `${kept.id}#${++state.written}`, at: await now() }
         state.stream = pushed(state.stream, entry)
+        state.undrawn.add(entry.id)
         // A person reading older entries keeps them in view; the divider counts the new one.
         if (state.skip > 0) state.skip += 1
         await log(logLineOf(entry, state.root))
-      } else state.board.set(kept.id, kept)
+      } else {
+        state.board.set(kept.id, kept)
+        state.undrawn.add(kept.id)
+      }
       redraw()
       return true
     },
@@ -452,14 +523,15 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await openLog($, state)
     const open = (await $.store.get(OPEN_KEY)) === true
-    if (open) await takeSections($, state)
+    // A run that draws nowhere, such as `claude -p`, has no screen to take a line for.
+    if (open && e.surface !== null) await takeSections($, state)
     const r = await next(e)
     await $.command.register({ name: 'sidebar', description: 'The shared sidebar pane every mod writes into: open or close it, on, off, status, log, snapshot (sidebar)', argumentHint: '[on | off | status | log | snapshot]' })
     // Declared once at the start, so the tool list the prompt cache holds does not change mid-session.
     await $.tool.register({ name: READ_TOOL, description: READ_DESCRIPTION, inputSchema: READ_SCHEMA })
     if (open) {
       await switchToFullscreen($)
-      await showPane($, state)
+      await openPane($, state)
     }
     return r
   })
@@ -474,10 +546,14 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'Pane' }, async ($, e, next) => {
     if (e.requestId !== PANE_ID) return next(e)
-    // A surface that seats no pane beside the transcript seats it above the prompt instead; the
-    // sidebar is a sidebar or nothing, so the pane stands down and every mod keeps its own line.
-    if (e.props.placement === 'inline') return closePane($, state).then(() => next(e))
-    state.docked = true
+    // A terminal that seats no pane beside the transcript seats it above the prompt instead; the
+    // sidebar is a sidebar or nothing, so the pane stands down and every mod keeps its own line. Another
+    // surface, such as a phone, draws the same pane its own way and says nothing about the terminal's.
+    if (e.surface === 'terminal' && e.props.placement === 'inline') {
+      standDown($, state, e.viewport?.isFullscreen === true)
+      return next(e)
+    }
+    takeScreen(state)
     // The body's own rows are the stream's room; the button's answer takes the last one.
     const rows = (e.props.scroll.bodyRows || MAX_BOARD_LINES) - (state.message === undefined ? 0 : 1)
     return paneTree($.ui.resolve(e), state, e.props.bodyColumns, rows, (command, args) => void pressButton($, state, command, args))
@@ -490,9 +566,7 @@ export const register: Register = on => {
   on('ui.close', async (_, e, next) => {
     if (e.id !== PANE_ID) return next(e)
     const r = await next(e)
-    state.open = false
-    state.docked = undefined
-    forget(state)
+    dismiss(state)
     return r
   })
 

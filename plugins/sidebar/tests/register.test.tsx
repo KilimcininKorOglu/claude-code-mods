@@ -29,17 +29,17 @@ const LINE = (consumer: string, title: string, at: number) =>
   JSON.stringify({ at, consumer, key: 'note', title, lines: [{ text: 'a finding', kind: 'error' }] })
 
 /** The store as a record the test can read back, the panes the plugin opened, the open arguments, the commands the mod ran, and the log files. */
-type World = { store: Record<string, unknown>; panes: UiPane[]; opens: unknown[]; commands: string[]; files: Map<string, string>; now: number; tools: string[]; cwd: string; heard: string[]; locked: Set<string> }
+type World = { store: Record<string, unknown>; panes: UiPane[]; opens: unknown[]; commands: string[]; files: Map<string, string>; tools: string[]; cwd: string; heard: string[]; locked: Set<string>; clock: ReturnType<typeof mock.clock>; hasRoom: boolean }
 
 function world(on: On, store: Record<string, unknown> = {}, files: Map<string, string> = new Map()): World {
-  const w: World = { store, panes: [], opens: [], commands: [], files, now: Date.parse('2026-09-20T10:00:00Z'), tools: [], cwd: ROOT, heard: [], locked: new Set() }
+  const now = Date.parse('2026-09-20T10:00:00Z')
+  const w: World = { store, panes: [], opens: [], commands: [], files, tools: [], cwd: ROOT, heard: [], locked: new Set(), clock: mock.clock(on, { now }), hasRoom: true }
   on('command.run', async (_, e, next) => {
     if (e.command !== 'tui') return next(e)
     w.commands.push(`${e.command}${e.args === undefined ? '' : ` ${e.args}`}`)
     return { text: 'Already using the fullscreen renderer.' }
   })
   on('tool.register', (_, e) => { w.tools.push(e.name); return { value: { tool: `mcp__sidebar__${e.name}` } } })
-  on('clock.now', () => ({ value: w.now }))
   mock.env(on, { HOME: '/Users/u' })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.cwd', () => ({ value: w.cwd }))
@@ -66,15 +66,15 @@ function world(on: On, store: Record<string, unknown> = {}, files: Map<string, s
   on('ui.open', (_, e) => {
     w.opens.push(e)
     // A pane opens under one id: an open of the same id refits it rather than adding a second.
-    const pane: UiPane = { id: e.id, title: e.title ?? e.id, isShown: true, isFocused: false, isPlaced: true }
+    const pane: UiPane = { id: e.id, title: e.title ?? e.id, isShown: true, isFocused: false, isPlaced: w.hasRoom }
     w.panes = [...w.panes.filter(p => p.id !== e.id), pane]
-    return { value: { isPlaced: true as const } }
+    return { value: w.hasRoom ? { isPlaced: true as const } : { isPlaced: false as const, reason: 'below 144 columns' } }
   })
   on('ui.close', (_, e) => { w.panes = w.panes.filter(p => p.id !== e.id); return { value: undefined } })
   return w
 }
 
-const started = ($: Engine) => $.session.start({ surface: null, isInteractive: true, cwd: ROOT })
+const started = ($: Engine) => $.session.start({ surface: 'terminal', isInteractive: true, cwd: ROOT })
 
 describe('sidebar', () => {
   test('the command opens and closes the pane and keeps the choice', async ($, on) => {
@@ -124,7 +124,7 @@ describe('sidebar', () => {
     const w = world(on, {}, new Map([[`${LOG_DIR}/app-2026-09-21.log`, `${LINE('env-sync', 'after midnight', NOW)}\n`]]))
     await started($)
     expect((await $.command.run(run('log'))).text).toBe(`${LOG_DIR}/app-2026-09-20.log: no entry yet`)
-    w.now = new Date(2026, 8, 21, 0, 30).getTime()
+    await w.clock.advance(new Date(2026, 8, 21, 0, 30).getTime() - Date.parse('2026-09-20T10:00:00Z'))
     expect((await $.command.run(run('log'))).text).toContain(`${LOG_DIR}/app-2026-09-21.log`)
   })
 
@@ -257,12 +257,52 @@ describe('sidebar', () => {
     expect(w.commands).toEqual(['tui fullscreen'])
     expect(w.opens[0]).toEqual({ id: PANE_ID, title: PANE_TITLE })
     expect(w.panes.map(p => p.id)).toEqual([PANE_ID])
-    // The surface seated it above the prompt: the pane closes at once, every mod keeps its own
+    // The surface seated it above the prompt: the pane closes, every mod keeps its own
     // line, and the stored choice is untouched.
     await $.ui.mount({ plugin: 'sidebar', surface: 'terminal', component: 'Pane', requestId: PANE_ID, props: { ...PANE, placement: 'inline' } })
+    await w.clock.settle()
     expect(w.panes).toEqual([])
     expect(w.store.open).toBe(true)
     expect((await $.command.run(run('status'))).text).toBe('off')
+  })
+
+  const NARROW = { columns: 100, rows: 40, isFullscreen: true }
+
+  test('a fullscreen terminal made narrow keeps the pane waiting, and its entries are back once it is wide', async ($, on) => {
+    const w = world(on, { open: true }, new Map([[`${LOG_DIR}/app-2026-09-20.log`, `${LINE('env-sync', 'today', NOW)}\n`]]))
+    on('ui.render', ($, e) => { const { Box } = $.ui.resolve(e); return <Box /> })
+    await started($)
+    w.hasRoom = false
+    const narrow = await $.ui.mount({ plugin: 'sidebar', surface: 'terminal', component: 'Pane', requestId: PANE_ID, viewport: NARROW, props: { ...PANE, placement: 'inline' } })
+    await w.clock.settle()
+    expect(w.panes.map(p => [p.id, p.isPlaced])).toEqual([[PANE_ID, false]])
+    expect((await $.command.run(run('status'))).text).toContain('on, but the terminal is too narrow')
+    await narrow.unmount()
+    const wide = await $.ui.mount({ plugin: 'sidebar', surface: 'terminal', component: 'Pane', requestId: PANE_ID, props: PANE })
+    expect(await wide.find({ text: 'env-sync: today (20.09 13:00)' })).toBeDefined()
+    expect((await $.command.run(run('status'))).text).toBe('on, 0 section(s), 1 in the stream')
+  })
+
+  test('a session that starts with no room for the pane says so instead of taking the lines of the mods', async ($, on) => {
+    const w = world(on, { open: true })
+    w.hasRoom = false
+    await started($)
+    expect((await $.command.run(run('status'))).text).toContain('on, but the terminal is too narrow')
+    expect((await $.tool.call({ tool: 'mcp__sidebar__read' })).result).toContain('too narrow')
+    // It is on, so the bare command turns it off.
+    await $.command.run(run(''))
+    expect((await $.command.run(run('status'))).text).toBe('off')
+    expect(w.store.open).toBe(false)
+    expect(w.panes).toEqual([])
+  })
+
+  test('another surface that seats the pane above its own prompt leaves the terminal pane open', async ($, on) => {
+    const w = world(on, { open: true })
+    await started($)
+    await $.ui.mount({ plugin: 'sidebar', surface: 'mobile', component: 'Pane', requestId: PANE_ID, props: { ...PANE, placement: 'inline' } })
+    await w.clock.settle()
+    expect(w.panes.map(p => p.id)).toEqual([PANE_ID])
+    expect((await $.command.run(run('status'))).text).toBe('on, 0 section(s), 0 in the stream')
   })
 
   test('the wheel scrolls the stream alone and keeps the engine window still; a new entry keeps the scrolled view', async ($, on) => {

@@ -2,7 +2,7 @@ import { describe, expect, test, tier } from 'claude-code/testing'
 import type { SidebarSection } from '../types/index.d'
 
 import { appendLog, isLiveInLog, liveIdsOf, type LiveCache, type LogDir, type LogFs, clearLineOf, cut, dayOf, DIVIDER_ID, dividerText, drawn, dropConsumers, dropTurn, headText, offConsumers, wrapped, MAX_WRAP_ROWS, isLogOf, logFileAt, logKept, logLineOf, logName, projectOf, readLive, readLog, tailText, MAX_BOARD_LINES, MAX_BUTTONS, MAX_SECTION_LINES, MAX_STREAM, MAX_STREAM_PER_CONSUMER, ordered, pushed, readSection, scrolledTo, snapshotText, SNAPSHOT_COLUMNS, EMPTY_TEXT, stamp, type Board, type Kept } from '../hooks/board'
-import { createSidebar, emptyState, type State } from '../hooks/register'
+import { createSidebar, emptyState, leaveScreen, type State } from '../hooks/register'
 
 tier('user')
 
@@ -507,6 +507,33 @@ describe('$.sidebar', () => {
     expect(await bar.isOpen()).toBe(false)
     expect(state.board.size).toBe(0)
     expect(draws).toBe(0)
+  })
+
+  test('what no drawing showed goes to the transcript when the pane leaves the screen, and what one did does not', async () => {
+    const state = stateOf(true)
+    const bar = createSidebar(() => {}, NOW, LOG, state, NOT_LIVE)
+    await bar.set(section({ key: 'seen', until: 'stream' }))
+    // A drawing of the pane forgets what was new.
+    state.undrawn.clear()
+    await bar.set(section({ consumer: 'env-sync', key: 'a', title: 'missing variable', until: 'stream', lines: [{ text: 'PORT' }, { text: '  HOST' }] }))
+    await bar.set(section({ consumer: 'bg-tasks', key: 'b', title: 'tasks', until: 'session', lines: [{ text: 'one running' }] }))
+    await bar.set(section({ consumer: 'task-poke', key: 'c', title: 'task list', until: 'session' }))
+    await bar.clear({ consumer: 'task-poke', key: 'c' })
+    const told: string[] = []
+    leaveScreen({ ui: { log: (text: string) => { told.push(text) } } } as never, state)
+    expect(told).toEqual(['bg-tasks: tasks · one running', 'env-sync: missing variable · PORT · HOST'])
+    expect(await bar.isOpen()).toBe(false)
+    logged.length = 0
+  })
+
+  test('a waiting pane drops the section a mod tries to replace, so it never comes back out of date', async () => {
+    const state = stateOf(true)
+    const bar = createSidebar(() => {}, NOW, LOG, state, NOT_LIVE)
+    await bar.set(section({ consumer: 'bg-tasks', key: 'tasks', until: 'session' }))
+    await bar.set(section({ consumer: 'mod-doctor', key: 'updates', until: 'session' }))
+    state.open = false
+    expect(await bar.set(section({ consumer: 'bg-tasks', key: 'tasks', until: 'session', title: 'newer' }))).toBe(false)
+    expect([...state.board.keys()]).toEqual(['mod-doctor:updates'])
   })
 
   test('writes, replaces and clears a section while it is open', async () => {

@@ -537,6 +537,11 @@ export function pushed(stream: readonly Kept[], entry: Kept): Kept[] {
   return [entry, ...kept].slice(0, MAX_STREAM)
 }
 
+/** A section as one line of the transcript, for a pane that never drew it. */
+export function plainLine(section: Kept): string {
+  return [`${section.consumer}: ${section.title}`, ...section.lines.map(line => line.text.trim())].join(' · ')
+}
+
 /** The line a pane with no section draws. */
 export const EMPTY_TEXT = 'No mod wrote anything yet. A mod writes here while the sidebar is open.'
 
