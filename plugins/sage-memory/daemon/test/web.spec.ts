@@ -4,6 +4,7 @@ import { after, describe, test } from 'node:test'
 import { layoutOf } from '../../hooks/shared/layout.ts'
 import { call } from '../http.ts'
 import { startServer, type Started } from '../server.ts'
+import { createWebUi } from '../web-server.ts'
 import { cleanUp, tempDir } from './support.ts'
 
 after(cleanUp)
@@ -100,6 +101,15 @@ describe('web ui listener', () => {
       assert.equal((await web(port, '/memory/list', otherHost, body)).status, 403, 'another host is refused')
       assert.equal(await listCount(dir, token), before, 'the store is unchanged')
     })
+  })
+
+  test('two windows that open the page at once get the one listener', async () => {
+    const ui = createWebUi({ dir: tempDir(), routes: {}, onActive: () => undefined, onDone: () => undefined, isClosing: () => false })
+    const [first, second] = await Promise.all([ui.start(), ui.start()])
+    assert.equal(first.port, second.port)
+    assert.equal((await web(first.port, '/', { host: `127.0.0.1:${first.port}` })).status, 200)
+    await ui.close()
+    await assert.rejects(web(first.port, '/', { host: `127.0.0.1:${first.port}` }), 'the listener is closed')
   })
 
   test('a non-JSON body is refused', async () => {

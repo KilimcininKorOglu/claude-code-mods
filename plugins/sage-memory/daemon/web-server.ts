@@ -107,7 +107,8 @@ function serveStatic(res: ServerResponse, path: string): void {
   let file: Buffer
   try {
     file = readFileSync(join(WEB_DIR, item.file))
-  } catch {
+  } catch (err) {
+    log(`web ui: ${item.file} could not be read: ${messageOf(err)}`)
     return void send(res, 404, { ok: false, error: 'not built' })
   }
   res.writeHead(200, { 'content-type': item.type, 'content-security-policy': CSP, 'x-content-type-options': 'nosniff', 'content-length': file.length })
@@ -151,40 +152,47 @@ async function dispatch(host: WebHost, port: number, req: IncomingMessage, res: 
   }
 }
 
-export function createWebUi(host: WebHost): WebUi {
-  let server: Server | undefined
-  let port = 0
+type Listener = { server: Server; port: number }
 
-  const onRequest = (req: IncomingMessage, res: ServerResponse): void => {
+async function listen(host: WebHost): Promise<Listener> {
+  let port = 0
+  const server = createServer((req, res) => {
     host.onActive()
     res.once('close', host.onDone)
     void dispatch(host, port, req, res)
-  }
+  })
+  server.on('error', err => log(`web ui server error: ${messageOf(err)}`))
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', () => {
+      server.off('error', reject)
+      resolve()
+    })
+  })
+  port = (server.address() as AddressInfo).port
+  log(`web ui listening on 127.0.0.1:${port}`)
+  return { server, port }
+}
+
+export function createWebUi(host: WebHost): WebUi {
+  // Two windows can ask at once: both wait for the one listener, so no second one is left open.
+  let listener: Promise<Listener> | undefined
 
   return {
     start: async () => {
-      if (server === undefined) {
-        const next = createServer(onRequest)
-        next.on('error', err => log(`web ui server error: ${messageOf(err)}`))
-        await new Promise<void>((resolve, reject) => {
-          next.once('error', reject)
-          next.listen(0, '127.0.0.1', () => {
-            next.off('error', reject)
-            resolve()
-          })
-        })
-        server = next
-        port = (next.address() as AddressInfo).port
-        log(`web ui listening on 127.0.0.1:${port}`)
-      }
-      return { port }
+      listener ??= listen(host).catch((err: unknown) => {
+        listener = undefined
+        throw err
+      })
+      return { port: (await listener).port }
     },
     close: async () => {
-      const open = server
+      // A start that failed reached its own caller and left nothing to close.
+      const open = await listener?.catch(() => undefined)
       if (open === undefined) return
-      server = undefined
-      const drained = new Promise<void>(resolve => open.close(() => resolve()))
-      const cut = setTimeout(() => open.closeAllConnections(), DRAIN_MS)
+      listener = undefined
+      const drained = new Promise<void>(resolve => open.server.close(() => resolve()))
+      const cut = setTimeout(() => open.server.closeAllConnections(), DRAIN_MS)
       await drained
       clearTimeout(cut)
     },
