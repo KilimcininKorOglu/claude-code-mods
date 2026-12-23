@@ -13,9 +13,9 @@ const run = (args: string): CommandRunInput => ({
  * `argv` holds each probe the mod ran; `exists` the manifests on disk; `tools` the declared tools;
  * `prompts` each prompt that entered, `person <text>` when sent as the person's own words, `plugin <text>`
  * with the plugin frame; `drop` makes the engine drop every prompt with that reason; `cut` fails the probe
- * the way the engine does at its time limit.
+ * the way the engine does at its time limit; `during` runs while a probe runs.
  */
-type World = { clock: MockClock; argv: string[][]; exists: Set<string>; tools: string[]; prompts: string[]; logs: string[]; drop?: string; cut?: string }
+type World = { clock: MockClock; argv: string[][]; exists: Set<string>; tools: string[]; prompts: string[]; logs: string[]; drop?: string; cut?: string; during?: () => Promise<unknown> }
 
 /** The session starts in a linked worktree at /tree/sub, and its shell has moved to /elsewhere. */
 function answerRun(argv: readonly string[], cwd: string | undefined): { exitCode: number; stdout: string } {
@@ -26,6 +26,7 @@ function answerRun(argv: readonly string[], cwd: string | undefined): { exitCode
 function world(on: On): World {
   const w: World = { clock: mock.clock(on), argv: [], exists: new Set(['/tree/plugins/pin-note/.claude-plugin/plugin.json']), tools: [], prompts: [], logs: [] }
   on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('classic.SessionStart', () => ({}))
   on('session.root', () => ({ value: '/tree/sub' }))
   on('session.cwd', () => ({ value: '/elsewhere' }))
   on('session.repo', () => ({ value: { root: '/repo', remote: null, internal: false, name: 'repo' } }))
@@ -33,9 +34,10 @@ function world(on: On): World {
   on('fs.exists', (_, e) => ({ value: w.exists.has(e.path) }))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('tool.register', (_, e) => { w.tools.push(e.name); return { value: { tool: `mcp__probe-runner__${e.name}` } } })
-  on('process.run', (_, e) => {
+  on('process.run', async (_, e) => {
     if (e.argv[0] !== 'git') {
       w.argv.push([...e.argv])
+      await w.during?.()
       if (w.cut !== undefined) return { deny: w.cut }
     }
     return { value: { ...answerRun(e.argv, e.init?.cwd), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
@@ -129,5 +131,19 @@ describe('probe-runner', () => {
     const r = await $.tool.call({ tool: 'mcp__probe-runner__probe', plugins: ['pin-note'], steps: ['/pin-note on'] })
     expect(r.result).toContain('the probe did not run: ')
     expect(r.result).toContain('still running after 600000ms')
+  })
+
+  test('a report whose conversation was left is not sent into the next one', async ($, on) => {
+    const w = world(on)
+    await $.session.start(start)
+    w.during = () => $.classic.SessionStart({ hook_event_name: 'SessionStart', source: 'compact', session_id: 's1' } as never)
+    await $.command.run(run('pin-note /pin-note on'))
+    await w.clock.settle()
+    expect(w.prompts).toEqual(['plugin # probe report'])
+    w.during = () => $.classic.SessionStart({ hook_event_name: 'SessionStart', source: 'clear', session_id: 's2' } as never)
+    await $.command.run(run('pin-note /pin-note on'))
+    await w.clock.settle()
+    expect(w.prompts).toEqual(['plugin # probe report'])
+    expect(w.logs).toEqual(['the probe of pin-note ended after its conversation; the report was not sent'])
   })
 })

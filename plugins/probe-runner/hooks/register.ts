@@ -4,6 +4,9 @@ import { INPUT_SCHEMA, parseArgs, pluginDir, probeOf, scriptArgv, TOOL_DESCRIPTI
 /** The most `$.process.run` waits. The script ends itself a minute earlier, so it can still report and clean up. */
 const PROBE_MS = 600_000
 
+/** `conversation` counts the conversations of this window: a /clear, a resume and a branch each begin one. */
+type State = { conversation: number }
+
 const messageOf = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
 /**
@@ -42,11 +45,17 @@ async function runProbe($: EngineInterface, probe: Probe): Promise<string> {
 
 /**
  * The person's probe runs in the background. Its report goes to the model as this plugin's message, not as the
- * person's words, because it quotes what another model said.
+ * person's words, because it quotes what another model said. A report whose conversation is gone starts no turn
+ * in the one that took its place.
  */
-function runInBackground($: EngineInterface, probe: Probe): void {
+function runInBackground($: EngineInterface, state: State, probe: Probe): void {
+  const { conversation } = state
   $.clock.after(0, async () => {
     const report = await runProbe($, probe)
+    if (state.conversation !== conversation) {
+      $.ui.log(`the probe of ${probe.plugins.join(', ')} ended after its conversation; the report was not sent`)
+      return
+    }
     try {
       const res = await $.prompt.submit({ text: report })
       if (res.drop !== undefined) $.ui.log(`the report was dropped: ${res.drop}`)
@@ -57,12 +66,19 @@ function runInBackground($: EngineInterface, probe: Probe): void {
 }
 
 export const register: Register = on => {
+  const state: State = { conversation: 0 }
+
   on('session.start', async ($, e, next) => {
     const r = await next(e)
     await $.command.register({ name: 'probe-runner', description: 'Live check of plugins in a fresh tmux session: --model, plugins, steps joined by ;; (probe-runner)', argumentHint: '[--model <m>] <plugin,...> <step> ;; <step>' })
     // Declared once at the start, so the tool list the prompt cache holds does not change mid-session.
     await $.tool.register({ name: TOOL_NAME, description: TOOL_DESCRIPTION, inputSchema: INPUT_SCHEMA })
     return r
+  })
+
+  on('classic.SessionStart', async (_, e, next) => {
+    if (e.agent_id === undefined && e.source !== 'compact') state.conversation += 1
+    return next(e)
   })
 
   // A plugin's tool waits behind ToolSearch by default; this one is listed, so the model can call it at once.
@@ -78,7 +94,7 @@ export const register: Register = on => {
   on('command.run', { command: 'probe-runner' }, async ($, e) => {
     const probe = parseArgs(String(e.args ?? ''))
     if (typeof probe === 'string') return { text: probe }
-    runInBackground($, probe)
+    runInBackground($, state, probe)
     return { text: `started: ${probe.steps.length} step(s) with ${probe.plugins.join(', ')} on ${probe.model}; the report follows when it ends` }
   })
 }
