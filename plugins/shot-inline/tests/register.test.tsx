@@ -38,7 +38,7 @@ function bmp24(width: number, height: number): string {
  * Files on a fake disk, the commands run, the lines logged, and the store every window shares, which a
  * test writes as another window.
  */
-type World = { files: Map<string, { base64: string; size: number; mtimeMs?: number }>; argv: string[]; clock: ReturnType<typeof mock.clock>; logs: string[]; failNext: boolean; deny?: string; bmpFails?: boolean; reads: string[]; cwd: string; beforeRead?: () => Promise<void>; duringCopy?: () => Promise<void>; copyFails?: boolean; store: Map<string, unknown> }
+type World = { files: Map<string, { base64: string; size: number; mtimeMs?: number }>; argv: string[]; clock: ReturnType<typeof mock.clock>; logs: string[]; failNext: boolean; deny?: string; bmpFails?: boolean; reads: string[]; looks: string[]; cwd: string; beforeRead?: () => Promise<void>; duringCopy?: () => Promise<void>; copyFails?: boolean; store: Map<string, unknown> }
 
 /** The time in every test world. */
 const NOW = 1_800_000_000_000
@@ -52,6 +52,7 @@ function world(on: On, graphics = true, terminal: Record<string, string> = {}): 
     logs: [],
     failNext: false,
     reads: [],
+    looks: [],
     cwd: ROOT,
     store: new Map(),
   }
@@ -68,7 +69,10 @@ function world(on: On, graphics = true, terminal: Record<string, string> = {}): 
   // KITTY_WINDOW_ID is set in both: it leaks into tmux and into an editor started from kitty.
   const env: Record<string, string> = { TMPDIR: '/tmp/t/', KITTY_WINDOW_ID: '3', TERM: graphics ? 'xterm-kitty' : 'xterm-256color', ...terminal }
   on('env.get', (_, e) => ({ value: env[e.name] }))
-  on('fs.exists', (_, e) => ({ value: w.files.has(e.path) }))
+  on('fs.exists', (_, e) => {
+    w.looks.push(e.path)
+    return { value: w.files.has(e.path) }
+  })
   on('fs.stat', (_, e) => ({ value: { kind: 'file' as const, size: w.files.get(e.path)?.size ?? 0, mtimeMs: w.files.get(e.path)?.mtimeMs ?? NOW - 60_000, isLink: false } }))
   on('fs.copy', async (_, e) => {
     await w.duringCopy?.()
@@ -123,8 +127,8 @@ async function started($: Engine): Promise<void> {
   await $.session.start({ surface: null, isInteractive: true, cwd: ROOT })
 }
 
-const row = ($: Engine, id: string, surface: 'terminal' | 'desktop' = 'terminal', columns?: number, isFullscreen = false) =>
-  $.ui.mount({ plugin: 'shot-inline', surface, component: 'ToolUse', requestId: id, ...(columns === undefined ? {} : { viewport: { columns, rows: 40, isFullscreen } }), props: { tool_use_id: id, tool: 'Read', input: {}, isRunning: false, isErrored: false, isInterrupted: false } as RenderPropsOf['ToolUse'] })
+const row = ($: Engine, id: string, surface: 'terminal' | 'desktop' = 'terminal', columns?: number, isFullscreen = false, file_path = `${ROOT}/notes.md`) =>
+  $.ui.mount({ plugin: 'shot-inline', surface, component: 'ToolUse', requestId: id, ...(columns === undefined ? {} : { viewport: { columns, rows: 40, isFullscreen } }), props: { tool_use_id: id, tool: 'Read', input: { file_path }, isRunning: false, isErrored: false, isInterrupted: false } as RenderPropsOf['ToolUse'] })
 
 describe('shot-inline', () => {
   test('a screenshot draws under its row at its own shape, read from the PNG header', async ($, on) => {
@@ -316,6 +320,17 @@ describe('shot-inline', () => {
     w.beforeRead = async () => { await begins('clear') }
     await read('c2')
     expect((await $.command.run(run(''))).text).toMatch(/^on; 0 picture/)
+  })
+
+  test('a resumed conversation\'s row finds its picture again, and a row without one is looked up once', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await $.tool.call({ tool: 'Read', file_path: `${ROOT}/.playwright-mcp/shot.png`, tool_use_id: 'q1' } as never)
+    await $.classic.SessionStart({ source: 'resume', session_id: 's1' } as never)
+    const old = (id: string) => row($, id, 'terminal', 84, false, `${ROOT}/.playwright-mcp/shot.png`)
+    expect((await (await old('q1')).find({ type: 'Image' }))?.props).toEqual({ source: { file: '/tmp/t/shot-inline/q1.png', format: 'png' }, columns: 55, rows: 24, alt: 'picture: /tmp/t/shot-inline/q1.png' })
+    for (let i = 0; i < 3; i++) await (await old('q2')).unmount()
+    expect(w.looks.filter(p => p.endsWith('/q2.png'))).toHaveLength(1)
   })
 
   test('a call that ends after the mod was turned off keeps and says nothing', async ($, on) => {

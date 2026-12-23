@@ -1,6 +1,6 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 
-import { absolute, allBytes, base64, blockCells, cells, CLEAR, commandDir, commandImagePaths, copyName, halfBlocks, headBytes, isCut, pixelsOf, pngSize, quadrant, readBmp, screenshotPath, splitCell } from '../hooks/shot'
+import { absolute, allBytes, base64, blockCells, cells, CLEAR, commandDir, commandImagePaths, copyName, halfBlocks, headBytes, isCut, isPictureCall, pixelsOf, pngSize, quadrant, readBmp, screenshotPath, splitCell } from '../hooks/shot'
 
 tier('user')
 
@@ -47,6 +47,14 @@ describe('shot', () => {
     expect(commandImagePaths('sips -s format png in.jpg --out "out dir/x.png" && open ./shots/a.PNG')).toEqual(['./shots/a.PNG', 'out dir/x.png', 'in.jpg'])
     expect(commandImagePaths('convert a.png b.png; echo a.png')).toEqual(['a.png', 'b.png'])
     expect(commandImagePaths('ls *.txt')).toEqual([])
+  })
+
+  test('tells a Read or Bash call that named a picture', async () => {
+    expect(isPictureCall('Read', { file_path: '/r/a.PNG' })).toBe(true)
+    expect(isPictureCall('Bash', { command: 'shot a.png' })).toBe(true)
+    for (const [tool, input] of [['Read', { file_path: '/r/a.ts' }], ['Read', undefined], ['Read', { file_path: 3 }], ['Bash', { command: 'ls' }], ['Bash', null], ['Write', { file_path: '/r/a.png' }]] as const) {
+      expect(isPictureCall(tool, input), tool).toBe(false)
+    }
   })
 
   test('takes the directory a command works in from the cd at its start', async () => {

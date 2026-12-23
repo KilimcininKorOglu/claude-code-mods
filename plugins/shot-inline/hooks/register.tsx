@@ -1,5 +1,5 @@
-import type { EngineInterface, ImageSource, Register, ToolCallResult } from 'claude-code'
-import { absolute, allBytes, blockCells, cells, commandDir, commandImagePaths, copyName, GLYPHS, isCut, isGlyphs, isImagePath, pixelsOf, pngSize, readBmp, screenshotPath, type Bitmap, type Glyphs, type Pixels, type Size } from './shot'
+import type { EngineInterface, ImageSource, Register, RenderPropsOf, ToolCallResult } from 'claude-code'
+import { absolute, allBytes, blockCells, cells, commandDir, commandImagePaths, copyName, GLYPHS, isCut, isGlyphs, isImagePath, isPictureCall, pixelsOf, pngSize, readBmp, screenshotPath, type Bitmap, type Glyphs, type Pixels, type Size } from './shot'
 
 const ENABLED_KEY = 'enabled'
 const GLYPHS_KEY = 'glyphs'
@@ -48,6 +48,8 @@ type Shown = {
    * Without a grid the drawing failed at that box, and a redraw does not try it again.
    */
   grids: Map<string, { box: string; grid: string | undefined }>
+  /** The rows whose copy was looked for, so a row without one is not looked up at each redraw. */
+  looked: Set<string>
 }
 
 type State = {
@@ -65,7 +67,7 @@ type State = {
   lastError?: string
 }
 
-const noneShown = (): Shown => ({ shots: new Map(), grids: new Map() })
+const noneShown = (): Shown => ({ shots: new Map(), grids: new Map(), looked: new Set() })
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
@@ -104,7 +106,8 @@ async function headSize($: EngineInterface, path: string): Promise<Size | undefi
  * at then: the next screenshot is often saved over the same file, and a picture is deleted after use.
  */
 async function keepCopy($: EngineInterface, state: State, id: string, path: string): Promise<Omit<Shot, 'source'>> {
-  const png = `${await tempDir($)}/${copyName(id)}`
+  const png = await copyPath($, id)
+  await makeDir($, png.slice(0, png.lastIndexOf('/')))
   // By its content: a tool saves a JPG under a `.png` name and the other way round, and the model reads both.
   if ((await headSize($, path)) !== undefined) await $.fs.copy(path, png)
   else await sips($, ['-s', 'format', 'png', path, '--out', png])
@@ -124,12 +127,15 @@ async function prepare($: EngineInterface, state: State, id: string, path: strin
   return { ...(await keepCopy($, state, id, path)), source: path }
 }
 
-/** The temp directory the mod writes its copies into, readable by the person alone. */
-async function tempDir($: EngineInterface): Promise<string> {
-  const dir = `${((await $.env.get('TMPDIR')) ?? '/tmp').replace(/\/+$/, '')}/shot-inline`
+/** The PNG copy of a tool row under the temp directory. */
+async function copyPath($: EngineInterface, id: string): Promise<string> {
+  return `${((await $.env.get('TMPDIR')) ?? '/tmp').replace(/\/+$/, '')}/shot-inline/${copyName(id)}`
+}
+
+/** Makes the directory of the copies, readable by the person alone. */
+async function makeDir($: EngineInterface, dir: string): Promise<void> {
   const made = await $.process.run(['mkdir', '-p', '-m', '700', '--', dir], { timeoutMs: 5_000 })
   if (made.exitCode !== 0) throw new Error(`mkdir ${dir} failed: ${made.stderr.trim()}`)
-  return dir
 }
 
 /** Removes a BMP that was only a step on the way to the cells; a drawing cut before `sips` ran left none. */
@@ -217,6 +223,36 @@ async function remember($: EngineInterface, state: State, shown: Shown, id: stri
 
 /** The box of a picture: at most 80 columns, and inside the view. */
 const boxFor = (size: Size, viewColumns = 84): Box => cells(size, Math.min(80, Math.max(10, viewColumns - 4)))
+
+/**
+ * The picture of a row this module did not see run: a resumed or branched conversation's, or one from
+ * before the module was loaded again. Its copy still lies under the row's own name until the system
+ * clears the temp directory.
+ */
+async function recall($: EngineInterface, shown: Shown, state: State, id: string): Promise<Shot | undefined> {
+  shown.looked.add(id)
+  try {
+    const png = await copyPath($, id)
+    if (!(await $.fs.exists(png))) return undefined
+    const size = await headSize($, png)
+    if (size === undefined) return undefined
+    const shot = { png, size, source: png, bytes: (await $.fs.stat(png)).size ?? 0 }
+    addShot(shown, id, shot)
+    return shot
+  } catch (err) {
+    if (isCut(errorText(err))) shown.looked.delete(id)
+    else report($, state, err)
+    return undefined
+  }
+}
+
+/** The picture of a tool row, or undefined for a row without one. */
+async function shotOf($: EngineInterface, state: State, id: string, props: RenderPropsOf['ToolUse']): Promise<Shot | undefined> {
+  const { shown } = state
+  const shot = shown.shots.get(id)
+  if (shot !== undefined || props.isRunning || shown.looked.has(id)) return shot
+  return SCREENSHOT_TOOL.test(props.tool) || isPictureCall(props.tool, props.input) ? recall($, shown, state, id) : undefined
+}
 
 const answered = (r: ToolCallResult): boolean => r.deny === undefined && r.isError !== true
 
@@ -321,8 +357,9 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'ToolUse' }, async ($, e, next) => {
-    const shot = state.enabled && e.surface === 'terminal' ? state.shown.shots.get(e.requestId) : undefined
-    if (shot === undefined || e.surface !== 'terminal') return next(e)
+    if (!state.enabled || e.surface !== 'terminal') return next(e)
+    const shot = await shotOf($, state, e.requestId, e.props)
+    if (shot === undefined) return next(e)
     const drawn = await next(e)
     const { Box, Image, Raster } = $.ui.resolve(e)
     const box = boxFor(shot.size, e.viewport?.columns)

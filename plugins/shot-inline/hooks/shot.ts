@@ -21,6 +21,13 @@ export function absolute(path: string, cwd: string): string {
   return path.startsWith('/') || path.startsWith('~') ? path : `${cwd.replace(/\/+$/, '')}/${path.replace(/^\.\//, '')}`
 }
 
+/** Whether a Read or Bash call named a picture. */
+export function isPictureCall(tool: string, input: unknown): boolean {
+  const { file_path: path, command } = (input ?? {}) as { file_path?: unknown; command?: unknown }
+  if (tool === 'Read') return typeof path === 'string' && isImagePath(path)
+  return tool === 'Bash' && typeof command === 'string' && commandImagePaths(command).length > 0
+}
+
 /** The directory a command works in: where a `cd` at its start goes, else where the shell stands. */
 export function commandDir(command: string, cwd: string): string {
   const m = /^\s*cd\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))\s*(?:&&|;|\n)/.exec(command)
