@@ -147,6 +147,31 @@ describe('prompt-time', () => {
     expect(await timeUnder(await draw($, 'placeholder', 'second'))).toBe(label(START + 5 * MINUTE))
   })
 
+  test('two prompts queued one after the other keep the time each was sent, also after a late delivery', async ($, on) => {
+    const { clock } = world(on)
+    await $.prompt.submit(prompt('one'))
+    await clock.advance(2 * MINUTE)
+    await $.prompt.submit(prompt('two'))
+    await clock.advance(10 * MINUTE)
+    await store($, 'delivery', 'q1', 'one')
+    await store($, 'delivery', 'q2', 'two')
+    expect(await timeUnder(await draw($, 'q1', 'one'))).toBe(LABEL)
+    expect(await timeUnder(await draw($, 'q2', 'two'))).toBe(label(START + 2 * MINUTE))
+  })
+
+  test('a message keeps its time when the same text is sent again', async ($, on) => {
+    const { clock } = world(on)
+    await $.prompt.submit(prompt('go on'))
+    await store($, 'prompt', 'u1', 'go on')
+    const first = await draw($, 'u1', 'go on')
+    await clock.advance(5 * MINUTE)
+    await $.prompt.submit(prompt('go on'))
+    await store($, 'prompt', 'u2', 'go on')
+    await first.redraw()
+    expect(await timeUnder(first)).toBe(LABEL)
+    expect(await timeUnder(await draw($, 'u2', 'go on'))).toBe(label(START + 5 * MINUTE))
+  })
+
   test('a notification, whose text no prompt had, shows when it came', async ($, on) => {
     world(on)
     await store($, 'delivery', 'n1', '<task-notification>raw</task-notification>')

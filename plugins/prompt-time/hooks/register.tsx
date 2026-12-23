@@ -7,11 +7,11 @@ interface State {
   /** When each row was stored since the module loaded, by its uuid. */
   stored: Map<string, number>
   /**
-   * The last submitted prompt. The engine can draw one prompt under two ids
-   * (a row while it enters, then the stored message), so every new row with
-   * its text takes its time, until the next prompt.
+   * When each prompt was submitted, by its text. The engine draws a prompt
+   * under other ids before it stores it (the row while it enters, the queue's
+   * preview), and stores a queued one only when it delivers it.
    */
-  pending: { at: number; text: string } | null
+  prompts: Map<string, number>
 }
 
 function errorText(err: unknown): string {
@@ -52,7 +52,7 @@ function timeOf(state: State, id: string, text?: string): number | undefined {
   const known = state.times.get(id)
   if (known !== undefined) return known
   const stored = state.stored.get(id)
-  const at = text !== undefined && state.pending?.text === text.trim() ? state.pending.at : stored
+  const at = (text === undefined ? undefined : state.prompts.get(text.trim())) ?? stored
   if (at !== undefined && stored !== undefined) state.times.set(id, at)
   return at
 }
@@ -70,11 +70,12 @@ async function stamped($: EngineInterface, e: RenderInput, drawn: RenderElement,
 }
 
 export const register: Register = on => {
-  const state: State = { times: new Map(), stored: new Map(), pending: null }
+  const state: State = { times: new Map(), stored: new Map(), prompts: new Map() }
 
   on('classic.SessionStart', async ($, e, next) => {
     const r = await next(e)
     if (e.agent_id !== undefined || e.source === 'compact') return r
+    state.prompts.clear()
     if (e.source === 'clear') {
       state.times.clear()
       state.stored.clear()
@@ -83,11 +84,12 @@ export const register: Register = on => {
   })
 
   on('prompt.submit', async ($, e, next) => {
-    const pending = { at: await $.clock.now(), text: e.text.trim() }
-    state.pending = pending
+    const text = e.text.trim()
+    const at = await $.clock.now()
+    state.prompts.set(text, at)
     const r = await next(e)
     // A prompt a hook dropped is never drawn, so its time must not reach a later row.
-    if (r.drop !== undefined && state.pending === pending) state.pending = null
+    if (r.drop !== undefined && state.prompts.get(text) === at) state.prompts.delete(text)
     return r
   })
 
