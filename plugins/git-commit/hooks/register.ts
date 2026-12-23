@@ -69,10 +69,10 @@ async function git($: EngineInterface, args: readonly string[], cwd: string, ind
   }
 }
 
-/** git's standard output when it exited 0, else undefined. */
+/** git's standard output when it exited 0 and the engine kept all of it, else undefined. */
 async function gitOut($: EngineInterface, args: readonly string[], cwd: string, index?: string): Promise<string | undefined> {
   const r = await git($, args, cwd, index)
-  return r?.exitCode === 0 ? r.stdout : undefined
+  return r?.exitCode === 0 && !r.isStdoutTruncated ? r.stdout : undefined
 }
 
 /** Whether git ran and exited 0. */
@@ -280,13 +280,13 @@ const DIFF = ['-c', 'core.quotePath=false', 'diff', '--cached', '--no-renames', 
 
 /**
  * What the commit holds against the tree it builds on (`tree`, or HEAD's): its paths, its changed lines, its
- * zero-context patch; undefined when git did not answer.
+ * zero-context patch and whether the engine cut it; undefined when git did not answer.
  */
-async function viewOf($: EngineInterface, top: string, index: string | undefined, tree: string | undefined): Promise<{ names: string[]; lines: number; patch: string } | undefined> {
+async function viewOf($: EngineInterface, top: string, index: string | undefined, tree: string | undefined): Promise<{ names: string[]; lines: number; patch: string; isCut: boolean } | undefined> {
   const base = tree === undefined ? [] : [tree]
   const stat = await gitOut($, [...DIFF, '--numstat', '-z', ...base], top, index)
-  const patch = await gitOut($, [...DIFF, '-U0', ...base], top, index)
-  return stat === undefined || patch === undefined ? undefined : { ...readNumstat(stat), patch }
+  const patch = await git($, [...DIFF, '-U0', ...base], top, index)
+  return stat === undefined || patch?.exitCode !== 0 ? undefined : { ...readNumstat(stat), patch: patch.stdout, isCut: patch.isStdoutTruncated }
 }
 
 /**
@@ -309,7 +309,7 @@ async function contentFindings($: EngineInterface, run: Run, c: Parsed, dir: str
   await keepTree($, run, c, dir, top, picked?.index)
   const ignored = await ignoredOf($, view.names, top, picked?.index)
   const ignoreFindings = ignored === undefined ? [unmeasured('ignored paths', 'git check-ignore did not answer')] : ignoredFindings(ignored, 'commit')
-  return [...secretNameFindings(view.names.filter(isSecretName)), ...secretLineFindings(secretLines(view.patch)), ...ignoreFindings, ...sizeFindings(view.lines), ...spreadFindings(view.names)]
+  return [...secretNameFindings(view.names.filter(isSecretName)), ...secretLineFindings(secretLines(view.patch)), ...(view.isCut ? [unmeasured('every added line', 'the diff is longer than what the engine reads, so only its start was checked for secrets')] : []), ...ignoreFindings, ...sizeFindings(view.lines), ...spreadFindings(view.names)]
 }
 
 /** A `git commit`: the skill, its flags, its pathspec, its message, and what it records. */

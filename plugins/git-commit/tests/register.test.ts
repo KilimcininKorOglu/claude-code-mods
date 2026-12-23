@@ -48,6 +48,7 @@ type World = {
   removed: string[]
   realAdds: string[][]
   noprefix: boolean
+  cutPatch: boolean
 }
 
 type Git = { args: string[]; cwd: string; index?: string; stdin: string }
@@ -82,7 +83,7 @@ function diffAnswer(w: World, g: Git): Answer {
   const names = held(w, g).filter(p => !base.has(p))
   if (g.args.includes('--name-only')) return ok(names.join('\0'))
   if (g.args.includes('--numstat')) return ok(names.map(p => `${(w.content[p] ?? ['x']).length}\t0\t${p}`).join('\0'))
-  return ok(patchOf(w, g, names))
+  return { ...ok(patchOf(w, g, names)), isStdoutTruncated: w.cutPatch }
 }
 
 function checkIgnore(w: World, g: Git): Answer {
@@ -157,7 +158,7 @@ function hostAnswer(w: World, argv: readonly string[]): Answer {
 function world(on: On): World {
   const w: World = {
     store: new Map(), logs: [], ran: [], gitCalls: [], subjects: ['feat(a): add x', 'fix(b): stop y', 'docs: note z'], status: '## main\0',
-    staged: [], modified: [], untracked: [], content: {}, ignored: {}, dirs: new Set(), existsThrows: new Set(), files: {}, indexes: new Map(), trees: new Map(), removed: [], realAdds: [], noprefix: false,
+    staged: [], modified: [], untracked: [], content: {}, ignored: {}, dirs: new Set(), existsThrows: new Set(), files: {}, indexes: new Map(), trees: new Map(), removed: [], realAdds: [], noprefix: false, cutPatch: false,
   }
   mock.env(on, { HOME: '/Users/u' })
   on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
@@ -347,6 +348,17 @@ describe('what the commit records', () => {
     w.content['src/a.ts'] = [`const key = "${AWS}"`]
     await started($)
     await openSkill($)
+    expect((await bash($, COMMIT)).deny).toContain('src/a.ts:1 (AWS access key)')
+  })
+
+  test('a diff the engine cut is checked as far as it goes, and the model reads that the rest was not', async ($, on) => {
+    const w = world(on)
+    w.cutPatch = true
+    w.staged = ['src/a.ts']
+    await started($)
+    await openSkill($)
+    expect((await bash($, COMMIT)).context?.[0]).toContain('The mod did not measure every added line')
+    w.content['src/a.ts'] = [`const key = "${AWS}"`]
     expect((await bash($, COMMIT)).deny).toContain('src/a.ts:1 (AWS access key)')
   })
 
