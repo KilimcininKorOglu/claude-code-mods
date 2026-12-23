@@ -1,7 +1,7 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
 import { checkFor, lockDir, type Verdict } from './checks'
-import { bareError, commitDirs, denyText, doneLines, doneLog, doneTitle, errorText, failsClosed, goneLines, goneLog, isCommit, isGuarded, isHomeRoot, isManifest, labeled, lockCandidates, logText, modeOf, newCommits, noteText, openNote, repoOf, sectionKey, sidebarLines, type Line, type Mode, type Repo, type Settled, type Stale } from './pairs'
+import { bareError, blobsOf, commitDirs, denyText, doneLines, doneLog, doneTitle, errorText, failsClosed, goneLines, goneLog, isCommit, isCommitOnly, isGuarded, isHomeRoot, isManifest, labeled, lockCandidates, logText, modeOf, newCommits, noteText, openNote, openStatus, pairKey, repoOf, sectionKey, sidebarLines, statusOf, type Line, type Mode, type Repo, type Settled, type Stale } from './pairs'
 import { touchesDependencies } from './manifest'
 
 const ENABLED_KEY = 'enabled'
@@ -197,14 +197,25 @@ async function tmpDir($: EngineInterface): Promise<string> {
 /** What a pair's package manager says of its lockfile, and which one said it. */
 type Checked = { verdict: Verdict; tool?: string }
 
+/** What git says of a pair: the status code of each file that is off HEAD, and the blob of each one HEAD holds. */
+type PairAt = { off: Map<string, string>; blobs: Map<string, string> }
+
+async function pairAt($: EngineInterface, root: string, { manifest, lock }: Stale): Promise<PairAt> {
+  // Without the optional lock git writes no index, so a git the model runs at the same moment is not disturbed.
+  const off = await git($, root, ['--no-optional-locks', 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=all', '--', manifest, lock])
+  const tree = await git($, root, ['ls-tree', '-z', 'HEAD', '--', manifest, lock])
+  if (!off.ok || !tree.ok) throw new Error('git status failed')
+  return { off: statusOf(off.out), blobs: blobsOf(tree.out) }
+}
+
 /**
- * Asks the pair's package manager whether the lockfile fits the manifest. The tool reads the working tree
- * and a finding speaks of HEAD, so it runs only while both files read as they do at HEAD: a lockfile written
- * but left out of the commit would read as in step. No check, a changed file, or a tool that did not run
- * proves nothing, and the manifest's diff decides.
+ * Asks the pair's package manager whether the lockfile fits the manifest. The tool reads the working tree and a
+ * finding speaks of HEAD, so it is asked only while both files read as they do at HEAD: a lockfile written but left
+ * out of the commit would read as in step. No check, a file off HEAD, or a tool that did not run proves nothing, and
+ * the manifest's dependencies decide.
  */
-async function lockVerdict($: EngineInterface, state: State, root: string, pair: Stale): Promise<Checked> {
-  if (!(await git($, root, ['diff', '--quiet', 'HEAD', '--', pair.manifest, pair.lock])).ok) return { verdict: 'unknown' }
+async function lockVerdict($: EngineInterface, state: State, root: string, pair: Stale, at: PairAt): Promise<Checked> {
+  if (at.off.size > 0) return { verdict: 'unknown' }
   const lockText = await treeText($, root, pair.lock)
   const check = checkFor(pair.lock, lockText)
   if (check === undefined) return { verdict: 'unknown' }
@@ -226,15 +237,57 @@ async function lockOnDisk($: EngineInterface, root: string, manifest: string): P
 }
 
 /**
- * Whether a lockfile the commits left alone no longer fits its manifest: the package manager says so, or, when it
- * proves nothing, a dependency differs from before the first of those commits.
+ * The finding of a lockfile the commits left alone that no longer fits its manifest: the package manager says so, or,
+ * when it proves nothing, a dependency differs both from before the first of those commits and from the lockfile's own
+ * last commit, so a commit that only takes a change back opens nothing.
  */
-async function isStale($: EngineInterface, state: State, root: string, { manifest, lock, since }: LeftOut): Promise<boolean> {
-  const { verdict } = await lockVerdict($, state, root, { manifest, lock })
-  if (verdict !== 'unknown') return verdict === 'behind'
-  const after = await git($, root, ['cat-file', 'blob', `HEAD:${manifest}`])
-  if (!after.ok) throw new Error(`git cat-file HEAD:${manifest} failed`)
-  return touchesDependencies(manifest, await textAt($, root, `${since}^`, manifest), after.out)
+async function staleAt($: EngineInterface, state: State, root: string, { manifest, lock, since }: LeftOut): Promise<Stale | undefined> {
+  const pair: Stale = { manifest, lock }
+  const at = await pairAt($, root, pair)
+  if (!isKept(pair, at)) return undefined
+  const { verdict } = await lockVerdict($, state, root, pair, at)
+  if (verdict === 'in-sync') return undefined
+  if (verdict === 'behind') return judgedPair(pair, at)
+  const now = await textAt($, root, 'HEAD', manifest)
+  if (!touchesDependencies(manifest, await textAt($, root, `${since}^`, manifest), now)) return undefined
+  if (!(await asksForLock($, root, pair, now))) return undefined
+  return { ...pair, lockBlob: at.blobs.get(lock), isWritten: await isWritten($, root, pair, at) }
+}
+
+/**
+ * Whether the project keeps both files: HEAD holds the manifest, and the lockfile is in HEAD or waits to be added. A
+ * lockfile git ignores is in neither, and no commit can bring it along.
+ */
+function isKept({ manifest, lock }: Stale, at: PairAt): boolean {
+  return at.blobs.has(manifest) && (at.blobs.has(lock) || at.off.has(lock))
+}
+
+/** The two blobs of a pair at HEAD as one text, to tell whether a later commit changed either. */
+const blobsKey = (pair: Stale, at: PairAt): string => `${at.blobs.get(pair.manifest)} ${at.blobs.get(pair.lock)}`
+
+/** A pair whose package manager reads HEAD's lockfile as behind, whatever an earlier measure said of it. */
+function judgedPair({ manifest, lock }: Stale, at: PairAt): Stale {
+  return { manifest, lock, lockBlob: at.blobs.get(lock), judged: blobsKey({ manifest, lock }, at) }
+}
+
+/**
+ * Whether the fix is in the working tree and only waits for a commit: the lockfile differs from HEAD, or the manifest
+ * asks for no more than it did at the commit that last wrote the lockfile.
+ */
+async function isWritten($: EngineInterface, root: string, { manifest, lock }: Stale, at: PairAt): Promise<boolean> {
+  const code = at.off.get(lock)
+  if (code !== undefined && !code.includes('D')) return true
+  return at.off.has(manifest) && !(await asksForLock($, root, { manifest, lock }, await treeText($, root, manifest)))
+}
+
+/**
+ * Whether a text of the manifest asks for other dependencies than the manifest did at the commit that last wrote the
+ * lockfile. A lockfile no commit ever wrote has nothing to compare against, so it does.
+ */
+async function asksForLock($: EngineInterface, root: string, { manifest, lock }: Stale, text: string): Promise<boolean> {
+  const base = await git($, root, ['rev-list', '-1', 'HEAD', '--', lock])
+  const commit = base.ok ? base.out.trim() : ''
+  return commit === '' || touchesDependencies(manifest, await textAt($, root, commit, manifest), text)
 }
 
 /** A file's text at a commit; empty when the commit does not hold the file or is not there, as before the first one. */
@@ -267,55 +320,75 @@ async function dropEntry($: EngineInterface, key: string): Promise<void> {
 }
 
 /**
- * Whether the manifest's dependencies read as they did at the commit that last wrote the lockfile, so the
- * change that opened the finding is gone. A lockfile no commit ever wrote has nothing to compare against.
+ * What one measure says of an open pair: it still stands, a commit brought its lockfile, or it settled without one,
+ * with the package manager that read the lockfile as in step when one did.
  */
-async function reverted($: EngineInterface, root: string, s: Stale): Promise<boolean> {
-  const at = await git($, root, ['log', '-1', '--format=%H', '--', s.lock])
-  const base = at.ok ? at.out.trim() : ''
-  if (base === '') return false
-  return !touchesDependencies(s.manifest, await textAt($, root, base, s.manifest), await treeText($, root, s.manifest))
+type Outcome = { kind: 'open'; pair: Stale } | { kind: 'updated' } | { kind: 'settled'; tool?: string }
+
+/**
+ * Measures one open pair against HEAD, because HEAD is what a push sends: a fix that is only in the working tree
+ * leaves the pair open and marks it written. A pair closes when its package manager reads it as in step; where that
+ * proves nothing, when a commit wrote the lockfile, or when the manifest asks for no more than at the lockfile's last
+ * commit. A pair whose manifest or lockfile the project no longer keeps closes too.
+ */
+async function measurePair($: EngineInterface, state: State, root: string, pair: Stale): Promise<Outcome> {
+  const at = await pairAt($, root, pair)
+  if (!isKept(pair, at)) return { kind: 'settled' }
+  const blob = at.blobs.get(pair.lock)
+  const { verdict, tool } = await lockVerdict($, state, root, pair, at)
+  if (verdict === 'behind') return { kind: 'open', pair: judgedPair(pair, at) }
+  if (blob !== undefined && blob !== pair.lockBlob) return { kind: 'updated' }
+  if (verdict === 'in-sync') return { kind: 'settled', tool }
+  return unprovenPair($, root, pair, at)
+}
+
+/** The outcome of a pair no package manager judged now; one it judged behind stands while HEAD holds the same two files. */
+async function unprovenPair($: EngineInterface, root: string, pair: Stale, at: PairAt): Promise<Outcome> {
+  const isJudged = pair.judged === blobsKey(pair, at)
+  if (!isJudged && !(await asksForLock($, root, pair, await textAt($, root, 'HEAD', pair.manifest)))) return { kind: 'settled' }
+  return { kind: 'open', pair: { ...pair, isWritten: await isWritten($, root, pair, at) } }
 }
 
 /**
- * The lockfiles of the open finding that no longer fall behind, each with the package manager that read
- * it as in step, or undefined when the manifest's dependency change was taken back. A lockfile its package
- * manager reads as behind stays open whatever the diff says.
+ * One finding after a measure: the pairs whose lockfile a commit brought along, those that settled without one, and
+ * those that still stand.
  */
-async function settled($: EngineInterface, state: State, root: string, stale: readonly Stale[]): Promise<Map<string, string | undefined>> {
-  const out = new Map<string, string | undefined>()
-  for (const s of stale) {
-    const checked = await lockVerdict($, state, root, s)
-    if (checked.verdict === 'in-sync') out.set(s.lock, checked.tool)
-    else if (checked.verdict === 'unknown' && (await reverted($, root, s))) out.set(s.lock, undefined)
+type Measured = { open: Open; updated: Stale[]; settled: Settled[]; left: Stale[] }
+
+function afterOutcomes(open: Open, outcomes: ReadonlyMap<string, Outcome>): Measured {
+  const after: Measured = { open, updated: [], settled: [], left: [] }
+  for (const s of open.stale) {
+    // A pair opened while the others were measured has no outcome yet, and stands.
+    const outcome = outcomes.get(pairKey(s)) ?? { kind: 'open', pair: s }
+    if (outcome.kind === 'open') after.left.push(outcome.pair)
+    else if (outcome.kind === 'updated') after.updated.push(s)
+    else after.settled.push({ ...s, tool: outcome.tool })
   }
-  return out
+  return after
 }
 
 /** Writes the closing of one finding: what closed each of its pairs, in place of its entry. */
-async function closeOne($: EngineInterface, state: State, open: Open, changed: ReadonlySet<string>, back: ReadonlyMap<string, string | undefined>): Promise<void> {
-  const updated = await shown($, state, open.root, open.stale.filter(s => changed.has(s.lock)))
-  const settledPairs: Settled[] = await shown($, state, open.root, open.stale.filter(s => !changed.has(s.lock)).map(s => ({ ...s, tool: back.get(s.lock) })))
+async function closeOne($: EngineInterface, state: State, { open, ...now }: Measured): Promise<void> {
+  const updated = await shown($, state, open.root, now.updated)
+  const settled = await shown($, state, open.root, now.settled)
   await dropEntry($, open.key)
-  await toPerson($, open.key, doneTitle(updated, settledPairs), doneLines(updated, settledPairs), doneLog(updated, settledPairs))
+  await toPerson($, open.key, doneTitle(updated, settled), doneLines(updated, settled), doneLog(updated, settled))
 }
 
 /**
- * Closes each open finding of one repository when nothing it named stands: the lockfile was written, or the
- * manifest no longer asks for one. Both are measured from git, never remembered, so a change that was reverted
- * closes the finding as well as a lockfile that caught up. A finding that keeps some of its pairs stays
- * open with those alone, and another repository's findings are left as they are. A mod turned off while a
- * package manager was asked closes nothing.
+ * Measures the open pairs of one repository. A finding closes when nothing it named stands, and one that keeps some of
+ * its pairs stays open with those alone. The findings are settled at once after the last measure, before any
+ * line is written, so two measures that run together close a finding once and lose none that opened meanwhile. A mod
+ * turned off while a package manager was asked closes nothing.
  */
-async function closeResolved($: EngineInterface, state: State, root: string, changed: ReadonlySet<string>, back: ReadonlyMap<string, string | undefined>): Promise<void> {
+async function measurePairs($: EngineInterface, state: State, root: string): Promise<void> {
+  const outcomes = new Map<string, Outcome>()
+  for (const pair of pairsIn(state, root)) outcomes.set(pairKey(pair), await measurePair($, state, root, pair))
   if (!state.enabled) return
-  const kept: Open[] = []
-  for (const open of state.open) {
-    const left = open.root === root ? open.stale.filter(s => !changed.has(s.lock) && !back.has(s.lock)) : open.stale
-    if (left.length > 0) kept.push({ ...open, stale: left })
-    else await closeOne($, state, open, changed, back)
-  }
-  state.open = kept
+  const measured = state.open.filter(o => o.root === root).map(o => afterOutcomes(o, outcomes))
+  const leftOf = new Map(measured.map(m => [m.open, m.left]))
+  state.open = state.open.map(o => ({ ...o, stale: leftOf.get(o) ?? o.stale })).filter(o => o.stale.length > 0)
+  for (const m of measured) if (m.left.length === 0) await closeOne($, state, m)
 }
 
 /**
@@ -340,14 +413,9 @@ async function closeGone($: EngineInterface, state: State, root: string): Promis
   }
 }
 
-/**
- * Measures one repository's findings again in that repository, from its working tree and from git. A git error
- * throws to the caller's `.catch`.
- */
+/** Measures one repository's findings again in that repository. A git error throws to the caller's `.catch`. */
 async function measure($: EngineInterface, state: State, root: string): Promise<void> {
-  if (!(await isRepo($, root))) return closeGone($, state, root)
-  const stale = pairsIn(state, root)
-  await closeResolved($, state, root, await caughtUp($, root, stale), await settled($, state, root, stale))
+  return (await isRepo($, root)) ? measurePairs($, state, root) : closeGone($, state, root)
 }
 
 /**
@@ -427,9 +495,9 @@ type LeftOut = Stale & { since: string }
 
 /**
  * The manifests whose lockfile the commits left out, read from the newest commit back: a lockfile the same commit or a
- * later one holds was brought along. `files` is every file the commits hold.
+ * later one holds was brought along.
  */
-async function leftOut($: EngineInterface, { root, commits }: Made): Promise<{ files: Set<string>; left: LeftOut[] }> {
+async function leftOut($: EngineInterface, { root, commits }: Made): Promise<LeftOut[]> {
   const files = new Set<string>()
   const left = new Map<string, LeftOut>()
   for (const commit of commits) {
@@ -440,20 +508,22 @@ async function leftOut($: EngineInterface, { root, commits }: Made): Promise<{ f
       if (lock !== undefined && !files.has(lock)) left.set(manifest, { manifest, lock, since: commit })
     }
   }
-  return { files, left: [...left.values()] }
+  return [...left.values()]
 }
 
 /** The note for the commits the command made in this repository, or undefined when every changed manifest has its lockfile along. */
 async function commitNote($: EngineInterface, state: State, made: Made): Promise<string | undefined> {
   const { root } = made
-  const { files, left } = await leftOut($, made)
-  await closeResolved($, state, root, files, await settled($, state, root, pairsIn(state, root)))
+  const left = await leftOut($, made)
+  await measurePairs($, state, root)
   const stale: Stale[] = []
-  for (const pair of left) if (await isStale($, state, root, pair)) stale.push({ manifest: pair.manifest, lock: pair.lock })
+  for (const pair of left) {
+    const found = await staleAt($, state, root, pair)
+    if (found !== undefined) stale.push(found)
+  }
   // The package manager may take a minute, and a mod turned off in it opens and says nothing.
   if (stale.length === 0 || !state.enabled) return undefined
   // A pair an earlier finding of this repository still holds stays there, so the person reads it once; the model reads this commit whole.
-  const pairKey = (s: Stale): string => `${s.manifest}\0${s.lock}`
   const held = new Set(pairsIn(state, root).map(pairKey))
   const fresh = stale.filter(s => !held.has(pairKey(s)))
   if (fresh.length > 0) {
@@ -500,16 +570,6 @@ async function afterCommit($: EngineInterface, state: State, before: Before, r: 
   return notes.length === 0 ? r : { ...r, context: [...(r.context ?? []), ...notes] }
 }
 
-/** The lockfiles of the open finding that the working tree has changed since the commit that left them out. */
-async function caughtUp($: EngineInterface, root: string, stale: readonly Stale[]): Promise<Set<string>> {
-  const changed = new Set<string>()
-  for (const s of stale) {
-    const status = await git($, root, ['status', '--porcelain', '--', s.lock])
-    if (status.ok && status.out.trim() !== '') changed.add(s.lock)
-  }
-  return changed
-}
-
 /**
  * Measures every open finding outside a commit and owes the model a note while one still stands. A git error
  * throws to the turn end's `.catch` only after the note is owed, so what the other repositories still hold, and
@@ -529,15 +589,18 @@ async function recheckNow($: EngineInterface, state: State): Promise<void> {
 /**
  * The gate: in deny mode a commit, push or merge waits while a lockfile is still behind its manifest.
  * Every finding is measured again first, in the repository it came from, so a lockfile the model updated
- * opens the gate itself, and a command run from another directory waits all the same. Every command waits
- * alike: which files a commit holds is read from a command the shell runs (`git add x && git commit`), which
- * the index before the command does not show. A measure that fails throws to the hook's `.catch`, which
- * stops the command, because a gate that cannot measure does not open.
+ * opens the gate itself, and a command run from another directory waits all the same. A fix that is in the working
+ * tree needs a commit to reach HEAD, so it stops a push or a merge and no commit; which files that commit holds is
+ * read from a command the shell runs (`git add x && git commit`), which the index before the command does not show. A
+ * measure that fails throws to the hook's `.catch`, which stops the command, because a gate that cannot measure does
+ * not open.
  */
 async function gate($: EngineInterface, state: State, command: string): Promise<{ deny: string } | undefined> {
   if (!failsClosed(state.enabled, state.mode, pairsOf(state).length) || !isGuarded(command)) return undefined
   await measureAll($, state)
-  return !state.enabled || state.open.length === 0 ? undefined : { deny: denyText(await shownAll($, state)) }
+  if (!state.enabled) return undefined
+  const holding = (await shownAll($, state)).filter(s => s.isWritten !== true || !isCommitOnly(command))
+  return holding.length === 0 ? undefined : { deny: denyText(holding) }
 }
 
 /**
@@ -579,7 +642,7 @@ async function setMode($: EngineInterface, state: State, arg: string): Promise<s
   await $.store.set(MODE_KEY, mode)
   state.mode = mode
   return mode === 'deny'
-    ? 'mode deny: git commit, push and merge stop while a lockfile is behind its manifest'
+    ? 'mode deny: git commit, push and merge stop while a lockfile is behind its manifest, and a commit runs again once the lockfile is written'
     : 'mode note: nothing is stopped, the finding reaches the model as a note'
 }
 
@@ -605,9 +668,7 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
   }
   if (word !== '') return USAGE
   await readSettings($, state)
-  const stale = await shownAll($, state)
-  const open = stale.length === 0 ? 'no lockfile is open' : `${stale.map(s => s.lock).join(' · ')} still behind`
-  return `${state.enabled ? 'on' : 'off'} · mode ${state.mode} · ${open}`
+  return `${state.enabled ? 'on' : 'off'} · mode ${state.mode} · ${openStatus(await shownAll($, state))}`
 }
 
 export const register: Register = on => {

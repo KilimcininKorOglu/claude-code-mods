@@ -48,9 +48,10 @@ const MANIFEST = '{\n  "dependencies": {\n    "left-pad": "^1.3.0"\n  }\n}\n'
 
 /**
  * One repository: `head` moves to `next` when a commit runs in it; `names` is the commit's name-status;
- * `lockDirty` says the working tree changed its lockfile.
+ * `lockDirty` says the working tree changed its lockfile. `blobs` are the files HEAD holds in another form than at
+ * the start, each by the commit that wrote it, and an empty one is a file HEAD does not hold.
  */
-type RepoState = { head: string; next: string; names: string; lockDirty: boolean; showFails?: boolean; topFails?: boolean; quoted?: string }
+type RepoState = { head: string; next: string; names: string; lockDirty: boolean; blobs: Map<string, string>; showFails?: boolean; topFails?: boolean; quoted?: string }
 
 /**
  * The repository at ROOT is the world itself, and `lib` the one at LIB. `files` are the files on disk and `dirs`
@@ -63,8 +64,11 @@ type World = RepoState & {
   commitFails: boolean; showFails: boolean; notRepo: boolean; staged: string[]
   /** The commit that last wrote the lockfile, and the manifest's diff against it. */
   lockCommit: string; sinceLock: string
-  /** What every package manager answers, or `throws` for one that cannot start; `treeMoved` puts the pair's files off HEAD. */
-  tool: Ran | 'throws'; treeMoved: boolean
+  /**
+   * What every package manager answers, or `throws` for one that cannot start; `treeMoved` puts the manifest off HEAD,
+   * and `onDisk` is its text there when it does not read as HEAD's.
+   */
+  tool: Ran | 'throws'; treeMoved: boolean; onDisk?: string
   /** What happens while a package manager runs. */
   duringTool?: () => Promise<unknown>
   /** What happens while a Bash command runs; one that ends in `&& false` commits and then fails. */
@@ -156,9 +160,24 @@ function gitShow(w: World, r: RepoState, cmd: string): Ran | undefined {
 }
 
 /** Whether the pair's files are off HEAD, or the manifest's diff since the lockfile's commit. */
-function gitDiff(w: World, cmd: string): Ran | undefined {
-  if (cmd.startsWith('git diff --quiet HEAD -- ')) return { ...ok(''), exitCode: w.treeMoved ? 1 : 0 }
+function gitDiff(w: World, r: RepoState, cmd: string): Ran | undefined {
+  if (cmd.startsWith('git diff --quiet HEAD -- ')) return { ...ok(''), exitCode: w.treeMoved || r.lockDirty ? 1 : 0 }
   return cmd.startsWith('git diff --unified=20 ') ? ok(w.sinceLock) : undefined
+}
+
+/** One file of the pair as `git status --porcelain -z` lists it: nothing for a file that reads as HEAD's, or an ignored one. */
+function statusEntry(w: World, r: RepoState, path: string): string {
+  const isOff = /\.(?:json|toml)$/.test(path) && !path.endsWith('-lock.json') ? w.treeMoved : r.lockDirty
+  if (!isOff) return ''
+  return `${r.blobs.get(path) === '' ? '??' : ' M'} ${path}\0`
+}
+
+/** What git says of a pair: its files off HEAD, the blob of each one HEAD holds, and the commit that last wrote the lockfile. */
+function gitPair(w: World, r: RepoState, cmd: string): Ran | undefined {
+  const paths = cmd.slice(cmd.indexOf(' -- ') + 4).split(' ')
+  if (cmd.startsWith('git --no-optional-locks status --porcelain -z --no-renames --untracked-files=all -- ')) return ok(paths.map(p => statusEntry(w, r, p)).join(''))
+  if (cmd.startsWith('git ls-tree -z HEAD -- ')) return ok(paths.filter(p => r.blobs.get(p) !== '').map(p => `100644 blob ${r.blobs.get(p) ?? 'start'}\t${p}\0`).join(''))
+  return cmd.startsWith('git rev-list -1 HEAD -- ') ? ok(`${w.lockCommit}\n`) : undefined
 }
 
 /**
@@ -201,13 +220,13 @@ function gitIn(w: World, cmd: string, cwd: string): Ran | undefined {
   if (cmd === 'git rev-parse --show-toplevel') return topAnswer(w, r, cwd)
   if (cmd.startsWith('git status --porcelain -- ')) return ok(r.lockDirty ? ' M package-lock.json\n' : '')
   if (cmd.startsWith('git log -1 --format=%H -- ')) return ok(w.lockCommit === '' ? '' : `${w.lockCommit}\n`)
-  return gitLog(w, r, cmd) ?? gitDiff(w, cmd) ?? gitBlob(w, r, cmd) ?? gitShow(w, r, cmd)
+  return gitLog(w, r, cmd) ?? gitPair(w, r, cmd) ?? gitDiff(w, r, cmd) ?? gitBlob(w, r, cmd) ?? gitShow(w, r, cmd)
 }
 
 function world(on: On): World {
   const w: World = {
-    head: 'aaa', next: 'bbb', names: 'M\tpackage.json\n', lib: { head: 'lll', next: 'mmm', names: 'M\tpackage.json\n', lockDirty: false },
-    cwd: ROOT, start: ROOT, dirs: new Set([ROOT, `${ROOT}/.git`, `${ROOT}/src`, LIB, `${LIB}/.git`]), files: new Set([`${ROOT}/package-lock.json`]),
+    head: 'aaa', next: 'bbb', names: 'M\tpackage.json\n', lib: { head: 'lll', next: 'mmm', names: 'M\tpackage.json\n', lockDirty: false, blobs: new Map() },
+    blobs: new Map(), cwd: ROOT, start: ROOT, dirs: new Set([ROOT, `${ROOT}/.git`, `${ROOT}/src`, LIB, `${LIB}/.git`]), files: new Set([`${ROOT}/package-lock.json`]),
     argv: [], logs: [], commitFails: false, showFails: false, notRepo: false, lockDirty: false, staged: ['package.json'],
     lockCommit: 'a1b2c3', sinceLock: DEP_DIFF,
     // A failure no check reads, so the manifest's diff decides unless a test says otherwise.
@@ -235,7 +254,7 @@ function world(on: On): World {
   on('session.cwd', () => ({ value: w.cwd }))
   on('session.root', () => ({ value: w.start }))
   on('fs.exists', (_, e) => ({ value: w.files.has(e.path) || w.dirs.has(e.path) }))
-  on('fs.read', (_, e) => ({ value: e.path.endsWith('Cargo.toml') ? CARGO : MANIFEST }))
+  on('fs.read', (_, e) => ({ value: w.onDisk ?? (e.path.endsWith('Cargo.toml') ? CARGO : MANIFEST) }))
   on('process.run', async (_, e) => {
     const cmd = e.argv.join(' ')
     const cwd = e.init?.cwd ?? w.cwd
@@ -263,8 +282,18 @@ function moveHeads(w: World, command: string): void {
   for (const dir of w.makes ?? []) w.dirs.add(dir)
   // A commit moves the HEAD of each repository the test names, else of the one the command names or the session's own.
   const roots = w.commits ?? [command.includes(LIB) ? LIB : w.cwd]
-  if (command.includes('commit')) for (const root of roots) repoIn(w, root).head = repoIn(w, root).next
+  if (command.includes('commit')) for (const root of roots) commitIn(repoIn(w, root))
   w.committed = true
+}
+
+/** A commit: HEAD moves and holds the files it names as it wrote them, and a lockfile among them is off HEAD no more. */
+function commitIn(r: RepoState): void {
+  r.head = r.next
+  for (const line of r.names.split('\n').filter(l => l !== '')) {
+    const [code, path = ''] = line.split('\t')
+    r.blobs.set(path, code === 'D' ? '' : r.head)
+    if (path.endsWith('package-lock.json')) r.lockDirty = false
+  }
 }
 
 const NOTE = "lockfile-sync: this commit changes package.json but not package-lock.json. Run the package manager's install so the lockfile matches, and commit it."
@@ -284,10 +313,13 @@ describe('lockfile-sync', () => {
       `git -C ${ROOT} rev-parse --show-toplevel --verify -q HEAD`,
       'git --literal-pathspecs reflog -n 100 --format=%H %gs',
       'git --literal-pathspecs show --root --no-renames --diff-filter=d --format= --name-only -z bbb',
-      'git --literal-pathspecs diff --quiet HEAD -- package.json package-lock.json',
+      'git --literal-pathspecs --no-optional-locks status --porcelain -z --no-renames --untracked-files=all -- package.json package-lock.json',
+      'git --literal-pathspecs ls-tree -z HEAD -- package.json package-lock.json',
       'npm ci --dry-run --ignore-scripts',
       'git --literal-pathspecs cat-file blob HEAD:package.json',
       'git --literal-pathspecs cat-file blob bbb^:package.json',
+      'git --literal-pathspecs rev-list -1 HEAD -- package-lock.json',
+      'git --literal-pathspecs cat-file blob a1b2c3:package.json',
     ])
     expect(w.logs).toEqual(['this commit changes package.json but not package-lock.json'])
   })
@@ -462,19 +494,34 @@ describe('lockfile-sync', () => {
     expect(w.logs).toEqual([])
   })
 
-  test('in deny mode a push stops while the lockfile is behind, and runs once the working tree has it', async ($, on) => {
+  // The person's decision: a commit is what brings a written lockfile along, so it runs, and a push or a merge waits
+  // until HEAD holds the lockfile, because a push sends HEAD.
+  test('in deny mode a push stops until a commit holds the lockfile, and a commit runs once the lockfile is written', async ($, on) => {
     const w = world(on)
     await $.tool.call({ tool: 'Bash', command: 'git commit -m bump' })
-    expect((await $.command.run(run('mode deny'))).text).toBe('mode deny: git commit, push and merge stop while a lockfile is behind its manifest')
+    expect((await $.command.run(run('mode deny'))).text).toMatch(/^mode deny: git commit, push and merge stop while a lockfile is behind its manifest/)
     const denied = await $.tool.call({ tool: 'Bash', command: 'git push' })
     expect(denied.deny).toContain('stopped: 1 lockfile(s) are behind their manifest: package-lock.json behind package.json')
     expect(denied.result).toBe(undefined)
     expect((await $.tool.call({ tool: 'Bash', command: 'git status' })).result).toBe('ok')
     expect((await $.command.run(run(''))).text).toBe('on · mode deny · package-lock.json still behind')
-    // The package manager wrote the lockfile: the gate reads the working tree and opens.
+    expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m more' })).deny).toContain('package-lock.json behind package.json')
+    // The package manager wrote the lockfile, and no commit holds it yet.
     w.lockDirty = true
-    expect((await $.tool.call({ tool: 'Bash', command: 'git merge main' })).result).toBe('ok')
+    for (const command of ['git push', 'git merge main', 'git commit -am lock && git push', 'git commit -m "x"; bash -c "git push"']) {
+      expect((await $.tool.call({ tool: 'Bash', command })).deny, command).toBe('stopped: The fix for 1 lockfile(s) is in the working tree but in no commit: package-lock.json behind package.json. Commit it in a command of its own. Then run the command again; there is no way around this gate.')
+    }
+    expect(w.head).toBe('bbb')
+    expect((await $.command.run(run(''))).text).toBe('on · mode deny · package-lock.json written, not committed')
+    // A lockfile put back as HEAD holds it is behind again, and a commit stops again.
+    w.lockDirty = false
+    expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m more' })).deny).toContain('1 lockfile(s) are behind their manifest')
+    w.lockDirty = true
+    w.names = 'M\tpackage-lock.json\n'
+    w.next = 'ccc'
+    expect((await $.tool.call({ tool: 'Bash', command: 'git add package-lock.json && git commit -m lock' })).result).toBe('ok')
     expect(w.logs.at(-1)).toBe('a later change brought the lockfiles along: package-lock.json')
+    expect((await $.tool.call({ tool: 'Bash', command: 'git push' })).result).toBe('ok')
     expect((await $.command.run(run('mode x'))).text).toBe('mode expects note or deny')
   })
 
@@ -586,7 +633,7 @@ describe('lockfile-sync', () => {
     expect(w.logs.slice(1)).toEqual(['the prompt step failed, no implementation for store.get'])
     w.storeFails = undefined
     await prompt('free')
-    expect(notes[1]).toEqual(["lockfile-sync: 1 lockfile(s) are still behind their manifest: package-lock.json behind package.json. Run the package manager's install so the lockfile is written, or take the dependency change back."])
+    expect(notes[1]).toEqual(["lockfile-sync: 1 lockfile(s) are still behind their manifest: package-lock.json behind package.json. Run the package manager's install so the lockfile is written and commit it, or take the dependency change back."])
   })
 
   // A failure beneath the mod is the caller's to see; the mod adds no line of its own to it.
@@ -630,7 +677,7 @@ describe('lockfile-sync', () => {
     await expect(prompt('lost')).rejects.toThrow(/^no implementation for prompt\.submit/)
     beneath = false
     await prompt('again')
-    expect(notes).toEqual([["lockfile-sync: 1 lockfile(s) are still behind their manifest: package-lock.json behind package.json. Run the package manager's install so the lockfile is written, or take the dependency change back."]])
+    expect(notes).toEqual([["lockfile-sync: 1 lockfile(s) are still behind their manifest: package-lock.json behind package.json. Run the package manager's install so the lockfile is written and commit it, or take the dependency change back."]])
     await prompt('after')
     expect(notes.at(-1)).toEqual([])
     expect(w.logs).toHaveLength(1)
@@ -683,7 +730,7 @@ describe('lockfile-sync', () => {
     await prompt('next')
     await prompt('again')
     expect(notes).toEqual([
-      ["lockfile-sync: 1 lockfile(s) are still behind their manifest: package-lock.json behind package.json. Run the package manager's install so the lockfile is written, or take the dependency change back."],
+      ["lockfile-sync: 1 lockfile(s) are still behind their manifest: package-lock.json behind package.json. Run the package manager's install so the lockfile is written and commit it, or take the dependency change back."],
       [],
     ])
   })
@@ -838,13 +885,21 @@ describe('lockfile-sync', () => {
     const deny = (await $.tool.call({ tool: 'Bash', command: 'git push' })).deny ?? ''
     expect(deny).toContain('2 lockfile(s)')
     expect(deny).toContain(`${LIB}/package-lock.json behind ${LIB}/package.json`)
-    // The session's own repository wrote its lockfile: its finding closes, and the other one still stops the push.
+    // The session's own repository wrote its lockfile: the deny tells the two apart.
     w.lockDirty = true
-    expect((await $.tool.call({ tool: 'Bash', command: 'git push' })).deny).toBe(`stopped: 1 lockfile(s) are behind their manifest: ${LIB}/package-lock.json behind ${LIB}/package.json. Install the dependencies so the lockfile is written, then run the command again; there is no way around this gate.`)
-    expect(bar.cleared).toEqual([first])
-    expect((await $.command.run(run(''))).text).toBe(`on · mode deny · ${LIB}/package-lock.json still behind`)
-    // The other repository wrote its lockfile: its closing names its files by full path, and the gate opens.
+    expect((await $.tool.call({ tool: 'Bash', command: 'git push' })).deny).toBe(`stopped: 1 lockfile(s) are behind their manifest: ${LIB}/package-lock.json behind ${LIB}/package.json. Install the dependencies so the lockfile is written, and commit it. The fix for 1 lockfile(s) is in the working tree but in no commit: package-lock.json behind package.json. Commit it in a command of its own. Then run the command again; there is no way around this gate.`)
+    // The other one wrote its lockfile too, and the session's own commits first: its finding closes alone.
     w.lib.lockDirty = true
+    w.names = 'M\tpackage-lock.json\n'
+    w.next = 'ccc'
+    expect((await $.tool.call({ tool: 'Bash', command: 'git commit -am lock' })).result).toBe('ok')
+    expect(bar.cleared).toEqual([first])
+    expect((await $.tool.call({ tool: 'Bash', command: 'git push' })).deny).toContain(`${LIB}/package-lock.json behind ${LIB}/package.json`)
+    expect((await $.command.run(run(''))).text).toBe(`on · mode deny · ${LIB}/package-lock.json written, not committed`)
+    // The other repository commits its lockfile: its closing names its files by full path, and the gate opens.
+    w.lib.names = 'M\tpackage-lock.json\n'
+    w.lib.next = 'nnn'
+    await $.tool.call({ tool: 'Bash', command: `git -C ${LIB} commit -am lock` })
     expect((await $.tool.call({ tool: 'Bash', command: 'git push' })).result).toBe('ok')
     expect(bar.sections.at(-1)).toEqual({ key: second, title: 'lockfiles updated', lines: [`${LIB}/package-lock.json now matches ${LIB}/package.json`] })
     expect(bar.cleared).toEqual([first, second])
@@ -978,7 +1033,7 @@ describe('lockfile-sync', () => {
     w.commits = [ROOT, LIB]
     await $.tool.call({ tool: 'Bash', command: `git commit -m a && cd ${LIB} && git commit -m b` })
     w.topFails = true
-    w.lib.lockDirty = true
+    w.lib.blobs.set('package-lock.json', 'nnn')
     await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
     expect(w.logs).toContain(`a later change brought the lockfiles along: ${LIB}/package-lock.json`)
     expect(w.logs.filter(l => l.startsWith('the turn end step failed'))).toHaveLength(1)
@@ -1093,16 +1148,22 @@ describe('lockfile-sync', () => {
     expect(notes[0]).toEqual([])
     await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
     await prompt('second')
-    expect(notes[1]?.[0]).toBe("lockfile-sync: 1 lockfile(s) are still behind their manifest: package-lock.json behind package.json. Run the package manager's install so the lockfile is written, or take the dependency change back.")
+    expect(notes[1]?.[0]).toBe("lockfile-sync: 1 lockfile(s) are still behind their manifest: package-lock.json behind package.json. Run the package manager's install so the lockfile is written and commit it, or take the dependency change back.")
     // One note per turn: the next prompt without a turn in between carries none.
     await prompt('third')
     expect(notes[2]).toEqual([])
-    // The package manager wrote the lockfile: the turn's end closes the finding and owes no note.
+    // The package manager wrote the lockfile and no commit holds it: the note says what is left to do.
     w.lockDirty = true
     await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't2', reason: 'answer' })
-    expect(w.logs.at(-1)).toBe('a later change brought the lockfiles along: package-lock.json')
     await prompt('fourth')
-    expect(notes[3]).toEqual([])
+    expect(notes[3]).toEqual(['lockfile-sync: The fix for 1 lockfile(s) is in the working tree but in no commit: package-lock.json behind package.json. Commit it.'])
+    // A commit made outside the session holds it: the turn's end closes the finding and owes no note.
+    w.lockDirty = false
+    w.blobs.set('package-lock.json', 'ccc')
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't3', reason: 'answer' })
+    expect(w.logs.at(-1)).toBe('a later change brought the lockfiles along: package-lock.json')
+    await prompt('fifth')
+    expect(notes[4]).toEqual([])
   })
 
   test('the package manager decides over the diff: in step opens nothing, behind opens the finding', async ($, on) => {
@@ -1145,6 +1206,54 @@ describe('lockfile-sync', () => {
     w.tool = { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 1, stdout: '', stderr: 'npm error `npm ci` can only install packages when your package.json and package-lock.json are in sync.' }
     await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
     expect((await $.command.run(run(''))).text).toBe('on · mode note · package-lock.json still behind')
+    // The install wrote the lockfile, so npm is not asked: what it said of the two files HEAD still holds stands.
+    w.lockDirty = true
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't2', reason: 'answer' })
+    expect((await $.command.run(run(''))).text).toBe('on · mode note · package-lock.json written, not committed')
+    // A commit brings a lockfile npm still reads as behind: the finding stands.
+    w.names = 'M\tpackage-lock.json\n'
+    w.next = 'ccc'
+    await $.tool.call({ tool: 'Bash', command: 'git commit -am lock' })
+    expect((await $.command.run(run(''))).text).toBe('on · mode note · package-lock.json still behind')
+  })
+
+  // The dependency change is taken back in the working tree alone: HEAD still asks for a lockfile, and a push sends HEAD.
+  test('a dependency change taken back only in the working tree waits for its commit like a written lockfile', async ($, on) => {
+    const w = world(on)
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m bump' })
+    await $.command.run(run('mode deny'))
+    w.treeMoved = true
+    w.onDisk = MANIFEST.replace('1.3.0', '1.0.0')
+    expect((await $.tool.call({ tool: 'Bash', command: 'git push' })).deny).toContain('The fix for 1 lockfile(s) is in the working tree but in no commit')
+    w.next = 'ccc'
+    expect((await $.tool.call({ tool: 'Bash', command: 'git commit -am revert' })).result).toBe('ok')
+  })
+
+  // The lockfile at HEAD already fits the manifest the commit goes back to, so CI installs from it.
+  test('a commit that takes a dependency back to what the lockfile was written for opens nothing', async ($, on) => {
+    const w = world(on)
+    w.sinceLock = ''
+    expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m revert' })).context).toBe(undefined)
+    expect(w.logs).toEqual([])
+  })
+
+  // No commit can bring a lockfile git ignores, so a finding for it would never close.
+  test('a lockfile git ignores opens nothing', async ($, on) => {
+    const w = world(on)
+    w.blobs.set('package-lock.json', '')
+    expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m bump' })).context).toBe(undefined)
+    expect(w.logs).toEqual([])
+  })
+
+  // A turn's end and a Bash call of a background agent may measure at the same time.
+  test('two measures that run together close a finding once', async ($, on) => {
+    const w = world(on)
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m bump' })
+    w.blobs.set('package-lock.json', 'ccc')
+    const end = (turnId: string) => $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId, reason: 'answer' })
+    await Promise.all([end('t1'), end('t2')])
+    expect(w.logs.filter(l => l.startsWith('a later change brought'))).toHaveLength(1)
   })
 
   // Rule 1: a package manager may run for a minute, and the person may turn the mod off in it.

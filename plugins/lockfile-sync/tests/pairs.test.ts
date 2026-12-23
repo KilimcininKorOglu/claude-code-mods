@@ -1,6 +1,6 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 
-import { commitDirs, denyText, isCommit, isGuarded, isManifest, lockCandidates, modeOf, newCommits, noteText, repoOf, sectionKey, type Stale } from '../hooks/pairs'
+import { commitDirs, denyText, isCommit, isCommitOnly, isGuarded, isManifest, lockCandidates, modeOf, newCommits, noteText, repoOf, sectionKey, type Stale } from '../hooks/pairs'
 import { touchesDependencies } from '../hooks/manifest'
 
 tier('user')
@@ -270,8 +270,21 @@ describe('pairs', () => {
     expect(modeOf('note')).toBe('note')
     expect(modeOf('')).toBe(undefined)
     expect(denyText([{ manifest: 'package.json', lock: 'package-lock.json' }])).toBe(
-      'stopped: 1 lockfile(s) are behind their manifest: package-lock.json behind package.json. Install the dependencies so the lockfile is written, then run the command again; there is no way around this gate.',
+      'stopped: 1 lockfile(s) are behind their manifest: package-lock.json behind package.json. Install the dependencies so the lockfile is written, and commit it. Then run the command again; there is no way around this gate.',
     )
+  })
+
+  // A push or a merge any reading of the text finds sends HEAD, so the command is no commit alone.
+  test('a command that commits alone is told from one that also pushes or merges', () => {
+    for (const command of ['git add a && git commit -m x', 'bash -c "git commit -m x"', 'git -C sub commit -m x', 'git "commit" -m x', 'git commit -m "push the button"']) {
+      expect(isCommitOnly(command), command).toBe(true)
+    }
+    for (const command of [
+      'git commit -m x && git push', 'git commit -m x; git -c a=b push', 'git commit -m x && bash -c "git push"', 'git commit -m x && g"i"t push',
+      'git commit -m x && `git merge main`', 'git push', 'git merge main', 'git status',
+    ]) {
+      expect(isCommitOnly(command), command).toBe(false)
+    }
   })
 
   test('takes git wherever it is not the tail of a longer name: after a quote, a backquote or a backslash', () => {
