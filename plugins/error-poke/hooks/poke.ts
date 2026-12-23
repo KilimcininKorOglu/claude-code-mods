@@ -108,9 +108,10 @@ export const RESET_MARGIN_MS = 300_000
 /**
  * Whether the turn died on a usage limit, and until when the continue prompt waits: the reset of the limit
  * Claude Code's own text names, because another full one, such as one model's weekly limit, may not stop
- * this session, or else of a limit at 100% or more (the latest, when several are full). A retry before the
- * reset only fails again, so the backoff's prompts would all be spent on it. Undefined for any other error
- * and for a limit whose reset is not in the future.
+ * this session, and when it names none, of a limit at 100% or more (the latest, when several are full). A
+ * retry before the reset only fails again, so the backoff's prompts would all be spent on it. Undefined for
+ * any other error, for a limit whose reset is not in the future, and for a named limit the session holds no
+ * reading of: another limit's reset says nothing of it.
  */
 export function limitWait(limits: readonly UsageLimit[], lastText: string, now: number): LimitWait | undefined {
   const future = limits.flatMap(l => {
@@ -119,7 +120,7 @@ export function limitWait(limits: readonly UsageLimit[], lastText: string, now: 
   })
   const kind = NAMED_LIMITS.find(([, text]) => text.test(lastText))?.[0]
   const full = future.filter(x => x.limit.percentUsed >= 100).sort((a, b) => b.at - a.at)
-  const holds = future.find(x => x.limit.kind === kind) ?? full[0]
+  const holds = kind === undefined ? full[0] : future.find(x => x.limit.kind === kind)
   return holds === undefined ? undefined : { kind: holds.limit.kind, until: holds.at + RESET_MARGIN_MS }
 }
 

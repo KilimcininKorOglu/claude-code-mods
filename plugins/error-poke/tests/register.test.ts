@@ -108,6 +108,11 @@ describe('usage limits', () => {
     expect(limitWait(limits, "You've hit your 5-hour limit · resets 6:00pm (Europe/Istanbul)", NOW)).toEqual({ kind: 'five_hour', until: Date.parse(at(3)) + RESET_MARGIN_MS })
   })
 
+  test('a named limit the session has no reading of takes the usual wait, not another full limit\'s days', () => {
+    const limits = [{ kind: 'seven_day:Fable', percentUsed: 100, resetsAt: at(96) }]
+    expect(limitWait(limits, "You've hit your 5-hour limit · resets 6:00pm (Europe/Istanbul)", NOW)).toBe(undefined)
+  })
+
   test("Claude Code's own limit text waits for the limit it names when none reads 100%", () => {
     const week = { kind: 'seven_day', percentUsed: 60, resetsAt: at(30) }
     const limits = [{ kind: 'five_hour', percentUsed: 40, resetsAt: at(2) }, week]
