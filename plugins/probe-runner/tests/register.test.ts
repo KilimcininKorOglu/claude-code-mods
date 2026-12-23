@@ -10,8 +10,8 @@ const run = (args: string): CommandRunInput => ({
 })
 
 /**
- * `argv` holds each process the mod ran; `exists` the manifests on disk; `tools` the declared tools;
- * `prompts` each prompt that entered, `prompt <text>` when sent as the person's own words, `plain <text>`
+ * `argv` holds each probe the mod ran; `exists` the manifests on disk; `tools` the declared tools;
+ * `prompts` each prompt that entered, `person <text>` when sent as the person's own words, `plugin <text>`
  * with the plugin frame; `drop` makes the engine drop every prompt with that reason; `cut` fails the probe
  * the way the engine does at its time limit.
  */
@@ -44,7 +44,7 @@ function world(on: On): World {
     if (w.drop !== undefined) return { drop: w.drop }
     const origin = e.origin as { kind?: string; name?: string; asUser?: boolean } | undefined
     const asUser = origin?.kind === 'plugin' && origin.name === 'probe-runner' && origin.asUser === true
-    w.prompts.push(`${asUser ? 'prompt' : 'plain'} ${e.text}`)
+    w.prompts.push(`${asUser ? 'person' : 'plugin'} ${e.text}`)
     return { text: e.text }
   })
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
@@ -103,13 +103,13 @@ describe('probe-runner', () => {
     expect((await $.command.run(run('nope'))).text).toBe(USAGE)
   })
 
-  test('the command runs the probe in the background, and its report reaches the model as the person\'s own words', async ($, on) => {
+  test('the command runs the probe in the background, and its report reaches the model as the plugin\'s message', async ($, on) => {
     const w = world(on)
     await $.session.start(start)
     await $.command.run(run('pin-note /pin-note on'))
     await w.clock.settle()
     expect(w.argv[0]?.slice(2)).toEqual(['--model=sonnet', '--plugin-dir=/tree/plugins/pin-note', '--step=/pin-note on'])
-    expect(w.prompts).toEqual(['prompt # probe report'])
+    expect(w.prompts).toEqual(['plugin # probe report'])
   })
 
   test('a report the engine drops is logged', async ($, on) => {

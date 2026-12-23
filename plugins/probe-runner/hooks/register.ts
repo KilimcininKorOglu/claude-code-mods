@@ -41,14 +41,14 @@ async function runProbe($: EngineInterface, probe: Probe): Promise<string> {
 }
 
 /**
- * The person's probe runs in the background; its report reaches the model as the person's own words
- * (`asUser`), without the plugin frame. A dropped or failed submit is logged.
+ * The person's probe runs in the background. Its report goes to the model as this plugin's message, not as the
+ * person's words, because it quotes what another model said.
  */
 function runInBackground($: EngineInterface, probe: Probe): void {
   $.clock.after(0, async () => {
     const report = await runProbe($, probe)
     try {
-      const res = await $.prompt.submit({ text: report, asUser: true })
+      const res = await $.prompt.submit({ text: report })
       if (res.drop !== undefined) $.ui.log(`the report was dropped: ${res.drop}`)
     } catch (err) {
       $.ui.log(`the report was not sent: ${messageOf(err)}`)
