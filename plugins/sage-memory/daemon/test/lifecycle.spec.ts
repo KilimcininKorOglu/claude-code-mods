@@ -184,6 +184,15 @@ describe('forget and clear', () => {
     w.close()
   })
 
+  test('forget finds a rule by the files or the tools its anchor names', async () => {
+    const w = world()
+    const glob = await w.remember({ text: DEPLOYS, anchors: [{ type: 'glob', pattern: '**/*.proto' }] })
+    const trigger = await w.remember({ text: POOL, anchors: [{ type: 'trigger', on: 'tool', tools: 'NotebookEdit' }] })
+    assert.deepEqual((await w.run(op => forget(op, { query: '*.proto', scope: 'project', force: true }))).removed, [glob.memory.id])
+    assert.deepEqual((await w.run(op => forget(op, { query: 'notebookedit', scope: 'project', force: true }))).removed, [trigger.memory.id])
+    w.close()
+  })
+
   test("forget in the session scope reaches the caller's own session memories alone", async () => {
     const w = world()
     const mine = await w.remember({ text: DEPLOYS, scope: 'session', ownerSessionId: 's1' })

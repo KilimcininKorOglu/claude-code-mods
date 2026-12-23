@@ -59,7 +59,7 @@ const MIN_FORGET_CHARS = 3
 
 /** Whether a lowercased query is part of a memory's id, text, tags or anchor strings. */
 export function matchesForget(memory: Memory, query: string): boolean {
-  const anchorStrings = memory.anchors.flatMap(anchor => [anchor.path, anchor.symbol, anchor.command, anchor.role])
+  const anchorStrings = memory.anchors.flatMap(anchor => [anchor.path, anchor.symbol, anchor.command, anchor.role, anchor.pattern, anchor.tools])
   const searchable = [memory.id, memory.text, ...memory.tags, ...anchorStrings].filter(value => value !== undefined)
   return searchable.join(' ').toLowerCase().includes(query)
 }
