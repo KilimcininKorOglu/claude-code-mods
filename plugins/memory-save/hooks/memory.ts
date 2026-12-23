@@ -586,11 +586,16 @@ function tally(ops: Op[], created: boolean, skipped: string[], refused: string[]
   return { added: count('add'), removed: count('remove'), replaced: count('replace'), created, skipped, refused, retired }
 }
 
+/** Whether a line names `file` itself, not another file whose name ends with it (`api-history.md`). */
+function namesFile(line: string, file: string): boolean {
+  return line.split(/[^A-Za-z0-9._-]+/).some(word => word.replace(/\.+$/, '') === file)
+}
+
 /** Lists every topic file the reply writes under '## Topic Files' when the file does not name it yet. */
 function pointTopics(lines: string[], topics: TopicAppend[], newBullets: string[], refused: string[]): void {
   for (const { file } of topics) {
     const start = lines.findIndex(l => isHeading(l, 'Topic Files'))
-    const listed = start !== -1 && lines.slice(start, sectionEnd(lines, start)).some(l => l.includes(file))
+    const listed = start !== -1 && lines.slice(start, sectionEnd(lines, start)).some(l => namesFile(l, file))
     if (listed) continue
     const error = addTo(lines, 'Topic Files', `- \`${file}\`.`)
     if (error === undefined) newBullets.push(`- \`${file}\`.`)

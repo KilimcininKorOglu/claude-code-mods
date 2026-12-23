@@ -353,6 +353,19 @@ describe('apply', () => {
     expect(again.text.split('history.md')).toHaveLength(2)
   })
 
+  test('lists a topic file beside another one whose name ends the same, and knows its own name in a sentence', async () => {
+    const topics = [{ file: 'history.md', append: '- a' }]
+    const listed = (entry: string): string => FILE.replace(/- None yet\.\n$/, `${entry}\n`)
+    const beside = apply('demo', listed('- `api-history.md`.'), reply({ topics }))
+    if (!beside.ok || !beside.changed) throw new Error('expected a change')
+    expect(beside.text).toContain('- `api-history.md`.\n- `history.md`.\n')
+    for (const entry of ['- Old fixes are in history.md.', '- [History](./history.md): old fixes.', '- **history.md**: old fixes.']) {
+      const r = apply('demo', listed(entry), reply({ topics }))
+      if (!r.ok || !r.changed) throw new Error('expected a change')
+      expect(r.text, entry).toBe(listed(entry))
+    }
+  })
+
 })
 
 describe('repairSections', () => {
