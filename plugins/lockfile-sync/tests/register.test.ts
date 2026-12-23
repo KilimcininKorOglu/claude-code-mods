@@ -80,10 +80,11 @@ type World = RepoState & {
   store: Map<string, unknown>; storeFails?: true; registerFails?: true; gitThrows?: true; startFails?: true; bashFails?: true
   /**
    * The roots whose HEAD the next command moves, as the test says; unset, a command naming LIB commits there and
-   * any other in the session's directory. `makes` are the directories the command creates, and `reflog` the
-   * subject git's reflog gives for a repository's last move.
+   * any other in the session's directory. `makes` are the directories the command creates, `reflog` the subject
+   * git's reflog gives for a repository's last move, and `moves` the older lines of that log (`<HEAD> <subject>`).
+   * `earlier` holds the name-status of each commit that is not the last.
    */
-  commits?: string[]; makes?: string[]; reflog: string
+  commits?: string[]; makes?: string[]; reflog: string; moves?: string; earlier: Map<string, string>
   /** Directories where git cannot start until the commit ran, and from then on: the `-C` directory, or the call's `cwd`. */
   gitFailsBefore: Set<string>; gitFailsAfter: Set<string>; committed: boolean
 }
@@ -132,8 +133,11 @@ function topOf(w: World, dir: string): string | undefined {
 /** Whether a directory is on disk, as git needs it to start there: only the directories the world lists are. */
 const dirExists = (w: World, dir: string): boolean => w.dirs.has(dir)
 
-/** The names of the commit's added and changed files, each ended by a NUL as `-z` ends it and never quoted. */
-const namesOf = (r: RepoState): string => r.names.split('\n').filter(l => l !== '' && !l.startsWith('D')).map(l => `${l.split('\t')[1]}\0`).join('')
+/** The names of a commit's added and changed files, each ended by a NUL as `-z` ends it and never quoted. */
+const namesOf = (names: string): string => names.split('\n').filter(l => l !== '' && !l.startsWith('D')).map(l => `${l.split('\t')[1]}\0`).join('')
+
+/** The names of the commit a call ends with: an earlier one of the command, else the last. */
+const namesIn = (w: World, r: RepoState, cmd: string): string => namesOf(w.earlier.get(cmd.slice(cmd.lastIndexOf(' ') + 1)) ?? r.names)
 
 /** What the world's `git show` answers, the only call `showFails` breaks; undefined for one it does not know. */
 function gitShow(w: World, r: RepoState, cmd: string): Ran | undefined {
@@ -142,7 +146,7 @@ function gitShow(w: World, r: RepoState, cmd: string): Ran | undefined {
     // git quotes a path with a byte over 127 unless core.quotepath=false; `quoted` is that form when the test sets it.
     ['git -c core.quotepath=false show --format= --name-status ', r.names.includes('"') ? (r.quoted ?? '') : r.names],
     ['git show --format= --name-status ', r.quoted ?? r.names],
-    ['git show --root --no-renames --diff-filter=d --format= --name-only -z ', namesOf(r)],
+    ['git show --root --no-renames --diff-filter=d --format= --name-only -z ', namesIn(w, r, cmd)],
     ['git show --format= --unified=20 ', isCargo ? CARGO_DIFF : DEP_DIFF],
     ['git show HEAD:', isCargo ? CARGO : MANIFEST],
   ]
@@ -185,13 +189,19 @@ function topAnswer(w: World, r: RepoState, cwd: string): Ran {
   return top === undefined ? failed('not a git repository') : ok(`${top}\n`)
 }
 
+/** The reflog, and whether HEAD holds a commit: a checkout as the last move left every earlier one. */
+function gitLog(w: World, r: RepoState, cmd: string): Ran | undefined {
+  if (cmd === 'git reflog -1 --format=%gs') return ok(`${w.reflog}\n`)
+  if (cmd === 'git reflog -n 100 --format=%H %gs') return ok(`${r.head} ${w.reflog}\n${w.moves ?? ''}`)
+  return cmd.startsWith('git merge-base --is-ancestor ') ? { ...ok(''), exitCode: w.reflog.startsWith('checkout') ? 1 : 0 } : undefined
+}
+
 function gitIn(w: World, cmd: string, cwd: string): Ran | undefined {
   const r = repoIn(w, cwd)
   if (cmd === 'git rev-parse --show-toplevel') return topAnswer(w, r, cwd)
-  if (cmd === 'git reflog -1 --format=%gs') return ok(`${w.reflog}\n`)
   if (cmd.startsWith('git status --porcelain -- ')) return ok(r.lockDirty ? ' M package-lock.json\n' : '')
   if (cmd.startsWith('git log -1 --format=%H -- ')) return ok(w.lockCommit === '' ? '' : `${w.lockCommit}\n`)
-  return gitDiff(w, cmd) ?? gitBlob(w, r, cmd) ?? gitShow(w, r, cmd)
+  return gitLog(w, r, cmd) ?? gitDiff(w, cmd) ?? gitBlob(w, r, cmd) ?? gitShow(w, r, cmd)
 }
 
 function world(on: On): World {
@@ -202,7 +212,7 @@ function world(on: On): World {
     lockCommit: 'a1b2c3', sinceLock: DEP_DIFF,
     // A failure no check reads, so the manifest's diff decides unless a test says otherwise.
     tool: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 2, stdout: '', stderr: 'unrelated' }, treeMoved: false, store: new Map(), reflog: 'commit: bump',
-    gitFailsBefore: new Set(), gitFailsAfter: new Set(), committed: false,
+    gitFailsBefore: new Set(), gitFailsAfter: new Set(), committed: false, earlier: new Map(),
   }
   mock.env(on, { HOME: '/Users/u' })
   on('store.get', (_, e) => {
@@ -272,12 +282,12 @@ describe('lockfile-sync', () => {
     expect(w.argv).toEqual([
       `git -C ${ROOT} rev-parse --show-toplevel --verify -q HEAD`,
       `git -C ${ROOT} rev-parse --show-toplevel --verify -q HEAD`,
-      'git --literal-pathspecs reflog -1 --format=%gs',
-      'git --literal-pathspecs show --root --no-renames --diff-filter=d --format= --name-only -z HEAD',
+      'git --literal-pathspecs reflog -n 100 --format=%H %gs',
+      'git --literal-pathspecs show --root --no-renames --diff-filter=d --format= --name-only -z bbb',
       'git --literal-pathspecs diff --quiet HEAD -- package.json package-lock.json',
       'npm ci --dry-run --ignore-scripts',
       'git --literal-pathspecs cat-file blob HEAD:package.json',
-      'git --literal-pathspecs cat-file blob HEAD^:package.json',
+      'git --literal-pathspecs cat-file blob bbb^:package.json',
     ])
     expect(w.logs).toEqual(['this commit changes package.json but not package-lock.json'])
   })
@@ -868,7 +878,7 @@ describe('lockfile-sync', () => {
     expect(r.context).toEqual([NOTE])
     expect(w.logs).toEqual([
       'this commit changes package.json but not package-lock.json',
-      "the commit's lockfiles were not checked: git show HEAD failed",
+      "the commit's lockfiles were not checked: git show failed",
     ])
   })
 
@@ -882,7 +892,7 @@ describe('lockfile-sync', () => {
     const r = await $.tool.call({ tool: 'Bash', command: `git commit -m a && cd ${ROOT} && git commit -m b` })
     expect(r.context).toEqual([NOTE])
     expect(w.logs).toEqual([
-      "the commit's lockfiles were not checked: git show HEAD failed",
+      "the commit's lockfiles were not checked: git show failed",
       'this commit changes package.json but not package-lock.json',
     ])
   })
@@ -911,7 +921,7 @@ describe('lockfile-sync', () => {
     w.commits = [ROOT, LIB]
     w.gitFailsAfter.add(ROOT)
     const r = await $.tool.call({ tool: 'Bash', command: `git commit -m a && cd ${LIB} && git commit -m b` })
-    expect(w.argv).toContain('git --literal-pathspecs reflog -1 --format=%gs')
+    expect(w.argv).toContain('git --literal-pathspecs reflog -n 100 --format=%H %gs')
     expect(r.context).toEqual([LIB_NOTE])
     expect(unchecked(w)).toHaveLength(1)
   })
@@ -1045,9 +1055,27 @@ describe('lockfile-sync', () => {
   test('a command that commits then checks out another branch gets no note for the checked-out HEAD', async ($, on) => {
     const w = world(on)
     w.reflog = 'checkout: moving from main to other'
+    w.moves = 'ccc commit: bump\naaa commit: older\n'
     const r = await $.tool.call({ tool: 'Bash', command: 'git commit -m bump && git checkout other' })
     expect(r.context).toBe(undefined)
     expect(w.logs).toEqual([])
+  })
+
+  // README item 1: every commit the model runs is checked, so a command that commits twice is checked for both.
+  test('a manifest an earlier commit of the command changed gets the note, unless a later one brought its lockfile', async ($, on) => {
+    const w = world(on)
+    w.moves = 'ccc commit: bump\naaa commit: older\n'
+    w.earlier.set('ccc', 'M\tpackage.json\n')
+    w.names = 'M\tREADME.md\n'
+    expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m bump && git commit -m docs' })).context).toEqual([NOTE])
+    // The change is measured from before the first commit that holds it.
+    expect(w.argv).toContain('git --literal-pathspecs cat-file blob ccc^:package.json')
+    w.earlier.set('eee', 'M\tpackage.json\n')
+    w.moves = 'eee commit: bump\nbbb commit: docs\n'
+    w.names = 'M\tpackage-lock.json\n'
+    w.next = 'ddd'
+    expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m bump && git commit -m lock' })).context).toBe(undefined)
+    expect((await $.command.run(run(''))).text).toBe('on · mode note · no lockfile is open')
   })
 
   test('the turn end measures the open pair again and the next prompt carries the note', async ($, on) => {
@@ -1158,7 +1186,7 @@ describe('lockfile-sync', () => {
     expect(await $.tool.call({ tool: 'Bash', command: 'git commit -m x' })).toEqual({ result: 'ok' })
     w.next = 'fff'
     await $.tool.call({ tool: 'Bash', command: 'git commit -m y' })
-    expect(w.logs).toEqual(["the commit's lockfiles were not checked: git show HEAD failed"])
+    expect(w.logs).toEqual(["the commit's lockfiles were not checked: git show failed"])
   })
 
   withSidebar('a commit in a directory the shell expands is not checked, and the reason is a yellow sidebar entry', async ($, on) => {

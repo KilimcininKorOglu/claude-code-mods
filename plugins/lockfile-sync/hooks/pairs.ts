@@ -288,6 +288,19 @@ export function repoOf(exitCode: number, stdout: string): Repo | undefined {
   return { root, head: exitCode === 0 ? head : '' }
 }
 
+/**
+ * The commits a command made in a repository, newest first, from its reflog (`%H %gs`, newest first): the moves after
+ * the HEAD it had before the command, or every move the log holds when it had none or the log no longer reaches it.
+ * A checkout, a merge and a reset move HEAD too and make no commit. With no reflog a moved HEAD is the one commit
+ * known, and a repository the command made says nothing, because it may be a clone.
+ */
+export function newCommits(reflog: string, before: string | undefined, head: string): string[] {
+  const moves = reflog.split('\n').filter(line => line !== '').map(line => ({ to: line.split(' ', 1)[0] ?? '', isCommit: /^\S+ commit[ :]/.test(line) }))
+  if (moves.length === 0) return before === undefined ? [] : [head]
+  const old = moves.findIndex(m => m.to === before)
+  return [...new Set((old < 0 ? moves : moves.slice(0, old)).filter(m => m.isCommit).map(m => m.to))]
+}
+
 /** The lockfiles each manifest's package manager writes. */
 export const LOCKS: Record<string, string[]> = {
   'package.json': ['package-lock.json', 'yarn.lock', 'pnpm-lock.yaml', 'bun.lock', 'bun.lockb'],

@@ -1,6 +1,6 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 
-import { commitDirs, denyText, isCommit, isGuarded, isManifest, lockCandidates, modeOf, noteText, repoOf, sectionKey, type Stale } from '../hooks/pairs'
+import { commitDirs, denyText, isCommit, isGuarded, isManifest, lockCandidates, modeOf, newCommits, noteText, repoOf, sectionKey, type Stale } from '../hooks/pairs'
 import { touchesDependencies } from '../hooks/manifest'
 
 tier('user')
@@ -177,6 +177,17 @@ describe('commits', () => {
 })
 
 describe('pairs', () => {
+  // The lines git reflog --format='%H %gs' prints, newest first.
+  test('the commits a command made are the commit moves after the HEAD it started from', () => {
+    const log = 'ddd commit (amend): b\nccc commit: b\nbbb checkout: moving from x to y\naaa commit (initial): a\n'
+    expect(newCommits(log, 'aaa', 'ddd')).toEqual(['ddd', 'ccc'])
+    expect(newCommits(log, undefined, 'ddd')).toEqual(['ddd', 'ccc', 'aaa'])
+    expect(newCommits('bbb clone: from https://example.com/x.git\n', undefined, 'bbb')).toEqual([])
+    expect(newCommits('bbb committed to nothing\naaa commit: a\n', 'aaa', 'bbb')).toEqual([])
+    expect(newCommits('', 'aaa', 'bbb')).toEqual(['bbb'])
+    expect(newCommits('', undefined, 'bbb')).toEqual([])
+  })
+
   test('a manifest is known by its file name, and a name every object holds is none', () => {
     expect(isManifest('apps/web/package.json')).toBe(true)
     for (const path of ['package-lock.json', 'constructor', 'src/toString', '__proto__']) expect(isManifest(path), path).toBe(false)

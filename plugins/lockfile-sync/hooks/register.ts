@@ -1,7 +1,7 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
 import { checkFor, lockDir, type Verdict } from './checks'
-import { bareError, commitDirs, denyText, doneLines, doneLog, doneTitle, errorText, failsClosed, goneLines, goneLog, isCommit, isGuarded, isHomeRoot, isManifest, labeled, lockCandidates, logText, modeOf, noteText, openNote, repoOf, sectionKey, sidebarLines, type Line, type Mode, type Repo, type Settled, type Stale } from './pairs'
+import { bareError, commitDirs, denyText, doneLines, doneLog, doneTitle, errorText, failsClosed, goneLines, goneLog, isCommit, isGuarded, isHomeRoot, isManifest, labeled, lockCandidates, logText, modeOf, newCommits, noteText, openNote, repoOf, sectionKey, sidebarLines, type Line, type Mode, type Repo, type Settled, type Stale } from './pairs'
 import { touchesDependencies } from './manifest'
 
 const ENABLED_KEY = 'enabled'
@@ -226,17 +226,15 @@ async function lockOnDisk($: EngineInterface, root: string, manifest: string): P
 }
 
 /**
- * The manifest's pairing when the commit left its lockfile alone and the lockfile no longer fits: the package
- * manager says so, or, when it proves nothing, the manifest's diff changed a dependency.
+ * Whether a lockfile the commits left alone no longer fits its manifest: the package manager says so, or, when it
+ * proves nothing, a dependency differs from before the first of those commits.
  */
-async function staleLock($: EngineInterface, state: State, root: string, manifest: string, changed: Set<string>): Promise<Stale | undefined> {
-  const lock = await lockOnDisk($, root, manifest)
-  if (lock === undefined || changed.has(lock)) return undefined
+async function isStale($: EngineInterface, state: State, root: string, { manifest, lock, since }: LeftOut): Promise<boolean> {
   const { verdict } = await lockVerdict($, state, root, { manifest, lock })
-  if (verdict !== 'unknown') return verdict === 'behind' ? { manifest, lock } : undefined
+  if (verdict !== 'unknown') return verdict === 'behind'
   const after = await git($, root, ['cat-file', 'blob', `HEAD:${manifest}`])
   if (!after.ok) throw new Error(`git cat-file HEAD:${manifest} failed`)
-  return touchesDependencies(manifest, await textAt($, root, 'HEAD^', manifest), after.out) ? { manifest, lock } : undefined
+  return touchesDependencies(manifest, await textAt($, root, `${since}^`, manifest), after.out)
 }
 
 /** A file's text at a commit; empty when the commit does not hold the file or is not there, as before the first one. */
@@ -368,28 +366,37 @@ async function measureAll($: EngineInterface, state: State): Promise<void> {
   if (failures.length > 0) throw failures[0]
 }
 
+/** The commits a command made in one repository, newest first. */
+type Made = { root: string; commits: string[] }
+
+/** The most moves of HEAD one command is read for. */
+const MAX_MOVES = 100
+
 /**
- * Whether the command moved the repository's HEAD by a commit. A repository with no HEAD before the command was
- * made by it (`git init`, `git clone`), and git's reflog says whether its last move was a commit.
+ * The commits the command made that HEAD still holds. A checkout or a reset in the same command moves HEAD too, so the
+ * reflog says which moves were commits. A commit the command left again (`git commit && git checkout main`) is not in
+ * the files a package manager would read, and is left out.
  */
-async function madeCommit($: EngineInterface, before: string | undefined, after: Repo): Promise<boolean> {
-  if (after.head === '') return false
-  // A HEAD that did not move made no commit. A moved HEAD may be a checkout or a reset in the same command, so the
-  // reflog, not the move alone, says whether the last move was a commit.
-  if (before !== undefined && before === after.head) return false
-  const last = await git($, after.root, ['reflog', '-1', '--format=%gs'])
-  return last.ok && last.out.startsWith('commit')
+async function commitsMade($: EngineInterface, before: string | undefined, after: Repo): Promise<string[]> {
+  if (after.head === '' || after.head === before) return []
+  const moves = await git($, after.root, ['reflog', '-n', String(MAX_MOVES), '--format=%H %gs'])
+  if (!moves.ok) throw new Error('git reflog failed')
+  const held: string[] = []
+  for (const commit of newCommits(moves.out, before, after.head)) {
+    if (commit === after.head || (await git($, after.root, ['merge-base', '--is-ancestor', commit, after.head])).ok) held.push(commit)
+  }
+  return held
 }
 
 /**
- * Each repository among the command's directories that holds a commit the command made, once. A directory git
- * cannot read is reported and leaves the other directories read, so their repositories still get notes. A
- * directory git could not read before the command is skipped: with no HEAD from before, the reflog would name an
+ * Each repository among the command's directories that holds a commit the command made, once, with those commits. A
+ * directory git cannot read is reported and leaves the other directories read, so their repositories still get notes.
+ * A directory git could not read before the command is skipped: with no HEAD from before, the reflog would name an
  * older commit as this command's.
  */
-async function committedRoots($: EngineInterface, state: State, before: Before): Promise<{ ok: boolean; roots: string[] }> {
+async function committedRoots($: EngineInterface, state: State, before: Before): Promise<{ ok: boolean; made: Made[] }> {
   const seen = new Set<string>()
-  const roots: string[] = []
+  const made: Made[] = []
   let ok = before.unread.size === 0
   for (const dir of before.dirs) {
     if (before.unread.has(dir)) continue
@@ -397,27 +404,52 @@ async function committedRoots($: EngineInterface, state: State, before: Before):
       const repo = await repoAt($, dir)
       if (repo === undefined || seen.has(repo.root)) continue
       seen.add(repo.root)
-      if (await madeCommit($, before.heads.get(repo.root), repo)) roots.push(repo.root)
+      const commits = await commitsMade($, before.heads.get(repo.root), repo)
+      if (commits.length > 0) made.push({ root: repo.root, commits })
     } catch (err) {
       ok = false
       await report($, state, err)
     }
   }
-  return { ok, roots }
+  return { ok, made }
 }
 
-/** The note for the commit the command made in this repository, or undefined when every changed manifest has its lockfile along. */
-async function commitNote($: EngineInterface, state: State, root: string): Promise<string | undefined> {
-  const names = await git($, root, [...NAMES, 'HEAD'])
-  if (!names.ok) throw new Error('git show HEAD failed')
-  const files = names.out.split('\0').filter(name => name !== '')
-  const changed = new Set(files)
-  await closeResolved($, state, root, changed, await settled($, state, root, pairsIn(state, root)))
-  const stale: Stale[] = []
-  for (const manifest of files.filter(isManifest)) {
-    const s = await staleLock($, state, root, manifest, changed)
-    if (s !== undefined) stale.push(s)
+/** The files a commit added or changed, each named whole. */
+async function filesOf($: EngineInterface, root: string, commit: string): Promise<string[]> {
+  const names = await git($, root, [...NAMES, commit])
+  // Without the commit's name, so a failure that repeats is said once.
+  if (!names.ok) throw new Error('git show failed')
+  return names.out.split('\0').filter(name => name !== '')
+}
+
+/** A manifest the command's commits changed, its lockfile no commit since brought along, and the oldest such commit. */
+type LeftOut = Stale & { since: string }
+
+/**
+ * The manifests whose lockfile the commits left out, read from the newest commit back: a lockfile the same commit or a
+ * later one holds was brought along. `files` is every file the commits hold.
+ */
+async function leftOut($: EngineInterface, { root, commits }: Made): Promise<{ files: Set<string>; left: LeftOut[] }> {
+  const files = new Set<string>()
+  const left = new Map<string, LeftOut>()
+  for (const commit of commits) {
+    const names = await filesOf($, root, commit)
+    for (const name of names) files.add(name)
+    for (const manifest of names.filter(isManifest)) {
+      const lock = await lockOnDisk($, root, manifest)
+      if (lock !== undefined && !files.has(lock)) left.set(manifest, { manifest, lock, since: commit })
+    }
   }
+  return { files, left: [...left.values()] }
+}
+
+/** The note for the commits the command made in this repository, or undefined when every changed manifest has its lockfile along. */
+async function commitNote($: EngineInterface, state: State, made: Made): Promise<string | undefined> {
+  const { root } = made
+  const { files, left } = await leftOut($, made)
+  await closeResolved($, state, root, files, await settled($, state, root, pairsIn(state, root)))
+  const stale: Stale[] = []
+  for (const pair of left) if (await isStale($, state, root, pair)) stale.push({ manifest: pair.manifest, lock: pair.lock })
   // The package manager may take a minute, and a mod turned off in it opens and says nothing.
   if (stale.length === 0 || !state.enabled) return undefined
   // A pair an earlier finding of this repository still holds stays there, so the person reads it once; the model reads this commit whole.
@@ -438,9 +470,9 @@ async function commitNote($: EngineInterface, state: State, root: string): Promi
  * One repository's commit note. A git failure is reported and leaves the other repositories' notes standing,
  * because their findings already reached the person.
  */
-async function noteIn($: EngineInterface, state: State, root: string): Promise<{ ok: boolean; note?: string }> {
+async function noteIn($: EngineInterface, state: State, made: Made): Promise<{ ok: boolean; note?: string }> {
   try {
-    return { ok: true, note: await commitNote($, state, root) }
+    return { ok: true, note: await commitNote($, state, made) }
   } catch (err) {
     await report($, state, err)
     return { ok: false }
@@ -459,8 +491,8 @@ async function afterCommit($: EngineInterface, state: State, before: Before, r: 
   const notes: string[] = []
   const committed = await committedRoots($, state, before)
   let ok = committed.ok
-  for (const root of committed.roots) {
-    const done = await noteIn($, state, root)
+  for (const made of committed.made) {
+    const done = await noteIn($, state, made)
     ok &&= done.ok
     if (done.note !== undefined) notes.push(done.note)
   }
