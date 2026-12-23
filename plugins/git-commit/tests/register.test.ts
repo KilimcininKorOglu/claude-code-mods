@@ -50,6 +50,7 @@ type World = {
   noprefix: boolean
   cutPatch: boolean
   storeThrows: boolean
+  offDuringRun: boolean
 }
 
 type Git = { args: string[]; cwd: string; index?: string; stdin: string }
@@ -159,7 +160,7 @@ function hostAnswer(w: World, argv: readonly string[]): Answer {
 function world(on: On): World {
   const w: World = {
     store: new Map(), logs: [], ran: [], gitCalls: [], subjects: ['feat(a): add x', 'fix(b): stop y', 'docs: note z'], status: '## main\0',
-    staged: [], modified: [], untracked: [], content: {}, ignored: {}, dirs: new Set(), existsThrows: new Set(), files: {}, indexes: new Map(), trees: new Map(), removed: [], realAdds: [], noprefix: false, cutPatch: false, storeThrows: false,
+    staged: [], modified: [], untracked: [], content: {}, ignored: {}, dirs: new Set(), existsThrows: new Set(), files: {}, indexes: new Map(), trees: new Map(), removed: [], realAdds: [], noprefix: false, cutPatch: false, storeThrows: false, offDuringRun: false,
   }
   mock.env(on, { HOME: '/Users/u' })
   on('store.get', (_, e) => {
@@ -195,6 +196,7 @@ function world(on: On): World {
   })
   on('tool.call', { tool: 'Bash' }, (_, e) => {
     w.ran.push(e.command)
+    if (w.offDuringRun) w.store.set('enabled', false)
     return { result: 'ok' } as never
   })
   on('tool.call', { tool: 'Skill' }, (_, e) => ({ result: { success: true, commandName: e.skill }, text: `Launching skill: ${e.skill}` }) as never)
@@ -583,6 +585,19 @@ describe('mode, settings and the other channels', () => {
     expect(r.text).toContain('Options this skill was opened with: --push')
     expect(r.text).toContain('  fix(b): stop y')
     expect(r.text).toContain('staged .env is a file name that holds credentials')
+  })
+
+  test('a mod turned off in another window writes no note after the command, and adds no state to the skill', async ($, on) => {
+    const w = world(on)
+    w.untracked = ['new.ts']
+    w.offDuringRun = true
+    await started($)
+    expect((await bash($, 'git add new.ts')).context).toBe(undefined)
+    expect(w.logs).toEqual([])
+    w.store.set('enabled', true)
+    await $.turn.start({ text: 'x', turnId: 't2' })
+    w.store.set('enabled', false)
+    expect((await $.skill.prompt({ skill: 'git-commit:commit', text: '# Commit' })).text).toBe('# Commit')
   })
 
   test('the commit trailer text is empty while the mod is on', async ($, on) => {

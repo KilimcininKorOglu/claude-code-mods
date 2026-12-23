@@ -401,6 +401,9 @@ async function onBash($: EngineInterface, state: State, command: string, loop: s
   }
   const r = await run()
   if (findings.length === 0 || r.deny !== undefined) return r
+  // The command may have run for minutes, and an off mod writes nothing.
+  await readSettings($, state)
+  if (!state.enabled) return r
   await toPerson($, findings, false)
   return { ...r, context: [...(r.context ?? []), noteText(findings)] }
 }
@@ -487,6 +490,7 @@ export const register: Register = on => {
 
   on('skill.prompt', { skill: 'git-commit:commit' }, async ($, e, next) => {
     const r = await next(e)
+    await readSettings($, state)
     if (!state.enabled) return r
     const block = await repoBlock($, optionsOf(argumentsOf(e.text)))
     return block === undefined ? r : { text: `${r.text}\n\n${block}` }
