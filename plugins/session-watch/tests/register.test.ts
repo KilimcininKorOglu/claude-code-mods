@@ -48,10 +48,12 @@ const SUB = `${DIR}/${SID}/subagents/agent-a1.jsonl`
 type Line = { text: string; kind?: string; parts?: { text: string; kind?: string }[] }
 
 /** The world: what git prints, what the usage says, the files, the store, and what the person saw. */
-type World = { sid: string; live: number[]; psDown: boolean; ended: string | null; tailFail: string | null; stepUsage: TurnUsage | null; git: { exitCode: number; stdout: string; stderr: string; isStdoutTruncated: false; isStderrTruncated: false }; gitRuns: number; percent?: number; usageDown: boolean; settings: Record<string, unknown>; files: Map<string, string>; store: Record<string, unknown>; statuses: (string | undefined)[]; logs: string[]; bar: { open: boolean; lines: Line[][]; stream: string[] }; clock: MockClock }
+type World = { sid: string; live: number[]; psDown: boolean; psHeld: Promise<void> | null; psRuns: number; ended: string | null; tailFail: string | null; stepUsage: TurnUsage | null; git: { exitCode: number; stdout: string; stderr: string; isStdoutTruncated: false; isStderrTruncated: false }; gitRuns: number; percent?: number; usageDown: boolean; settings: Record<string, unknown>; files: Map<string, string>; store: Record<string, unknown>; statuses: (string | undefined)[]; logs: string[]; bar: { open: boolean; lines: Line[][]; stream: string[] }; clock: MockClock }
 
 /** `ps -o pid= -p <pids>`: the pids that still run, or a run that did not finish in time. */
-function psRun(w: World) {
+async function psRun(w: World) {
+  w.psRuns += 1
+  await w.psHeld
   if (w.psDown) throw new Error('$.process.run(ps) aborted: still running after 10000ms')
   return { value: { isStdoutTruncated: false as const, isStderrTruncated: false as const, exitCode: 0, stdout: w.live.map(p => `  ${p}\n`).join(''), stderr: '' } }
 }
@@ -87,7 +89,7 @@ async function* spawnReply(w: World, argv: readonly string[]): AsyncGenerator<Sp
 }
 
 function world(on: On, store: Record<string, unknown> = {}): World {
-  const w: World = { sid: SID, live: [], psDown: false, ended: null, tailFail: null, stepUsage: null, git: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: CLEAN, stderr: '' }, gitRuns: 0, percent: 12, usageDown: false, settings: {}, files: new Map(), store: { ...store }, statuses: [], logs: [], bar: { open: false, lines: [], stream: [] }, clock: mock.clock(on, { now: T0 }) }
+  const w: World = { sid: SID, live: [], psDown: false, psHeld: null, psRuns: 0, ended: null, tailFail: null, stepUsage: null, git: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: CLEAN, stderr: '' }, gitRuns: 0, percent: 12, usageDown: false, settings: {}, files: new Map(), store: { ...store }, statuses: [], logs: [], bar: { open: false, lines: [], stream: [] }, clock: mock.clock(on, { now: T0 }) }
   mock.env(on, { HOME: '/Users/u' })
   on('store.get', (_, e) => ({ value: w.store[e.key] }))
   on('store.set', (_, e) => { w.store[e.key] = e.value; return { value: undefined } })
@@ -159,6 +161,12 @@ async function started($: Engine, w: World, isInteractive = false): Promise<void
   await w.clock.advance(0)
 }
 
+/** Ends a turn and lets the redraw, which runs from a timer, finish. */
+async function ended($: Engine, w: World, agentId?: string): Promise<void> {
+  await $.turn.complete(turn(agentId))
+  await w.clock.advance(0)
+}
+
 async function step($: Engine, effort?: 'low' | 'high', agentId?: string): Promise<void> {
   const stream = $.turn.step({ turnId: `s${++turns}`, index: 0, model: 'claude-opus-5-5', messageCount: 1, ...(effort === undefined ? {} : { effort }), ...(agentId === undefined ? {} : { agentId }) })
   for await (const chunk of stream) void chunk
@@ -171,17 +179,17 @@ describe('session-watch', () => {
     expect(w.logs).toEqual(['ctx 12% · 120k / 1.0M · $0.50 · main'])
     // The fill drifts inside the same colour: no new line.
     w.percent = 30
-    await $.turn.complete(turn())
+    await ended($, w)
     expect(w.logs).toHaveLength(1)
     w.git = { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: DIRTY, stderr: '' }
-    await $.turn.complete(turn())
+    await ended($, w)
     w.percent = 60
-    await $.turn.complete(turn())
+    await ended($, w)
     expect(w.logs).toEqual(['ctx 12% · 120k / 1.0M · $0.50 · main', 'ctx 30% · 300k / 1.0M · $0.50 · main*', 'ctx 60% · 600k / 1.0M · $0.50 · main*'])
     // The cache hit's colour flips many times an hour in a real session, so it writes no line of its own.
     w.stepUsage = { input_tokens: 9000, output_tokens: 9, cache_read_input_tokens: 0, cache_creation_input_tokens: 9, model: 'claude-opus-5-5' }
     await step($, 'high')
-    await $.turn.complete(turn())
+    await ended($, w)
     expect(w.logs).toHaveLength(3)
     expect(w.statuses).toEqual([])
   })
@@ -192,7 +200,7 @@ describe('session-watch', () => {
     w.bar.open = true
     await started($, w)
     await step($, 'high')
-    await $.turn.complete(turn())
+    await ended($, w)
     expect(w.bar.lines.at(-1)).toEqual([
       { text: 'ctx 12% · 120k / 1.0M', parts: [{ text: 'ctx ' }, { text: '12%', kind: 'ok' }, { text: ' · 120k / 1.0M' }] },
       { text: 'tokens T 10k · I 1k · O 500 · TH 0 · CR 8k · CW 500 · CH 84%', parts: [{ text: 'tokens T 10k · I 1k · O 500 · TH 0 · CR 8k · CW 500' }, { text: ' · CH ' }, { text: '84%', kind: 'warn' }] },
@@ -218,7 +226,7 @@ describe('session-watch', () => {
     // A subagent's request holds a window of its own, so it leaves the line as it was.
     w.stepUsage = { input_tokens: 9, output_tokens: 9, cache_read_input_tokens: 0, cache_creation_input_tokens: 9, model: 'claude-haiku-4-5' }
     await step($, undefined, 'a1')
-    await $.turn.complete(turn())
+    await ended($, w)
     expect(w.bar.lines.at(-1)?.[0]).toEqual({
       text: 'ctx 12% · 120k / 1.0M · CR 450k · CW 3k · CH 99%',
       parts: [{ text: 'ctx ' }, { text: '12%', kind: 'ok' }, { text: ' · 120k / 1.0M' }, { text: ' · CR 450k · CW 3k' }, { text: ' · CH ' }, { text: '99%', kind: 'ok' }],
@@ -228,8 +236,8 @@ describe('session-watch', () => {
   test('every loop\'s turns add to the totals, which the store keeps for a reloaded module', async ($, on) => {
     const w = world(on, { totals: { [SID]: { input: 5, output: 5, cacheRead: 5, cacheWrite: 5, thinking: 0 } } })
     await started($, w)
-    await $.turn.complete(turn('agent-1'))
-    await $.turn.complete(turn())
+    await ended($, w, 'agent-1')
+    await ended($, w)
     expect(w.store.totals).toEqual({ [SID]: { input: 2005, output: 1005, cacheRead: 16005, cacheWrite: 1005, thinking: 0 } })
     expect((await $.command.run(run)).text?.split('\n')[1]).toBe('tokens T 20k · I 2k · O 1k · TH 0 · CR 16k · CW 1k · CH 84%')
   })
@@ -264,7 +272,7 @@ describe('session-watch', () => {
     w.files.set(MAIN, `${w.files.get(MAIN) ?? ''}${response('msg_2', 1, 45, 12)}\n`)
     // A subagent thought too, in its own transcript.
     w.files.set(SUB, `${w.files.get(SUB) ?? ''}${response('sub_2', 1, 9, 4)}\n`)
-    await $.turn.complete(turn())
+    await ended($, w)
     const [ctx, tokens] = w.bar.lines.at(-1) ?? []
     // The totals: 30 + 5 read, then 12 (msg_2's last row) + 4. The ctx line holds the window's cache split alone.
     expect(ctx?.text).toBe('ctx 12% · 120k / 1.0M · CR 100 · CW 10 · CH 90%')
@@ -301,8 +309,8 @@ describe('session-watch', () => {
     const drawn = w.bar.lines.length
     w.psDown = true
     w.percent = 40
-    await $.turn.complete(turn())
-    await $.turn.complete(turn())
+    await ended($, w)
+    await ended($, w)
     const lines = w.bar.lines.at(-1) ?? []
     expect(w.bar.lines.length).toBeGreaterThan(drawn)
     expect(lines[0]?.text).toContain('ctx 40%')
@@ -325,6 +333,27 @@ describe('session-watch', () => {
     expect((await $.command.run(run)).text?.split('\n')).toContain('sessions: 1 other · 1 busy')
   })
 
+  test('a ps that hangs holds back no git command and no turn end, and the timer starts no second one beside it', async ($, on) => {
+    const w = world(on)
+    w.files.set('/Users/u/.claude/sessions/200.json', JSON.stringify({ pid: 200, sessionId: 's-2', status: 'busy', name: 'cors-fix', cwd: '/x/sso' }))
+    w.live = [200]
+    await started($, w, true)
+    let answer = (): void => undefined
+    w.psHeld = new Promise(resolve => { answer = resolve })
+    const before = w.psRuns
+    await $.tool.call({ tool: 'Bash', command: 'git checkout -b x' } as never)
+    await $.turn.complete(turn())
+    await w.clock.advance(30_000)
+    expect(w.psRuns).toBe(before + 1)
+    w.psHeld = null
+    w.percent = 60
+    answer()
+    await w.clock.advance(0)
+    // What was asked while it hung is read once more, so the last state is the one shown.
+    expect(w.psRuns).toBe(before + 2)
+    expect(w.logs.at(-1)).toContain('ctx 60%')
+  })
+
   test('a ps that hangs now and then, and answers in between, is said once in a conversation', async ($, on) => {
     const w = world(on)
     const reg = '/Users/u/.claude/sessions'
@@ -333,7 +362,7 @@ describe('session-watch', () => {
     await started($, w)
     for (const down of [true, false, true, false, true]) {
       w.psDown = down
-      await $.turn.complete(turn())
+      await ended($, w)
     }
     expect(failures(w).filter(l => l.startsWith('the other sessions were not read'))).toHaveLength(1)
   })
@@ -346,7 +375,7 @@ describe('session-watch', () => {
     w.files.set(MAIN, `${response('msg_1', 3, 40, 25)}\n`)
     await $.session.start({ surface: null, isInteractive: false, cwd: '/work' })
     await w.clock.advance(0)
-    await $.turn.complete(turn())
+    await ended($, w)
     expect(w.store.totals).toEqual({ other, [SID]: { input: 501_000, output: 1200, cacheRead: 17_000, cacheWrite: 1300, thinking: 30 } })
     expect(failures(w)).toEqual([])
   })
@@ -422,11 +451,13 @@ describe('session-watch', () => {
     const w = world(on)
     await started($, w, true)
     const afterStart = w.gitRuns
-    await $.turn.complete(turn('agent-1'))
+    await ended($, w, 'agent-1')
     expect(w.gitRuns).toBe(afterStart)
     await $.tool.call({ tool: 'Bash', command: 'ls -la' } as never)
+    await w.clock.advance(0)
     expect(w.gitRuns).toBe(afterStart)
     await $.tool.call({ tool: 'Bash', command: 'git checkout -b x' } as never)
+    await w.clock.advance(0)
     expect(w.gitRuns).toBe(afterStart + 1)
     await w.clock.advance(10_000)
     expect(w.gitRuns).toBe(afterStart + 2)
@@ -438,8 +469,8 @@ describe('session-watch', () => {
     await started($, w)
     expect((await $.command.run(run)).text?.split('\n').at(-1)).toBe('git: this folder is not a git repository')
     w.usageDown = true
-    await $.turn.complete(turn())
-    await $.turn.complete(turn())
+    await ended($, w)
+    await ended($, w)
     // The test engine reports a world hook that throws as a missing implementation.
     expect(failures(w)).toEqual(['cannot read the session: no implementation for session.usage'])
   })
@@ -451,9 +482,9 @@ describe('session-watch', () => {
     // The transcript grows each turn, but its tail cannot be read.
     w.tailFail = MAIN
     w.files.set(MAIN, `${w.files.get(MAIN) ?? ''}${response('msg_2', 1, 40, 10)}\n`)
-    await $.turn.complete(turn())
+    await ended($, w)
     w.files.set(MAIN, `${w.files.get(MAIN) ?? ''}${response('msg_3', 1, 40, 10)}\n`)
-    await $.turn.complete(turn())
+    await ended($, w)
     expect(failures(w).filter(l => l.startsWith('the thinking tokens were not read'))).toHaveLength(1)
   })
 
@@ -468,7 +499,7 @@ describe('session-watch', () => {
     w.tailFail = SUB
     w.files.set(MAIN, `${w.files.get(MAIN) ?? ''}${response('msg_2', 1, 40, 12)}\n`)
     w.files.set(SUB, `${w.files.get(SUB) ?? ''}${response('sub_2', 1, 9, 4)}\n`)
-    await $.turn.complete(turn())
+    await ended($, w)
     const tokens = (w.bar.lines.at(-1) ?? [])[1]
     // Seed 30 + 5, plus the main transcript's gained 12; the subagent's 4 is lost to its failed read.
     expect(tokens?.text).toContain('· TH 47 ·')
@@ -480,7 +511,7 @@ describe('session-watch', () => {
     w.files.set(`${reg}/100.json`, JSON.stringify({ pid: 100, sessionId: SID, status: 'busy', cwd: '/work' }))
     w.live = [100]
     await started($, w)
-    await $.turn.complete(turn())
+    await ended($, w)
     expect(Object.keys(w.store.totals as object)).toEqual([SID])
     // /clear begins a new conversation; Claude Code gives it a new id and rewrites the registry file to it.
     w.sid = 's-new'
@@ -491,7 +522,7 @@ describe('session-watch', () => {
     const lines = (await $.command.run(run)).text?.split('\n') ?? []
     expect(lines.some(l => l.startsWith('sessions'))).toBe(false)
     // A turn after the clear lands under the new id; the old id's totals stay.
-    await $.turn.complete(turn())
+    await ended($, w)
     expect(w.store.totals).toHaveProperty('s-new')
     expect(w.store.totals).toHaveProperty(SID)
   })
@@ -515,7 +546,7 @@ describe('session-watch', () => {
     w.sid = 's-new'
     await $.classic.SessionStart({ source: 'clear', session_id: 's-new' } as never)
     await w.clock.advance(0)
-    await $.turn.complete(turn())
+    await ended($, w)
     const totals = w.store.totals as Record<string, { input: number }>
     // The turn's 1000 alone, not the old transcript's 500 leaked into the new id (AGENTS.md rule 3).
     expect(totals['s-new']?.input).toBe(1000)

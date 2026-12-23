@@ -9,6 +9,8 @@ import {
 const TOTALS_KEY = 'totals'
 const TICK_MS = 10_000
 const GIT_MS = 10_000
+/** An in-process resume or /branch puts its transcript on the screen after the hook; a line written before that is lost. */
+const NEW_TRANSCRIPT_MS = 1000
 /** A Bash command that may move the branch or the working tree. */
 const GIT_COMMAND = /\bgit\b/
 
@@ -16,7 +18,7 @@ const GIT_COMMAND = /\bgit\b/
  * What the hooks share: the repository the session started in, the session id, the token totals, the main
  * loop's last effort setting and the effort that request went out with, the engine's version, the last git state, and the last line each failing step wrote.
  */
-type State = { root: string; sid: string; split: Split; seeding: boolean; effort: Effort; sent?: Effort; last?: Split; version: string; git?: GitState; lastErrors: Map<string, string>; others?: OtherSession[]; follow: Map<string, Follow>; logged?: string; started?: boolean; gen: number }
+type State = { root: string; sid: string; split: Split; seeding: boolean; effort: Effort; sent?: Effort; last?: Split; version: string; git?: GitState; lastErrors: Map<string, string>; others?: OtherSession[]; follow: Map<string, Follow>; logged?: string; started?: boolean; drawing: boolean; redrawAsked: boolean; gen: number }
 
 /** A transcript and its size when the reading began. */
 type Transcript = { path: string; size: number }
@@ -155,7 +157,7 @@ async function seedTotals($: EngineInterface, state: State, files: readonly Tran
   }
   state.seeding = false
   await keepTotals($, state)
-  await refresh($, state)
+  await draw($, state)
 }
 
 /**
@@ -346,6 +348,29 @@ async function refresh($: EngineInterface, state: State): Promise<void> {
 }
 
 /**
+ * Reads and shows, one at a time. What is asked while a reading runs shares one more reading after it, so a
+ * `ps` or git that hangs piles up no processes, and an old reading is never drawn over a newer one.
+ */
+async function draw($: EngineInterface, state: State): Promise<void> {
+  state.redrawAsked = true
+  if (state.drawing) return
+  state.drawing = true
+  try {
+    while (state.redrawAsked) {
+      state.redrawAsked = false
+      await refresh($, state)
+    }
+  } finally {
+    state.drawing = false
+  }
+}
+
+/** Redraws from a timer, so no tool call, turn end or session start waits for git and `ps`. */
+function redrawLater($: EngineInterface, state: State, ms = 0): void {
+  $.clock.after(ms, () => void draw($, state))
+}
+
+/**
  * Adds one turn's tokens and keeps the totals in the store, so a reloaded module goes on from them.
  * While the transcripts are read the totals are partial, so they are kept once the reading ends.
  */
@@ -362,7 +387,7 @@ async function countTurn($: EngineInterface, state: State, usage: Usage | undefi
 async function countCall($: EngineInterface, state: State, usage: Usage | undefined): Promise<void> {
   if (usage === undefined) return
   await countTurn($, state, usage)
-  $.clock.after(0, () => void refresh($, state))
+  redrawLater($, state)
 }
 
 /** The `/session-watch` answer: the reading as the section's lines. */
@@ -373,7 +398,7 @@ async function commandText($: EngineInterface, state: State): Promise<string> {
 }
 
 export const register: Register = on => {
-  const state: State = { root: '', sid: '', split: NO_SPLIT, seeding: false, effort: undefined, version: '', follow: new Map(), lastErrors: new Map(), gen: 0 }
+  const state: State = { root: '', sid: '', split: NO_SPLIT, seeding: false, effort: undefined, version: '', follow: new Map(), lastErrors: new Map(), drawing: false, redrawAsked: false, gen: 0 }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
@@ -387,8 +412,8 @@ export const register: Register = on => {
     state.started = true
     await $.command.register({ name: 'session-watch', description: 'This session\'s context, tokens, cost, model, version and git state (session-watch)', immediate: true })
     // A -p run draws nothing, so only an interactive session refreshes on a timer.
-    if (e.isInteractive) $.clock.every(TICK_MS, () => void refresh($, state))
-    await refresh($, state)
+    if (e.isInteractive) $.clock.every(TICK_MS, () => void draw($, state))
+    redrawLater($, state)
     return r
   })
 
@@ -397,7 +422,7 @@ export const register: Register = on => {
   // only after session.start set the root, because the two settle in no fixed order.
   on('classic.SessionStart', async ($, e, next) => {
     const r = await next(e)
-    if (state.started && (await beginConversation($, state, e.session_id))) await refresh($, state)
+    if (state.started && (await beginConversation($, state, e.session_id))) redrawLater($, state, NEW_TRANSCRIPT_MS)
     return r
   })
 
@@ -430,7 +455,7 @@ export const register: Register = on => {
     state.sent = undefined
     await tryFollow($, state, false)
     if (!state.seeding) await keepTotals($, state)
-    await refresh($, state)
+    redrawLater($, state)
     return r
   })
 
@@ -462,7 +487,7 @@ export const register: Register = on => {
 
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     const r = await next(e)
-    if (GIT_COMMAND.test(e.command)) await refresh($, state)
+    if (GIT_COMMAND.test(e.command)) redrawLater($, state)
     return r
   })
 
