@@ -443,9 +443,9 @@ export function diffReads(diff: string): EnvRead[] {
   return [...reads.values()]
 }
 
-/** The names a reference file lists: `X=`, `export X=` and a commented `# X=` count. */
+/** The names a reference file lists: `X=`, `export X=` and a commented `# X=` count; a byte order mark is no part of one. */
 export function listedNames(text: string): Set<string> {
-  const names = [...text.matchAll(/^[ \t]*(?:#[ \t]*)?(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)[ \t]*=/gm)]
+  const names = [...text.replace(/^\uFEFF/, '').matchAll(/^[ \t]*(?:#[ \t]*)?(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)[ \t]*=/gm)]
   return new Set(names.map(m => m[1] ?? ''))
 }
 

@@ -126,6 +126,8 @@ describe('env reads', () => {
   test('reads the names a reference file lists', () => {
     const names = listedNames('A=1\nexport B=\n# C=placeholder\n  #D =x\n# just a comment\nE\nlower_case=1\n')
     expect([...names].sort()).toEqual(['A', 'B', 'C', 'D', 'lower_case'])
+    // A Windows editor may save the file with a byte order mark, which dotenv strips.
+    expect([...listedNames('\uFEFFFIRST=1\nB=\n')]).toEqual(['FIRST', 'B'])
   })
 
   test('the note names at most ten variables', () => {
