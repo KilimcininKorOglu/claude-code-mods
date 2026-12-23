@@ -491,6 +491,28 @@ describe('limit-watch', () => {
     expect(prompts).toEqual([undefined])
   })
 
+  // The README: each level is told once per cycle in each session. A dropped prompt and a refused call tell nothing.
+  test('a dropped prompt and a refused tool call leave the note waiting', async ($, on) => {
+    const w = world(on)
+    const prompts: (readonly string[] | undefined)[] = []
+    let isRefused = true
+    on('tool.call', { tool: 'Bash' }, () => (isRefused ? { deny: 'no' } : { result: 'ok' }) as never)
+    on('prompt.submit', (_, e) => {
+      prompts.push(e.context)
+      return isRefused ? { drop: 'no' } : { text: e.text }
+    })
+    const prompt = { text: 'devam', origin: { kind: 'composer' as const }, wait: false }
+    w.setLimits([fiveHour(85)])
+    await $.session.start(session)
+    await $.prompt.submit(prompt)
+    await $.tool.call({ tool: 'Bash', command: 'ls' } as never)
+    isRefused = false
+    await $.prompt.submit(prompt)
+    expect(prompts.at(-1)?.join()).toContain('5-hour limit passed 80% (now 85%)')
+    await $.prompt.submit(prompt)
+    expect(prompts.at(-1)).toBe(undefined)
+  })
+
   // A prompt can come hours after the turn that queued the note, when its limit has long been reset.
   test('a note whose limit no longer stands at its level is not told', async ($, on) => {
     const w = world(on)

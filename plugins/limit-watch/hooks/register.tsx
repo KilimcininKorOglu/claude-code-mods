@@ -398,10 +398,17 @@ export const register: Register = on => {
   // decides whether to stop.
   on('tool.call', async ($, e, next) => {
     const r = await next(e)
-    if (e.agentId !== undefined) return r
+    // A refused call carries no context, so the notes wait for the next result.
+    if (e.agentId !== undefined || r.deny !== undefined) return r
     return withNotes(r, await takeNotes($, state))
   })
-  on('prompt.submit', async ($, e, next) => next(withNotes(e, await takeNotes($, state))))
+  on('prompt.submit', async ($, e, next) => {
+    const { pending } = state
+    const r = await next(withNotes(e, await takeNotes($, state)))
+    // A prompt another mod dropped took its notes with it, so they wait for the next one.
+    if (r.drop !== undefined && state.enabled) state.pending = { ...pending, ...state.pending }
+    return r
+  })
 
   // The engine prints the plugin name in front of command text and log lines, so the texts do not repeat it.
   on('command.run', { command: 'limit-watch' }, async ($, e) => ({ text: await runCommand($, state, String(e.args ?? '')) }))
