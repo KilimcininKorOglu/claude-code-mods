@@ -344,6 +344,13 @@ const started = ($: Engine) => $.session.start({ surface: null, isInteractive: t
 
 const stdoutOf = (r: { result?: unknown }) => (r.result as { stdout: string }).stdout
 
+/** What a rule that dropped lines kept: the result must end with the line naming the full output, which is taken off. */
+function keptOf(r: { result?: unknown }): string {
+  const line = new RegExp(`\\n\\[full output: ${DIR}/[0-9a-f]{12}\\.log\\]$`)
+  expect(stdoutOf(r)).toMatch(line)
+  return stdoutOf(r).replace(line, '')
+}
+
 /** The files under a directory, with their content, so a test can tell that nothing there changed. */
 const filesUnder = (w: World, dir: string): Map<string, string> => new Map([...w.files].filter(([k]) => k.startsWith(`${dir}/`)))
 
@@ -768,12 +775,12 @@ describe('bash-diet', () => {
     expect(stdoutOf(await bash($, './build.sh'))).toBe(w.stdout)
     expect(w.logs).toEqual(['.bash-diet/filters.json: 1 filter rule(s) are not trusted and do not run; /bash-diet trust runs them'])
     expect((await $.command.run(run('trust'))).text).toMatch(/^trusted: 1 rule\(s\) of \.bash-diet\/filters\.json run until the file changes \(sha256 [0-9a-f]{12}\)$/)
-    expect(stdoutOf(await bash($, './build.sh'))).toBe(`${o1}\n${o2}`)
+    expect(keptOf(await bash($, './build.sh'))).toBe(`${o1}\n${o2}`)
     put(w, PROJECT_RULES, ruleFile('^./build.sh', 'noise'))
     expect(stdoutOf(await bash($, './build.sh'))).toBe(w.stdout)
     expect(w.logs).toHaveLength(2)
     await $.command.run(run('trust'))
-    expect(stdoutOf(await bash($, './build.sh'))).toBe(`${n1}\n${n2}`)
+    expect(keptOf(await bash($, './build.sh'))).toBe(`${n1}\n${n2}`)
     expect((await $.command.run(run('untrust'))).text).toBe('untrusted: .bash-diet/filters.json does not run')
     expect(stdoutOf(await bash($, './build.sh'))).toBe(w.stdout)
   })
@@ -782,8 +789,9 @@ describe('bash-diet', () => {
     const w = world(on)
     await started($)
     put(w, GLOBAL_RULES, ruleFile('^git status', 'modified'))
-    w.stdout = 'On branch main\nChanges not staged for commit:\n\tmodified:   a.ts\n\tmodified:   b.ts\n'
-    expect(stdoutOf(await bash($, 'git status'))).toBe('\tmodified:   a.ts\n\tmodified:   b.ts')
+    const untracked = Array.from({ length: 9 }, (_, i) => `\tnotes-${i}.txt`).join('\n')
+    w.stdout = `On branch main\nChanges not staged for commit:\n\tmodified:   a.ts\n\tmodified:   b.ts\n\nUntracked files:\n${untracked}\n`
+    expect(keptOf(await bash($, 'git status'))).toBe('\tmodified:   a.ts\n\tmodified:   b.ts')
     expect((await $.command.run(run('filters'))).text).toMatch(/^project: \.bash-diet\/filters\.json \(none\)\nglobal: ~\/\.claude\/bash-diet\/filters\.json: mine\nbuilt-in: cc, cmake-build, /)
     put(w, GLOBAL_RULES, '{ "filters": { "bad": { "match_command": "^x", "max_lines": -1, "colour": true } } }')
     await bash($, 'git status')
@@ -1592,10 +1600,10 @@ describe('bash-diet', () => {
     put(w, GLOBAL_RULES, ruleFile('^./build.sh', 'ok'))
     const [n1, o1, n2, o2] = ['noise 1', 'ok one', 'noise 2', 'ok two'].map(l => `${l} ${'.'.repeat(40)}`)
     w.stdout = `${n1}\n${o1}\n${n2}\n${o2}\n`
-    expect(stdoutOf(await bash($, './build.sh'))).toBe(`${o1}\n${o2}`)
+    expect(keptOf(await bash($, './build.sh'))).toBe(`${o1}\n${o2}`)
     w.statFails = true
-    expect(stdoutOf(await bash($, './build.sh'))).toBe(`${o1}\n${o2}`)
-    expect(stdoutOf(await bash($, './build.sh'))).toBe(`${o1}\n${o2}`)
+    expect(keptOf(await bash($, './build.sh'))).toBe(`${o1}\n${o2}`)
+    expect(keptOf(await bash($, './build.sh'))).toBe(`${o1}\n${o2}`)
     expect(w.logs).toEqual([expect.stringMatching(/^the filter rules were not read: no implementation for fs\.stat/)])
   })
 

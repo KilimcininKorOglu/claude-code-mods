@@ -188,10 +188,10 @@ function cut(rule: Rule, lines: string[]): { lines: string[]; elided: boolean } 
 const printed = (lines: string[]): number => lines.filter(l => l.trim() !== '').length
 
 /**
- * Whether a built-in rule dropped a line that says something, so the full output is kept. A person's rule
- * drops what its author chose to drop.
+ * Whether a rule dropped a line that says something, so the full output is kept. The author of a rule knows
+ * what it drops, but the model reads its result as complete unless the result says otherwise.
  */
-const dropsContent = (rule: Rule, lines: string[], kept: string[]): boolean => rule.source === 'builtin' && printed(kept) < printed(lines)
+const dropsContent = (lines: string[], kept: string[]): boolean => printed(kept) < printed(lines)
 
 /**
  * Runs a rule over a command's output. `on_empty` says the command succeeded, so a failed call that
@@ -205,7 +205,7 @@ export function applyRule(rule: Rule, text: string, exitCode: number): FilterRes
   if (message !== undefined) return { text: message, elided: true }
   const kept = selected(rule, lines)
   const c = cut(rule, kept)
-  const elided = c.elided || dropsContent(rule, lines, kept)
+  const elided = c.elided || dropsContent(lines, kept)
   const out = c.lines.join('\n')
   if (out.trim() !== '' || rule.onEmpty === undefined) return { text: out, elided }
   return exitCode === 0 ? { text: rule.onEmpty, elided } : cleanup(text)

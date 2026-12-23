@@ -27,7 +27,15 @@ describe('rule language', () => {
   test('the steps run in their order: replace, match_output, lines, cut, on_empty', () => {
     const r = rule({ match_command: '^x', replace: [{ pattern: '\\d+ms', replacement: 'Nms' }], strip_lines_matching: ['^debug'], truncate_lines_at: 12, max_lines: 2 })
     expect(applyRule(r, 'debug a\nstep 12ms\nstep 7ms done here and more\nlast\n', 0)).toEqual({ text: 'step Nms\nstep Nms do…\n… +1 more lines', elided: true })
-    expect(applyRule(rule({ match_command: '^x', keep_lines_matching: ['^ok'], on_empty: 'x: nothing' }), 'no\nnope\n', 0)).toEqual({ text: 'x: nothing', elided: false })
+    expect(applyRule(rule({ match_command: '^x', keep_lines_matching: ['^ok'], on_empty: 'x: nothing' }), 'no\nnope\n', 0)).toEqual({ text: 'x: nothing', elided: true })
+  })
+
+  // The model reads a result with no path line as complete, so a rule of the person's marks what it drops too.
+  test('a rule marks the result when it drops a line that says something, and not for a blank line or none', () => {
+    const strip = rule({ match_command: '^x', strip_lines_matching: ['^debug', '^\\s*$'] })
+    expect(applyRule(strip, 'debug a\nok\n', 0)).toEqual({ text: 'ok', elided: true })
+    expect(applyRule(strip, 'ok\n\ndone\n', 0)).toEqual({ text: 'ok\ndone', elided: false })
+    expect(applyRule(strip, 'ok\ndone\n', 0)).toEqual({ text: 'ok\ndone', elided: false })
   })
 
   // `on_empty` claims the command succeeded, so a call that failed keeps what it printed. The inputs are
