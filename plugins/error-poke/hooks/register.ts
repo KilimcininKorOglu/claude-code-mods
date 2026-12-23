@@ -45,19 +45,22 @@ async function toPerson($: EngineInterface, key: string, title: string, lines: L
 }
 
 /**
- * Sends the continue prompt as the person's own words (`asUser`), so the model reads the text alone,
- * without the `The error-poke plugin sent a message:` frame. It runs from the delay's timer. A dropped or
- * failed submit is reported, never retried.
+ * Sends the continue prompt when its timer fires, unless the stretch ended meanwhile: the person spoke, the
+ * conversation changed, or the mod was turned off in any window. It goes out as the person's own words
+ * (`asUser`), so the model reads the text alone, without the `The error-poke plugin sent a message:` frame.
+ * A settings read that fails and a dropped or failed submit are reported, never retried, and a mod turned
+ * off by then stays silent.
  */
-function sendPoke($: EngineInterface): void {
-  void $.prompt.submit({ text: POKE_TEXT, asUser: true }).then(
-    res => {
-      if (res.drop !== undefined) void toPerson($, 'dropped', 'continue prompt dropped', eventLines('the continue prompt was dropped', res.drop))
-    },
-    (err: unknown) => {
-      void toPerson($, 'failed', 'continue prompt not sent', eventLines('the continue prompt was not submitted', String(err)))
-    },
-  )
+async function pokeIfOn($: EngineInterface, state: State): Promise<void> {
+  const epoch = state.epoch
+  try {
+    await readSettings($, state)
+    if (epoch !== state.epoch) return
+    const { drop } = await $.prompt.submit({ text: POKE_TEXT, asUser: true })
+    if (drop !== undefined && state.enabled) await toPerson($, 'dropped', 'continue prompt dropped', eventLines('the continue prompt was dropped', drop))
+  } catch (err) {
+    if (state.enabled) await toPerson($, 'failed', 'continue prompt not sent', eventLines('the continue prompt was not submitted', String(err)))
+  }
 }
 
 /**
@@ -104,16 +107,6 @@ async function afterTurn($: EngineInterface, state: State, reason: string, failu
   })
   const lines = wait === undefined ? pokeLines(state.pokes, state.max) : limitWaitLines(wait, now, state.pokes, state.max)
   await toPerson($, `poke-${state.pokes}`, 'turn continued after an API error', lines)
-}
-
-/**
- * Sends the continue prompt when its timer fires, unless the stretch ended meanwhile: the person spoke, the
- * conversation changed, or the mod was turned off in any window.
- */
-async function pokeIfOn($: EngineInterface, state: State): Promise<void> {
-  const epoch = state.epoch
-  await readSettings($, state)
-  if (epoch === state.epoch) sendPoke($)
 }
 
 /** Writes the limit the person set; it holds across sessions, because it lives in $.store. */

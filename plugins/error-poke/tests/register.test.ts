@@ -32,15 +32,18 @@ const run = (args: string): CommandRunInput => ({
 
 /**
  * The prompts submitted to the engine, how many the mod sent as the person's own words (`asUser`), the
- * logged lines, `drop` to make the engine drop a submitted prompt, `submitFails` to make it throw, the
- * clock, and the store every window shares, which a test writes as another window.
+ * logged lines, `drop` to make the engine drop a submitted prompt, `submitFails` to make it throw,
+ * `hold` to make its answer wait, `storeFails` to make a settings read throw, the clock, and the store every window shares, which a test writes as another window.
  */
-type World = { sent: string[]; asUser: number; logs: string[]; drop?: string; submitFails?: true; clock: MockClock; limits: SessionRateLimit[]; store: Map<string, unknown> }
+type World = { sent: string[]; asUser: number; logs: string[]; drop?: string; submitFails?: true; hold?: Promise<void>; storeFails?: true; clock: MockClock; limits: SessionRateLimit[]; store: Map<string, unknown> }
 
 function world(on: On): World {
   const w: World = { sent: [], asUser: 0, logs: [], clock: mock.clock(on), limits: [], store: new Map() }
   on('session.usage', () => ({ value: { startedAt: 0, context: { window: 200_000 }, rateLimits: w.limits } }))
-  on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
+  on('store.get', (_, e) => {
+    if (w.storeFails === true) throw new Error('the store cannot be read')
+    return { value: w.store.get(e.key) }
+  })
   on('store.set', (_, e) => {
     w.store.set(e.key, e.value)
     return { value: undefined }
@@ -52,10 +55,11 @@ function world(on: On): World {
   on('classic.SessionStart', () => ({}) as never)
   on('classic.StopFailure', () => ({}) as never)
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
-  on('prompt.submit', (_, e) => {
+  on('prompt.submit', async (_, e) => {
     if (w.submitFails === true) throw new Error('the engine refused the prompt')
     w.sent.push(e.text)
     if (e.origin.kind === 'plugin' && e.origin.name === 'error-poke' && e.origin.asUser === true) w.asUser += 1
+    await w.hold
     return w.drop === undefined ? { text: e.text } : { drop: w.drop }
   })
   return w
@@ -381,6 +385,32 @@ describe('error-poke', () => {
     w.submitFails = true
     await ended($, w, 'error', 't2')
     expect(w.sent).toEqual([POKE_TEXT])
+    expect(w.logs.at(-1)).toMatch(/^the continue prompt was not submitted: /)
+  })
+
+  test('a prompt whose answer comes after off is not reported', async ($, on) => {
+    const w = world(on)
+    w.drop = 'the session is busy'
+    let release = (): void => undefined
+    w.hold = new Promise<void>(resolve => { release = resolve })
+    await started($)
+    await fails($)
+    await w.clock.advance(5_000)
+    expect(w.sent).toEqual([POKE_TEXT])
+    await $.command.run(run('off'))
+    const before = [...w.logs]
+    release()
+    await w.clock.settle()
+    expect(w.logs).toEqual(before)
+  })
+
+  test('settings that cannot be read when the wait ends are reported, and nothing is sent', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await fails($)
+    w.storeFails = true
+    await w.clock.advance(5_000)
+    expect(w.sent).toEqual([])
     expect(w.logs.at(-1)).toMatch(/^the continue prompt was not submitted: /)
   })
 
