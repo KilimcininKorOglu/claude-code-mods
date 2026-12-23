@@ -111,6 +111,9 @@ describe('mod-doctor', () => {
     // An oversized name or version is skipped, so a hostile clone cannot write a giant displayed line.
     expect(installedOf(`{"plugins":{"${'a'.repeat(65)}@m":[{"version":"1.0.0"}]}}`, 'all', '/work')).toEqual([])
     expect(installedOf(`{"plugins":{"evil@m":[{"version":"${'9'.repeat(65)}"}]}}`, 'all', '/work')).toEqual([])
+    // A session started in a subfolder does not load the project's install, so that one is not read there.
+    const inProject = '{"plugins":{"a@m":[{"scope":"project","version":"1.0.0","projectPath":"/work"}]}}'
+    expect([installedOf(inProject, 'all', '/work').length, installedOf(inProject, 'all', '/work/sub').length]).toEqual([1, 0])
     expect(sourcesOf(MANIFESTS['turkish-native'] ?? '').get('turkish-native')).toBe('./')
     // A plugin whose source is a git subdirectory of another repository has no version on disk here.
     expect(sourcesOf(MANIFESTS['claude-plugins-official'] ?? '').size).toBe(0)

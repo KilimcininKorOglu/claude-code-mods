@@ -50,10 +50,12 @@ type Entry = { scope?: unknown; version?: unknown; projectPath?: unknown }
 /** The scopes `claude plugin update --scope` takes; the record's own word reaches a command the person copies. */
 const SCOPES: ReadonlySet<unknown> = new Set(['user', 'project', 'local', 'managed'])
 
-/** Whether a record is in force for a session started in `cwd`: a user install, or one of its project. */
+/**
+ * Whether a record is in force for a session started in `cwd`: a user install, or one of this very
+ * directory. A session started in a subfolder of a project does not load the project's plugins.
+ */
 function appliesTo(entry: Entry, cwd: string): boolean {
-  if (typeof entry.projectPath !== 'string') return true
-  return cwd === entry.projectPath || cwd.startsWith(`${entry.projectPath}/`)
+  return typeof entry.projectPath !== 'string' || cwd === entry.projectPath
 }
 
 /**
