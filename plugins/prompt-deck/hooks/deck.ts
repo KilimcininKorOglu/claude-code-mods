@@ -20,12 +20,10 @@ function isUse(v: unknown): v is { n: number; last: number } {
   return typeof v === 'object' && v !== null && typeof (v as { n: unknown }).n === 'number' && typeof (v as { last: unknown }).last === 'number'
 }
 
-/** A stored counts value coerced to a map, dropping every corrupt entry, so a bad store reads as empty. */
+/** A stored counts value coerced to a map of prompts the deck keeps, dropping every other entry, so a bad store reads as empty. */
 export function asCounts(raw: unknown): Counts {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return {}
-  const out: Counts = {}
-  for (const [k, v] of Object.entries(raw)) if (isUse(v)) out[k] = v
-  return out
+  return Object.fromEntries(Object.entries(raw).filter(([text, use]) => normalize(text) === text && isUse(use)))
 }
 
 /** A stored pins value coerced to the pins the deck can draw, so a corrupt store never crashes the band. */

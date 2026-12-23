@@ -64,6 +64,9 @@ describe('deck', () => {
   test('reads a corrupt stored deck as empty, dropping every bad entry', async () => {
     // counts: keep only {n: number, last: number}; drop null, a non-object, and a bad shape.
     expect(asCounts({ good: { n: 5, last: 1 }, bad: null, worse: { n: 'x' }, odd: 3 })).toEqual({ good: { n: 5, last: 1 } })
+    // A count of a slash command, of several lines or of a long text never reaches the band.
+    expect(asCounts({ '/clear': { n: 9, last: 1 }, 'a\nb': { n: 9, last: 1 }, [`${'x'.repeat(81)}`]: { n: 9, last: 1 }, '': { n: 9, last: 1 } })).toEqual({})
+    expect(Object.keys(asCounts(JSON.parse('{"__proto__":{"n":4,"last":1}}')))).toEqual(['__proto__'])
     expect(asCounts(7)).toEqual({})
     expect(asCounts([])).toEqual({})
     expect(asCounts(null)).toEqual({})
