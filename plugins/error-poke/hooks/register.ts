@@ -75,7 +75,12 @@ async function readLimitWait($: EngineInterface, failure: Failure | undefined, n
 /** Acts on one main-loop turn that ended: a continue prompt, the limit, or nothing. */
 async function afterTurn($: EngineInterface, state: State, reason: string, failure: Failure | undefined): Promise<void> {
   const decision = decide(reason, state.pokes, state.max)
-  if (decision === 'idle') return
+  if (decision === 'idle') {
+    // The API answered, so the failures are no longer in a row. A prompt that waits still goes out: the turn
+    // that answered may be a background task's, and the work cut off before it is not done.
+    if (reason === 'answer') countFromZero(state)
+    return
+  }
   if (decision === 'limit') {
     if (state.limitLogged) return
     state.limitLogged = true
@@ -121,14 +126,19 @@ async function readLimit($: EngineInterface): Promise<number> {
   return typeof stored === 'number' && limitOf(String(stored)) !== undefined ? stored : DEFAULT_MAX_POKES
 }
 
+/** The next failure is the first of a stretch: its continue prompt waits seconds again, not minutes. */
+function countFromZero(state: State): void {
+  state.pokes = 0
+  state.limitLogged = false
+}
+
 /**
  * Starts the count again; a continue prompt still waiting is not sent once the person spoke, turned the mod
  * off or changed the conversation.
  */
 function resetCount(state: State): void {
   state.epoch += 1
-  state.pokes = 0
-  state.limitLogged = false
+  countFromZero(state)
   state.pending?.cancel()
   state.pending = undefined
 }

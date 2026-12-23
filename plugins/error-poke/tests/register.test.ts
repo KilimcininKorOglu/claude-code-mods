@@ -156,8 +156,8 @@ describe('error-poke', () => {
     expect(decide('error', 0, DEFAULT_MAX_POKES)).toBe('poke')
     expect(decide('error', DEFAULT_MAX_POKES, DEFAULT_MAX_POKES)).toBe('limit')
     for (const reason of ['answer', 'aborted', 'refusal']) expect(decide(reason, 0, DEFAULT_MAX_POKES), reason).toBe('idle')
-    expect(statusText(true, 2, DEFAULT_MAX_POKES, 'error')).toBe('on · 2/99 continue prompts since your last prompt · last turn: error')
-    expect(statusText(false, 0, DEFAULT_MAX_POKES, undefined)).toBe('off · 0/99 continue prompts since your last prompt · no turn has ended yet')
+    expect(statusText(true, 2, DEFAULT_MAX_POKES, 'error')).toBe('on · 2/99 continue prompts in a row · last turn: error')
+    expect(statusText(false, 0, DEFAULT_MAX_POKES, undefined)).toBe('off · 0/99 continue prompts in a row · no turn has ended yet')
   })
 
   test('a turn killed by an API error gets one continue prompt, and the person reads one line', async ($, on) => {
@@ -168,7 +168,7 @@ describe('error-poke', () => {
     // The prompt goes out as the person's own words, so the model reads it without the plugin frame.
     expect(w.asUser).toBe(1)
     expect(w.logs).toEqual(['the turn died on an API error, continuing in 5 s (1/99)'])
-    expect((await $.command.run(run(''))).text).toBe('on · 1/99 continue prompts since your last prompt · last turn: error')
+    expect((await $.command.run(run(''))).text).toBe('on · 1/99 continue prompts in a row · last turn: error')
   })
 
   test('each continue prompt waits longer than the last, and a prompt of the person cancels the wait', async ($, on) => {
@@ -249,6 +249,15 @@ describe('error-poke', () => {
     expect(w.sent).toHaveLength(DEFAULT_MAX_POKES + 2)
   })
 
+  test('a turn the API answered ends the row, so the next failure waits seconds again', async ($, on) => {
+    const w = world(on)
+    await started($)
+    for (let i = 0; i < 5; i++) await ended($, w, 'error', `t${i}`)
+    await ended($, w, 'answer', 'answered')
+    await fails($)
+    expect(w.logs.at(-1)).toBe('the turn died on an API error, continuing in 5 s (1/99)')
+  })
+
   test('only a prompt of the person counts: typed, bridge, SDK, Slack ping, UI follow-up or a prompt-deck press', () => {
     for (const kind of ['composer', 'bridge', 'sdk', 'slack-ping', 'auto-continuation']) expect(isPersonOrigin({ kind }), kind).toBe(true)
     expect(isPersonOrigin({ kind: 'plugin', name: 'prompt-deck' })).toBe(true)
@@ -306,7 +315,7 @@ describe('error-poke', () => {
     w.store.set('enabled', false)
     await ended($, w, 'error')
     expect(w.sent).toEqual([])
-    expect((await $.command.run(run(''))).text).toBe('off · 0/99 continue prompts since your last prompt · last turn: error')
+    expect((await $.command.run(run(''))).text).toBe('off · 0/99 continue prompts in a row · last turn: error')
     // On again with a limit of 1: one prompt goes out, and the next failure stops at the limit.
     w.store.set('enabled', true)
     w.store.set('limit', 1)
@@ -314,7 +323,7 @@ describe('error-poke', () => {
     await ended($, w, 'error', 't3')
     expect(w.sent).toEqual([POKE_TEXT])
     expect(w.logs.at(-1)).toBe('stopped after 1 continue prompts; the API keeps failing. Send a prompt to reset the count.')
-    expect((await $.command.run(run(''))).text).toBe('on · 1/1 continue prompts since your last prompt · last turn: error')
+    expect((await $.command.run(run(''))).text).toBe('on · 1/1 continue prompts in a row · last turn: error')
     // A prompt waiting on its timer is not sent once another window turned the mod off.
     await $.prompt.submit({ text: 'go', wait: false, origin: { kind: 'composer' } })
     await $.turn.complete({ answer: 'done', durationMs: 10, isAborted: false, turnId: 't4', reason: 'error' })
@@ -322,7 +331,7 @@ describe('error-poke', () => {
     await w.clock.advance(MAX_DELAY_MS)
     expect(w.sent).toEqual([POKE_TEXT, 'go'])
     // The off read there starts the count again, as /error-poke off does.
-    expect((await $.command.run(run(''))).text).toBe('off · 0/1 continue prompts since your last prompt · last turn: error')
+    expect((await $.command.run(run(''))).text).toBe('off · 0/1 continue prompts in a row · last turn: error')
   })
 
   test('the limit the person sets holds, and an argument it cannot read changes nothing', async ($, on) => {

@@ -190,5 +190,5 @@ export function eventLines(head: string, detail: string): Line[] {
  */
 export function statusText(enabled: boolean, pokes: number, max: number, reason?: string): string {
   const last = reason === undefined ? 'no turn has ended yet' : `last turn: ${reason}`
-  return `${enabled ? 'on' : 'off'} · ${pokes}/${max} continue prompts since your last prompt · ${last}`
+  return `${enabled ? 'on' : 'off'} · ${pokes}/${max} continue prompts in a row · ${last}`
 }
