@@ -299,11 +299,14 @@ export const REFERENCE_FILES = ['.env.example', '.env.sample', '.env.dist']
 
 const NAME = '([A-Z][A-Z0-9_]*)'
 
+/** The constants Vite and Astro put on `import.meta.env` themselves; the same name on `process.env` is a variable. */
+const BUILT_IN = '(?!(?:MODE|BASE_URL|PROD|DEV|SSR|SITE)\\b)'
+
 /** One pattern per way a language reads an env variable; group 1 is the name. */
 const READS = [
   new RegExp(`process\\.env\\.${NAME}\\b`, 'g'),
   new RegExp(`process\\.env\\[\\s*['"]${NAME}['"]\\s*\\]`, 'g'),
-  new RegExp(`import\\.meta\\.env\\.${NAME}\\b`, 'g'),
+  new RegExp(`import\\.meta\\.env\\.${BUILT_IN}${NAME}\\b`, 'g'),
   new RegExp(`\\bos\\.environ(?:\\.get\\(|\\[)\\s*['"]${NAME}['"]`, 'g'),
   new RegExp(`\\bos\\.(?:getenv|Getenv|LookupEnv)\\(\\s*['"]${NAME}['"]`, 'g'),
   new RegExp(`(?<![\\w$>.])(?:env|getenv)\\(\\s*['"]${NAME}['"]`, 'g'),

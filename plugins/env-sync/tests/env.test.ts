@@ -10,6 +10,13 @@ describe('env reads', () => {
     expect(lineReads(line)).toEqual(['HTTPS_PROXY_TOKEN'])
   })
 
+  // Vite's "Built-in Constants" and Astro's "Default environment variables": the build sets these on import.meta.env.
+  test('a constant Vite or Astro sets on import.meta.env is no env read', () => {
+    const line = 'import.meta.env.MODE; import.meta.env.BASE_URL; import.meta.env.PROD; import.meta.env.DEV; import.meta.env.SSR; import.meta.env.SITE'
+    expect(lineReads(line)).toEqual([])
+    expect(lineReads('import.meta.env.SITE_KEY; process.env.BASE_URL')).toEqual(expect.arrayContaining(['SITE_KEY', 'BASE_URL']))
+  })
+
   test('reads every language form and skips system and request names', () => {
     const lines = [
       'const a = process.env.STRIPE_KEY; const b = process.env["DB_URL"]; import.meta.env.VITE_API',
