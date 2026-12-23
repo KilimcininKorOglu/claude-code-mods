@@ -497,6 +497,30 @@ describe('$.sidebar', () => {
     logged.length = 0
   })
 
+  test('entries several mods write at once all reach the log', async () => {
+    const files = new Map<string, string>([['/l.log', '']])
+    const disk: LogFs = {
+      exists: async path => files.has(path),
+      read: async path => files.get(path) ?? '',
+      write: async (path, text) => { files.set(path, text) },
+    }
+    const bar = createSidebar(() => {}, NOW, line => appendLog(disk, '/l.log', line), stateOf(true), NOT_LIVE)
+    await Promise.all(Array.from({ length: 10 }, (_, i) => bar.set(section({ until: 'stream', key: `k${i}` }))))
+    expect(readLog(files.get('/l.log') ?? '').map(one => one.section.key)).toEqual(['k0', 'k1', 'k2', 'k3', 'k4', 'k5', 'k6', 'k7', 'k8', 'k9'])
+  })
+
+  test('a write that fails does not stop the ones after it', async () => {
+    const lines: string[] = []
+    const write = async (line: string): Promise<void> => {
+      if (line.includes('"k0"')) throw new Error('ENOSPC')
+      lines.push(line)
+    }
+    const bar = createSidebar(() => {}, NOW, write, stateOf(true), NOT_LIVE)
+    await expect(bar.set(section({ until: 'stream', key: 'k0' }))).rejects.toThrow('ENOSPC')
+    await bar.set(section({ until: 'stream', key: 'k1' }))
+    expect(lines).toHaveLength(1)
+  })
+
   test('a clear of a key this window holds nothing of writes its cleared line only while the log still holds that key up', async () => {
     const lines: string[] = []
     const asked: string[] = []

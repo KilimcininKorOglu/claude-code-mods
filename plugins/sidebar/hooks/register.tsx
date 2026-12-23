@@ -251,7 +251,15 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
  * engine call the `engine.create` hook closes over, because the validator refuses that engine as an
  * argument.
  */
-export function createSidebar(redraw: () => void, now: () => Promise<number>, log: (line: string) => Promise<void>, state: State, isLive: (id: string) => Promise<boolean>): Sidebar {
+export function createSidebar(redraw: () => void, now: () => Promise<number>, write: (line: string) => Promise<void>, state: State, isLive: (id: string) => Promise<boolean>): Sidebar {
+  let last: Promise<unknown> = Promise.resolve()
+  /** Writes one line after the ones before it: each write reads the file first, so two at once keep one line. */
+  const log = (line: string): Promise<void> => {
+    const mine = last.then(() => write(line))
+    // The failure reaches this write's own caller; the next write starts all the same.
+    last = mine.catch(() => undefined)
+    return mine
+  }
   return {
     set: async (section: SidebarSection) => {
       if (!state.open) return false
