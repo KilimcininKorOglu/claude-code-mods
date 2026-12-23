@@ -90,6 +90,9 @@ describe('checks', () => {
   test('the argv, the environment and the directory of a check', () => {
     expect(checkFor('crates/Cargo.lock', '')?.argv('/r/crates/a/Cargo.toml')).toEqual(['cargo', 'metadata', '--locked', '--format-version', '1', '--manifest-path', '/r/crates/a/Cargo.toml'])
     expect(checkFor('mix.lock', '')?.env?.('/tmp/lockfile-sync')).toEqual({ MIX_DEPS_PATH: '/tmp/lockfile-sync/mix-deps' })
+    // A project names a program of its own as rustc in .cargo/config.toml and as yarn in .yarnrc; the check runs neither.
+    expect(checkFor('Cargo.lock', '')?.env?.('/tmp')).toEqual({ RUSTC: 'rustc', RUSTC_WRAPPER: '', RUSTC_WORKSPACE_WRAPPER: '' })
+    expect(checkFor('yarn.lock', '# yarn lockfile v1\n')?.env?.('/tmp')).toEqual({ YARN_IGNORE_PATH: '1' })
     expect(checkFor('mix.exs', '')).toBe(undefined)
     expect(lockDir('crates/Cargo.lock')).toBe('crates')
     expect(lockDir('Cargo.lock')).toBe('')

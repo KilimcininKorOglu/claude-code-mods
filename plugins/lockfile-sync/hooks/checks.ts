@@ -79,14 +79,21 @@ function judgeBundle(ran: Ran, lockText: string): Verdict {
 const NPM: LockCheck = { tool: 'npm', argv: () => ['npm', 'ci', '--dry-run', '--ignore-scripts'], judge: failsWith(/are in sync/) }
 const BUN: LockCheck = { tool: 'bun', argv: () => ['bun', 'install', '--frozen-lockfile', '--dry-run', '--ignore-scripts'], judge: failsWith(/lockfile had changes/) }
 
+/**
+ * Cargo asks rustc for its version, and a project's `.cargo/config.toml` may name a program of its own as rustc or
+ * as the wrapper around it. These variables win over that file.
+ */
+const CARGO_ENV = { RUSTC: 'rustc', RUSTC_WRAPPER: '', RUSTC_WORKSPACE_WRAPPER: '' }
+
 /** The check per lockfile name. A lockfile without an entry is judged by the manifest's diff alone. */
 const LOCK_CHECK: Record<string, LockCheck> = {
-  'Cargo.lock': { tool: 'cargo', argv: m => ['cargo', 'metadata', '--locked', '--format-version', '1', '--manifest-path', m], judge: judgeCargo },
+  'Cargo.lock': { tool: 'cargo', argv: m => ['cargo', 'metadata', '--locked', '--format-version', '1', '--manifest-path', m], env: () => CARGO_ENV, judge: judgeCargo },
   'package-lock.json': NPM,
   'pnpm-lock.yaml': { tool: 'pnpm', argv: () => ['pnpm', 'install', '--frozen-lockfile', '--lockfile-only', '--ignore-pnpmfile', '--ignore-scripts'], judge: failsWith(/don't match specifiers|ERR_PNPM_LOCKFILE_CONFIG_MISMATCH/) },
   'bun.lock': BUN,
   'bun.lockb': BUN,
-  'yarn.lock': { tool: 'yarn', argv: () => ['yarn', 'check'], judge: judgeYarn },
+  // A `yarn-path` in the project's .yarnrc makes yarn run that script in its own place.
+  'yarn.lock': { tool: 'yarn', argv: () => ['yarn', 'check'], env: () => ({ YARN_IGNORE_PATH: '1' }), judge: judgeYarn },
   'composer.lock': { tool: 'composer', argv: () => ['composer', 'validate', '--no-check-all', '--no-check-publish', '--check-lock', '--no-plugins'], judge: failsWith(/lock file is not up to date/) },
   'go.sum': { tool: 'go', argv: () => ['go', 'mod', 'tidy', '-diff'], judge: judgeGo },
   'uv.lock': { tool: 'uv', argv: () => ['uv', 'lock', '--check'], judge: failsWith(/needs to be updated/) },
