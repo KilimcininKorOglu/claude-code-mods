@@ -1,30 +1,67 @@
 import { describe, expect, mock, test, tier, type Engine } from 'claude-code/testing'
-import type { On, PromptSubmitInput, RenderPropsOf, TurnCompleteInput } from 'claude-code'
+import type { On, PromptSubmitInput, RenderPropsOf, SessionAppendInput } from 'claude-code'
 
 tier('user')
 
-const START = Date.parse('2026-09-18T19:10:55Z')
+// Noon in the machine's own time zone, so the minutes a test adds stay in the same day.
+const START = new Date(2026, 8, 18, 12, 0).getTime()
+const MINUTE = 60_000
+const MIB = 1024 * 1024
 
 const prompt = (text: string): PromptSubmitInput => ({ text, wait: false, origin: { kind: 'composer' } })
 
 const message = (text: string): RenderPropsOf['UserMessage'] => ({ text, origin: { kind: 'composer' }, isExpanded: false })
 
-const done = (turnId: string): TurnCompleteInput => ({ answer: 'ok', durationMs: 1000, isAborted: false, turnId, reason: 'answer' })
-
 function pad(n: number): string {
   return String(n).padStart(2, '0')
 }
 
-/** The label the mod draws for a message sent at START, in the machine's time zone. */
-const LABEL = `${pad(new Date(START).getHours())}:${pad(new Date(START).getMinutes())}`
+/** The label of a message of the same day, in the machine's time zone. */
+function label(at: number): string {
+  return `${pad(new Date(at).getHours())}:${pad(new Date(at).getMinutes())}`
+}
 
-// Beneath the plugins, the engine takes a prompt (or drops it) and draws a
-// message as its text alone.
-function world(on: On, opts: { drop?: string } = {}): void {
-  mock.clock(on, { now: START })
-  on('prompt.submit', (_, e) => (opts.drop === undefined ? { text: e.text } : { drop: opts.drop }))
-  on('turn.start', (_, e) => ({ turnId: e.turnId }))
-  on('turn.complete', (_, e) => ({ text: e.answer }))
+const LABEL = label(START)
+
+interface World {
+  /** The transcript file. */
+  file: string
+  /** What `$.fs.stat` says of the file. */
+  size: number
+  /** Whether `$.fs.read` fails. */
+  isBroken?: boolean
+  drop?: string
+  reads: { offset: number; length: number }[]
+  logs: string[]
+}
+
+const PATH = '/Users/u/.claude/projects/p/s1.jsonl'
+
+/** What the engine answers for a ranged read; a file of ASCII text has one byte per character. */
+function readOf(w: World, { offset = 0, length = w.file.length }: { offset?: number; length?: number }): string {
+  if (w.isBroken || length > 4 * MIB) throw new Error('refused')
+  w.reads.push({ offset, length })
+  return w.file.slice(offset, offset + length)
+}
+
+// Beneath the plugins, the engine takes a prompt (or drops it), stores a row
+// and draws a message as its text alone.
+function world(on: On, opts: Partial<World> = {}) {
+  const file = opts.file ?? ''
+  const w: World = { file, size: file.length, reads: [], logs: [], ...opts }
+  const clock = mock.clock(on, { now: START })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.info', () => ({ value: { transcriptPath: PATH } }) as never)
+  on('classic.SessionStart', () => ({}))
+  on('fs.exists', () => ({ value: w.size > 0 }))
+  on('fs.stat', () => ({ value: { kind: 'file', size: w.size, mtimeMs: START, isLink: false } }) as never)
+  on('fs.read', (_, e) => ({ value: readOf(w, e as { offset?: number; length?: number }) }))
+  on('ui.log', (_, e) => {
+    if (e.to !== 'debug') w.logs.push(e.text)
+    return { value: undefined }
+  })
+  on('prompt.submit', (_, e) => (w.drop === undefined ? { text: e.text } : { drop: w.drop }))
+  on('session.append', (_, e, next) => next(e))
   on('ui.render', { component: 'UserMessage' }, ($, e) => {
     const { Text } = $.ui.resolve(e)
     return <Text>{e.props.text}</Text>
@@ -33,6 +70,7 @@ function world(on: On, opts: { drop?: string } = {}): void {
     const { Text } = $.ui.resolve(e)
     return <Text>{e.props.text}</Text>
   })
+  return { w, clock }
 }
 
 function draw($: Engine, id: string, text: string) {
@@ -43,13 +81,24 @@ function reply($: Engine, id: string, text: string) {
   return $.ui.mount({ plugin: 'prompt-time', surface: 'terminal', component: 'AssistantMessage', requestId: id, props: { text, isFirstOfReply: true } })
 }
 
+/** The engine keeps a row of the conversation. */
+function store($: Engine, door: SessionAppendInput['door'], uuid: string, text: string) {
+  return $.session.append({ door, uuid, origin: { kind: 'composer' }, message: { type: 'user', role: 'user', content: [{ type: 'text', text }] } })
+}
+
+/** The time under a drawn message; undefined when it has none. */
+async function timeUnder(ui: Awaited<ReturnType<typeof draw | typeof reply>>): Promise<string | undefined> {
+  const found = await ui.find({ type: 'Text', text: /^(?:\d\d\.\d\d\.\d{4} )?\d\d:\d\d$/ })
+  return found?.text
+}
+
 describe('prompt-time', () => {
   test('draws the send time under a message just submitted', async ($, on) => {
     world(on)
     await $.prompt.submit(prompt('hello'))
     const ui = await draw($, 'm1', 'hello')
     expect(await ui.find({ type: 'Text', text: 'hello' })).toBeDefined()
-    expect((await ui.find({ type: 'Text', text: LABEL }))?.text).toBe(LABEL)
+    expect(await timeUnder(ui)).toBe(LABEL)
   })
 
   test('leaves a message whose time it does not know as the engine drew it', async ($, on) => {
@@ -63,85 +112,60 @@ describe('prompt-time', () => {
     const old = await draw($, 'm1', 'old')
     await $.prompt.submit(prompt('new'))
     await old.redraw()
-    expect(await old.find({ type: 'Text', text: LABEL })).toBe(undefined)
-    const fresh = await draw($, 'm2', 'new')
-    expect(await fresh.find({ type: 'Text', text: LABEL })).toBeDefined()
+    expect(await timeUnder(old)).toBe(undefined)
+    expect(await timeUnder(await draw($, 'm2', 'new'))).toBe(LABEL)
   })
 
   test('a dropped prompt leaves no time for the next new row', async ($, on) => {
     world(on, { drop: 'refused beneath' })
     const r = await $.prompt.submit(prompt('refused'))
     expect(r.drop).toBe('refused beneath')
-    const ui = await draw($, 'm1', 'refused')
-    expect(await ui.find({ type: 'Text', text: LABEL })).toBe(undefined)
+    expect(await timeUnder(await draw($, 'm1', 'refused'))).toBe(undefined)
   })
 
   test('a prompt drawn under two ids shows the time under both', async ($, on) => {
     world(on)
     await $.prompt.submit(prompt('hello '))
-    const entering = await draw($, 'placeholder', 'hello')
-    const stored = await draw($, 'm1', 'hello')
-    expect(await entering.find({ type: 'Text', text: LABEL })).toBeDefined()
-    expect(await stored.find({ type: 'Text', text: LABEL })).toBeDefined()
+    expect(await timeUnder(await draw($, 'placeholder', 'hello'))).toBe(LABEL)
+    expect(await timeUnder(await draw($, 'm1', 'hello'))).toBe(LABEL)
   })
 
   test('a new row with another text does not take the prompt\'s time', async ($, on) => {
     world(on)
     await $.prompt.submit(prompt('hello'))
-    const ui = await draw($, 'n1', 'a background task finished')
-    expect(await ui.find({ type: 'Text', text: LABEL })).toBe(undefined)
+    expect(await timeUnder(await draw($, 'n1', 'a background task finished'))).toBe(undefined)
   })
 
-  test('keeps the time of a message across redraws', async ($, on) => {
-    world(on)
-    await $.prompt.submit(prompt('hello'))
-    const ui = await draw($, 'm1', 'hello')
-    await ui.redraw()
-    expect(await ui.find({ type: 'Text', text: LABEL })).toBeDefined()
+  test('the row of a prompt that enters shows its own time, not the time of the one before', async ($, on) => {
+    const { clock } = world(on)
+    await $.prompt.submit(prompt('first'))
+    const first = await draw($, 'placeholder', 'first')
+    await store($, 'prompt', 'u1', 'first')
+    await first.unmount()
+    await clock.advance(5 * MINUTE)
+    await $.prompt.submit(prompt('second'))
+    expect(await timeUnder(await draw($, 'placeholder', 'second'))).toBe(label(START + 5 * MINUTE))
   })
 
-  test('draws the time under a reply block written during a turn, and keeps it after', async ($, on) => {
+  test('a notification, whose text no prompt had, shows when it came', async ($, on) => {
     world(on)
-    await $.turn.start({ text: 'hello', turnId: 't1' })
+    await store($, 'delivery', 'n1', '<task-notification>raw</task-notification>')
+    expect(await timeUnder(await draw($, 'n1', 'a background task finished'))).toBe(LABEL)
+  })
+
+  test('a reply block shows when it was written, however late it is first drawn', async ($, on) => {
+    const { clock } = world(on)
+    await store($, 'response', 'a1', 'Hi.')
+    await clock.advance(5 * MINUTE)
     const ui = await reply($, 'a1', 'Hi.')
     expect(await ui.find({ type: 'Text', text: 'Hi.' })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: LABEL })).toBeDefined()
-    await $.turn.complete(done('t1'))
-    await ui.redraw()
-    expect(await ui.find({ type: 'Text', text: LABEL })).toBeDefined()
+    expect(await timeUnder(ui)).toBe(LABEL)
   })
 
-  test('leaves a reply block first drawn outside a turn as the engine drew it', async ($, on) => {
+  test('a reply block of unknown time first drawn while a turn runs does not take the time of that turn', async ($, on) => {
     world(on)
+    on('turn.start', (_, e) => ({ turnId: e.turnId }))
     await $.turn.start({ text: 'hello', turnId: 't1' })
-    await $.turn.complete(done('t1'))
-    const ui = await reply($, 'a1', 'old reply')
-    expect(await ui.drawn()).toMatchObject({ type: 'Text' })
-  })
-
-  test('a reply block drawn without a time before a turn does not take the time of a redraw during it', async ($, on) => {
-    world(on)
-    // A resumed block whose transcript was too large to read: drawn at the start, with no time known.
-    const old = await reply($, 'a0', 'old reply')
-    await $.turn.start({ text: 'hello', turnId: 't1' })
-    await old.redraw()
-    expect(await old.find({ type: 'Text', text: LABEL })).toBe(undefined)
-  })
-
-  test('the final block first drawn just after its turn ended takes the time, once', async ($, on) => {
-    world(on)
-    await $.turn.start({ text: 'hello', turnId: 't1' })
-    await $.turn.complete({ ...done('t1'), answer: 'Last block.\n' })
-    const last = await reply($, 'a1', 'Last block.')
-    expect(await last.find({ type: 'Text', text: LABEL })).toBeDefined()
-    const again = await reply($, 'a2', 'Last block.')
-    expect(await again.drawn()).toMatchObject({ type: 'Text' })
-  })
-
-  test('a subagent\'s final text gives no time to a block of the main transcript', async ($, on) => {
-    world(on)
-    await $.turn.complete({ ...done('t2'), answer: 'Found it.', agentId: 'a9' })
-    const ui = await reply($, 'a1', 'Found it.')
-    expect(await ui.drawn()).toMatchObject({ type: 'Text' })
+    expect(await timeUnder(await reply($, 'a0', 'old reply'))).toBe(undefined)
   })
 })
