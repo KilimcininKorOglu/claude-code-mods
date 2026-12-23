@@ -12,6 +12,8 @@ interface State {
    * preview), and stores a queued one only when it delivers it.
    */
   prompts: Map<string, number>
+  /** The transcript file read last. */
+  path: string
 }
 
 /** The most bytes one `$.fs.read` answers. */
@@ -40,9 +42,13 @@ async function readTranscript($: EngineInterface, path: string): Promise<Transcr
   return index
 }
 
-/** Takes over the times of the messages a resumed session already shows. */
-async function loadTranscript($: EngineInterface, state: State, path: string): Promise<void> {
+/** Takes over the times of the messages the session already shows, once per transcript; without a path, of the running session's. */
+async function loadTranscript($: EngineInterface, state: State, given?: string): Promise<void> {
   try {
+    const path = given ?? (await $.session.info()).transcriptPath
+    // A session that keeps no transcript has the empty path.
+    if (path === state.path) return
+    state.path = path
     const index = await readTranscript($, path)
     for (const [id, at] of index.times) state.times.set(id, at)
     // The messages can be drawn before the read ended.
@@ -76,7 +82,13 @@ async function stamped($: EngineInterface, e: RenderInput, drawn: RenderElement,
 }
 
 export const register: Register = on => {
-  const state: State = { times: new Map(), stored: new Map(), prompts: new Map() }
+  const state: State = { times: new Map(), stored: new Map(), prompts: new Map(), path: '' }
+
+  // A hooks reload empties the module's memory and raises this event alone.
+  on('session.start', async ($, e, next) => {
+    $.clock.after(0, () => loadTranscript($, state))
+    return next(e)
+  })
 
   on('classic.SessionStart', async ($, e, next) => {
     const r = await next(e)
@@ -85,7 +97,8 @@ export const register: Register = on => {
     if (e.source === 'clear') {
       state.times.clear()
       state.stored.clear()
-    } else await loadTranscript($, state, e.transcript_path)
+      state.path = ''
+    } else $.clock.after(0, () => loadTranscript($, state, e.transcript_path))
     return r
   })
 

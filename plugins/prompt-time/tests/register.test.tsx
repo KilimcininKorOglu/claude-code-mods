@@ -245,4 +245,13 @@ describe('the transcript', () => {
     expect(w.reads.length).toBe(16)
     expect(Math.min(...w.reads.map(r => r.offset))).toBe(136 * MIB)
   })
+
+  test('a hooks reload, which raises session.start alone, takes the times from the transcript', async ($, on) => {
+    const at = START - 30 * MINUTE
+    const { clock } = world(on, { file: `${row('user', 'u1', at)}\n` })
+    const ui = await draw($, 'u1', 'do it')
+    await $.session.start({ cwd: '/Users/u/p', surface: 'terminal', isInteractive: true })
+    await clock.settle()
+    expect(await timeUnder(ui)).toBe(label(at))
+  })
 })
