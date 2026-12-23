@@ -395,7 +395,7 @@ const part = (text: string, kind: Tone | undefined): Part => (kind === undefined
 const partsLine = (parts: Part[]): Line => ({ text: parts.map(p => p.text).join(''), parts })
 
 /** The colour of one limit: red over the top threshold, yellow over the first, green under both. */
-function limitTone(percent: number): Tone {
+export function limitTone(percent: number): Tone {
   if (percent >= (THRESHOLDS[1] ?? 95)) return 'error'
   return percent >= (THRESHOLDS[0] ?? 80) ? 'warn' : 'ok'
 }

@@ -19,6 +19,7 @@ import {
   newThresholds,
   noteLevels,
   limitPace,
+  limitTone,
   paceText,
   parseScopedRecord,
   parseTracks,
@@ -31,6 +32,7 @@ import {
   sidebarLines,
   toolText,
   warningText,
+  type Line,
   type Noted,
   type ScopedRecord,
   type Track,
@@ -53,6 +55,9 @@ const ROWS_PER_LIMIT = 5
 
 const USAGE = 'expects nothing (opens or closes the pane), on or off'
 const OFF_TEXT = 'off. /limit-watch on starts it again.'
+/** The title of a sidebar entry about a read that failed. */
+const READ_FAILED = 'read failed'
+const BROKEN_TRACKS = 'the stored samples have an unknown shape, so the pace starts over'
 
 /** The tool the model reads the limits through: listed from the session's start, declared once. */
 const TOOL_NAME = 'limits'
@@ -109,16 +114,30 @@ type State = {
   declared: boolean
 }
 
-/** Logs each threshold the last sample passed for the first time in its cycle, and marks it. */
-function warn($: EngineInterface, state: State, running: readonly SessionRateLimit[], now: number): void {
-  for (const limit of running) {
+/** The warnings about each threshold the last sample passed for the first time in its cycle, which it marks. */
+function newWarnings(state: State, running: readonly SessionRateLimit[], now: number): Line[] {
+  return running.flatMap(limit => {
     const track = state.tracks[limit.kind]
     const levels = track === undefined ? [] : newThresholds(track, limit.percentUsed)
     const top = levels.at(0)
-    if (top === undefined) continue
-    $.ui.log(warningText(limit, top, now))
+    if (top === undefined) return []
     state.tracks = markWarned(state.tracks, limit.kind, levels)
+    return [{ text: warningText(limit, top, now), kind: limitTone(top) }]
+  })
+}
+
+/** Adds one entry to the sidebar's stream; false when the sidebar mod is absent or closed. */
+async function toStream($: EngineInterface, title: string, line: Line): Promise<boolean> {
+  try {
+    return await $.sidebar.set({ consumer: 'limit-watch', key: 'event', title, lines: [line], until: 'stream' })
+  } catch {
+    return false
   }
+}
+
+/** Writes one event line: into the sidebar's stream, or into the transcript while the sidebar does not take it. */
+async function toPerson($: EngineInterface, state: State, title: string, line: Line): Promise<void> {
+  if (state.enabled && !(await toStream($, title, line)) && state.enabled) $.ui.log(line.text)
 }
 
 /**
@@ -273,7 +292,7 @@ async function scopedFailed($: EngineInterface, state: State, last: ScopedRecord
   state.scopedError = error
   const { record: left, text } = afterFailure(last, now, err)
   await $.store.set(SCOPED_KEY, left)
-  if (!isRepeated) $.ui.log(text)
+  if (!isRepeated) await toPerson($, state, READ_FAILED, { text, kind: 'error' })
 }
 
 /** The record a failed read leaves, and its line for the person. */
@@ -318,11 +337,15 @@ async function sample($: EngineInterface, state: State, read: ScopedRead): Promi
   // A reset is a new state even when the colour stays, so the next transcript line is due.
   if (running.some(l => isCycleStart(state.tracks[l.kind], l))) state.logged = undefined
   state.tracks = record(tracks, running, now)
-  warn($, state, running, now)
+  const warnings = newWarnings(state, running, now)
   queueNotes(state, running)
   state.drawn = true
-  // Both go out in one step, so an `off` clears what they wrote and never comes between them.
-  const [isTaken] = await Promise.all([toSidebar($, state, now), $.store.set(TRACKS_KEY, state.tracks)])
+  // All go out in one step, so an `off` clears the section they wrote and never comes between them.
+  const [isTaken] = await Promise.all([
+    toSidebar($, state, now),
+    $.store.set(TRACKS_KEY, state.tracks),
+    ...warnings.map(line => toPerson($, state, 'limit passed', line)),
+  ])
   if (!isTaken && state.enabled) logChange($, state, now)
   $.ui.invalidate('ui.render')
 }
@@ -339,14 +362,15 @@ async function sampleOrLog($: EngineInterface, state: State, read: ScopedRead): 
     await sample($, state, read)
     state.lastError = undefined
   } catch (err) {
-    logFailure($, state, err)
+    await logFailure($, state, err)
   }
 }
 
-function logFailure($: EngineInterface, state: State, err: unknown): void {
+async function logFailure($: EngineInterface, state: State, err: unknown): Promise<void> {
   const text = failedText(err)
-  if (state.enabled && text !== state.lastError) $.ui.log(text)
+  const isRepeated = text === state.lastError
   state.lastError = text
+  if (!isRepeated) await toPerson($, state, READ_FAILED, { text, kind: 'error' })
 }
 
 /**
@@ -362,7 +386,7 @@ async function readAndSample($: EngineInterface, state: State): Promise<void> {
   try {
     if (await readEndpoint($, state)) await sample($, state, 'none')
   } catch (err) {
-    logFailure($, state, err)
+    await logFailure($, state, err)
   }
 }
 
@@ -429,7 +453,7 @@ export const register: Register = on => {
     const stored = parseTracks(await $.store.get(TRACKS_KEY))
     state.tracks = stored ?? {}
     await readSettings($, state)
-    if (stored === undefined && state.enabled) $.ui.log('the stored samples have an unknown shape, so the pace starts over')
+    if (stored === undefined) await toPerson($, state, READ_FAILED, { text: BROKEN_TRACKS, kind: 'warn' })
     await $.command.register({
       name: 'limit-watch',
       description: 'Open or close the usage limits pane, or turn the watcher off and on (limit-watch)',

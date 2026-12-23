@@ -132,13 +132,15 @@ const SIDEBAR: Plugin = {
 
 const withSidebar = (name: string, body: TestBody) => test(name, { plugins: [SIDEBAR] }, body)
 
-/** The sections the sidebar took; `open` says whether it takes them at all, `cleared` lists the drops. */
-type Bar = { open: boolean; sections: { title: string; lines: { text: string; kind?: string }[] }[]; cleared?: string[] }
+type Section = { title: string; lines: { text: string; kind?: string }[] }
+
+/** The sections and the stream entries the sidebar took; `open` says whether it takes them at all, `cleared` lists the drops. */
+type Bar = { open: boolean; sections: Section[]; entries?: Section[]; cleared?: string[] }
 
 function seatSidebar(on: On, bar: Bar): void {
   on('sidebar.set', (_, e) => {
-    const section = e as unknown as { title: string; lines: { text: string; kind?: string }[] }
-    if (bar.open) bar.sections.push({ title: section.title, lines: section.lines })
+    const { title, lines, until } = e as unknown as Section & { until: string }
+    if (bar.open) (until === 'stream' ? (bar.entries ??= []) : bar.sections).push({ title, lines })
     return { value: bar.open }
   })
   on('sidebar.clear', (_, e) => {
@@ -456,6 +458,29 @@ describe('limit-watch', () => {
     w.setLimits([fiveHour(23), { kind: 'seven_day', percentUsed: 8, resetsAt: '2026-09-20T00:00:00Z' }])
     await $.session.start(session)
     expect(bar.sections.at(-1)?.lines.at(-1)).toEqual({ text: 'no limit fills before its reset', kind: 'ok' })
+  })
+
+  // Rule 2: each line goes to the sidebar, and to the transcript only while the sidebar does not take it.
+  withSidebar('warnings and failed reads go to the sidebar, and to the transcript once it is closed', async ($, on) => {
+    const bar: Bar = { open: true, sections: [], entries: [] }
+    seatSidebar(on, bar)
+    const w = world(on)
+    w.setLimits([fiveHour(82)])
+    await $.session.start(session)
+    w.setLimits([fiveHour(96)])
+    await $.turn.complete(turn())
+    w.failUsage = 1
+    await $.turn.complete(turn())
+    expect(w.logs).toEqual([])
+    expect(bar.entries?.flatMap(e => e.lines.map(l => `${l.kind}: ${l.text.slice(0, 33)}`))).toEqual([
+      'warn: 5-hour limit passed 80% (now 82%)',
+      'error: 5-hour limit passed 95% (now 96%)',
+      'error: cannot read the usage limits: no ',
+    ])
+    bar.open = false
+    w.setLimits([fiveHour(81, '2026-09-18T20:00:00Z')])
+    await $.turn.complete(turn())
+    expect(w.logs.filter(l => l.includes('passed 80%'))).toHaveLength(1)
   })
 
   withSidebar('a closed sidebar sends the reading to the transcript', async ($, on) => {
