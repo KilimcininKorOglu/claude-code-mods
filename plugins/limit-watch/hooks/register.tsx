@@ -384,6 +384,9 @@ export const register: Register = on => {
     const r = await next(e)
     if (e.agent_id !== undefined || !NEW_CONVERSATION.includes(e.source)) return r
     state.logged = undefined
+    // The model of the new conversation has read no note.
+    state.noted = {}
+    state.pending = {}
     await sampleOrLog($, state, 'none')
     return r
   })

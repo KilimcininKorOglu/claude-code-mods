@@ -513,6 +513,22 @@ describe('limit-watch', () => {
     expect(prompts.at(-1)).toBe(undefined)
   })
 
+  // Rule 13, and the README's reason: each conversation's model needs its own note.
+  test('the model of a new conversation is told about a level the old one was told about', async ($, on) => {
+    const w = world(on)
+    on('tool.call', { tool: 'Bash' }, () => ({ result: 'ok' }) as never)
+    const bash = async () => ((await $.tool.call({ tool: 'Bash', command: 'ls' } as never)).context ?? []).join()
+    w.setLimits([fiveHour(85)])
+    await $.session.start(session)
+    expect(await bash()).toContain('passed 80%')
+    await $.classic.SessionStart({ source: 'compact' } as never)
+    await w.clock.advance(1_000)
+    expect(await bash()).toBe('')
+    await $.classic.SessionStart({ source: 'clear' } as never)
+    await w.clock.advance(1_000)
+    expect(await bash()).toContain('5-hour limit passed 80% (now 85%)')
+  })
+
   // A prompt can come hours after the turn that queued the note, when its limit has long been reset.
   test('a note whose limit no longer stands at its level is not told', async ($, on) => {
     const w = world(on)
