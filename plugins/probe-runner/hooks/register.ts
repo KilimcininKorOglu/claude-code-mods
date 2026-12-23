@@ -10,13 +10,18 @@ type State = { conversation: number }
 const messageOf = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
 /**
- * The root of the repository the session started in, or that directory itself where git names none. A wrong
- * root shows by itself: the answer names the path that holds no plugin.
+ * The root of the repository the session started in, or that directory itself where git names none. A git that
+ * did not run (missing, or cut at its time limit) falls back too: a probe by path needs no root.
  */
 async function projectRoot($: EngineInterface): Promise<string> {
   const start = await $.session.root()
-  const top = await $.process.run(['git', 'rev-parse', '--show-toplevel'], { cwd: start, timeoutMs: 10_000 })
-  return top.exitCode === 0 ? top.stdout.trim() : start
+  try {
+    const top = await $.process.run(['git', 'rev-parse', '--show-toplevel'], { cwd: start, timeoutMs: 10_000 })
+    return top.exitCode === 0 ? top.stdout.trim() : start
+  } catch (err) {
+    $.ui.log(`git did not run, so a plugin name is looked up under ${start}: ${messageOf(err)}`)
+    return start
+  }
 }
 
 /** The plugin directories, each checked for its manifest; a string names the first one missing. */

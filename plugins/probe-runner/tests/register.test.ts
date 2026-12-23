@@ -13,9 +13,9 @@ const run = (args: string): CommandRunInput => ({
  * `argv` holds each probe the mod ran; `exists` the manifests on disk; `tools` the declared tools;
  * `prompts` each prompt that entered, `person <text>` when sent as the person's own words, `plugin <text>`
  * with the plugin frame; `drop` makes the engine drop every prompt with that reason; `cut` fails the probe
- * the way the engine does at its time limit; `during` runs while a probe runs.
+ * the way the engine does at its time limit, and `gitFails` git; `during` runs while a probe runs.
  */
-type World = { clock: MockClock; argv: string[][]; exists: Set<string>; tools: string[]; prompts: string[]; logs: string[]; drop?: string; cut?: string; during?: () => Promise<unknown> }
+type World = { clock: MockClock; argv: string[][]; exists: Set<string>; tools: string[]; prompts: string[]; logs: string[]; drop?: string; cut?: string; gitFails?: string; during?: () => Promise<unknown> }
 
 /** The session starts in a linked worktree at /tree/sub, and its shell has moved to /elsewhere. */
 function answerRun(argv: readonly string[], cwd: string | undefined): { exitCode: number; stdout: string } {
@@ -39,7 +39,7 @@ function world(on: On): World {
       w.argv.push([...e.argv])
       await w.during?.()
       if (w.cut !== undefined) return { deny: w.cut }
-    }
+    } else if (w.gitFails !== undefined) return { deny: w.gitFails }
     return { value: { ...answerRun(e.argv, e.init?.cwd), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('prompt.submit', (_, e) => {
@@ -131,6 +131,18 @@ describe('probe-runner', () => {
     const r = await $.tool.call({ tool: 'mcp__probe-runner__probe', plugins: ['pin-note'], steps: ['/pin-note on'] })
     expect(r.result).toContain('the probe did not run: ')
     expect(r.result).toContain('still running after 600000ms')
+  })
+
+  test('a git that does not run is reported and does not stop a probe by path', async ($, on) => {
+    const w = world(on)
+    w.gitFails = 'still running after 10000ms'
+    w.exists.add('/other/mod/.claude-plugin/plugin.json')
+    await $.session.start(start)
+    const r = await $.tool.call({ tool: 'mcp__probe-runner__probe', plugins: ['/other/mod'], steps: ['x'] })
+    expect(r.result).toBe('# probe report')
+    expect(w.logs.length).toBe(1)
+    expect(w.logs[0]).toContain('git did not run, so a plugin name is looked up under /tree/sub: ')
+    expect((await $.tool.call({ tool: 'mcp__probe-runner__probe', plugins: ['nope'], steps: ['x'] })).result).toBe('no plugin at /tree/sub/plugins/nope: it has no .claude-plugin/plugin.json')
   })
 
   test('a report whose conversation was left is not sent into the next one', async ($, on) => {
