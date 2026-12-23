@@ -264,7 +264,7 @@
     {
       "name": "desk-notify",
       "source": "./plugins/desk-notify",
-      "description": "Sends a desktop notification when a question or a plan waits for your answer, and when a turn ends or fails.",
+      "description": "Sends a desktop notification when a question, a plan or a permission prompt waits for your answer, and when a turn ends or fails.",
       "category": "development",
       "tags": [
         "mods",
