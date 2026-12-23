@@ -10,18 +10,16 @@ Plan with a model that thinks harder and write the code with another: by default
 
 - **Plan mode** (`plan`): each main-loop request goes to the plan model.
 - **Every other mode** (`default`, `acceptEdits`, `auto`, `dontAsk`, `bypassPermissions`): each main-loop request goes to the code model.
-- **No known mode**: the request keeps the session's model. A session learns its mode with its first prompt.
+- **No known mode**: the request keeps the session's model. This happens only where Claude Code names no mode.
 - **A subagent** keeps its own model. The mod changes main-loop requests only.
 
-The mode reaches the mod from three places:
-
-1. The prompt that starts a turn carries the mode the turn starts in, so Shift+Tab between two prompts applies at the next prompt.
-2. Each tool call carries the mode after it, so Shift+Tab during a turn applies after the next tool call.
-3. An accepted `EnterPlanMode` or `ExitPlanMode` moves the side at once. After you approve a plan, the next request of the same turn already runs on the code model. A rejected `ExitPlanMode` keeps plan mode.
+The mod asks Claude Code for the mode each time a request is about to go out, so the way the mode changed does not matter. Shift+Tab during a turn applies at the next request of that turn, also when the command that ran meanwhile failed. After you approve a plan, the next request of the same turn already runs on the code model. A rejected plan keeps plan mode.
 
 Each change of model shows in the [sidebar](../sidebar) section `plan-split` (`plan · claude-fable-5-1[1m]`, and the two settings under it). With the sidebar closed or not installed, a change writes one transcript line:
 
     plan-split: plan mode: the main loop runs on claude-fable-5-1[1m]
+
+A sidebar you open later gets the section with your next prompt.
 
 ## The planla trigger
 
@@ -32,9 +30,9 @@ While the mod is on, a prompt that starts with the word `planla` enters plan mod
 - **Only a new turn**: a message that arrives while a turn runs does not start plan mode.
 - **Already in plan mode**: nothing happens; the mod does not enter again.
 - **The note**: the prompt carries one line that tells the model plan mode is on and it must not change anything. The engine's own plan-mode note reaches the model one request later on a plain prompt, so without this line the first request would run unguarded.
-- **A failed entry stops the prompt**: if `EnterPlanMode` is refused, answers with an error, or does not answer within 10 seconds, the prompt is dropped and one line says why (`plan mode could not be entered: <reason>`). The model never answers a planning request outside plan mode.
+- **A failed entry stops the prompt**: if `EnterPlanMode` is refused, answers with an error, or does not answer within 10 seconds, the prompt is dropped, Claude Code writes why (`Prompt dropped by a hook: plan mode could not be entered: <reason>`) and puts your text back into the input. The model never answers a planning request outside plan mode.
 
-The first request of the turn already runs on the plan model, because the mod moves its mode to `plan` as soon as the entry succeeds.
+The first request of the turn already runs on the plan model.
 
 ## Models
 
@@ -44,9 +42,18 @@ A setting is a Claude Code alias (`fable`, `opus`, `sonnet`, `haiku`) or a model
 
 A model reads only its own prompt cache. Measured: the first request after a switch wrote the whole conversation to the new model's cache (about 94,000 tokens, none read), and the request after it read the cache normally. Switching back to a model that ran earlier in the session read that model's old cache, when it was still warm. So each plan-to-code switch costs one full cache write on the code model, and a long plan conversation makes that write larger.
 
+## Requests that stay on the session's model
+
+`/compact` and the side requests other mods send over the conversation do not pass through this mod, so they run on the session's model (the one `/model` shows). While the main loop runs on another model, they cannot read its cache. Measured: a side request read only the shared system prompt (about 88,000 tokens) and wrote the conversation to the session model's cache.
+
+- [cache-warm](../cache-warm) then keeps the session model's cache warm, and the cache the main loop uses gets cold. Each such ping costs money and saves nothing.
+- [memory-save](../memory-save) reads the conversation with the session's model.
+
+To avoid this, choose with `/model` the same model as the side you work in most, usually the code model. The requests of that side then share one cache.
+
 ## Command
 
-    /plan-split               the status: on or off, both models, and the mode the main loop is in once it knows one
+    /plan-split               the status: on or off, both models, and the mode the main loop is in now
     /plan-split on            route by mode from the next request on
     /plan-split off           every request keeps the session's model again
     /plan-split plan <model>  the plan mode model, default fable
@@ -71,23 +78,24 @@ Function hooks are early access. Claude Code loads them by default, so there is 
 
 Validated with `claude plugin validate`:
 
-    ❯ ./register.ts hooks: session.start, classic.SessionStart, command.run{command=plan-split}, prompt.submit, classic.UserPromptSubmit, classic.PostToolUse, tool.call{tool=/"^(EnterPlanMode|ExitPlanMode)$"/}, turn.step
-    ❯ ./register.ts calls: $.clock.sleep (via enterPlanMode), $.command.register, $.env.get (via aliasEnv), $.sidebar.clear (via dropSection), $.sidebar.set (via toPerson), $.state.get (via enterPlanMode, seedMode), $.store.get (via readSettings), $.store.set (via setModel, switchTo), $.tool.call (via enterPlanMode), $.ui.log (via planTrigger, toPerson)
+    ❯ ./register.ts hooks: session.start, classic.SessionStart, command.run{command=plan-split}, prompt.submit, turn.step
+    ❯ ./register.ts calls: $.clock.sleep (via enterPlanMode), $.command.register, $.env.get (via aliasEnv), $.sidebar.clear (via dropSection), $.sidebar.set (via toPerson), $.state.get (via modeNow), $.store.get (via readSettings), $.store.set (via setModel, switchTo), $.tool.call (via enterPlanMode), $.ui.log (via toPerson)
 
 Reach L2: it changes the model of Claude's own requests and enters plan mode.
 
-    1. Reads:    the text and command of each prompt, the permission mode of each prompt and tool call and the engine's own mode, the result of EnterPlanMode and ExitPlanMode, the model of each main-loop request, and the four ANTHROPIC_DEFAULT_*_MODEL variables
+    1. Reads:    the text and command of each prompt, the engine's permission mode, the result of its own EnterPlanMode call, the model of each main-loop request, and the four ANTHROPIC_DEFAULT_*_MODEL variables
     2. Runs:     one EnterPlanMode call when a prompt starts with planla; no process
     3. Sends:    nothing of its own; it names the model each main-loop request goes to, through Claude Code's own API connection, and adds one fixed line of context to a planla prompt
     4. Persists: in $.store, the on/off setting and the two model settings
-    5. Hostile input: a model setting must be an alias or a model id (letters, digits, `.`, `-`, `[`, `]`); any other text is refused. An alias env variable that is empty, over 200 characters, or holds whitespace or a control character is read as unset. A prompt starts plan mode only when its own first word is `planla` and it starts a turn; the text of any slash command other than the message command, and any prompt text after the first word, never does
+    5. Hostile input: a model setting must be an alias or a model id (letters, digits, `.`, `-`, `[`, `]`); any other text is refused. An alias env variable that is empty, over 200 characters, or holds whitespace or a control character is read as unset. A prompt starts plan mode only when its own first word is `planla` and it starts a turn; the text of a slash command, and any prompt text after the first word, never does
 
 ## Limits
 
 - Each switch writes the whole conversation to the new model's cache once (see "Cost of a switch").
 - The model named for a side must be one your account can use. A model the API refuses fails that request as any wrong model would.
 - A plan model with a smaller context window than the conversation fails the request. Keep the `[1m]` suffix on both sides when the session runs with a 1M window.
-- Shift+Tab during a turn applies only after the next tool call, because no hook reports the mode before that.
+- A request already on its way finishes on its model. Shift+Tab applies from the next request on.
+- `/compact` and other mods' side requests run on the session's model (see "Requests that stay on the session's model").
 - The planla trigger works only while the mod is on, and only at the start of a prompt that starts a turn.
 - The trigger waits at most 10 seconds for `EnterPlanMode`; a slower answer counts as a failed entry.
 - [effort-auto](../effort-auto) changes the effort of the same requests; both work together, and the effort applies to whichever model plan-split names.
