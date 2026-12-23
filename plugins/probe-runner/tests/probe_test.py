@@ -35,9 +35,10 @@ class Probe:
             (self.store / name).write_text(text)
         (self.config / "plans").mkdir()
         (self.config / "plans" / "mine.md").write_text("a plan of the person")
-        manifest = self.home / "mod" / ".claude-plugin" / "plugin.json"
-        manifest.parent.mkdir(parents=True)
-        manifest.write_text('{"name": "mod"}')
+        for name in ("mod", "a-mod"):
+            manifest = self.home / name / ".claude-plugin" / "plugin.json"
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text(json.dumps({"name": name}))
         bin_dir = self.home / "bin"
         bin_dir.mkdir()
         shutil.copy(HERE / "stub_claude.py", bin_dir / "claude")
@@ -84,6 +85,7 @@ def wait_until(check: object, seconds: float) -> bool:
 class ProbeTest(unittest.TestCase):
     worlds: dict[str, Probe]
     refused: subprocess.CompletedProcess[str]
+    stores_around_refusal: tuple[dict[str, str], dict[str, str]]
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -105,7 +107,9 @@ class ProbeTest(unittest.TestCase):
         """Starts a second probe of the same plugin while the first runs, then ends the first the way the engine does."""
         if not wait_until(lambda: any("argv" in e for e in world.log()), 40):
             raise AssertionError("the probe to kill never started its session")
-        cls.refused = subprocess.run([sys.executable, "-B", str(PROBE), "--step-timeout", "20", "--plugin-dir", str(world.home / "mod"), "--step=x"], env=world.env, capture_output=True, text=True, timeout=120)
+        before = world.stores()
+        cls.refused = subprocess.run([sys.executable, "-B", str(PROBE), "--step-timeout", "20", "--plugin-dir", str(world.home / "a-mod"), "--plugin-dir", str(world.home / "mod"), "--step=x"], env=world.env, capture_output=True, text=True, timeout=120)
+        cls.stores_around_refusal = (before, world.stores())
         world.process.send_signal(signal.SIGTERM)
         time.sleep(1.5)
         world.process.kill()
@@ -165,6 +169,7 @@ class ProbeTest(unittest.TestCase):
         self.assertEqual((self.refused.returncode, self.refused.stdout), (1, ""))
         self.assertIn("another probe of mod is running", self.refused.stderr)
         self.assertEqual(sum("argv" in e for e in self.worlds["killed"].log()), 1)
+        self.assertEqual(self.stores_around_refusal[0], self.stores_around_refusal[1])
 
     def test_settings_a_crashed_probe_set_aside_come_back(self) -> None:
         self.assertEqual(self.worlds["crashed"].stores(), {"mod_inline-stub.json": "mine"})

@@ -260,6 +260,19 @@ def lock_store(name: str) -> IO[str]:
             return lock
 
 
+def lock_stores(names: list[str]) -> list[IO[str]]:
+    """Takes the store of every plugin of the probe, or of none."""
+    locks: list[IO[str]] = []
+    try:
+        for name in names:
+            locks.append(lock_store(name))
+    except RuntimeError:
+        for lock in locks:
+            Path(lock.name).unlink()
+        raise
+    return locks
+
+
 def set_aside(name: str) -> None:
     """Lets the probe start with no stored settings, and keeps the ones there are for `put_back`."""
     if store_files(name, ".probe"):
@@ -387,7 +400,7 @@ def stopped(signum: int, _frame: object) -> None:
 def run(args: argparse.Namespace) -> str:
     started = time.time()
     names = sorted({plugin_name(d) for d in args.plugin_dir})
-    locks = [lock_store(name) for name in names]
+    locks = lock_stores(names)
     workdir = Path(tempfile.mkdtemp(prefix="probe-runner-", dir=temp_base()))
     session = workdir.name
     pid = 0

@@ -68,8 +68,9 @@ def read_line(shown: str) -> str:
 
 
 def session() -> None:
-    log({"argv": sys.argv[1:], "env": sorted(os.environ), "store": STORE.exists()})
+    had_store = STORE.exists()
     transcript = leave_traces()
+    log({"argv": sys.argv[1:], "env": sorted(os.environ), "store": had_store})
     signal.signal(signal.SIGHUP, hang_up)
     tty.setraw(0, termios.TCSANOW)
     shown = "ready"
