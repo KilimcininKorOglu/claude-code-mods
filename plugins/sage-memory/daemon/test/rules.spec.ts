@@ -37,6 +37,19 @@ describe('what remember refuses', () => {
     }
   })
 
+  test('a credential in an assignment, an option, a header or an address is refused, and the name of one is not', () => {
+    const secrets = [
+      'export DB_PASSWORD=correcthorsebattery', "PGPASSWORD='s3cr3t-pg-value' psql", 'set ACME_API_KEY=Zx91kq0277ab', 'AWS_SECRET_ACCESS_KEY=abcd/efgh+ijkl1234',
+      'deploy --token q1w2e3r4t5y6', 'curl -H "Authorization: Bearer abcdef0123456789abcd"', 'postgres://app:hunter2222@db.example.com/app',
+    ]
+    for (const text of secrets) assert.throws(() => rejectSecrets({ text }), /looks like it holds a secret/, text)
+    const names = [
+      'DB_PASSWORD=$PG_PASSWORD comes from the environment', 'API_KEY=<your key> goes in .env', 'TOKEN=/run/secrets/token names a file', 'ACCESS_TOKEN=config.access_token in code', 'cache_token=sha256(user_id) names the row',
+      'deploy --token takes the value of DEPLOY_TOKEN', 'send Authorization: Bearer followed by the session token', 'postgres://user:password@localhost/app is the default', 'http://127.0.0.1:8080/a@b is the panel',
+    ]
+    for (const text of names) assert.doesNotThrow(() => rejectSecrets({ text }), text)
+  })
+
   test('progress chatter is refused outside the session scope, and a WIP word as a subject is not chatter', () => {
     assert.equal(isEphemeral('TODO implement retries'), true)
     assert.equal(isEphemeral('still working on the parser'), true)

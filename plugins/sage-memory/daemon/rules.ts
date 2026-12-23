@@ -31,6 +31,12 @@ export const MIN_TEXT_CHARS = 4
 export const MAX_ITEMS = 128
 const MAX_VALUE_CHARS = 256
 
+/** Where no such value starts: a path, a variable, a placeholder, a call, or a dotted or underscored name. */
+const NO_NAME = '(?![/.~$<{*])(?![\\w.]+\\()(?!(?:[A-Za-z]+[._])+[A-Za-z]+(?![\\w.-]))'
+
+/** A credential's value: eight characters or more that are no such name. */
+const VALUE = `${NO_NAME}[^\\s'"\`,;]{8,}`
+
 /**
  * Provider credential shapes and `key: value` secrets. A match refuses the write; nothing is
  * masked, so no half-redacted secret is ever stored.
@@ -38,7 +44,7 @@ const MAX_VALUE_CHARS = 256
 const SECRET = new RegExp(
   [
     '-----BEGIN [A-Z ]*PRIVATE KEY-----',
-    '\\b(?:api[_-]?key|secret|token|password)\\b\\s*[:=]\\s*[\'"]?[A-Za-z0-9_\\-./+=]{8,}',
+    '\\b(?:api[_-]?key|secret|token|password)\\b\\s*[:=]\\s*[\'"]?' + NO_NAME + '[A-Za-z0-9_\\-./+=]{8,}',
     '\\b[A-Za-z0-9_]{20,}\\.[A-Za-z0-9_-]{20,}\\.[A-Za-z0-9_-]{20,}\\b',
     '\\b(?:sk-(?:ant-)?|gh[pousr]_|github_pat_|xox[baprs]-)[A-Za-z0-9_-]{16,}\\b',
     '\\bAKIA[0-9A-Z]{16}\\b',
@@ -47,6 +53,11 @@ const SECRET = new RegExp(
     '\\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{20,}\\b',
     '\\bnpm_[A-Za-z0-9]{36,}\\b',
     '\\b[MNO][A-Za-z\\d]{23,}\\.[A-Za-z\\d_-]{6,}\\.[A-Za-z\\d_-]{27,}\\b',
+    // A value that starts like a path, a variable or a placeholder, or that is a name (`config.token`), is no credential.
+    `\\b\\w*(?:PASSWORD|PASSWD|SECRET|TOKEN|(?:API|ACCESS|PRIVATE|AUTH)_?KEY)\\s*=\\s*['"]?${VALUE}`,
+    `(?:^|\\s)--(?:password|passwd|secret|token|api-key|access-key)[=\\s]\\s*['"]?(?=\\S*\\d)${VALUE}`,
+    '\\bBearer\\s+(?=[\\w.~+/-]*\\d)[\\w.~+/-]{16,}',
+    '\\b[a-z][a-z0-9+.-]{1,20}://[^\\s:@/]{0,128}:(?!(?:pass|password|pw|pwd|secret|x+)@)[^\\s@/$<{*][^\\s@/]{3,128}@',
   ].join('|'),
   'i',
 )
