@@ -489,6 +489,20 @@ describe('fit', () => {
     expect(r.text).toContain('- Run `make test` before a commit.\n- The API lives in `api/`.\n')
   })
 
+  test('a rule that may not leave its section is not copied by a save over a cap, and the other removes are written', async () => {
+    const rule = '- Run `make test` before a commit.'
+    const r = fit('demo', big, reply({
+      ops: [
+        { op: 'remove', line: rule },
+        { op: 'add', section: 'Active Warnings', text: rule },
+        { op: 'remove', line: '- x' },
+      ],
+    }))
+    if (!r.ok || !r.changed) throw new Error(JSON.stringify(r))
+    expect(r.text.split(rule)).toHaveLength(2)
+    expect(r.text.split('- x\n')).toHaveLength(198)
+  })
+
   test('reports the errors when even the shrinking pass stays over a cap', async () => {
     const r = fit('demo', big, reply({ ops: [{ op: 'add', section: 'Active Warnings', text: '- New.' }] }))
     expect(r.ok).toBe(false)

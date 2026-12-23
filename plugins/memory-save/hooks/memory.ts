@@ -670,17 +670,20 @@ export function validate(text: string, newBullets: string[], current?: string): 
 
 /**
  * The same reply without its adds, so a save over a cap still writes its removes. The topic appends stay:
- * they do not grow MEMORY.md, and a removed bullet's text may live on only there. An add of a line the
- * reply removes stays too: it moves the bullet to another section, and without it the bullet is lost.
+ * they do not grow MEMORY.md, and a removed bullet's text may live on only there. An add of a line this
+ * save takes out stays too: it moves the bullet to another section, and without it the bullet is lost.
  */
-function withoutAdds(reply: Reply): Reply {
-  const removed = new Set(reply.ops.flatMap(op => (op.op === 'remove' ? [withoutMarker(op.line)] : [])))
+function withoutAdds(current: string | undefined, reply: Reply): Reply {
+  const lines = current === undefined ? [] : linesOf(current)
+  const offload = atSoftCap(current)
+  const isTaken = (op: Exclude<Op, { op: 'add' }>, at: number): boolean => at !== -1 && keptLine(lines, at, op, offload) === undefined
+  const removed = new Set(reply.ops.flatMap(op => (op.op === 'remove' && isTaken(op, indexOfLine(lines, op.line)) ? [withoutMarker(op.line)] : [])))
   return { ...reply, ops: reply.ops.filter(op => op.op !== 'add' || removed.has(withoutMarker(op.text))) }
 }
 
 /** The result of the shrinking second pass, or the first pass's errors when that pass writes nothing either. */
 function shrunk(project: string, current: string | undefined, reply: Reply, errors: string[]): Applied {
-  const kept = withoutAdds(reply)
+  const kept = withoutAdds(current, reply)
   const second = apply(project, current, kept)
   if (!second.ok || !second.changed || validate(second.text, second.newBullets, current).length > 0) {
     return { ok: false, error: `not written: ${errors.join('; ')}` }
