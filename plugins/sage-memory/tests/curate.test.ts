@@ -72,6 +72,14 @@ describe('curate', () => {
     expect(durable?.kind === 'replace' ? durable.inputs[0]?.expiresAt : 'none').toBeUndefined()
   })
 
+  test('a merged or split text the model gave no anchor keeps the stored ones, and one it anchored takes those', () => {
+    const [a, b] = [{ type: 'file' as const, path: 'src/a.ts' }, { type: 'command' as const, command: 'make check' }]
+    const shown = [{ ...memory('a'), anchors: [a] }, { ...memory('b'), anchors: [a, b] }]
+    const run = (operations: unknown[]) => stepsOf(JSON.stringify({ operations }), shown, { sessionId: 's1', root: '/repo' })
+    expect(run([{ action: 'merge', targetIds: ['a', 'b'], text: 'One fact.' }])).toMatchObject([{ inputs: [{ anchors: [a, b] }] }])
+    expect(run([{ action: 'split', targetId: 'b', items: [{ text: 'Part one.', anchors: [b] }, { text: 'Part two.' }] }])).toMatchObject([{ inputs: [{ anchors: [b] }, { anchors: [a, b] }] }])
+  })
+
   test('a merge across two stores or two audiences is dropped, and the memories stay as they are', () => {
     const g = { ...memory('g'), scope: 'global' as const, audience: { roles: ['explore'] } }
     // Each pair differs in one field only, so each refusal stands on its own.

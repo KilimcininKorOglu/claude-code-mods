@@ -103,9 +103,17 @@ export type Writer = { sessionId: string; root: string }
 
 /**
  * What a memory written in place of others keeps from their stored records, never from the job model's
- * reply: their store, lifetime, audience, provenance, and the rule anchors a job model may not name.
+ * reply: their store, lifetime, audience, provenance, and their anchors.
  */
 type Heritage = Required<Pick<RememberInput, 'scope' | 'persistence' | 'sources'>> & Pick<RememberInput, 'expiresAt' | 'audience'> & { anchors: Anchor[] }
+
+/**
+ * The anchors a new text takes: those the model named with the rule anchors it may not name (a glob, an
+ * agent), or every stored one when it named none, because a text without them comes with no file and no command.
+ */
+function anchorsFor(named: readonly Anchor[], stored: readonly Anchor[]): Anchor[] {
+  return named.length === 0 ? [...stored] : unique([...stored.filter(anchor => anchor.type === 'glob' || anchor.type === 'agent'), ...named])
+}
 
 const keyOf = (value: unknown): string => JSON.stringify(value ?? null)
 const unique = <T>(items: readonly T[]): T[] => [...new Map(items.map(item => [keyOf(item), item])).values()]
@@ -123,14 +131,14 @@ function heritageOf(origins: readonly Memory[]): Heritage | undefined {
     expiresAt: persistence === 'short_lived' ? ends.at(-1) : undefined,
     audience: first.audience,
     sources: unique(origins.flatMap(memory => memory.sources)),
-    anchors: unique(origins.flatMap(memory => memory.anchors).filter(anchor => anchor.type === 'glob' || anchor.type === 'agent')),
+    anchors: unique(origins.flatMap(memory => memory.anchors)),
   }
 }
 
 function inputOf(raw: Op, writer: Writer, heritage: Heritage): RememberInput | undefined {
   if (typeof raw.text !== 'string' || raw.text.trim() === '') return undefined
   const named = anchorsOf(raw.anchors, heritage.scope === 'global' ? 'global' : 'project', writer.root)
-  const anchors = unique([...heritage.anchors, ...named])
+  const anchors = anchorsFor(named, heritage.anchors)
   return {
     text: raw.text.trim(),
     scope: heritage.scope,
