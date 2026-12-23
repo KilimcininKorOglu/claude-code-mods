@@ -7,7 +7,7 @@ You leave a session working in one window and switch to another. Meanwhile the m
 ## What it does
 
 1. When the model asks you with `AskUserQuestion`, it sends `Question awaiting your answer` once the question has waited one second.
-2. When the model puts up a plan with `ExitPlanMode`, it sends `Plan awaiting your approval` once the approval has waited one second. A question or a plan that a hook refuses before you see it sends nothing.
+2. When the model puts up a plan with `ExitPlanMode`, it sends `Plan awaiting your approval` once the approval has waited one second. A question or a plan that a hook refuses within that second sends nothing.
 3. When a main-loop turn ends (`Stop`), it sends `Turn finished`. When a Stop hook sends the model back to work, the turn has not ended, so the notification comes once, at its real end. A subagent's end is `SubagentStop` and sends nothing.
 4. When an API error ends a turn (`StopFailure`), it sends `Turn failed` with the first line of the error, cut at 60 characters and without its markdown marks; if there is no error text, the turn's last words stand in.
 5. Every notification carries the subtitle `Claude Code` and the project name: the primary repository (in a git worktree too), else the git root, else the directory the session started in. Git is asked from that directory, so neither a shell `cd` nor a hooks reload after it renames it.
@@ -69,6 +69,7 @@ Reach L2: it runs processes.
 - The macOS notification has no icon of its own, because `display notification` takes no icon argument.
 - A permission prompt, such as a Bash command that waits for your approval, sends nothing.
 - A turn you stop with Escape sends nothing, because it raises no `Stop`.
+- The mod does not see a plugin that runs before it and keeps the turn going, so `Turn finished` can come early there.
 - A `claude -p` run sends `Turn finished` too.
 - The Linux and Windows commands have not been measured live.
 

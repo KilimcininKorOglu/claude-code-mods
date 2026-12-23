@@ -7,7 +7,7 @@ Bir session'ı bir pencerede çalışır hâlde bırakıp başka bir pencereye g
 ## Ne yapar
 
 1. Model `AskUserQuestion` ile size bir soru sorunca `Question awaiting your answer` bildirimi gönderilir. Bildirim, soru bir saniye bekledikten sonra gelir.
-2. Model `ExitPlanMode` ile bir plan sununca `Plan awaiting your approval` bildirimi gönderilir. Bildirim, onay bir saniye bekledikten sonra gelir. Bir hook'un siz görmeden reddettiği soru ya da plan için bildirim gönderilmez.
+2. Model `ExitPlanMode` ile bir plan sununca `Plan awaiting your approval` bildirimi gönderilir. Bildirim, onay bir saniye bekledikten sonra gelir. Bir hook'un bu bir saniye içinde reddettiği soru ya da plan için bildirim gönderilmez.
 3. Bir ana loop turn'ü bitince (`Stop`) `Turn finished` bildirimi gönderilir. Bir Stop hook'u modeli işe geri gönderirse turn bitmemiştir. Bu durumda bildirim bir kez, turn gerçekten bitince gelir. Bir subagent'ın bitişi `SubagentStop` olayıdır ve bildirim göndermez.
 4. Bir API hatası turn'ü bitirince (`StopFailure`) `Turn failed` bildirimi gönderilir. Bildirimde hatanın ilk satırı bulunur. Satır 60 karakterde kesilir ve markdown işaretleri temizlenir. Hata metni yoksa satırın yerine turn'ün son kelimeleri kullanılır.
 5. Her bildirim `Claude Code` alt başlığını ve proje adını taşır. Proje adı şu sırayla belirlenir: ana repository (git worktree içinde de), yoksa git kökü, o da yoksa session'ın başladığı dizin. Git'e bu dizinden sorulur. Bu yüzden shell'de çalışan bir `cd` ve ondan sonraki bir yeniden yükleme adı değiştirmez.
@@ -69,6 +69,7 @@ Reach L2: mod process çalıştırır.
 - macOS bildiriminin kendine ait bir simgesi yoktur, çünkü `display notification` simge argümanı almaz.
 - Bir izin sorusu, örneğin onayınızı bekleyen bir Bash komutu, bildirim göndermez.
 - Escape ile durdurduğunuz bir turn bildirim göndermez, çünkü `Stop` olayını tetiklemez.
+- Bu moddan önce çalışan başka bir plugin turn'ü sürdürürse mod bunu görmez. Bu durumda `Turn finished` bildirimi erken gelebilir.
 - Bir `claude -p` çalıştırması da `Turn finished` bildirimi gönderir.
 - Linux ve Windows komutları canlı olarak ölçülmedi.
 
