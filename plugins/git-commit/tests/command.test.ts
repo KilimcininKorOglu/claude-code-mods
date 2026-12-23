@@ -26,6 +26,12 @@ describe('gitCalls', () => {
     expect(gitCalls('echo "then git push"')).toEqual([])
   })
 
+  test('reads a line that a backslash joins to the next one as one line', async () => {
+    const calls = gitCalls('git add -- \\\n  a.ts \\\n  b.ts && \\\ngit commit -m "fix: x"')
+    expect(calls.map(c => c.sub)).toEqual(['add', 'commit'])
+    expect(calls[0]?.args).toEqual(['--', 'a.ts', 'b.ts'])
+  })
+
   test('follows cd and -C to the directory each call runs in', async () => {
     const calls = gitCalls('cd plugins/x && git add a && git -C ../y status && cd /abs && git commit')
     expect(calls.map(c => c.where)).toEqual(['plugins/x', 'plugins/y', '/abs'])

@@ -57,14 +57,20 @@ function endSegment(s: Scan): void {
   s.tokens = []
 }
 
+/** A backslash and the character after it. One at the end of a line joins the next line to it and is no character. */
+function escaped(s: Scan, next: string): number {
+  if (next !== '\n') {
+    s.token += next
+    s.started = true
+  }
+  return 2
+}
+
 /** One character inside quotes; returns how many characters it used. */
 function quoted(s: Scan, text: string, i: number): number {
   const c = text[i] ?? ''
   if (c === s.quote) s.quote = undefined
-  else if (c === '\\' && s.quote === '"' && i + 1 < text.length) {
-    s.token += text[i + 1]
-    return 2
-  } else s.token += c
+  else s.token += c
   return 1
 }
 
@@ -83,15 +89,17 @@ function unquoted(s: Scan, text: string, i: number): number {
   else if (c === '"' || c === "'") {
     s.quote = c
     s.started = true
-  } else if (c === '\\' && i + 1 < text.length) {
-    s.token += text[i + 1]
-    s.started = true
-    return 2
   } else {
     s.token += c
     s.started = true
   }
   return 1
+}
+
+/** One step over the text; returns how many characters it used. A backslash is a character of its own only inside single quotes. */
+function step(s: Scan, text: string, i: number): number {
+  if (text[i] === '\\' && s.quote !== "'" && i + 1 < text.length) return escaped(s, text[i + 1] ?? '')
+  return s.quote === undefined ? unquoted(s, text, i) : quoted(s, text, i)
 }
 
 /** A redirection such as `>out`, `2>&1`, `&>out`, `<in`; with a bare operator the target is the next word. */
@@ -112,7 +120,7 @@ function withoutRedirections(words: readonly string[]): string[] {
 export function splitCommand(text: string): string[][] {
   const s: Scan = { segments: [], tokens: [], token: '', started: false, quote: undefined }
   const source = stripHeredocs(text)
-  for (let i = 0; i < source.length; ) i += s.quote === undefined ? unquoted(s, source, i) : quoted(s, source, i)
+  for (let i = 0; i < source.length; ) i += step(s, source, i)
   endSegment(s)
   return s.segments.map(withoutRedirections).filter(words => words.length > 0)
 }
