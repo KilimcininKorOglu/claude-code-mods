@@ -150,7 +150,7 @@ Sizin kuralınız, aynı komut için modun kendi filtresinden önce çalışır.
 - `head_lines` ve `tail_lines` çıktının iki ucunu tutar ve aralarına bir sayı yazar. Ardından `max_lines` satır sayısını sınırlar.
 - Hiç satır kalmazsa ve komut 0 koduyla bittiyse sonuç `on_empty` metnidir. Başarısız bir komutun hiç satırı kalmazsa komutun yazdığı çıktı korunur.
 
-Kuralınız bir satırı dışarıda bırakırsa sonucun sonuna `[full output: ...]` satırı eklenir. Modun kendi filtrelerinde de böyledir. Atılan boş bir satır sayılmaz. Path satırı yaklaşık 90 karakterdir ve kazançtan düşülür. Bu yüzden yaklaşık 130 karakterden az kazandıran bir kural çıktıyı olduğu gibi bırakır.
+Kuralınız bir satırı dışarıda bırakırsa sonucun sonuna `[full output: ...]` satırı eklenir. Modun kendi filtrelerinde de böyledir. Atılan boş bir satır sayılmaz. Path satırı macOS'ta yaklaşık 90 karakterdir ve yukarıdaki 5. maddede istenen kazançtan düşülür. Bu yüzden bir iki kısa satır atan bir kural çıktıyı olduğu gibi bırakır.
 
 Hatalı bir dosyanın doğru kuralları yine çalışır. Tek bir transcript satırı hataları gösterir ve 1.000 karakterde kesilir. `/bash-diet filters` iki dosyayı, kurallarını ve yerleşik kuralları listeler.
 

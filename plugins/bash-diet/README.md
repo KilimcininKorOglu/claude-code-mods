@@ -150,7 +150,7 @@ Your rule comes before the mod's own filter for the same command. The steps run 
 - `head_lines` and `tail_lines` keep both ends with a count between them. `max_lines` then caps the lines.
 - `on_empty` is the result when no line is left and the command exited with 0. A failed command that leaves no line keeps what it printed.
 
-When your rule leaves a line out, the result ends with the `[full output: ...]` line, as a result of the mod's own filters does. A dropped blank line does not count. The path line is about 90 characters long and counts against the saving, so a rule that saves less than about 130 characters leaves the output as it was.
+When your rule leaves a line out, the result ends with the `[full output: ...]` line, as a result of the mod's own filters does. A dropped blank line does not count. The path line is about 90 characters long on macOS and counts against the saving that item 5 above asks for. So a rule that drops one or two short lines leaves the output as it was.
 
 A file with a mistake still keeps its good rules, and one transcript line names its mistakes, cut at 1,000 characters. `/bash-diet filters` lists both files, their rules and the built-in rules.
 
