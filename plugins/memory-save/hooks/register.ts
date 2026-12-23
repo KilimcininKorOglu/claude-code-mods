@@ -45,6 +45,8 @@ type State = {
   event?: string
   /** Whether the person sent a prompt since the last save was asked for. */
   personSpoke: boolean
+  /** How many prompts the person typed over a running turn and no later turn was counted for yet. */
+  queued: number
   /** Whether a main-loop tool ran since the last save was asked for; a subagent's tools do not count. */
   toolRan: boolean
   /** The state the transcript last got while the sidebar did not take it; '' when none since the pane took one or the transcript began. */
@@ -64,7 +66,10 @@ const PERSON: ReadonlySet<string> = new Set(['composer', 'bridge'])
  */
 function worthSaving(state: State): boolean {
   const worth = state.personSpoke || state.toolRan
-  state.personSpoke = false
+  // A prompt typed over a running turn is announced once, during that turn, and then mostly starts a turn
+  // of its own, so the turn after this one counts as the person's too.
+  state.personSpoke = state.queued > 0
+  state.queued = Math.max(0, state.queued - 1)
   state.toolRan = false
   return worth
 }
@@ -290,7 +295,7 @@ async function drain($: EngineInterface, state: State): Promise<void> {
 }
 
 export const register: Register = on => {
-  const state: State = { running: false, pending: false, skipped: [], refused: [], personSpoke: false, toolRan: false, logged: '' }
+  const state: State = { running: false, pending: false, skipped: [], refused: [], personSpoke: false, queued: 0, toolRan: false, logged: '' }
 
   // The memory enters the context at startup, resume, /clear and compaction.
   on('classic.SessionStart', async ($, e, next) => {
@@ -304,7 +309,9 @@ export const register: Register = on => {
   // Only the origin is read, never the prompt's text.
   on('prompt.submit', async (_, e, next) => {
     const r = await next(e)
-    if (r.drop === undefined && PERSON.has(e.origin.kind)) state.personSpoke = true
+    if (r.drop !== undefined || !PERSON.has(e.origin.kind)) return r
+    state.personSpoke = true
+    if (e.turnId !== undefined) state.queued++
     return r
   })
 

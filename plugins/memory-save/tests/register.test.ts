@@ -442,6 +442,23 @@ describe('memory-save', () => {
     expect(w.lines).toEqual([])
   })
 
+  test('a prompt typed over a running turn is saved after the turn it starts itself', async ($, on) => {
+    const w = world(on, { [FILE]: OLD })
+    w.replies.push('{"ops":[]}', '{"ops":[{"op":"add","section":"CRITICAL RULES","text":"- One."}]}', '{"ops":[]}')
+    await $.session.start(session)
+    await $.prompt.submit({ text: 'count', origin: { kind: 'composer' }, wait: false })
+    // Typed while t1 runs: the engine announces it once, here, and starts t2 with it after t1.
+    await $.prompt.submit({ text: 'remember this', origin: { kind: 'composer' }, turnId: 't1', wait: false } as never)
+    await $.turn.complete(turn())
+    await settled(w, 1)
+    await $.turn.complete({ ...turn(), turnId: 't2' })
+    await settled(w, 1)
+    expect(w.files.get(FILE)).toContain('- One.')
+    await turnOf($, 'plugin')
+    await w.clock.settle()
+    expect(w.prompts).toHaveLength(2)
+  })
+
   test('a prompt another plugin stopped starts no turn, so it does not make the next turn worth a save', async ($, on) => {
     const w = world(on, { [FILE]: OLD })
     await $.session.start(session)
