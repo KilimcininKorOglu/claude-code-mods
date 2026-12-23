@@ -75,7 +75,7 @@ export function messageOf(c: Parsed, built: readonly string[], heredocs: readonl
 
 /** The types the skill lists, core and extended. */
 export const TYPES = new Set([
-  'feat', 'fix', 'docs', 'style', 'refactor', 'perf', 'test', 'chore', 'ci', 'security', 'hotfix', 'revert',
+  'feat', 'fix', 'docs', 'style', 'refactor', 'perf', 'test', 'build', 'chore', 'ci', 'security', 'hotfix', 'revert',
   'lint', 'move', 'arch', 'deps-add', 'deps-remove', 'deps-pin',
   'format', 'patch', 'catch', 'remove', 'typo', 'comments', 'deprecate',
   'init', 'seed', 'ux', 'a11y', 'i18n', 'animation', 'ui', 'responsive',
@@ -91,15 +91,18 @@ const CONVENTIONAL = /^([a-z][a-z0-9-]*)(\([^()]*\))?!?: (\S)/
 
 /**
  * The style of the repository's recent subjects. `conventional` needs three subjects and a majority;
- * `lowercase` says how a subject starts after its prefix, undefined when neither case leads.
+ * `lowercase` says how a subject starts after its prefix, undefined when neither case leads, and `types`
+ * holds the types two or more of them use, so one slip in the log opens no new type.
  */
-export type Style = { count: number; conventional: number; isConventional: boolean; lowercase?: boolean }
+export type Style = { count: number; conventional: number; isConventional: boolean; types: string[]; lowercase?: boolean }
 
 export function styleOf(subjects: readonly string[]): Style {
-  const firsts = subjects.map(s => CONVENTIONAL.exec(s)?.[3]).filter((c): c is string => c !== undefined)
+  const read = subjects.map(s => CONVENTIONAL.exec(s)).filter(m => m !== null)
+  const firsts = read.map(m => m[3] ?? '')
+  const types = read.map(m => m[1] ?? '').filter((type, i, all) => all.indexOf(type) !== i)
   const lower = firsts.filter(c => c !== c.toUpperCase()).length
   const upper = firsts.filter(c => c !== c.toLowerCase()).length
-  const style: Style = { count: subjects.length, conventional: firsts.length, isConventional: subjects.length >= 3 && firsts.length * 2 > subjects.length }
+  const style: Style = { count: subjects.length, conventional: firsts.length, isConventional: subjects.length >= 3 && firsts.length * 2 > subjects.length, types }
   if (lower !== upper) style.lowercase = lower > upper
   return style
 }
@@ -139,6 +142,8 @@ function lineFindings(subject: string): Finding[] {
   return out
 }
 
+const isKnownType = (type: string, style: Style): boolean => TYPES.has(type) || style.types.includes(type)
+
 /** The conventional rules, where the repository's recent subjects follow them. */
 function styleFindings(subject: string, style: Style): Finding[] {
   if (!style.isConventional) return []
@@ -146,7 +151,7 @@ function styleFindings(subject: string, style: Style): Finding[] {
   const share = `${style.conventional} of the last ${style.count} subjects`
   if (m === null) return [deny('subject is not type(scope): subject', `This repository writes conventional subjects (${share}), and this subject is not \`type(scope): subject\`. Rewrite it, for example \`fix(parser): handle empty input\`.`)]
   const type = m[1] ?? ''
-  if (!TYPES.has(type)) return [deny(`unknown type ${type}`, `\`${type}\` is not a type the commit skill lists. Use one of its types, such as feat, fix, docs, refactor, test or chore.`)]
+  if (!isKnownType(type, style)) return [deny(`unknown type ${type}`, `\`${type}\` is not a type the commit skill lists or this repository's recent subjects use. Use one of its types, such as feat, fix, docs, refactor, test or chore.`)]
   const first = m[3] ?? ''
   const isLower = first !== first.toUpperCase()
   const isUpper = first !== first.toLowerCase()

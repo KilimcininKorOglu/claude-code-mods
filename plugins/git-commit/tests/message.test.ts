@@ -92,6 +92,13 @@ describe('messageFindings', () => {
     expect(rules('Add a flag')).toEqual(['deny:subject is not type(scope): subject'])
     expect(rules('feature: add a flag')).toEqual(['deny:unknown type feature'])
     expect(rules('deps-add(x): pull in y')).toEqual([])
+    expect(rules('build: raise the toolchain')).toEqual([])
+  })
+
+  test('takes a type the repository\'s own recent subjects use, and not one that slipped in once', async () => {
+    const own = styleOf(['tests: cover x', 'fix: stop y', 'tests: cover z', 'feature: add w'])
+    expect(rules('tests: cover the parser', own)).toEqual([])
+    expect(rules('feature: add a flag', own)).toEqual(['deny:unknown type feature'])
   })
 
   test('only notes the case and the mood', async () => {

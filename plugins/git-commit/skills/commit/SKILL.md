@@ -74,20 +74,21 @@ EOF
 
 ## Types
 
-| Type       | Description                              | Example                                |
-|------------|------------------------------------------|----------------------------------------|
-| `feat`     | New feature                              | `feat: add user authentication`        |
-| `fix`      | Bug fix                                  | `fix: resolve memory leak`             |
-| `docs`     | Documentation                            | `docs: update API reference`           |
-| `style`    | Formatting                               | `style: format code with prettier`     |
-| `refactor` | Code change (no fix/feat)                | `refactor: extract helper functions`   |
-| `perf`     | Performance                              | `perf: optimize database queries`      |
-| `test`     | Tests                                    | `test: add unit tests for auth`        |
-| `chore`    | Maintenance                              | `chore: update dependencies`           |
-| `ci`       | CI/CD changes                            | `ci: add GitHub Actions workflow`      |
-| `security` | Security fixes                           | `security: patch XSS vulnerability`    |
-| `hotfix`   | Critical hotfix                          | `hotfix: fix login crash`              |
-| `revert`   | Revert changes                           | `revert: undo payment refactor`        |
+| Type       | Description               | Example                              |
+|------------|---------------------------|--------------------------------------|
+| `feat`     | New feature               | `feat: add user authentication`      |
+| `fix`      | Bug fix                   | `fix: resolve memory leak`           |
+| `docs`     | Documentation             | `docs: update API reference`         |
+| `style`    | Formatting                | `style: format code with prettier`   |
+| `refactor` | Code change (no fix/feat) | `refactor: extract helper functions` |
+| `perf`     | Performance               | `perf: optimize database queries`    |
+| `test`     | Tests                     | `test: add unit tests for auth`      |
+| `build`    | Build system, toolchain   | `build: raise the Go toolchain`      |
+| `chore`    | Maintenance               | `chore: update dependencies`         |
+| `ci`       | CI/CD changes             | `ci: add GitHub Actions workflow`    |
+| `security` | Security fixes            | `security: patch XSS vulnerability`  |
+| `hotfix`   | Critical hotfix           | `hotfix: fix login crash`            |
+| `revert`   | Revert changes            | `revert: undo payment refactor`      |
 
 ### Extended Types
 
@@ -126,13 +127,13 @@ EOF
 
 ## Smart Staging Strategy
 
-| Situation            | Action                    |
-|----------------------|---------------------------|
-| Only staged files    | Commit staged files       |
-| Only modified files  | Stage only the files for this logical change (explicit paths), then commit |
-| Only untracked files | Prompt for inclusion      |
+| Situation            | Action                                                                       |
+|----------------------|------------------------------------------------------------------------------|
+| Only staged files    | Commit staged files                                                          |
+| Only modified files  | Stage only the files for this logical change (explicit paths), then commit   |
+| Only untracked files | Prompt for inclusion                                                         |
 | Mixed changes        | Stage by logical group; ask which files belong together (never `git add -i`) |
-| No changes           | Report clean state        |
+| No changes           | Report clean state                                                           |
 
 ## Commit Rules
 
@@ -153,11 +154,11 @@ EOF
 
 ## Options
 
-| Option          | Description                | Behavior                  |
-|-----------------|----------------------------|---------------------------|
-| `--all`         | Stage all changes          | Everything incl. untracked -- use only when all changes belong in one commit |
-| `--staged`      | Commit only staged         | Ignores unstaged changes  |
-| `--modified`    | Stage modified only        | Excludes untracked files  |
-| `--no-verify`   | Skip pre-commit hooks      | Bypass Husky checks       |
-| `--amend`       | Modify last commit         | Edit previous commit      |
-| `--push`        | Commit, then push          | Confirms before pushing   |
+| Option        | Description           | Behavior                                                                     |
+|---------------|-----------------------|------------------------------------------------------------------------------|
+| `--all`       | Stage all changes     | Everything incl. untracked -- use only when all changes belong in one commit |
+| `--staged`    | Commit only staged    | Ignores unstaged changes                                                     |
+| `--modified`  | Stage modified only   | Excludes untracked files                                                     |
+| `--no-verify` | Skip pre-commit hooks | Bypass Husky checks                                                          |
+| `--amend`     | Modify last commit    | Edit previous commit                                                         |
+| `--push`      | Commit, then push     | Confirms before pushing                                                      |
