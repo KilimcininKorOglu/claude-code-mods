@@ -29,7 +29,7 @@ describe('art', () => {
         expect(frame).toHaveLength(7)
         for (const row of frame) {
           expect(row).toHaveLength(40)
-          for (const cell of row) expect([...cell.ch]).toHaveLength(1)
+          expect(row.filter(cell => [...cell.ch].length !== 1)).toEqual([])
         }
         expect(textOf(frame)).toBe(textOf(b.frame()))
         seen.add(textOf(frame))
