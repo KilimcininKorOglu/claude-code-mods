@@ -115,9 +115,14 @@ function operands(argv: readonly string[], valued: ReadonlySet<string>): string[
 
 const isLocal = (spec: string): boolean => /^(\.|\/|~|file:|git[+:]|https?:|link:|workspace:|npm:)/.test(spec) || /\.(tgz|tar\.gz|whl|zip)$/.test(spec)
 
-export function npmSpec(spec: string): Install | undefined {
+/**
+ * An npm package word. `x@npm:react@18` installs react under the name x, so react is the one to check; any
+ * other range with a `/` or a `:` (`x@file:../x`, `x@github:a/x`, `x@workspace:*`) is no registry's package.
+ */
+export function npmSpec(word: string): Install | undefined {
+  const spec = word.replace(/^(?:@[\w.-]+\/)?[\w.-]+@npm:/, '')
   if (isLocal(spec)) return undefined
-  const m = /^((?:@[\w.-]+\/)?[\w.-]+)(?:@(.+))?$/.exec(spec)
+  const m = /^((?:@[\w.-]+\/)?[\w.-]+)(?:@([^/:]+))?$/.exec(spec)
   if (m === null) return undefined
   const version = m[2]?.replace(/^=/, '')
   return { ecosystem: 'npm', name: (m[1] ?? '').toLowerCase(), ...(version === undefined ? {} : { version }), exact: version !== undefined && EXACT.test(version) }
@@ -128,15 +133,17 @@ export const pypiName = (name: string): string => name.toLowerCase().replace(/[-
 
 export function pySpec(spec: string): Install | undefined {
   if (isLocal(spec) || spec.includes('/')) return undefined
-  const m = /^([A-Za-z0-9][\w.-]*)(?:\[[^\]]*\])?\s*(==|===|>=|<=|~=|!=|>|<)?\s*([^;,\s]*)/.exec(spec)
+  // A name the shell builds at run time (`foo$X`) is not known here, so the name ends at a mark of its own.
+  const m = /^([A-Za-z0-9][\w.-]*)(?=$|[[\s;,@=<>~!])(?:\[[^\]]*\])?\s*(==|===|>=|<=|~=|!=|>|<)?\s*([^;,\s]*)/.exec(spec)
   if (m === null) return undefined
   const exact = (m[2] === '==' || m[2] === '===') && /^\d+(\.\d+)*$/.test(m[3] ?? '')
   return { ecosystem: 'PyPI', name: pypiName(m[1] ?? ''), ...(exact ? { version: m[3] } : {}), exact }
 }
 
+/** A Go package path; `x@none` takes a module out, and `dl/go${V}` is a path the shell builds at run time. */
 export function goSpec(spec: string): Install | undefined {
   const [path = '', version] = spec.split('@')
-  if (!/^[a-z0-9.-]+\.[a-z]{2,}\//i.test(path) || path.includes('...')) return undefined
+  if (!/^[a-z0-9.-]+\.[a-z]{2,}(\/[\w.~+-]+)+$/i.test(path) || path.includes('...') || version === 'none') return undefined
   const exact = version !== undefined && EXACT.test(version)
   return { ecosystem: 'Go', name: path, ...(exact ? { version } : {}), exact }
 }
@@ -159,9 +166,10 @@ export function composerSpec(spec: string, next?: string): Install | undefined {
 /**
  * How one tool installs: the words that ask for it (`*` is any one word), the options whose next word is
  * their value, so that word is no package, and how a package word reads. The options are each tool's own,
- * because one letter differs between them: `-w` names a workspace to npm and takes no value from pnpm.
+ * because one letter differs between them: `-w` names a workspace to npm and takes no value from pnpm. An
+ * option of `source` says the packages come from a directory or a git repository, so no registry holds them.
  */
-type Installer = { verbs: string[][]; valued: ReadonlySet<string>; spec: (spec: string, next?: string, verb?: string) => Install | undefined }
+type Installer = { verbs: string[][]; valued: ReadonlySet<string>; source?: ReadonlySet<string>; spec: (spec: string, next?: string, verb?: string) => Install | undefined }
 
 const list = (text: string): string[] => text.split(' ')
 const flags = (text: string): ReadonlySet<string> => new Set(list(text))
@@ -197,6 +205,7 @@ const INSTALLERS = new Map<string, Installer>([
   ['cargo', {
     verbs: [['add'], ['install']],
     valued: flags('-F --features --rename --color --config --manifest-path --lockfile-path -p --package --path --base --git --branch --tag --rev --registry --index --target --version --root --message-format --bin --example -j --jobs --profile --target-dir'),
+    source: flags('--path --git'),
     spec: crateSpec,
   }],
   ['composer', { verbs: [['require'], ['global', 'require']], valued: flags('-d --working-dir --ignore-platform-req --prefer-install --audit-format'), spec: composerSpec }],
@@ -209,10 +218,13 @@ function toolOf(argv: readonly string[]): { tool: string; args: readonly string[
   return tool === 'python' && args[0] === '-m' && args[1] === 'pip' ? { tool: 'pip', args: args.slice(2) } : { tool, args }
 }
 
+/** Whether an argument is one of the options, with its value in the next word or after a `=`. */
+const hasFlag = (args: readonly string[], options: ReadonlySet<string> | undefined): boolean => args.some(a => options?.has(a.split('=')[0] ?? '') === true)
+
 function installsOf(argv: readonly string[]): Install[] {
   const { tool, args } = toolOf(argv)
   const installer = INSTALLERS.get(tool)
-  if (installer === undefined) return []
+  if (installer === undefined || hasFlag(args, installer.source)) return []
   const words = operands(args, installer.valued)
   const verb = installer.verbs.find(v => v.every((w, i) => (w === '*' ? words[i] !== undefined : words[i] === w)))
   if (verb === undefined) return []

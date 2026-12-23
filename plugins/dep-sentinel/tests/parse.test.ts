@@ -99,4 +99,15 @@ describe('parse', () => {
     expect(planOf('sudo DEP_SENTINEL_SKIP=1 npm i foo').skipped).toBe(true)
     expect(names('sudo ls npm i foo')).toEqual([])
   })
+
+  // npm-package-arg: an alias names the package after `npm:`; a git, file or workspace range is no registry's.
+  test('checks the package an alias names, and none that comes from a directory, git or a name built at run time', () => {
+    expect(names('npm i x@npm:react@18.0.0')).toEqual(['npm:react@18.0.0!'])
+    expect(names('npm i a@file:../a b@github:me/b c@workspace:* d@me/d')).toEqual([])
+    expect(names('cargo add foo --path ../foo')).toEqual([])
+    expect(names('cargo install foo --git=https://example.com/foo')).toEqual([])
+    expect(names('go get github.com/a/b@none')).toEqual([])
+    expect(names('go install golang.org/dl/go${FLOOR}@latest')).toEqual([])
+    expect(names('pip install foo$SUFFIX')).toEqual([])
+  })
 })
