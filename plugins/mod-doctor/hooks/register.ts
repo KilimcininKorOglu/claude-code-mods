@@ -253,6 +253,8 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
   if (!state.enabled) return offStatusText(state.scope)
   // The person asked, so the answer is measured now rather than read from the session's start.
   const behind = await check($, state)
+  // An off that landed while the files were read is the state now.
+  if (!state.enabled) return offStatusText(state.scope)
   if (behind === undefined) return missingText(state.scope)
   return statusText(state.enabled, state.scope, state.count, state.skipped, behind)
 }
