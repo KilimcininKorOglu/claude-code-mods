@@ -86,10 +86,17 @@ function parentOf(path: string): string {
 }
 
 /**
- * Returns the primary repository name from the git common dir, which names the
- * main repository also inside a worktree, or "" when the dir has neither shape.
+ * What git writes when the directory is in no work tree, and what macOS's git stand-in writes when the
+ * developer tools are not installed: both name no repository.
  */
-function nameFromCommonDir(commonDir: string): string {
+export const NO_WORK_TREE = /not a git repository|must be run in a work tree|^xc(?:ode-select|run): /m
+
+/**
+ * Returns the primary repository name from what git printed as the common dir, which names the main
+ * repository also inside a worktree, or "" when the dir has neither shape.
+ */
+export function repositoryName(printed: string): string {
+  const commonDir = printed.trim()
   if (commonDir === '') return ''
   if (baseName(commonDir) === '.git') return baseName(parentOf(commonDir))
   const worktrees = parentOf(commonDir)
@@ -105,7 +112,7 @@ function nameFromCommonDir(commonDir: string): string {
  * else the git top level, else the working directory.
  */
 export function projectNameFrom(commonDir: string, topLevel: string, cwd: string): string {
-  const fromCommon = nameFromCommonDir(commonDir.trim())
+  const fromCommon = repositoryName(commonDir)
   if (fromCommon !== '') return fromCommon
   const top = topLevel.trim()
   return top !== '' ? baseName(top) : baseName(cwd)

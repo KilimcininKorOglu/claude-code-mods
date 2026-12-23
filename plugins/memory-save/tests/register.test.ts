@@ -67,19 +67,22 @@ type World = {
   cwd?: string
   /** When set, git answers by the directory it is asked from: the deepest of these top levels that holds it. */
   tops?: string[]
+  /** When set, a git call gets no answer and rejects with this text. */
+  gitCut?: string
 }
 
 /** A state line ends with the clock; an event line does not. */
 const STATE_LINE = / · (?:\w{3} )?\d\d:\d\d$/
 
-const answer = (exitCode: number, stdout: string) => ({ value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode, stdout, stderr: '' } })
+const answer = (exitCode: number, stdout: string, stderr = '') => ({ value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode, stdout, stderr } })
 
 /** What git answers in `dir`: the world's fixed repository, or the deepest of `tops` that holds `dir`. */
 function gitAnswer(w: World, argv: readonly string[], dir: string) {
+  if (w.gitCut !== undefined) return { deny: w.gitCut }
   const asked = argv.includes('--git-common-dir')
   if (w.tops === undefined) return answer(0, asked ? '/src/app/.git\n' : '')
   const top = w.tops.filter(t => `${dir}/`.startsWith(`${t}/`)).sort((a, b) => b.length - a.length)[0]
-  if (top === undefined) return answer(128, '')
+  if (top === undefined) return answer(128, '', 'fatal: not a git repository (or any of the parent directories): .git\n')
   return answer(0, `${asked ? `${top}/.git` : top}\n`)
 }
 
@@ -236,6 +239,37 @@ describe('memory-save', () => {
     await spoken($)
     await settled(w, 1)
     expect([...w.files.keys()]).toEqual(['/Users/u/.cli-tweaks/memory/notes/MEMORY.md'])
+  })
+
+  test('a git that gives no answer opens no memory, is reported, and is asked again at the next save', async ($, on) => {
+    // The session starts in /src/app/pkg: named after its folder it would open the memory of a project `pkg`.
+    const other = '/Users/u/.cli-tweaks/memory/pkg/MEMORY.md'
+    const w = world(on, { [other]: OLD, [FILE]: OLD })
+    w.gitCut = 'aborted: still running after 10000ms'
+    await $.session.start(session)
+    expect(await started($, 'startup')).toEqual({})
+    await w.clock.settle()
+    await spoken($)
+    await settled(w, 1)
+    expect(w.prompts).toEqual([])
+    expect(w.lines.join('\n')).toContain('still running after 10000ms')
+    expect(w.files.get(other)).toBe(OLD)
+    w.gitCut = undefined
+    w.replies.push('{"ops":[{"op":"add","section":"CRITICAL RULES","text":"- Rule."}]}')
+    await spoken($)
+    await settled(w, 1)
+    expect(w.files.get(FILE)).toContain('- Rule.')
+    expect(w.files.get(other)).toBe(OLD)
+  })
+
+  test('a machine without git names the project after the folder the session started in', async ($, on) => {
+    const w = world(on)
+    w.gitCut = 'failed to start: ENOENT: Executable not found in $PATH: "git"'
+    w.replies.push('{"ops":[{"op":"add","section":"CRITICAL RULES","text":"- Rule."}]}')
+    await $.session.start(session)
+    await spoken($)
+    await settled(w, 1)
+    expect([...w.files.keys()]).toEqual(['/Users/u/.cli-tweaks/memory/pkg/MEMORY.md'])
   })
 
   test('creates the file from the skeleton when the project has no memory', async ($, on) => {

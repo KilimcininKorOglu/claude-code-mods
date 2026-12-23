@@ -2,6 +2,7 @@ import type {} from '../types/sidebar'
 import type { EngineInterface, Register } from 'claude-code'
 import {
   BACKUP,
+  NO_WORK_TREE,
   appendTopic,
   buildPrompt,
   changeParts,
@@ -25,16 +26,14 @@ import {
   type TopicAppend,
 } from './memory'
 
+type Place = { project: string; dir: string }
+
 /**
- * What the hooks share: the project and its memory directory, the promise that
- * resolves them, why they could not be resolved, and the save queue: one save
- * runs at a time, and a turn that ends during it asks for one more.
+ * What the hooks share: the project and its memory directory once git named them, and the save queue:
+ * one save runs at a time, and a turn that ends during it asks for one more.
  */
 type State = {
-  project?: string
-  dir?: string
-  error?: string
-  located?: Promise<void>
+  place?: Place
   running: boolean
   pending: boolean
   /** The lines the last save skipped, named to the next fork so it copies them exactly. */
@@ -73,47 +72,40 @@ function message(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
-/** Returns git's stdout in `cwd`, or "" when git fails, because a directory outside a repository is a normal case. */
+/**
+ * Git's stdout in `cwd`, or "" when git says there is no work tree there or is not installed. A git that
+ * gave no answer (cut at its limit on a busy machine) rejects: the folder's own name would then open
+ * another project's memory.
+ */
 async function git($: EngineInterface, cwd: string, args: string[]): Promise<string> {
-  try {
-    const r = await $.process.run(['git', ...args], { cwd, timeoutMs: 3000 })
-    return r.exitCode === 0 ? r.stdout : ''
-  } catch (err) {
-    $.ui.log(`git ${args.join(' ')} did not run: ${message(err)}`, { to: 'debug' })
-    return ''
-  }
+  const r = await $.process.run(['git', ...args], { cwd, timeoutMs: 10_000, env: { LC_ALL: 'C' } }).catch((err: unknown) => {
+    if (message(err).includes('Executable not found')) return undefined
+    throw err
+  })
+  if (r === undefined || NO_WORK_TREE.test(r.stderr)) return ''
+  if (r.exitCode !== 0) throw new Error(`git ${args.join(' ')} failed: ${r.stderr.trim()}`)
+  return r.stdout
 }
 
 /**
- * Resolves the project name and its memory directory once per session. Git is asked from
- * `$.session.root()`, never from the shell's directory: a Bash `cd` moves the shell, and a reload
- * runs the session start again there, which would name another project's memory.
+ * Names the project and its memory directory. Git is asked from `$.session.root()`, never from the
+ * shell's directory: a Bash `cd` moves the shell, which would name another project's memory.
  */
-async function locate($: EngineInterface, state: State): Promise<void> {
+async function locate($: EngineInterface): Promise<Place> {
   const home = await $.env.get('HOME')
-  if (home === undefined || home === '') {
-    state.error = 'HOME is not set'
-    return
-  }
+  if (home === undefined || home === '') throw new Error('HOME is not set')
   const root = await $.session.root()
   const commonDir = await git($, root, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
   const topLevel = commonDir === '' ? await git($, root, ['rev-parse', '--show-toplevel']) : ''
   const project = projectNameFrom(commonDir, topLevel, root)
-  if (!isProjectName(project)) {
-    state.error = `project name ${JSON.stringify(project)} is not a safe directory name`
-    return
-  }
-  state.project = project
-  state.dir = `${home}/.cli-tweaks/memory/${project}`
+  if (!isProjectName(project)) throw new Error(`project name ${JSON.stringify(project)} is not a safe directory name`)
+  return { project, dir: `${home}/.cli-tweaks/memory/${project}` }
 }
 
-/**
- * Starts the project lookup once. `classic.SessionStart` runs inside the
- * `next(e)` of `session.start`, so both hooks share the one lookup.
- */
-function ensureLocated($: EngineInterface, state: State): Promise<void> {
-  state.located ??= locate($, state)
-  return state.located
+/** The project, looked up once per session; a lookup that failed is tried again at the next load or save. */
+async function placeOf($: EngineInterface, state: State): Promise<Place> {
+  state.place ??= await locate($)
+  return state.place
 }
 
 /** Returns the file's text, undefined when it does not exist; a read error rejects. */
@@ -230,9 +222,7 @@ async function reportNoChange($: EngineInterface, state: State, skipped: string[
 
 /** Asks the fork what to remember, then writes MEMORY.md and its topic files. */
 async function save($: EngineInterface, state: State): Promise<void> {
-  await state.located
-  const { project, dir } = state
-  if (project === undefined || dir === undefined) throw new Error(state.error ?? 'the project is not resolved yet')
+  const { project, dir } = await placeOf($, state)
   const file = `${dir}/MEMORY.md`
   const current = await templated($, state, project, dir)
   const reply = await ask($, state, project, dir, current)
@@ -255,8 +245,7 @@ async function save($: EngineInterface, state: State): Promise<void> {
 
 /** Returns the session's memory context, or undefined when the project has no MEMORY.md. */
 async function memoryContext($: EngineInterface, state: State): Promise<string | undefined> {
-  const { project, dir } = state
-  if (project === undefined || dir === undefined) throw new Error(state.error ?? 'the project is not resolved')
+  const { project, dir } = await placeOf($, state)
   const memory = await templated($, state, project, dir)
   if (memory === undefined) return undefined
   const files = (await $.fs.list(dir)).filter(f => f.kind === 'file').map(f => f.name)
@@ -301,21 +290,12 @@ async function drain($: EngineInterface, state: State): Promise<void> {
 export const register: Register = on => {
   const state: State = { running: false, pending: false, skipped: [], refused: [], personSpoke: false, toolRan: false, logged: '' }
 
-  on('session.start', async ($, e, next) => {
-    // A new start (a reload, an enable) looks the project up again.
-    state.located = locate($, state)
-    const r = await next(e)
-    await state.located
-    return r
-  })
-
   // The memory enters the context at startup, resume, /clear and compaction.
   on('classic.SessionStart', async ($, e, next) => {
     const r = await next(e)
     if (e.agent_id !== undefined) return r
     // A new transcript has none of the states the old one got.
     if (e.source !== SAME_TRANSCRIPT) state.logged = ''
-    await ensureLocated($, state)
     return withMemory($, state, r)
   })
 
