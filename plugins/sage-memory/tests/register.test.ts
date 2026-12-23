@@ -2738,7 +2738,7 @@ describe('commands', () => {
     expect((await $.command.run(run('delete m1 obsolete rule'))).text).toBe('deleted m1; /sage-memory recover m1 brings it back')
     expect(bodiesOf(w, '/memory/delete')[0]).toMatchObject({ id: 'm1', force: true, reason: 'obsolete rule' })
     expect((await $.command.run(run('forget ab'))).text).toBe('expects forget <query of at least 3 characters> [--scope project|global|session]')
-    expect((await $.command.run(run('forget pnpm --scope global'))).text).toBe('forgot 2 memory(ies), kept 1 permanent')
+    expect((await $.command.run(run('forget pnpm --scope global'))).text).toBe('forgot 2 memory(ies): a, b\nkept 1 permanent: c')
     expect(String((await $.command.run(run('recover m1'))).text)).toMatch(/^recovered m1/)
   })
 

@@ -780,7 +780,9 @@ async function forgetCommand($: EngineInterface, state: State, rest: string): Pr
   if (Object.keys(flags).some(key => key !== 'text' && key !== 'errors' && key !== 'scope')) return 'forget takes no flag but --scope'
   if (flags.text.length < 3) return 'expects forget <query of at least 3 characters> [--scope project|global|session]'
   const result = await ask<{ removed: string[]; skippedPermanent: string[] }>($, state, '/memory/forget', { query: flags.text, scope: flags.scope, force: true })
-  return `forgot ${result.removed.length} memory(ies)${result.skippedPermanent.length > 0 ? `, kept ${result.skippedPermanent.length} permanent` : ''}`
+  const named = (ids: readonly string[]): string => (ids.length === 0 ? '' : `: ${ids.join(', ')}`)
+  const kept = result.skippedPermanent.length === 0 ? '' : `\nkept ${result.skippedPermanent.length} permanent${named(result.skippedPermanent)}`
+  return `forgot ${result.removed.length} memory(ies)${named(result.removed)}${kept}`
 }
 
 async function recoverCommand($: EngineInterface, state: State, id: string): Promise<string> {
