@@ -148,7 +148,7 @@ function isHeading(line: string, section: string): boolean {
 export function inspect(text: string): Inspection {
   const lines = linesOf(text)
   const longBullets = lines.flatMap((line, i) =>
-    line.startsWith('- ') && line.length > MAX_BULLET ? [{ line: i + 1, chars: line.length, head: line.slice(0, 55) }] : [],
+    line.startsWith('- ') && line.length > MAX_BULLET ? [{ line: i + 1, chars: line.length, head: headOf(line, 55) }] : [],
   )
   return {
     lines: lines.length,
@@ -347,20 +347,28 @@ function sectionOf(value: unknown): Section | undefined {
   return SECTIONS.find(s => typeof value === 'string' && s.toLowerCase() === value.trim().toLowerCase())
 }
 
+/** How much of a text of the reply a line about it quotes, because the reply is untrusted and can be any length. */
+const QUOTED = 60
+
+/** A value of the reply as JSON, for a line that names it. */
+function shown(value: unknown): string {
+  return quote(String(JSON.stringify(value)), QUOTED)
+}
+
 function parseOp(value: unknown): Op | string {
   if (!isRecord(value)) return 'an op is not an object'
   const text = oneLine(value.text)
   const line = oneLine(value.line)
   if (value.op === 'add') {
     const section = oneLine(value.section)
-    if (section === undefined) return `add: section is not one line: ${JSON.stringify(value.section)}`
+    if (section === undefined) return `add: section is not one line: ${shown(value.section)}`
     return text === undefined ? 'add: text is not one line' : { op: 'add', section, text }
   }
   if (value.op === 'remove') return line === undefined ? 'remove: line is not one line' : { op: 'remove', line }
   if (value.op === 'replace') {
     return line === undefined || text === undefined ? 'replace: line or text is not one line' : { op: 'replace', line, text }
   }
-  return `unknown op ${JSON.stringify(value.op)}`
+  return `unknown op ${shown(value.op)}`
 }
 
 function parseTopic(value: unknown): TopicAppend | string {
@@ -368,7 +376,7 @@ function parseTopic(value: unknown): TopicAppend | string {
     return 'a topic needs a file and an append text'
   }
   const file = value.file.trim()
-  if (!TOPIC_FILE.test(file) || file === 'memory.md') return `topic file name refused: ${file}`
+  if (!TOPIC_FILE.test(file) || file === 'memory.md') return `topic file name refused: ${quote(file, QUOTED)}`
   return value.append.trim() === '' ? `topic ${file}: empty append` : { file, append: value.append }
 }
 
@@ -390,7 +398,7 @@ function parseSpan(span: string): Record<string, unknown> | string {
   try {
     value = JSON.parse(span)
   } catch (err) {
-    return `reply is not valid JSON (${err instanceof Error ? err.message : String(err)})`
+    return `reply is not valid JSON (${quote(err instanceof Error ? err.message : String(err), QUOTED)})`
   }
   return isRecord(value) ? value : 'reply is not a JSON object'
 }
@@ -469,7 +477,7 @@ function blockEnd(lines: string[], start: number): number {
 
 function addTo(lines: string[], section: string, text: string): string | undefined {
   const start = headingIndex(lines, section)
-  if (start === -1) return `add: unknown section ${JSON.stringify(section)}`
+  if (start === -1) return `add: unknown section ${shown(section)}`
   let at = blockEnd(lines, start)
   while (at > start + 1 && (lines[at - 1] ?? '').trim() === '') at--
   const body = lines.slice(start + 1, at).filter(l => l.trim() !== '')
@@ -498,7 +506,7 @@ function indexOfLine(lines: string[], line: string): number {
 
 /** A bullet over the cap is refused as its own op, so the other ops of the same reply are still written. */
 function tooLong(kind: Op['op'], text: string): string | undefined {
-  return text.length > MAX_BULLET ? `${kind}: bullet of ${text.length} characters, the limit is ${MAX_BULLET}: ${quote(text, 60)}` : undefined
+  return text.length > MAX_BULLET ? `${kind}: bullet of ${text.length} characters, the limit is ${MAX_BULLET}: ${quote(text, QUOTED)}` : undefined
 }
 
 /** Whether line `at` sits under '## CRITICAL RULES': the last '## ' heading above it is that section. */
@@ -527,10 +535,10 @@ function atSoftCap(current: string | undefined): boolean {
 function keptLine(lines: string[], at: number, op: Exclude<Op, { op: 'add' }>, offload: boolean): string | undefined {
   // A '### ' subheading may go (the fork removes an 'Unsorted' line once its bullets moved); the title and
   // the four '## ' sections may not, because the file must stay in the template.
-  if (/^#{1,2} /.test(lines[at] ?? '')) return `${op.op}: the line is a section heading: ${op.line.slice(0, 60)}`
+  if (/^#{1,2} /.test(lines[at] ?? '')) return `${op.op}: the line is a section heading: ${quote(op.line, QUOTED)}`
   // A size offload chose user rules to move out (measured on a project at the soft line cap), so a
   // CRITICAL RULES bullet goes only in a save without that note, where the fork found it no longer holds.
-  if (op.op === 'remove' && offload && inCriticalRules(lines, at)) return `remove: the line is a CRITICAL RULES bullet, and this save only makes room: ${op.line.slice(0, 60)}`
+  if (op.op === 'remove' && offload && inCriticalRules(lines, at)) return `remove: the line is a CRITICAL RULES bullet, and this save only makes room: ${quote(op.line, QUOTED)}`
   return undefined
 }
 
@@ -542,7 +550,7 @@ function applyOp(lines: string[], op: Op, work: Work): string | undefined {
     return error
   }
   const at = indexOfLine(lines, op.line)
-  if (at === -1) return `${op.op}: line not found: ${op.line.slice(0, 60)}`
+  if (at === -1) return `${op.op}: line not found: ${quote(op.line, QUOTED)}`
   const kept = keptLine(lines, at, op, work.offload)
   if (kept !== undefined) return kept
   if (op.op === 'remove') {
@@ -596,7 +604,7 @@ export function apply(project: string, current: string | undefined, reply: Reply
   const work: Work = { newBullets, offload: atSoftCap(current), retired: [] }
   for (const op of reply.ops) {
     if (op.op !== 'add' && indexOfLine(lines, op.line) === -1) {
-      skipped.push(op.line)
+      skipped.push(quote(op.line, MAX_BULLET))
       continue
     }
     const error = applyOp(lines, op, work)
@@ -612,7 +620,7 @@ export function apply(project: string, current: string | undefined, reply: Reply
 
 /** `2 skipped, not in the file: - Walk a backfill…; - Old note…` */
 export function skippedText(skipped: readonly string[]): string {
-  return `${skipped.length} skipped, not in the file: ${skipped.map(l => quote(l, 60)).join('; ')}`
+  return `${skipped.length} skipped, not in the file: ${skipped.map(l => quote(l, QUOTED)).join('; ')}`
 }
 
 /**

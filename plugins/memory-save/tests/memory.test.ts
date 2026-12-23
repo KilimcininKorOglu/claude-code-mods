@@ -98,6 +98,22 @@ describe('parseReply', () => {
     expect(parseReply('{"answer":"done"}').ok).toBe(false)
   })
 
+  test('a refused or skipped text of any length stays short in the transcript line and in the next prompt', async () => {
+    const long = 'x'.repeat(100_000)
+    const r = parseReply(JSON.stringify({
+      ops: [{ op: long }, { op: 'add', section: `${long}\n`, text: '- a' }, { op: 'add', section: long, text: '- a' }, { op: 'remove', line: long }, { op: 'add', section: 'Active Warnings', text: '- Kept.' }],
+      topics: [{ file: long, append: 'x' }],
+    }))
+    if (!r.ok) throw new Error(r.error)
+    const applied = apply('demo', FILE, r.reply)
+    if (!applied.ok || !applied.changed) throw new Error(JSON.stringify(applied))
+    expect(applied.changes.refused).toHaveLength(4)
+    expect(applied.changes.skipped).toHaveLength(1)
+    expect(changeText(applied.changes, []).length).toBeLessThan(1000)
+    const added = buildPrompt('demo', '/m/demo', FILE, applied.changes.skipped, applied.changes.refused).length - buildPrompt('demo', '/m/demo', FILE).length
+    expect(added).toBeLessThan(5000)
+  })
+
   test('names a multi-line bullet and an unknown op in refused, and keeps the other ops', async () => {
     const r = parseReply('{"ops":[{"op":"add","section":"Active Warnings","text":"- a\\n- b"},{"op":"move","line":"- a"},{"op":"remove","line":"- keep"}]}')
     if (!r.ok) throw new Error(r.error)
