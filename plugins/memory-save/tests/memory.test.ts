@@ -457,20 +457,22 @@ describe('fit', () => {
     expect(r.changes.refused).toEqual([])
   })
 
-  test('drops the adds and writes the removes when the result is over a cap', async () => {
+  test('drops the adds when the result is over a cap, and keeps the text of a removed bullet in its topic file', async () => {
     // The add is long enough that the result grows: a save that shrinks the file is written as it is.
+    const topics = [{ file: 'history.md', append: '- The API lives in `api/`.' }]
     const r = fit('demo', big, reply({
       ops: [
         { op: 'add', section: 'Active Warnings', text: `- New ${'n'.repeat(200)}` },
         { op: 'remove', line: '- The API lives in `api/`.' },
+        { op: 'remove', line: '- x' },
       ],
-      topics: [{ file: 'history.md', append: '- Moved.' }],
+      topics,
     }))
     if (!r.ok || !r.changed) throw new Error(JSON.stringify(r))
     expect(r.text).not.toContain('- New ')
     expect(r.text).not.toContain('api/')
-    expect(r.topics).toEqual([])
-    expect(r.changes.refused[0]).toContain('2 add(s) and topic append(s) dropped')
+    expect(r.topics).toEqual(topics)
+    expect(r.changes.refused[0]).toContain('1 add(s) dropped, the rest was written')
   })
 
   test('reports the errors when even the shrinking pass stays over a cap', async () => {

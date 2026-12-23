@@ -668,25 +668,29 @@ export function validate(text: string, newBullets: string[], current?: string): 
   return errors
 }
 
-/** The same reply without its adds and topic appends, so a save over a cap still writes its removes. */
+/**
+ * The same reply without its adds, so a save over a cap still writes its removes. The topic appends stay:
+ * they do not grow MEMORY.md, and a removed bullet's text may live on only there.
+ */
 function withoutAdds(reply: Reply): Reply {
-  return { ops: reply.ops.filter(op => op.op !== 'add'), topics: [], refused: reply.refused }
+  return { ...reply, ops: reply.ops.filter(op => op.op !== 'add') }
 }
 
 /** The result of the shrinking second pass, or the first pass's errors when that pass writes nothing either. */
 function shrunk(project: string, current: string | undefined, reply: Reply, errors: string[]): Applied {
-  const second = apply(project, current, withoutAdds(reply))
+  const kept = withoutAdds(reply)
+  const second = apply(project, current, kept)
   if (!second.ok || !second.changed || validate(second.text, second.newBullets, current).length > 0) {
     return { ok: false, error: `not written: ${errors.join('; ')}` }
   }
-  const dropped = reply.ops.filter(op => op.op === 'add').length + reply.topics.length
-  const note = `over a cap (${errors.join('; ')}): ${dropped} add(s) and topic append(s) dropped, the removes were written`
+  const dropped = reply.ops.length - kept.ops.length
+  const note = `over a cap (${errors.join('; ')}): ${dropped} add(s) dropped, the rest was written`
   return { ...second, changes: { ...second.changes, refused: [...second.changes.refused, note] } }
 }
 
 /**
- * The save to write. A result over a line or character cap is not lost: the adds and topic appends are
- * dropped and the removes alone are written, so the file comes down instead of the whole save failing.
+ * The save to write. A result over a line or character cap is not lost: the adds are dropped and the rest
+ * is written, so the file comes down instead of the whole save failing.
  */
 export function fit(project: string, current: string | undefined, reply: Reply): Applied {
   const first = apply(project, current, reply)
