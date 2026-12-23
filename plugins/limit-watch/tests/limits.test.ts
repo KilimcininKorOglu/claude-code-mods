@@ -4,10 +4,12 @@ import {
   barCells,
   durationText,
   forecast,
+  isNewReading,
+  joinTracks,
   markWarned,
-  mergeWarned,
   limitPace,
   logLine,
+  newestReading,
   newThresholds,
   noteLevels,
   pace,
@@ -16,6 +18,7 @@ import {
   scopedLimits,
   sidebarLines,
   toolText,
+  type Track,
   type Tracks,
 } from '../hooks/limits'
 
@@ -237,9 +240,29 @@ describe('thresholds', () => {
     const mine: Tracks = { five_hour: { resetsAt: '2026-09-18T15:00:00Z', samples: [], warned: [80] } }
     const sameCycle: Tracks = { five_hour: { resetsAt: '2026-09-18T15:02:00Z', samples: [], warned: [80, 95] } }
     const oldCycle: Tracks = { five_hour: { resetsAt: '2026-09-18T10:00:00Z', samples: [], warned: [95] } }
-    expect(mergeWarned(mine, sameCycle).five_hour?.warned).toEqual([80, 95])
-    expect(mergeWarned(mine, oldCycle).five_hour?.warned).toEqual([80])
-    expect(mergeWarned(mine, {})).toEqual(mine)
+    const warned = (stored: Tracks): number[] | undefined => joinTracks([fiveHour(96)], mine, stored).five_hour?.warned
+    expect(warned(sameCycle)?.toSorted((a, b) => a - b)).toEqual([80, 95])
+    expect(warned(oldCycle)).toEqual([80])
+    expect(warned({})).toEqual([80])
+    // Another window saw the limit restart, so the warnings of the time before it do not come back.
+    expect(warned({ five_hour: { resetsAt: RESET, since: T0, samples: [], warned: [] } })).toEqual([])
+  })
+})
+
+describe('sharing a reading between windows', () => {
+  const at = (percent: number, since?: number): Track => ({ resetsAt: RESET, since, samples: [{ at: T0, percent }], warned: [] })
+
+  test('a reload takes the higher of its own old value and the stored one, but never one from before a restart', async () => {
+    expect(isNewReading(fiveHour(18), undefined, at(25), T0 + MINUTE)).toBe(false)
+    expect(isNewReading(fiveHour(30), undefined, at(25), T0 + MINUTE)).toBe(true)
+    expect(isNewReading(fiveHour(98), undefined, at(3, T0 - HOUR), T0 + MINUTE)).toBe(false)
+    // With no window sampling, the stored value is the older one.
+    expect(isNewReading(fiveHour(18), undefined, at(25), T0 + HOUR)).toBe(true)
+  })
+
+  test('a limit without a reset time is never shared, because another account could own it', async () => {
+    const mine: SessionRateLimit = { kind: 'spend_limit', percentUsed: 18 }
+    expect(newestReading(mine, false, { samples: [{ at: T0, percent: 60 }], warned: [] })).toEqual(mine)
   })
 })
 

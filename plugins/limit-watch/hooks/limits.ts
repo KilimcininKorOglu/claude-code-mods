@@ -22,6 +22,12 @@ const PERCENT_JITTER = 0.5
  */
 const LATE_POINTS = 5
 
+/** An unchanged percentage adds a sample at most this often, however many windows sample the account. */
+const SAMPLE_GAP = 55_000
+
+/** How old the last stored sample may be while some window still samples the account. */
+const SAMPLED_LATELY = 5 * MINUTE
+
 export type Sample = { at: number; percent: number }
 
 /**
@@ -92,11 +98,14 @@ function continued(track: Track | undefined, limit: SessionRateLimit, now: numbe
 function recordOne(track: Track | undefined, limit: SessionRateLimit, now: number): Track {
   const { since, samples, warned } = continued(track, limit, now)
   const oldest = now - profile(limit.kind).lookback
-  const kept = samples.filter(s => s.at >= oldest).slice(-(MAX_SAMPLES - 1))
+  // A sample from the future was written before the clock was set back.
+  const kept = samples.filter(s => s.at >= oldest && s.at <= now).slice(-(MAX_SAMPLES - 1))
+  const last = kept.at(-1)
+  const isRepeated = last !== undefined && last.percent === limit.percentUsed && now - last.at < SAMPLE_GAP
   return {
     resetsAt: limit.resetsAt,
     since,
-    samples: [...kept, { at: now, percent: limit.percentUsed }],
+    samples: isRepeated ? kept : [...kept, { at: now, percent: limit.percentUsed }],
     // A level far above the reading was passed before a restart, so it is due again.
     warned: warned.filter(level => level <= limit.percentUsed + LATE_POINTS),
   }
@@ -240,17 +249,46 @@ function isSameCycle(a: Pick<Track, 'resetsAt'>, b: Pick<Track, 'resetsAt'>): bo
 }
 
 /**
- * Adds the warnings another session stored to the tracks of this one, per limit and only within one
- * cycle, so a threshold that session already warned about is not warned about here again.
+ * The track one limit goes on with. The stored one is what every window of the account last wrote, so it
+ * leads while its reset time is this limit's; with another reset time it is an older cycle or another
+ * account's, and this session's own track stays. A limit without a reset time cannot tell the two apart.
  */
-export function mergeWarned(tracks: Tracks, stored: Tracks): Tracks {
-  const next: Tracks = { ...tracks }
-  for (const [kind, track] of Object.entries(tracks)) {
-    const other = stored[kind]
-    if (other === undefined || other.since !== track.since || !isSameCycle(track, other)) continue
-    next[kind] = { ...track, warned: [...new Set([...track.warned, ...other.warned])] }
+function joined(limit: SessionRateLimit, mine: Track | undefined, stored: Track | undefined): Track | undefined {
+  if (stored === undefined || limit.resetsAt === undefined || !isSameCycle(stored, limit)) return mine ?? stored
+  // A warning another window's write dropped stays, except one from before a restart.
+  const own = mine !== undefined && isSameCycle(mine, stored) && mine.since === stored.since ? mine.warned : []
+  return { ...stored, warned: [...new Set([...stored.warned, ...own])] }
+}
+
+/** The tracks a sample goes on with: per limit the joined one, and the stored one of a limit this session does not report. */
+export function joinTracks(limits: readonly SessionRateLimit[], mine: Tracks, stored: Tracks): Tracks {
+  const next: Tracks = { ...stored }
+  for (const limit of limits) {
+    const track = joined(limit, mine[limit.kind], stored[limit.kind])
+    if (track !== undefined) next[limit.kind] = track
   }
   return next
+}
+
+/**
+ * Whether a session's own reading is a new one. Its engine keeps the value of its last response for as long as
+ * the session waits, so an unchanged value is an old one. `seen` holds the values of the last sample; without
+ * one (a reload, a watcher turned on again) the reading is new when no window sampled lately, or when it is the
+ * higher one, because a percentage only grows until its reset or a restart.
+ */
+export function isNewReading(limit: SessionRateLimit, seen: Record<string, number> | undefined, track: Track | undefined, now: number): boolean {
+  if (seen !== undefined) return seen[limit.kind] !== limit.percentUsed
+  const last = track?.samples.at(-1)
+  if (last === undefined || now - last.at > SAMPLED_LATELY) return true
+  return limit.percentUsed > last.percent && track?.since === undefined
+}
+
+/** The reading to show for a limit: the last one any window of the account took, when this session's own is older. */
+export function newestReading(limit: SessionRateLimit, isNew: boolean, track: Track | undefined): SessionRateLimit {
+  const last = track?.samples.at(-1)
+  if (track === undefined || last === undefined || limit.resetsAt === undefined || !isSameCycle(track, limit)) return limit
+  const fall = last.percent - limit.percentUsed
+  return isNew && (fall <= 0 || fall > LATE_POINTS) ? limit : { ...limit, percentUsed: last.percent }
 }
 
 /**

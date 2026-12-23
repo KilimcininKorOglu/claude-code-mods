@@ -248,6 +248,41 @@ describe('limit-watch', () => {
     expect(w.logs.filter(l => l.includes('passed')).map(l => l.slice(0, 22))).toEqual(['7-day limit passed 95%', '7-day limit passed 80%'])
   })
 
+  // The person's decision: an idle window shows the newest percentage any window read. Measured before it: one
+  // window stored 18% every minute for seven hours while the others went to 25%.
+  test('an idle window shows the newest reading of the others and keeps their samples', async ($, on) => {
+    const w = world(on)
+    const reading = async (): Promise<string> => String((await $.tool.call({ tool: 'mcp__limit-watch__limits' } as never)).result)
+    const percents = () => (w.store.tracks as Record<string, { samples: { percent: number }[] }>).five_hour?.samples.map(s => s.percent)
+    await $.session.start(session)
+    w.setLimits([fiveHour(18)])
+    await $.turn.complete(turn())
+    await w.clock.advance(60_000)
+    const samples = [{ at: T0, percent: 18 }, { at: T0 + 30_000, percent: 22 }, { at: T0 + 50_000, percent: 25 }]
+    w.store.tracks = { five_hour: { resetsAt: RESET, samples, warned: [] } }
+    expect(await reading()).toContain('5-hour limit: 25% used')
+    await w.clock.advance(60_000)
+    expect(await reading()).toContain('5-hour limit: 25% used')
+    expect(percents()?.slice(0, 3)).toEqual([18, 22, 25])
+    expect(percents()?.at(-1)).toBe(25)
+    // Its own next response counts again, but not one that comes a point late.
+    w.setLimits([fiveHour(24)])
+    expect(await reading()).toContain('5-hour limit: 25% used')
+    w.setLimits([fiveHour(27)])
+    expect(await reading()).toContain('5-hour limit: 27% used')
+  })
+
+  test('a window of another account keeps its own reading: its reset time is another one', async ($, on) => {
+    const w = world(on)
+    await $.session.start(session)
+    w.setLimits([fiveHour(18)])
+    await $.turn.complete(turn())
+    await w.clock.advance(60_000)
+    w.store.tracks = { five_hour: { resetsAt: '2026-09-18T16:10:00Z', samples: [{ at: T0 + 50_000, percent: 91 }], warned: [80] } }
+    expect(String((await $.tool.call({ tool: 'mcp__limit-watch__limits' } as never)).result)).toContain('5-hour limit: 18% used')
+    expect(w.logs.join()).not.toContain('91%')
+  })
+
   test('keeps the warning state across sessions through the store', async ($, on) => {
     const stored = { five_hour: { resetsAt: RESET, samples: [{ at: T0 - 60_000, percent: 81 }], warned: [80] } }
     const w = world(on, { tracks: stored })

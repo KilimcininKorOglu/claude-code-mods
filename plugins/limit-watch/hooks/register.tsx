@@ -8,11 +8,13 @@ import {
   endedText,
   isEnded,
   isNewCycle,
+  isNewReading,
+  joinTracks,
+  newestReading,
   isScopedDue,
   logKey,
   logLine,
   markWarned,
-  mergeWarned,
   modelNoteText,
   newThresholds,
   noteLevels,
@@ -90,6 +92,8 @@ type Elements = ReturnType<EngineInterface['ui']['resolve']>
 type State = {
   limits: readonly SessionRateLimit[]
   tracks: Tracks
+  /** The percentages the session itself reported at the last sample. */
+  seen?: Record<string, number>
   enabled: boolean
   drawn: boolean
   logged?: string
@@ -195,6 +199,8 @@ function logChange($: EngineInterface, state: State, now: number): void {
  */
 async function clearDrawings($: EngineInterface, state: State): Promise<void> {
   state.logged = undefined
+  // While off, nothing tells how old the session's own values get.
+  state.seen = undefined
   if (!state.drawn) return
   state.drawn = false
   try {
@@ -283,7 +289,8 @@ function afterFailure(last: ScopedRecord | undefined, now: number, err: unknown)
 
 /**
  * Reads the limits, records a sample, raises new warnings, stores the tracks and redraws. The stored
- * tracks are read again first, so a warning another session of the account wrote is not repeated.
+ * tracks are read again first and go on from there, so this window shows the newest percentage any window
+ * of the account read, keeps their samples, and repeats no warning of theirs.
  * The stored on/off setting is read first too: while it says off nothing is sampled and what stands
  * is cleared, so a watcher another window turned off stops here as well.
  */
@@ -301,11 +308,16 @@ async function sample($: EngineInterface, state: State, read: ScopedRead): Promi
   // An `off` that landed while these reads ran leaves nothing to write.
   if (!state.enabled) return
   state.scoped = scoped
-  state.limits = [...usage.rateLimits, ...(scoped?.limits ?? [])]
+  const perModel = scoped?.limits ?? []
+  const tracks = joinTracks([...usage.rateLimits, ...perModel], state.tracks, stored)
+  // The per-model limits come from a record every window shares already.
+  const own = usage.rateLimits.map(l => newestReading(l, isNewReading(l, state.seen, tracks[l.kind], now), tracks[l.kind]))
+  state.seen = Object.fromEntries(usage.rateLimits.map(l => [l.kind, l.percentUsed]))
+  state.limits = [...own, ...perModel]
   const running = state.limits.filter(l => !isEnded(l, now))
   // A reset is a new state even when the colour stays, so the next transcript line is due.
   if (running.some(l => isCycleStart(state.tracks[l.kind], l))) state.logged = undefined
-  state.tracks = mergeWarned(record(state.tracks, running, now), stored)
+  state.tracks = record(tracks, running, now)
   warn($, state, running, now)
   queueNotes(state, running)
   state.drawn = true
