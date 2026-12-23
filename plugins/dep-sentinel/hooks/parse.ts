@@ -131,12 +131,16 @@ export function npmSpec(word: string): Install | undefined {
 /** A PyPI name in its normalized form (PEP 503). */
 export const pypiName = (name: string): string => name.toLowerCase().replace(/[-_.]+/g, '-')
 
+/** One version as PEP 440 writes it, a pre-release, a post-release or a dev release included. */
+const PY_VERSION = /^\d+(\.\d+)*((a|b|rc|\.post|\.dev)\d+)*$/
+
+/** A Python requirement; `x@1.2.3` is how poetry and `uv tool install` pin a version. */
 export function pySpec(spec: string): Install | undefined {
   if (isLocal(spec) || spec.includes('/')) return undefined
   // A name the shell builds at run time (`foo$X`) is not known here, so the name ends at a mark of its own.
-  const m = /^([A-Za-z0-9][\w.-]*)(?=$|[[\s;,@=<>~!])(?:\[[^\]]*\])?\s*(==|===|>=|<=|~=|!=|>|<)?\s*([^;,\s]*)/.exec(spec)
+  const m = /^([A-Za-z0-9][\w.-]*)(?=$|[[\s;,@=<>~!])(?:\[[^\]]*\])?\s*(===|==|>=|<=|~=|!=|>|<|@)?\s*([^;,\s]*)/.exec(spec)
   if (m === null) return undefined
-  const exact = (m[2] === '==' || m[2] === '===') && /^\d+(\.\d+)*$/.test(m[3] ?? '')
+  const exact = ['==', '===', '@'].includes(m[2] ?? '') && PY_VERSION.test(m[3] ?? '')
   return { ecosystem: 'PyPI', name: pypiName(m[1] ?? ''), ...(exact ? { version: m[3] } : {}), exact }
 }
 
@@ -156,9 +160,11 @@ export function crateSpec(spec: string, _next?: string, verb?: string): Install 
   return { ecosystem: 'crates.io', name: (m[1] ?? '').toLowerCase(), ...(m[3] === undefined ? {} : { version: m[3] }), exact }
 }
 
+/** A Packagist package; its version follows a `:`, a `=` or a space. */
 export function composerSpec(spec: string, next?: string): Install | undefined {
-  const [name = '', inline] = spec.split(':')
-  if (!/^[\w.-]+\/[\w.-]+$/.test(name)) return undefined
+  const m = /^([\w.-]+\/[\w.-]+)(?:[:=](.+))?$/.exec(spec)
+  if (m === null) return undefined
+  const [, name = '', inline] = m
   const version = inline ?? (next !== undefined && /^[v\d^~*<>=]/.test(next) ? next : undefined)
   return { ecosystem: 'Packagist', name: name.toLowerCase(), ...(version === undefined ? {} : { version }), exact: version !== undefined && EXACT.test(version) }
 }

@@ -110,4 +110,11 @@ describe('parse', () => {
     expect(names('go install golang.org/dl/go${FLOOR}@latest')).toEqual([])
     expect(names('pip install foo$SUFFIX')).toEqual([])
   })
+
+  // PEP 440 versions, the @ operator of poetry's dependency specification and composer's `vendor/package=version`.
+  test('knows every way to pin a Python or a Packagist version', () => {
+    expect(names('pip install a==2.0.0rc1 b==1.0.post1 c===1.0 d==1.0.*')).toEqual(['PyPI:a@2.0.0rc1!', 'PyPI:b@1.0.post1!', 'PyPI:c@1.0!', 'PyPI:d'])
+    expect(names('poetry add foo@1.2.3 bar@^2.0 baz@latest')).toEqual(['PyPI:foo@1.2.3!', 'PyPI:bar', 'PyPI:baz'])
+    expect(names('composer require a/b=1.0.0')).toEqual(['Packagist:a/b@1.0.0!'])
+  })
 })
