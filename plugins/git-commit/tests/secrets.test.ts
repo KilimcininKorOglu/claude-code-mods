@@ -56,4 +56,19 @@ describe('secretLines', () => {
     ])
     expect(JSON.stringify(hits).includes(AWS)).toBe(false)
   })
+
+  test('reads added and removed lines that look like a header or a hunk as content', async () => {
+    const patch = [
+      'diff --git a/notes.md b/notes.md',
+      '--- a/notes.md',
+      '+++ b/notes.md',
+      '@@ -4,2 +4,3 @@',
+      '--- a/old.ts',
+      '-@@ -1 +1 @@',
+      '+++ /dev/null',
+      '+++ b/other.ts',
+      `+${PRIVATE}`,
+    ].join('\n')
+    expect(secretLines(patch)).toEqual([{ path: 'notes.md', line: 6, kind: 'private key' }])
+  })
 })

@@ -55,25 +55,35 @@ function newPath(header: string): string | undefined {
   return path.startsWith('b/') ? path.slice(2) : undefined
 }
 
-type Cursor = { path?: string; line: number; hits: SecretHit[] }
+/** `added` is how many added lines the hunk still holds, so an added line that begins with `++ ` is no file header. */
+type Cursor = { path?: string; line: number; added: number; hits: SecretHit[] }
 
-/** A file header's new side: `+++ b/<path>`, `+++ "b/<path>"` or `+++ /dev/null`. */
-const NEW_SIDE = /^\+\+\+ (?:"?b\/|\/dev\/null$)/
+/** A hunk's new side: its first line, and how many lines it adds (one when it names no count). */
+const HUNK = /^@@ -\S+ \+(\d+)(?:,(\d+))? @@/
 
 /** Reads one line of a zero-context patch into the cursor. */
 function readPatchLine(c: Cursor, text: string): void {
-  if (NEW_SIDE.test(text)) c.path = newPath(text)
-  else if (text.startsWith('@@ ')) c.line = Number(/\+(\d+)/.exec(text)?.[1] ?? '0')
-  else if (text.startsWith('+') && c.path !== undefined) {
-    const kind = secretKind(text.slice(1))
-    if (kind !== undefined) c.hits.push({ path: c.path, line: c.line, kind })
-    c.line++
+  if (c.added > 0) {
+    if (text.startsWith('+')) readAdded(c, text.slice(1))
+    return
   }
+  const hunk = HUNK.exec(text)
+  if (hunk !== null) {
+    c.line = Number(hunk[1])
+    c.added = Number(hunk[2] ?? '1')
+  } else if (text.startsWith('+++ ')) c.path = newPath(text)
+}
+
+function readAdded(c: Cursor, text: string): void {
+  const kind = secretKind(text)
+  if (kind !== undefined && c.path !== undefined) c.hits.push({ path: c.path, line: c.line, kind })
+  c.line++
+  c.added--
 }
 
 /** The added lines of a patch (`git diff -U0`) that look like credentials. */
 export function secretLines(patch: string): SecretHit[] {
-  const c: Cursor = { line: 0, hits: [] }
+  const c: Cursor = { line: 0, added: 0, hits: [] }
   for (const text of patch.split('\n')) readPatchLine(c, text)
   return c.hits
 }
