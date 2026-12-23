@@ -8,7 +8,8 @@ const KINDS = [
   'security_signal', 'fleet_convention',
 ]
 
-const state = { project: null }
+// `view` numbers each load of the list, so an answer that comes after a newer load began is dropped.
+const state = { project: null, view: 0 }
 
 const el = id => document.getElementById(id)
 const setStatus = (text, isError) => {
@@ -178,12 +179,14 @@ function noteCard(note) {
 async function refresh() {
   if (!state.project) return
   const key = state.project.key
+  const view = ++state.view
   const list = el('note-list')
   list.textContent = ''
   setStatus('Loading…')
   try {
-    el('counts').textContent = await loadStats(key)
-    const notes = await fetchNotes(key, el('search').value.trim())
+    const [counts, notes] = await Promise.all([loadStats(key), fetchNotes(key, el('search').value.trim())])
+    if (view !== state.view) return
+    el('counts').textContent = counts
     if (notes.length === 0) {
       const li = document.createElement('li')
       li.className = 'empty'
@@ -194,7 +197,7 @@ async function refresh() {
     }
     setStatus(`${notes.length} shown.`)
   } catch (err) {
-    setStatus(err.message, true)
+    if (view === state.view) setStatus(err.message, true)
   }
 }
 
