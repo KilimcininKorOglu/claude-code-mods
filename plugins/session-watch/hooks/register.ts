@@ -137,7 +137,7 @@ async function transcriptsOf($: EngineInterface, state: State): Promise<Transcri
 
 /**
  * The transcripts' totals up to the sizes they had when the reading began; what is written after that is
- * counted turn by turn.
+ * counted request by request.
  */
 async function readTotals($: EngineInterface, files: readonly Transcript[]): Promise<Split> {
   const s = usageScannerOf()
@@ -150,11 +150,17 @@ async function readTotals($: EngineInterface, files: readonly Transcript[]): Pro
   return usageTotal(s)
 }
 
+/** Keeps the totals in the store; a store that fails is said once and costs no request its answer. */
 async function keepTotals($: EngineInterface, state: State): Promise<void> {
-  await $.store.set(TOTALS_KEY, withSplit(storedSplits(await $.store.get(TOTALS_KEY)), state.sid, state.split))
+  const { sid, split } = state
+  try {
+    await $.store.set(TOTALS_KEY, withSplit(storedSplits(await $.store.get(TOTALS_KEY)), sid, split))
+  } catch (err) {
+    await logOnce($, state, 'keep', `the token totals were not kept: ${errorText(err)}`)
+  }
 }
 
-/** Adds the transcripts' totals under the turns counted while they were read, then keeps and draws them. */
+/** Adds the transcripts' totals under the requests counted while they were read, then keeps and draws them. */
 async function seedTotals($: EngineInterface, state: State, files: readonly Transcript[], gen: number): Promise<void> {
   try {
     const seeded = await readTotals($, files)
@@ -174,11 +180,11 @@ async function seedTotals($: EngineInterface, state: State, files: readonly Tran
 
 /**
  * The totals this session kept, or a reading of its transcripts started for a session with none. The
- * sizes are read now, so a turn that ends after this point is counted once, by `turn.complete`.
+ * sizes are read now, so a request that ends after this point is counted once, by `turn.step`.
  */
 async function startTotals($: EngineInterface, state: State): Promise<void> {
   // A new conversation is not mid-seed until the reading below starts, so a switch to a kept id or a throw
-  // leaves seeding off and the per-turn keepTotals running.
+  // leaves seeding off and the per-request keepTotals running.
   state.seeding = false
   const kept = storedSplits(await $.store.get(TOTALS_KEY))[state.sid]
   state.split = kept ?? NO_SPLIT
@@ -388,10 +394,10 @@ function redrawLater($: EngineInterface, state: State): void {
 }
 
 /**
- * Adds one turn's tokens and keeps the totals in the store, so a reloaded module goes on from them.
+ * Adds one request's tokens and keeps the totals in the store, so a reloaded module goes on from them.
  * While the transcripts are read the totals are partial, so they are kept once the reading ends.
  */
-async function countTurn($: EngineInterface, state: State, usage: Usage | undefined): Promise<void> {
+async function countRequest($: EngineInterface, state: State, usage: Usage | undefined): Promise<void> {
   if (usage === undefined) return
   state.split = addSplit(state.split, usage)
   if (!state.seeding) await keepTotals($, state)
@@ -403,7 +409,7 @@ async function countTurn($: EngineInterface, state: State, usage: Usage | undefi
  */
 async function countCall($: EngineInterface, state: State, usage: Usage | undefined): Promise<void> {
   if (usage === undefined) return
-  await countTurn($, state, usage)
+  await countRequest($, state, usage)
   redrawLater($, state)
 }
 
@@ -450,6 +456,9 @@ export const register: Register = on => {
     return r
   })
 
+  // Every loop's request counts toward the totals when it ends, in the conversation that is open then:
+  // Claude Code writes a subagent's response that ends after a /clear into the new conversation's transcripts,
+  // and /cost counts it there. Its turn's usage would bring what it asked before the /clear along.
   // The main loop's request says how hard it asks the model to think, and its usage is the window's own; a
   // subagent's request has its own setting and its own window.
   on('turn.step', async function* ($, e, next) {
@@ -459,18 +468,19 @@ export const register: Register = on => {
       state.effort = e.effort ?? null
       if (e.index === 0) state.sent = undefined
     }
+    const gen = state.gen
     const r = yield* next(e)
+    await countRequest($, state, r.usage ?? undefined)
+    if (e.agentId !== undefined || state.gen !== gen) return r
     // A hook beneath this one may have sent the request at another effort; the chain's trace says which.
-    if (e.agentId === undefined) state.sent = sentEffort(next.trace, e.effort)
+    state.sent = sentEffort(next.trace, e.effort)
     // The main loop's last request holds the context window, so its split is the window's own.
-    if (e.agentId === undefined && r.usage) state.last = addSplit(NO_SPLIT, r.usage)
+    if (r.usage) state.last = addSplit(NO_SPLIT, r.usage)
     return r
   })
 
-  // Every loop's turn counts toward the totals, as /cost counts them; the main loop's end redraws.
   on('turn.complete', async ($, e, next) => {
     const r = await next(e)
-    await countTurn($, state, e.usage)
     if (e.agentId !== undefined) return r
     // A changed effort lasts one turn at most (effort-auto), so the line goes back to the session's setting.
     state.sent = undefined

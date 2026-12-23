@@ -51,7 +51,7 @@ type Line = { text: string; kind?: string; parts?: { text: string; kind?: string
 const begins = (source: string, sid: string) => ({ source, session_id: sid, transcript_path: `${DIR}/${sid}.jsonl` }) as never
 
 /** The world: what git prints, what the usage says, the files, the store, and what the person saw. */
-type World = { sid: string; dir: string; live: number[]; killDown: boolean; killHeld: Promise<void> | null; killRuns: number; ended: string | null; tailFail: string | null; stepUsage: TurnUsage | null; git: { exitCode: number; stdout: string; stderr: string; isStdoutTruncated: false; isStderrTruncated: false }; gitRuns: number; locks: (string | undefined)[]; percent?: number; usageDown: boolean; settings: Record<string, unknown>; files: Map<string, string>; store: Record<string, unknown>; kept: Record<string, { input: number }>[]; statuses: (string | undefined)[]; logs: string[]; bar: { open: boolean; lines: Line[][]; stream: string[]; held: Promise<void> | null }; clock: MockClock }
+type World = { sid: string; dir: string; live: number[]; killDown: boolean; killHeld: Promise<void> | null; killRuns: number; ended: string | null; storeDown: boolean; tailFail: string | null; stepUsage: TurnUsage | null; onStep: (() => Promise<void>) | null; git: { exitCode: number; stdout: string; stderr: string; isStdoutTruncated: false; isStderrTruncated: false }; gitRuns: number; locks: (string | undefined)[]; percent?: number; usageDown: boolean; settings: Record<string, unknown>; files: Map<string, string>; store: Record<string, unknown>; kept: Record<string, { input: number }>[]; statuses: (string | undefined)[]; logs: string[]; bar: { open: boolean; lines: Line[][]; stream: string[]; held: Promise<void> | null }; clock: MockClock }
 
 /** `kill -0 <pids>`: names the pids that are gone, or a run that did not finish in time. */
 async function killRun(w: World, argv: readonly string[]) {
@@ -91,10 +91,10 @@ function readOf(w: World, e: { path: string; offset?: number; length?: number })
 }
 
 function world(on: On, store: Record<string, unknown> = {}): World {
-  const w: World = { sid: SID, dir: DIR, live: [], killDown: false, killHeld: null, killRuns: 0, ended: null, tailFail: null, stepUsage: null, git: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: CLEAN, stderr: '' }, gitRuns: 0, locks: [], percent: 12, usageDown: false, settings: {}, files: new Map(), store: { ...store }, kept: [], statuses: [], logs: [], bar: { open: false, lines: [], stream: [], held: null }, clock: mock.clock(on, { now: T0 }) }
+  const w: World = { sid: SID, dir: DIR, live: [], killDown: false, killHeld: null, killRuns: 0, ended: null, storeDown: false, tailFail: null, stepUsage: null, onStep: null, git: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: CLEAN, stderr: '' }, gitRuns: 0, locks: [], percent: 12, usageDown: false, settings: {}, files: new Map(), store: { ...store }, kept: [], statuses: [], logs: [], bar: { open: false, lines: [], stream: [], held: null }, clock: mock.clock(on, { now: T0 }) }
   mock.env(on, { HOME: '/Users/u' })
   on('store.get', (_, e) => ({ value: w.store[e.key] }))
-  on('store.set', (_, e) => { w.store[e.key] = e.value; w.kept.push(e.value as Record<string, { input: number }>); return { value: undefined } })
+  on('store.set', (_, e) => { if (w.storeDown) throw new Error('store down'); w.store[e.key] = e.value; w.kept.push(e.value as Record<string, { input: number }>); return { value: undefined } })
   on('store.delete', (_, e) => { delete w.store[e.key]; return { value: undefined } })
   on('fs.exists', (_, e) => ({ value: (w.files.has(e.path) && e.path !== w.ended) || [...w.files.keys()].some(k => k.startsWith(`${e.path}/`)) }))
   on('fs.list', (_, e) => ({ value: listOf(w, e.path) }))
@@ -123,6 +123,7 @@ function world(on: On, store: Record<string, unknown> = {}): World {
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('turn.complete', (_, e) => ({ text: e.answer }))
   on('turn.step', async function* (_, e) {
+    await w.onStep?.()
     return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: null, usage: w.stepUsage }
   })
   on('tool.call', { tool: 'Bash' }, () => ({ result: { stdout: '', stderr: '', interrupted: false } }) as never)
@@ -164,6 +165,13 @@ async function step($: Engine, effort?: 'low' | 'high', agentId?: string): Promi
   for await (const chunk of stream) void chunk
 }
 
+/** One request of a loop that costs what `usage()` says. */
+async function asked($: Engine, w: World, agentId?: string, effort?: 'low' | 'high'): Promise<void> {
+  w.stepUsage = usage()
+  await step($, effort, agentId)
+  w.stepUsage = null
+}
+
 describe('session-watch', () => {
   test('while no sidebar takes it, a transcript line is written when the context colour or the git state changes', async ($, on) => {
     const w = world(on)
@@ -191,10 +199,10 @@ describe('session-watch', () => {
     seatSidebar(on, w)
     w.bar.open = true
     await started($, w)
-    await step($, 'high')
+    await asked($, w, undefined, 'high')
     await ended($, w)
     expect(w.bar.lines.at(-1)).toEqual([
-      { text: 'ctx 12% · 120k / 1.0M', parts: [{ text: 'ctx ' }, { text: '12%', kind: 'ok' }, { text: ' · 120k / 1.0M' }] },
+      { text: 'ctx 12% · 120k / 1.0M · CR 8k · CW 500 · CH 84%', parts: [{ text: 'ctx ' }, { text: '12%', kind: 'ok' }, { text: ' · 120k / 1.0M' }, { text: ' · CR 8k · CW 500' }, { text: ' · CH ' }, { text: '84%', kind: 'warn' }] },
       { text: 'tokens T 10k · I 1k · O 500 · TH 0 · CR 8k · CW 500 · CH 84%', parts: [{ text: 'tokens T 10k · I 1k · O 500 · TH 0 · CR 8k · CW 500' }, { text: ' · CH ' }, { text: '84%', kind: 'warn' }] },
       { text: 'cost $0.50' },
       {
@@ -225,25 +233,25 @@ describe('session-watch', () => {
     })
   })
 
-  test('every loop\'s turns add to the totals, which the store keeps for a reloaded module', async ($, on) => {
+  test('every loop\'s requests add to the totals, which the store keeps for a reloaded module', async ($, on) => {
     const w = world(on, { totals: { [SID]: { input: 5, output: 5, cacheRead: 5, cacheWrite: 5, thinking: 0 } } })
     await started($, w)
-    await ended($, w, 'agent-1')
-    await ended($, w)
+    await asked($, w, 'agent-1')
+    await asked($, w)
     expect(w.store.totals).toEqual({ [SID]: { input: 2005, output: 1005, cacheRead: 16005, cacheWrite: 1005, thinking: 0 } })
     expect((await $.command.run(run)).text?.split('\n')[1]).toBe('tokens T 20k · I 2k · O 1k · TH 0 · CR 16k · CW 1k · CH 84%')
   })
 
-  test('a session with no kept totals reads them from its transcripts, each response once, and counts later turns on top', async ($, on) => {
+  test('a session with no kept totals reads them from its transcripts, each response once, and counts later requests on top', async ($, on) => {
     const w = world(on)
     // One response written as two content-block rows, a second response, a row of another kind, and a subagent's response.
     w.files.set(MAIN, [response('msg_1', 3, 40), response('msg_1', 3, 40), response('msg_2', 2, 60), JSON.stringify({ type: 'user', message: { content: 'hi' } })].join('\n') + '\n')
     w.files.set(SUB, `${response(undefined, 7, 7)}\n`)
     await $.session.start({ surface: null, isInteractive: false, cwd: '/work' })
     expect((await $.command.run(run)).text?.split('\n')[1]).toBe('tokens: reading the transcripts')
-    // A turn that ends while the transcripts are read counts on top of them, and so does what it wrote after the reading began.
+    // A request that ends while the transcripts are read counts on top of them, and so does what it wrote after the reading began.
     w.files.set(MAIN, `${w.files.get(MAIN) ?? ''}${response('msg_3', 1000, 1000)}\n`)
-    await $.turn.complete(turn())
+    await asked($, w)
     expect(w.store.totals).toBeUndefined()
     await w.clock.advance(0)
     expect(w.store.totals).toEqual({ [SID]: { input: 1012, output: 607, cacheRead: 8300, cacheWrite: 530, thinking: 0 } })
@@ -382,7 +390,7 @@ describe('session-watch', () => {
     w.files.set(MAIN, `${response('msg_1', 3, 40, 25)}\n`)
     await $.session.start({ surface: null, isInteractive: false, cwd: '/work' })
     await w.clock.advance(0)
-    await ended($, w)
+    await asked($, w)
     expect(w.store.totals).toEqual({ other, [SID]: { input: 501_000, output: 1200, cacheRead: 17_000, cacheWrite: 1300, thinking: 30 } })
     expect(failures(w)).toEqual([])
   })
@@ -530,14 +538,14 @@ describe('session-watch', () => {
     expect(tokens?.text).toContain('· TH 47 ·')
   })
 
-  test('a /clear re-keys the session: the own registry file is not another session, and later turns land under the new id', async ($, on) => {
+  test('a /clear re-keys the session: the own registry file is not another session, and later requests land under the new id', async ($, on) => {
     const w = world(on)
     const reg = '/Users/u/.claude/sessions'
     w.files.set(`${reg}/100.json`, JSON.stringify({ pid: 100, sessionId: SID, status: 'busy', cwd: '/work' }))
     w.live = [100]
     await started($, w)
-    await ended($, w)
-    expect(Object.keys(w.store.totals as object)).toEqual([SID])
+    await asked($, w)
+    expect(w.store.totals).toMatchObject({ [SID]: { input: 1000 } })
     // /clear begins a new conversation; Claude Code gives it a new id and rewrites the registry file to it.
     w.sid = 's-new'
     w.files.set(`${reg}/100.json`, JSON.stringify({ pid: 100, sessionId: 's-new', status: 'busy', cwd: '/work' }))
@@ -546,10 +554,41 @@ describe('session-watch', () => {
     // The command lists no other session: the own file now carries this session's new id.
     const lines = (await $.command.run(run)).text?.split('\n') ?? []
     expect(lines.some(l => l.startsWith('sessions'))).toBe(false)
-    // A turn after the clear lands under the new id; the old id's totals stay.
-    await ended($, w)
-    expect(w.store.totals).toHaveProperty('s-new')
-    expect(w.store.totals).toHaveProperty(SID)
+    // A request after the clear lands under the new id; the old id's totals stay.
+    await asked($, w)
+    expect(w.store.totals).toMatchObject({ 's-new': { input: 1000 }, [SID]: { input: 1000 } })
+  })
+
+  test('a subagent that goes on over a /clear counts each request in the conversation it ended in, as /cost does', async ($, on) => {
+    const w = world(on)
+    await started($, w)
+    await asked($, w, 'a1')
+    await $.classic.SessionStart(begins('clear', 's-new'))
+    await w.clock.advance(0)
+    await asked($, w, 'a1')
+    // The turn's own usage sums both requests.
+    await $.turn.complete({ ...turn('a1'), usage: usage({ input_tokens: 2000 }) })
+    expect(w.store.totals).toMatchObject({ [SID]: { input: 1000 }, 's-new': { input: 1000 } })
+  })
+
+  test('a main-loop request that ends after a /clear does not set the new conversation\'s context split', async ($, on) => {
+    const w = world(on)
+    await started($, w)
+    w.stepUsage = usage()
+    const stream = $.turn.step({ turnId: 'late', index: 0, model: 'claude-opus-5-5', messageCount: 1 })
+    w.onStep = async () => { await $.classic.SessionStart(begins('clear', 's-new')) }
+    for await (const chunk of stream) void chunk
+    expect((await $.command.run(run)).text?.split('\n')[0]).toBe('ctx 12% · 120k / 1.0M')
+  })
+
+  test('a store that fails is said once, and the request keeps its answer', async ($, on) => {
+    const w = world(on)
+    await started($, w)
+    w.storeDown = true
+    await asked($, w)
+    await asked($, w)
+    expect(failures(w)).toEqual(['the token totals were not kept: no implementation for store.set'])
+    expect((await $.command.run(run)).text?.split('\n')[1]).toContain('I 2k')
   })
 
   test('a /branch writes its first line once the new transcript is on the screen, not into the one it replaces', async ($, on) => {
@@ -601,9 +640,9 @@ describe('session-watch', () => {
     w.sid = 's-new'
     await $.classic.SessionStart(begins('clear', 's-new'))
     await w.clock.advance(0)
-    await ended($, w)
+    await asked($, w)
     const totals = w.store.totals as Record<string, { input: number }>
-    // The turn's 1000 alone, not the old transcript's 500 leaked into the new id (AGENTS.md rule 3).
+    // The request's 1000 alone, not the old transcript's 500 leaked into the new id (AGENTS.md rule 3).
     expect(totals['s-new']?.input).toBe(1000)
   })
 })
