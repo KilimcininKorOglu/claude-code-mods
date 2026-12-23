@@ -19,13 +19,13 @@ const BAD = '```mermaid\ngraph TD\n  A-->\n```'
 const turn = (answer: string): TurnCompleteInput => ({ answer, durationMs: 10, isAborted: false, turnId: 't1', reason: 'answer' })
 
 /**
- * The commands run, the files written, the lines logged; `mmdc` false means it is not installed; `store`
- * is the store every window shares, which a test writes as another window.
+ * The commands run and the directory each ran in, the files written, the lines logged; `mmdc` false means
+ * it is not installed; `store` is the store every window shares, which a test writes as another window.
  */
-type World = { argv: string[]; written: Map<string, string>; logs: string[]; mmdc: boolean; clock: MockClock; store: Map<string, unknown> }
+type World = { argv: string[]; cwds: (string | undefined)[]; written: Map<string, string>; logs: string[]; mmdc: boolean; clock: MockClock; store: Map<string, unknown> }
 
 function world(on: On): World {
-  const w: World = { argv: [], written: new Map(), logs: [], mmdc: true, clock: mock.clock(on, { now: 0 }), store: new Map() }
+  const w: World = { argv: [], cwds: [], written: new Map(), logs: [], mmdc: true, clock: mock.clock(on, { now: 0 }), store: new Map() }
   on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
   on('store.set', (_, e) => {
     w.store.set(e.key, e.value)
@@ -40,6 +40,7 @@ function world(on: On): World {
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('process.run', (_, e) => {
     w.argv.push(e.argv.join(' '))
+    w.cwds.push(e.init?.cwd)
     if (!w.mmdc) return { value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 127, stdout: '', stderr: 'command not found: mmdc' } }
     const bad = e.argv.includes('-i') && (w.written.get(e.argv[2] ?? '') ?? '').trimEnd().endsWith('-->')
     return { value: bad ? { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 1, stdout: '', stderr: 'Error: Parse error on line 2:' } : { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: '11.4.0', stderr: '' } }
@@ -75,7 +76,17 @@ describe('diagram-render', () => {
     expect(w.argv).toHaveLength(2)
   })
 
-  test('a block mmdc refuses is logged once and stays text', async ($, on) => {
+  test('mmdc never runs in the project directory, where a repository file could steer puppeteer', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await $.turn.complete(turn(GOOD))
+    await w.clock.settle()
+    expect(w.cwds).toHaveLength(2)
+    // An absent cwd means the session's directory, the project.
+    for (const cwd of w.cwds) expect(cwd ?? '/Users/u/app').not.toMatch(/^\/Users\/u\/app/)
+  })
+
+  test('a block mmdc refuses is logged once and stays text',async ($, on) => {
     const w = world(on)
     await started($)
     await $.turn.complete(turn(BAD))

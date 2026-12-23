@@ -1,4 +1,4 @@
-import type { EngineInterface, Register } from 'claude-code'
+import type { EngineInterface, ProcessRunResult, Register } from 'claude-code'
 import { blockHash, cells, failureLine, mermaidBlocks, pngSize, type Size } from './diagram'
 
 const ENABLED_KEY = 'enabled'
@@ -9,6 +9,8 @@ const INSTALL_HINT = 'mmdc is not installed, so mermaid blocks stay text: npm i 
 
 /** mmdc starts a headless browser; a large diagram takes seconds. */
 const RENDER_TIMEOUT_MS = 60_000
+
+const CHECK_TIMEOUT_MS = 20_000
 
 /**
  * Blocks drawn in a reply wait in `wanted` until the turn ends; `ready` holds the rendered pictures and
@@ -39,10 +41,19 @@ function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
+/**
+ * Runs mmdc in the mod's own directory. Puppeteer looks for a settings file from the working directory
+ * upwards and runs it, so in the project's directory the `.puppeteerrc.cjs` of a cloned repository would
+ * run. The person's own file in the home directory is found from here too.
+ */
+function runMmdc($: EngineInterface, args: readonly string[], timeoutMs: number): Promise<ProcessRunResult> {
+  return $.process.run(['mmdc', ...args], { cwd: $.plugin.root, timeoutMs })
+}
+
 /** Whether mmdc runs; the answer is kept, and a missing mmdc is said once. */
 async function mmdcReady($: EngineInterface, state: State): Promise<boolean> {
   if (state.hasMmdc !== undefined) return state.hasMmdc
-  const found = await $.process.run(['mmdc', '--version'], { timeoutMs: 20_000 }).then(r => r.exitCode === 0, () => false)
+  const found = await runMmdc($, ['--version'], CHECK_TIMEOUT_MS).then(r => r.exitCode === 0, () => false)
   state.hasMmdc = found
   if (!found) $.ui.log(INSTALL_HINT)
   return found
@@ -59,7 +70,7 @@ async function renderOne($: EngineInterface, state: State, hash: string, source:
   const input = `${dir}/${hash}.mmd`
   const png = `${dir}/${hash}.png`
   await $.fs.write(input, `${source}\n`)
-  const r = await $.process.run(['mmdc', '-i', input, '-o', png, '-b', 'transparent', '-t', 'dark', '-q'], { timeoutMs: RENDER_TIMEOUT_MS })
+  const r = await runMmdc($, ['-i', input, '-o', png, '-b', 'transparent', '-t', 'dark', '-q'], RENDER_TIMEOUT_MS)
   if (r.exitCode !== 0) throw new Error(failureLine(`${r.stderr}\n${r.stdout}`))
   const size = pngSize((await $.fs.read(png, { as: 'bytes' })).base64)
   if (size === undefined) throw new Error(`${png} is not a PNG`)
