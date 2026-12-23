@@ -113,21 +113,21 @@ async function pressButton($: EngineInterface, state: State, command: string, ar
 }
 
 async function openPane($: EngineInterface, state: State): Promise<void> {
-  await takeSections($, state)
+  if (!state.open) await takeSections($, state)
   await showPane($, state)
 }
 
 /**
  * Takes sections from now on, starting with what this project's log last held, because a closed
- * sidebar keeps nothing.
+ * sidebar keeps nothing. The log is read first, so an entry written meanwhile is not read back beside itself.
  */
 async function takeSections($: EngineInterface, state: State): Promise<void> {
-  state.open = true
   try {
     await restoreLog($, state)
   } catch (err) {
     report($, state, 'the log was not read back', err)
   }
+  state.open = true
 }
 
 /**

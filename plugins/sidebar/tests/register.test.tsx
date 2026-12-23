@@ -179,6 +179,13 @@ describe('sidebar', () => {
     expect(await pane.find({ text: 'env-sync: this project (20.09 13:00)' })).toBeDefined()
   })
 
+  test('/sidebar on while the pane is open takes no entry back a second time', async ($, on) => {
+    world(on, { open: true }, new Map([[`${LOG_DIR}/app-2026-09-20.log`, `${LINE('env-sync', 'today', NOW)}\n`]]))
+    await started($)
+    await $.command.run(run('on'))
+    expect((await $.command.run(run('status'))).text).toBe('on, 0 section(s), 1 in the stream')
+  })
+
   test("yesterday's finding comes back beside a mod that wrote all day, and ten entries come back in all", async ($, on) => {
     const files = new Map([
       [`${LOG_DIR}/app-2026-09-19.log`, `${LINE('env-sync', 'missing variable', OLD)}\n`],
