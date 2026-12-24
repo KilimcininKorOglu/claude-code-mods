@@ -6,17 +6,19 @@ Bir işi beş subagent'a dağıttığınızda `/cost` sonunda tek bir toplam gö
 
 ## Ne yapar
 
-1. Mod `agent.spawn` olayını izler. Bu olay subagent'ın türünü verir: agent type'ı (`Explore`, `general-purpose`, bir plugin'in agent'ı, `fork`) ve görevinin tek satırlık açıklaması. Mod bu bilgileri, spawn'ın seçtiği modelle birlikte, spawn'ın döndürdüğü agent id'si altında tutar. Satır hemen "çalışıyor" durumuyla çizilir.
-2. Mod her subagent loop'unun `turn.complete` olayını izler. Bu turn subagent'ın cevabıdır ve çalışmayı bitirir.
-   - Turn bir cevapla bittiyse durum `done` olur. Turn kesildiyse, reddedildiyse ya da bir API hatasıyla bittiyse durum `stopped` olur.
-   - Bu turn'lerin her biri deftere bir turn, kendi `durationMs` değerini ve token'larını ekler: engine'in o turn için verdiği input, output, cache okumaları ve cache yazmaları.
-   - Turn ayrıca cevabı veren modeli de verir. Bu model spawn'ın modelinin yerine geçer. Model adı vendor ön eki ve tam id'deki tarih olmadan gösterilir: `claude-haiku-4-5-20251001`, `haiku-4-5` olarak görünür.
+1. Mod `agent.spawn` olayını izler. Bu olay subagent'ın türünü verir: agent type'ı (`Explore`, `general-purpose`, bir plugin'in agent'ı, `fork`) ve görevinin tek satırlık açıklaması. Mod bu bilgileri, spawn'ın seçtiği modelle birlikte, spawn'ın döndürdüğü agent id'si altında tutar. Satır hemen "çalışıyor" durumuyla çizilir. SendMessage, bitmiş bir subagent için aynı olayı tetikler. Bu durumda satır yeniden çalışır ve önceki harcamasını korur.
+2. Mod bir model isteği olan `turn.step` olayını izler ve subagent'ın her isteğinin harcadığını ekler: input, output, cache okumaları ve cache yazmaları.
+   - Bu yüzden çalışan bir subagent'ın satırı, son isteğine kadarki token'larını ve süresini gösterir. Sınıra ulaşan toplam, subagent hâlâ çalışırken kırmızı olur.
+   - İstek ayrıca cevabı veren modeli de verir. Bu model spawn'ın modelinin yerine geçer. Model adı vendor ön eki ve tam id'deki tarih olmadan gösterilir: `claude-haiku-4-5-20251001`, `haiku-4-5` olarak görünür.
+   - Ana loop'un istekleri sayılmaz.
+3. Mod her subagent loop'unun `turn.complete` olayını izler. Bir subagent turn'ü, cevaba kadarki bütün isteklerini kapsar ve çalışmayı bitirir.
+   - Turn bir cevapla bittiyse durum `done` olur. Turn kesildiyse, durdurulduysa, reddedildiyse ya da bir API hatasıyla bittiyse durum `stopped` olur.
+   - Bu turn'lerin her biri deftere bir turn ve kendi `durationMs` değerini ekler. Turn'ün kendi token sayıları, isteklerinin eklediği sayıların yerine geçer.
    - Ana loop'un turn'leri sayılmaz.
-3. Mod bir model isteği olan `turn.step` olayını izler. Cevap vermiş bir subagent'ın loop'u yeniden çalışırsa (örneğin SendMessage onu devam ettirdiğinde) satır yeniden "çalışıyor" olarak çizilir. Ana loop'un adımları okunmaz.
-4. [sidebar](../sidebar) açıkken defter, session boyunca kalan tek bir `subagents` section'ında gösterilir. Section her spawn'da, her subagent turn'ünde ve bir subagent yeniden çalıştığında yeniden yazılır:
+4. [sidebar](../sidebar) açıkken defter, session boyunca kalan tek bir `subagents` section'ında gösterilir. Section her spawn'da, subagent'ın her model isteğinde ve turn'ünün sonunda yeniden yazılır:
 
        subagents
-       port the config loader to the new schem… · opus-5 · 7 turn · 4m 10s · T 260k · I 5k · O 9k · CR 210k · CW 36k · running
+       port the config loader to the new schem… · opus-5 · 0 turn · 4m 10s · T 260k · I 5k · O 9k · CR 210k · CW 36k · running
        find the parser · haiku-4-5 · 3 turn · 42s · T 81k · I 2k · O 1k · CR 70k · CW 8k · done
        read the tests · haiku-4-5 · 1 turn · 9s · T 30k · I 1k · O 500 · CR 24k · CW 5k · stopped
        2 more · 150k
@@ -56,11 +58,11 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 `claude plugin validate` ile doğrulandı:
 
     ❯ ./register.ts hooks: session.start, classic.SessionStart, command.run{command=subagent-ledger}, agent.spawn, turn.step, turn.complete
-    ❯ ./register.ts calls: $.clock.now (via show), $.command.register, $.session.id, $.sidebar.clear (via clearShown), $.sidebar.set (via show), $.store.get (via readLimit, readSettings), $.store.set (via setEnabled, setLimit), $.ui.log (via show)
+    ❯ ./register.ts calls: $.clock.now, $.command.register, $.session.id, $.sidebar.clear (via clearShown), $.sidebar.set (via show), $.store.get (via readLimit, readSettings), $.store.set (via setEnabled, setLimit), $.ui.log (via show)
 
 Reach L0: mod sadece ekrana çizer ve bellekte tutar.
 
-    1. Okur:         her spawn'ın agent type'ını, açıklamasını ve seçilen modelini; her subagent turn'ünün id'sini, süresini, bitiş nedenini, modelini ve token sayılarını; her model isteğinin agent id'sini; prompt, cevap, dosya ya da tool sonucu okumaz
+    1. Okur:         her spawn'ın agent type'ını, açıklamasını, seçilen modelini, üst agent'ının id'sini ve Workflow çağrısının id'sini; her subagent turn'ünün id'sini, süresini, bitiş nedenini, modelini ve token sayılarını; her model isteğinin agent id'sini, modelini ve token sayılarını; prompt, cevap, dosya ya da tool sonucu okumaz
     2. Çalıştırır:   hiçbir şey
     3. Gönderir:     modele hiçbir şey; satırlar ve transcript satırları sadece sizin içindir
     4. Saklar:       açık/kapalı ayarını ve sınırı $.store içinde; defterin kendisi bellekte tutulur ve konuşma bitince silinir
@@ -68,12 +70,13 @@ Reach L0: mod sadece ekrana çizer ve bellekte tutar.
 
 ## Sınırlar
 
-- Defter turn'leri bittikçe sayar. Hâlâ çalışan bir subagent, o ana kadar harcadıklarıyla birlikte sarı renkte gösterilir.
-- Bir çalışma defterde sadece subagent'ın `turn.complete` olayıyla biter. Çalışması bu olay olmadan biten bir subagent sarı kalır. Her bitiş türünün (bir `TaskStop`, sonlandırılan bir background agent) bu olayı tetikleyip tetiklemediği ölçülmedi.
-- Bu modun spawn'ını görmediği bir subagent (mod yüklenmeden önce başlamış bir subagent) `agent` etiketiyle sayılır, çünkü agent type'ını sadece spawn verir. Turn'lerinden biri bir model verene kadar modeli boştur. Modeli olmayan bir satır bu alan olmadan çizilir.
-- Token'lar engine'in turn başına kendi sayımlarıdır. Cevap almamış bir turn token taşımaz ve toplama sıfır ekler.
+- Bir istek, cevabı bitince sayılır. Bu yüzden uzun bir tool çağrısı ya da uzun bir cevap sürerken satır değişmez. `/subagent-ledger` ise şu ana kadarki süreyi verir.
+- Bir çalışma defterde sadece subagent'ın `turn.complete` olayıyla biter. Cevap, Esc, `TaskStop` ve agent listesindeki durdurma tuşu bu olayı tetikler (ölçüldü). Bir workflow'un uzak makinede çalışan agent'ı burada hiçbir olay tetiklemez, bu yüzden satırı sarı kalır.
+- Bu modun spawn'ını görmediği bir subagent (mod yüklenmeden önce başlamış bir subagent) `agent` etiketiyle sayılır, çünkü agent type'ını sadece spawn verir. İsteklerinden biri bir model verene kadar modeli boştur. Modeli olmayan bir satır bu alan olmadan çizilir.
+- Mod, açık bir session'da güncellenirse (`/reload-plugins`) defter boş başlar.
+- Token'lar engine'in kendi sayımlarıdır. Cevap almamış bir istek token taşımaz ve toplama sıfır ekler.
 - Token dolar değildir. Bir cache okumasının bir aboneliğin limitlerinden ne kadar düştüğü belgelenmemiştir.
-- Defter her konuşma için ayrıdır. Yeniden başlatma, `/clear`, resume ve fork defteri boş başlatır. Compact ise defteri korur. Ayrıldığınız bir konuşmadaki subagent'ın geç gelen turn'ü sayılmaz. O konuşmaya resume ile dönerseniz, o konuşmanın kendi subagent'ları sıfırdan yeniden sayılır. O sırada hâlâ çalışan bir subagent `agent` etiketiyle görünür. Bitmiş bir subagent'ı mesajla devam ettirirseniz, onu devam ettiren konuşmada sayılır. Bu, fork için de geçerlidir. Sayımlar diske yazılmaz.
+- Defter her konuşma için ayrıdır. Yeniden başlatma, `/clear`, resume ve fork defteri boş başlatır. Compact ise defteri korur. Ayrıldığınız bir konuşmadaki subagent sayılmaz. Onun ya da o konuşmanın workflow'unun sonradan başlattığı subagent da sayılmaz. O konuşmaya resume ile dönerseniz, o konuşmanın kendi subagent'ları sıfırdan yeniden sayılır. O sırada hâlâ çalışan bir subagent `agent` etiketiyle görünür. Bitmiş bir subagent'ı mesajla devam ettirirseniz, onu devam ettiren konuşmada sayılır. Bu, fork için de geçerlidir. Sayımlar diske yazılmaz.
 
 ## Geliştirme
 
