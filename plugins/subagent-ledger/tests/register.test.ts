@@ -223,7 +223,10 @@ describe('subagent-ledger', () => {
     expect((await $.command.run(run(''))).text).toContain('off · limit 20k · 1 subagent')
     expect(w.logs.length).toBe(written)
     expect(w.statuses).toEqual([])
-    expect((await $.command.run(run('what'))).text).toBe('expects nothing (the status), on, off or limit <k>')
+    for (const bad of ['what', 'limit30', 'limits 30', 'on now']) {
+      expect((await $.command.run(run(bad))).text, bad).toBe('expects nothing (the status), on, off or limit <k>')
+    }
+    expect([w.store.get('limit'), w.store.get('enabled')]).toEqual([20, false])
   })
 
   withSidebar('a setting another window stored applies here at the next hook that acts on it', async ($, on) => {

@@ -191,7 +191,7 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
   const arg = args.trim()
   await readSettings($, state)
   if (arg === 'on' || arg === 'off') return setEnabled($, state, arg === 'on')
-  if (arg.startsWith('limit')) return setLimit($, state, arg.slice(5).trim())
+  if (/^limit(?:\s|$)/.test(arg)) return setLimit($, state, arg.slice(5).trim())
   if (arg !== '' && arg !== 'status') return USAGE
   return statusText(state.enabled, runsAt(state, await $.clock.now()), state.limitK)
 }
