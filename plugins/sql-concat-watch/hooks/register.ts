@@ -11,13 +11,13 @@ const USAGE = 'expects nothing (the status), on, off or mode note | deny'
 type Finding = { path: string; lines: string[]; places: string[] }
 
 /**
- * The on/off setting and the mode as the store held them at the last read, whether a read error was
- * logged, the open findings by shown path, whether the model is owed a note for them, the last failure line
- * of each step (`logOnce`), and the root read once at the session's start from the directory it started in
+ * The on/off setting and the mode as the store held them at the last read, the open findings by shown path,
+ * whether the model is owed a note for them, the last failure line of each step (`logOnce`), and
+ * the root read once at the session's start from the directory it started in
  * (`shownRootOf`). A path is shown against that root, not against `$.session.cwd()`, because a Bash `cd`
  * moves the session's directory and would then leave every path outside it written in full.
  */
-type State = { enabled: boolean; mode: Mode; reported: boolean; open: Map<string, Finding>; owed: boolean; lastErrors: Map<string, string>; root?: string }
+type State = { enabled: boolean; mode: Mode; open: Map<string, Finding>; owed: boolean; lastErrors: Map<string, string>; root?: string }
 
 /**
  * Writes a step's failure line once, and again only when the step fails another way. A mod that is off, as the
@@ -66,13 +66,12 @@ async function isGone($: EngineInterface, path: string): Promise<boolean> {
   }
 }
 
-/** The file's text after the edit, or undefined when it cannot be read; the first failure is logged. */
+/** The file's text after the edit, or undefined when it cannot be read; the failure is said once per file. */
 async function fileText($: EngineInterface, state: State, path: string): Promise<string | undefined> {
   try {
     return await $.fs.read(path)
   } catch (err) {
-    if (!state.reported && state.enabled) $.ui.log(`line numbers were left out, the edited file was not read: ${err instanceof Error ? err.message : String(err)}`)
-    state.reported = true
+    logOnce($, state, `read ${path}`, `the edited file ${path} was not read: ${bareError(err instanceof Error ? err.message : String(err))}`)
     return undefined
   }
 }
@@ -255,7 +254,7 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
 }
 
 export const register: Register = on => {
-  const state: State = { enabled: true, mode: 'note', reported: false, open: new Map(), owed: false, lastErrors: new Map() }
+  const state: State = { enabled: true, mode: 'note', open: new Map(), owed: false, lastErrors: new Map() }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)

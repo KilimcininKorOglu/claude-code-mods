@@ -645,14 +645,16 @@ describe('sql-concat-watch', () => {
     expect((await $.command.run(run(''))).text).toBe('off · mode deny · 1 file(s) still build SQL from strings')
   })
 
-  test('a failed read leaves the line number out and is logged once', async ($, on) => {
+  test('a failed read leaves the line number out and is said once for each file', async ($, on) => {
     const w = world(on)
     await started($)
     w.readFails = true
     expect((await edit($, 'src/a.ts', 'x', QUERY)).context?.[0]).toContain('from strings: src/a.ts. Pass')
     await edit($, 'src/b.ts', 'x', QUERY)
-    const read = w.logs.filter(l => l.startsWith('line numbers were left out'))
-    expect(read).toHaveLength(1)
-    expect(read[0]).toMatch(/^line numbers were left out, the edited file was not read: /)
+    // Each check reads the other open file again and fails the same way: nothing new is said.
+    expect(w.logs.filter(l => l.includes('was not read'))).toEqual([
+      expect.stringMatching(/^the edited file \/Users\/u\/app\/src\/a\.ts was not read: no implementation for fs\.read/),
+      expect.stringMatching(/^the edited file \/Users\/u\/app\/src\/b\.ts was not read: no implementation for fs\.read/),
+    ])
   })
 })
