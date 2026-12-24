@@ -1,6 +1,6 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
-import { bareError, denyText, doneLines, doneLog, failsClosed, isGuarded, isSource, logText, modeOf, noteText, openNote, placesOf, sectionKey, shownPath, sidebarLines, sqlLines, stillBuilt, type Line, type Mode } from './sql'
+import { bareError, denyText, doneLines, doneLog, failsClosed, isGuarded, isNoRepository, isSource, logText, modeOf, noteText, openNote, placesOf, sectionKey, shownPath, sidebarLines, sqlLines, stillBuilt, type Line, type Mode } from './sql'
 
 const ENABLED_KEY = 'enabled'
 const MODE_KEY = 'mode'
@@ -186,7 +186,7 @@ async function afterEdit($: EngineInterface, state: State, path: string, before:
 async function isCommittable($: EngineInterface, state: State, path: string): Promise<boolean> {
   try {
     const top = await $.process.run(['git', 'rev-parse', '--show-toplevel'], { cwd: path.slice(0, path.lastIndexOf('/') + 1), env: { LC_ALL: 'C' }, timeoutMs: 10_000 })
-    return top.exitCode === 0 || !top.stderr.includes('not a git repository')
+    return top.exitCode === 0 || !isNoRepository(top.stderr)
   } catch (err) {
     await logOnce($, state, `repository of ${path}`, `git did not say whether a repository holds ${path}: ${errorText(err)}`)
     return true

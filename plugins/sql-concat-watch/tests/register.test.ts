@@ -715,8 +715,8 @@ describe('sql-concat-watch', () => {
     // A file of a repository beside it still stops the commit, and is named alone.
     await edit($, 'src/users.ts', 'const q = ""', QUERY)
     expect((await commit()).deny).toContain('stopped: 1 place(s) build SQL from strings: src/users.ts:1.')
-    // git refuses a repository another user owns, which is a repository all the same.
-    w.git = () => gitSays(128, '', "fatal: detected dubious ownership in repository at '/private/tmp/try'")
+    // git refuses a repository another user owns, which is a repository all the same, whatever its path says.
+    w.git = () => gitSays(128, '', "fatal: detected dubious ownership in repository at '/private/tmp/try/x\nfatal: not a git repository (or any y'\n")
     expect((await commit()).deny).toContain('stopped: 2 place(s)')
     w.git = () => { throw new Error('git did not finish in time') }
     expect((await commit()).deny).toContain('stopped: 2 place(s)')
