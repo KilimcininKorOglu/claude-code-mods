@@ -3,8 +3,8 @@
 /** Files whose lines are read. */
 const SOURCE = /\.(ts|tsx|js|jsx|mjs|cjs|py|php|go|rb|java|kt|cs|rs)$/
 
-/** SQL in upper case. */
-const SQL_UPPER = /\bSELECT\b.*\bFROM\b|\bINSERT\s+INTO\b|\bUPDATE\s+\S+\s+SET\b|\bDELETE\s+FROM\b|\b(WHERE|VALUES|ORDER BY|GROUP BY|JOIN)\b/
+/** SQL in upper case, but for `SELECT ... FROM` (`selectsFrom`). */
+const SQL_UPPER = /\bINSERT\s+INTO\b|\bUPDATE\s+\S+\s+SET\b|\bDELETE\s+FROM\b|\b(WHERE|VALUES|ORDER BY|GROUP BY|JOIN)\b/
 
 /** SQL in any case, only in shapes English prose does not take ("select a file from the list" does not match). */
 const SQL_ANY_CASE = /\bselect\s+(\*|[\w.]+(\s*,\s*[\w.]+)+)\s+from\b|\binsert\s+into\s+[\w."`]+\s*(\(|values\b|select\b)|\bdelete\s+from\s+[\w."`]+\s+where\b|\bupdate\s+[\w."`]+\s+set\s+\w+\s*=/i
@@ -43,8 +43,17 @@ export function isSource(path: string): boolean {
   return SOURCE.test(path)
 }
 
+/**
+ * Whether a `FROM` follows a `SELECT` on the line. The two are looked up one after the other, because one
+ * expression for both starts again at every `SELECT`: a 420 KB line of them took twelve seconds.
+ */
+function selectsFrom(line: string): boolean {
+  const start = line.search(/\bSELECT\b/)
+  return start >= 0 && /\bFROM\b/.test(line.slice(start))
+}
+
 function hasSql(text: string): boolean {
-  return SQL_ANY_CASE.test(text) || SQL_UPPER.test(text)
+  return SQL_ANY_CASE.test(text) || SQL_UPPER.test(text) || text.split('\n').some(selectsFrom)
 }
 
 /** A single line that holds SQL and joins a value into it; a line inside a template literal is left to `templateLines`. */

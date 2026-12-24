@@ -51,6 +51,13 @@ describe('sql', () => {
     expect(lineOf(after, 'nope')).toBe(undefined)
   })
 
+  // A generated or minified file can be one line; the engine ends a hooks module that computes too long.
+  test('reads a line of 420 KB that repeats a keyword', () => {
+    const text = `x = "${'SELECT '.repeat(60_000)}" + id`
+    expect(sqlLines('', text)).toEqual([])
+    expect(sqlLines('', `${text} + " FROM t"`)).toHaveLength(1)
+  })
+
   test('measures the reported lines in the file as it is now', () => {
     const joined = 'db.query("SELECT * FROM t WHERE id = " + id)'
     const template = 'db.query(`SELECT * FROM t WHERE id = ${id}`)'
