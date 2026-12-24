@@ -231,7 +231,7 @@ Daemon, alanları birbirine uymayan bir kaydı reddeder ve ret mesajında neyin 
     sage-memory: memory
     daemon ready · my-app
     embeddings off · /sage-memory setup
-    this project: 2031 active · global: 12 active
+    this project: 2031 rules · global: 12 rules
     this session: reminded 4 · added 2 · used 1 · global rules 40
     [ manage ]
 
@@ -256,7 +256,7 @@ Bu satırların altındaki stream, her reminder'ı gri renkte gösterir. Sadece 
 
 ## Memory yöneticisi
 
-`/sage-memory webui` ya da `manage` button'u browser memory yöneticisini açar. Komut, daemon'dan `127.0.0.1` üzerinde ve OS'un seçtiği bir port'ta bir listener açmasını ister, sonra sayfayı çalışan ilk launcher ile tarayıcınızda açar. Listener daemon ile birlikte kapanır. Sayfa, bu makinedeki her proje store'unu listeler: birini seçip kayıtlarını okuyabilir (100'er 100'er, sonrakiler için bir button ile), arayabilir, bir kayıt ekleyebilir, bir kaydın metnini düzenleyebilir ya da kaydı silebilirsiniz. `Deleted` kutusu silinen kayıtları listeler ve her birinin yanında onu geri alan bir button gösterir. Ekleme formu anchor gerektiren kind'ları (`file_note`, `symbol_note`, `command_note`) sunmaz, çünkü form anchor almaz. Buradan eklenen bir kayıt `distinct: true` ile yazılır, yani daemon kaydı verildiği gibi yazar ve her zamanki deduplication'ı sonraki consolidation'a bırakır.
+`/sage-memory webui` ya da `manage` button'u browser memory yöneticisini açar. Komut, daemon'dan `127.0.0.1` üzerinde ve OS'un seçtiği bir port'ta bir listener açmasını ister, sonra sayfayı çalışan ilk launcher ile tarayıcınızda açar. Listener daemon ile birlikte kapanır. Sayfa, bu makinedeki her proje store'unu listeler: birini seçip kayıtlarını okuyabilir (100'er 100'er, sonrakiler için bir button ile), arayabilir, bir kayıt ekleyebilir, bir kaydın metnini düzenleyebilir ya da kaydı silebilirsiniz. `Deleted` kutusu silinen kayıtları listeler ve her birinin yanında onu geri alan bir button gösterir. Ekleme formu anchor gerektiren kind'ları (`file_note`, `symbol_note`, `command_note`) sunmaz, çünkü form anchor almaz. Buradan eklenen bir kayıt `distinct: true` ile yazılır, yani daemon kaydı verildiği gibi yazar ve kopya kontrolünü sonraki triage'a bırakır (Kopyalar ve çelişkiler bölümüne bakın).
 
 Listener yalnızca `127.0.0.1`'e bağlanır ve hiçbir token ya da session taşımaz. Sayfayı ve okuma ile tek kayıtlık route'lardan oluşan kısa bir allowlist'i sunar. Her veri isteği, `Host` ve `Origin`'i listener'ın kendisi olan bir POST olmak zorundadır, bu yüzden başka bir site ya da port'taki bir web sayfası listener'ı süremez ve socket diğer bütün route'ları kendine saklar. Token gerekmez, çünkü yerel bir process not store'larını zaten diskten doğrudan okuyabilir.
 
@@ -306,13 +306,13 @@ Günlük çalışma sınırlı sayıda kaydı puanlar ve hangilerini puanladığ
 
 `import` tek bir dosya path'i alır. Path boşluk içeriyorsa tırnak içine yazılır. Komut, markdown dosyasının ya da bir başlığın altındaki bölümün her maddesini, kaynağı o dosya olan normal bir kayıt olarak yazar. Başka bir dosyada tutulan notlar bu komutla bir kez store'a taşınır. İçe aktarılan kayıtlar daha sonra diğer kayıtlar gibi ilgiye göre hatırlatılır. Başlığında "retired" geçen bir bölüm, alt bölümleriyle birlikte atlanır.
 
-İçe aktarılan bir kayıt importance 0.8 ve confidence 0.9 ile başlar, çünkü elle tutulmuş bir kuraldır: `remember` komutunun varsayılan değerleriyle (0.6 ve 0.75), bir sorunun adını verdiği içe aktarılmış bir not prompt reminder eşiğinin hemen altında kaldı. Rapor, daemon'un her maddeyle ne yaptığını sayar (eklendi, zaten vardı, yakın bir kayıt yüzünden yazılmadı, reddedildi). Ayrıca yazılmayan ve reddedilen her maddeyi adıyla yazar, çünkü ikisi de yazılmadı.
+İçe aktarılan bir kayıt importance 0.8 ve confidence 0.9 ile başlar, çünkü elle tutulmuş bir kuraldır: `remember` komutunun varsayılan değerleriyle (0.6 ve 0.75), bir sorunun adını verdiği içe aktarılmış bir not prompt reminder eşiğinin hemen altında kaldı. Rapor, her maddenin sonucunu sayar: eklendi, bir kayda eklendi, zaten vardı, başka bir kayıt aynı bilgiyi zaten söylüyor, job model karar vermedi, reddedildi. Ayrıca yazılmayan her maddeyi nedeniyle birlikte gösterir.
 
 ## memory-save'den import
 
 `import` tek bir dosya alır ve session'ın başlatıldığı projenin store'una yazar. Bir memory-save dizininin tamamını taşımak için projenin kök dizininde `claude` uygulamasını açın ve aşağıdaki prompt'u yapıştırın. Prompt, modelin bir slash komutu çalıştırmasını sağlayan `self-command` modunu gerektirir. Model her turn'de bir import çalıştırır. Her import'un çıktısı bir sonraki prompt olarak döner. Böylece zincir, siz hiçbir şey yapmadan son dosyaya kadar devam eder. Aynı prompt her projede değiştirilmeden çalışır.
 
-    sage-memory'ye bu projenin eski memory-save dosyalarını import et. Dizin: ~/.cli-tweaks/memory/<git root dizininin adı>/. Önce MEMORY.md, sonra dizindeki diğer bütün .md dosyaları, alfabetik sırayla. MEMORY.pre-migration.md, " 2.md" ile biten dosyaları ve .txt dosyalarını atla. Her dosya için mcp__self-command__run ile `sage-memory` komutunu `import "<tam path>"` argümanıyla çalıştır. Bir turn'de sadece bir komut çalıştır ve turn'ü bitir. Çıktı sonraki prompt olarak geldiğinde bir sonraki dosyaya geç. Dizin yoksa ya da boşsa bunu söyle ve dur. Sonunda her dosyanın eklenen, zaten var olan, tutulan ve reddedilen sayılarını bir tablo olarak ver.
+    sage-memory'ye bu projenin eski memory-save dosyalarını import et. Dizin: ~/.cli-tweaks/memory/<git root dizininin adı>/. Önce MEMORY.md, sonra dizindeki diğer bütün .md dosyaları, alfabetik sırayla. MEMORY.pre-migration.md, " 2.md" ile biten dosyaları ve .txt dosyalarını atla. Her dosya için mcp__self-command__run ile `sage-memory` komutunu `import "<tam path>"` argümanıyla çalıştır. Bir turn'de sadece bir komut çalıştır ve turn'ü bitir. Çıktı sonraki prompt olarak geldiğinde bir sonraki dosyaya geç. Dizin yoksa ya da boşsa bunu söyle ve dur. Sonunda her dosyanın raporundaki sayıları bir tablo olarak ver.
 
 Her dosya bir turn sürer. Bu yüzden 20 topic dosyası olan bir proje 20 turn sürer. Dizin adı, `claude` uygulamasını açtığınız dizinden değil, git root dizininden alınır. Bir memory-save dizininin adı repository'sinin adından farklıysa model dizinin olmadığını söyler ve durur. Bu durumda path'i prompt'a kendiniz yazın.
 
