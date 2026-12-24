@@ -10,7 +10,7 @@ description: >
 license: MIT
 metadata:
   author: KilimcininKorOglu
-  version: "1.1.0"
+  version: "1.1.1"
   category: git
 argument-hint: "[--all | --staged | --modified | --amend | --no-verify | --push]"
 ---
