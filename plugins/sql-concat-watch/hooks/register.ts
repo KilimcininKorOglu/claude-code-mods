@@ -103,7 +103,8 @@ async function dropEntry($: EngineInterface, key: string): Promise<void> {
  * Reads each open file again. A finding whose lines are all gone closes; one that keeps some of them is
  * replaced by what the file holds now, never joined with what it held before. An unreadable file stays
  * as it stands. `skip` is the file this edit just measured, so the mod does not read it a second time. A mod
- * turned off while a file is read stops there and closes nothing.
+ * turned off while a file is read stops there and closes nothing. A finding another edit (a subagent's) replaced
+ * during the read is left to that newer measure.
  */
 async function closeResolved($: EngineInterface, state: State, skip?: string): Promise<void> {
   for (const [shown, found] of [...state.open]) {
@@ -111,7 +112,7 @@ async function closeResolved($: EngineInterface, state: State, skip?: string): P
     // A file that is gone holds no line any more; one that is there and unreadable proves nothing.
     const text = (await isGone($, found.path)) ? '' : await fileText($, state, found.path)
     if (!state.enabled) return
-    if (text === undefined) continue
+    if (text === undefined || state.open.get(shown) !== found) continue
     const left = stillBuilt(text, found.lines)
     if (left.length > 0) {
       state.open.set(shown, { path: found.path, lines: left, places: placesOf(shown, text, left) })

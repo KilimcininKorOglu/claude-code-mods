@@ -631,6 +631,29 @@ describe('sql-concat-watch', () => {
     expect((await $.command.run(run(''))).text).toBe('off · mode deny · 1 file(s) still build SQL from strings')
   })
 
+  // A subagent edits while the main loop works: a check that read the file before the subagent's edit knows less.
+  test('a line another edit reports while a check reads the file stays open', async ($, on) => {
+    const w = world(on)
+    await started($)
+    const other = 'const r = "DELETE FROM users WHERE id = " + id'
+    w.file = `${QUERY}\n`
+    await edit($, 'src/users.ts', 'const q = ""', QUERY)
+    let isFirst = true
+    w.duringRead = async () => {
+      if (!isFirst) return
+      isFirst = false
+      const held = w.file
+      w.file = `${QUERY}\n${other}\n`
+      await edit($, 'src/users.ts', 'x', other)
+      w.file = held
+    }
+    await edit($, 'src/clean.ts', 'x', 'const y = 1')
+    w.duringRead = undefined
+    w.file = `${QUERY}\n${other}\n`
+    await $.command.run(run('mode deny'))
+    expect((await $.tool.call({ tool: 'Bash', command: 'git push' } as never)).deny).toContain('src/users.ts:1 · src/users.ts:2')
+  })
+
   test('a setting another window stored applies here at the next hook that acts on it', async ($, on) => {
     const w = world(on)
     await started($)
