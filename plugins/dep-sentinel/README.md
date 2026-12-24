@@ -34,7 +34,7 @@ When the model installs a package, it types a name from memory. That name can be
    The note and the line are separate channels: the model never reads the line, and you never read the note.
 7. With the [sidebar](../sidebar) open, the unchecked and the skipped packages go into its stream instead, one line per package, and the transcript stays clean. An unchecked package shows its name red and the reason faint. A package skipped on request is yellow, because you asked for it, and a known vulnerability of it is red. An entry stays until newer ones push it off the pane. With the sidebar closed, or not installed, the lines land in the transcript as above.
 
-8. An unchecked finding is never a remembered answer. The check it is owed runs again, so it closes in two ways. A later install of the same package in the same ecosystem checks it (an npm `lodash` does not close a PyPI `lodash`), and a guarded git command runs the check itself, in both modes. The entry is cleared and a new one takes its place:
+8. An unchecked finding is never a remembered answer. The check it is owed runs again, so it closes in two ways. A later install of the same package in the same ecosystem checks it (an npm `lodash` does not close a PyPI `lodash`, and an install that was stopped or whose command failed closes nothing), and a guarded git command runs the check itself, in both modes. The entry is cleared and a new one takes its place:
 
        dep-sentinel: a later install checked the packages that stayed unchecked: lodash
        dep-sentinel: the registry and OSV.dev answered for the packages that stayed unchecked: lodash
