@@ -14,6 +14,7 @@ describe('reading the moves of a command', () => {
 
   test('a cd moves where the later paths are read from, a subshell keeps its cd, and cd - goes back', () => {
     assert.deepEqual(read('cd src && git mv a.ts b.ts && (cd lib && mv c d) && mv e f && cd - && mv g h'), ['src:a.ts>b.ts', 'src/lib:c>d', 'src:e>f', 'g>h'])
+    assert.deepEqual(read('(cd "$DIR" && mv a b) && mv c d'), ['c>d'], 'a directory lost in a subshell is lost only there')
     assert.deepEqual(read('{ cd src; mv a b; } && mv c d'), ['src:a>b', 'src:c>d'], 'a group runs in the same shell')
     assert.deepEqual(read('git -C pkg mv a b'), ['pkg:a>b'])
   })

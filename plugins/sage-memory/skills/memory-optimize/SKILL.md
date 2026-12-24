@@ -60,7 +60,7 @@ Put each note in exactly one class:
 
 ## 5. Anchor each kept rule to the moment it is needed
 
-A note reaches the model only when something brings it. A `global` note without a trigger goes once per context with the global rules; a `project` note goes only when ranking picks it, once per context. A rule that must hold at a given moment needs an anchor for that moment. For every kept or merged note, ask "when must the model see this?" and set its anchors with `mcp__sage-memory__update` (`anchors` replaces the list, so pass the old anchors too):
+A note reaches the model only when something brings it. A `global` note without a trigger goes once per context with the global rules; a `project` note goes only when ranking picks it, once per context. A note with a `file`, `symbol` or `command` anchor also goes, once per context, with the result of a Bash command that names that file or runs that command, so give a fact about one command the `command` anchor (`{type: command, command: 'make test'}`). A rule that must hold at a given moment needs an anchor for that moment. For every kept or merged note, ask "when must the model see this?" and set its anchors with `mcp__sage-memory__update` (`anchors` replaces the list, so pass the old anchors too):
 
 | The rule holds                                                   | Anchor                                                                                 |
 |------------------------------------------------------------------|----------------------------------------------------------------------------------------|

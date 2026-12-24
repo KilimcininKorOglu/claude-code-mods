@@ -393,6 +393,21 @@ describe('read and reminder routes', () => {
       assert.deepEqual(ranking.held, [])
     }))
 
+  test('a Bash command brings the project memory of its file and the global memory of its command, and needs both fields', () =>
+    withDaemon(async d => {
+      const file = await d.remember(d.alpha, { text: 'The app entry must register the router first', anchors: [{ type: 'file', path: 'src/app.ts' }] })
+      const command = await d.remember(d.alpha, { text: 'The harbor suite needs a running registry', scope: 'global', anchors: [{ type: 'command', command: 'harbor test' }] })
+      const ask = { project: d.alpha, sessionId: 's1', loop: 'main', command: 'cat src/app.ts && harbor test', cwd: d.alpha.root }
+      const got = await d.value<Ranking>('/remind/command', ask)
+      assert.deepEqual(got.candidates.map(item => item.memory.id).sort(), [file.id, command.id].sort())
+      const elsewhere = await d.value<Ranking>('/remind/command', { ...ask, project: d.beta, cwd: d.beta.root })
+      assert.deepEqual(elsewhere.candidates.map(item => item.memory.id), [command.id], 'a project never sees the file memory of another one')
+      assert.deepEqual(await d.value('/memory/held', { project: d.alpha, sessionId: 's1', trigger: 'command', paths: [], held: [{ id: file.id, gate: 'overBudget', reason: 'over the budget' }] }), undefined)
+      await d.value('/memory/reminded', { project: d.alpha, ids: [file.id, command.id], trigger: 'command', sessionId: 's1', loop: 'main' })
+      assert.deepEqual((await d.value<Ranking>('/remind/command', ask)).candidates, [], 'each comes once in a context, the global one too')
+      for (const missing of [{ command: undefined }, { cwd: undefined }, { command: 7 }, { cwd: ['/'] }]) assert.equal((await d.ask('/remind/command', { ...ask, ...missing })).status, 400, JSON.stringify(missing))
+    }))
+
   test('a user memory with a glob anchor comes with every touch of a matching file, past the gates', () =>
     withDaemon(async d => {
       const rule = await d.remember(d.alpha, { text: 'Every Go test file applies the six test rules at once', scope: 'global', anchors: [{ type: 'glob', pattern: '**/*_test.go' }] })

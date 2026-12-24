@@ -8,12 +8,14 @@ import { descending } from './order.ts'
 import { findRelated } from './related.ts'
 import { MEANING_FLOOR_COSINE, MIN_IMPORTANCE, MIN_SCORE, RELATION_FLOOR, TURN_MIN_RELEVANCE, hitRelevance, memoryStructuralRelevance, promptRelevance, pathAnchorRelation, reminderScore, turnScore } from './relevance.ts'
 import { namedMemories, type Named } from './named.ts'
-import { memoriesAmong, memoriesForAudience, memoriesForPaths, relativePaths } from './retrieve.ts'
+import { memoriesAmong, memoriesAnchoredTo, memoriesForAudience, memoriesForPaths, relativePaths } from './retrieve.ts'
 import { selectMemories, sql } from './rows.ts'
 import { matchPattern, toolPattern } from './rules.ts'
-import { isAbsolute, join, matchesGlob } from 'node:path'
+import { isAbsolute, join, matchesGlob, relative, resolve } from 'node:path'
 import { createContext, Script } from 'node:vm'
+import { commandsOf, type ShellCommand } from '../hooks/shared/moves.ts'
 import { rebase } from './nested.ts'
+import { isInside } from './paths.ts'
 import { REMINDED_POLICY, type Visibility } from './search.ts'
 import type { SemanticQuery } from './vectors.ts'
 import { wordEvidence, type WordEvidence } from './words.ts'
@@ -471,11 +473,101 @@ function rankAnchored(readers: Readers, request: ToolsRequest, statuses: readonl
   pathChannel(readers, request, statuses, found, placed)
   queryChannel(readers, request, found)
   graphChannel(readers, request, statuses, found)
-  const ranked = [...found.values()]
-    .filter(item => statuses.includes(item.memory.status) && item.memory.kind !== 'memory_review')
+  return gated(readers, [...found.values()].filter(item => statuses.includes(item.memory.status)), placed)
+}
+
+/** The found memories in the order a tool's block takes them, through its gates. */
+function gated(readers: Readers, found: readonly Found[], placed: ReadonlySet<string>): Ranking {
+  const ranked = found
+    .filter(item => item.memory.kind !== 'memory_review')
     .map(item => ({ memory: item.memory, relationStrength: item.relationStrength, score: reminderScore(item.memory, item.relationStrength), reasons: item.reasons }))
     .sort(byPlacement(placed))
   return seen(readers, applyGates(spreadSiblings(ranked, item => (placed.has(item.memory.id) ? 0 : 1)), [duplicateGate(), toolScoreGate, remindedGate(remindedIn(readers.project.store.db, readers.sessionId, readers.loop))]))
+}
+
+/** `command` is a Bash call's command line, `cwd` the directory the shell stood in before it ran. */
+export type CommandRequest = { command: string; cwd: string }
+
+/** The event every Bash call's result raises for the triggers. */
+const BASH_RESULT: TriggerRequest = { event: 'tool', tool: 'Bash', paths: [], text: '' }
+
+/** The relation of a memory to the command it is anchored to, the same as a symbol's to its file. */
+const COMMAND_STRENGTH = 0.98
+
+/** At most this many distinct paths of one command line are looked up. */
+const MAX_COMMAND_PATHS = 200
+
+/** The memories with a command anchor, and each command they hold. */
+const COMMAND_EDGES = `
+  SELECT substr(from_node, 5) AS id, substr(to_node, 9) AS command FROM edges
+  WHERE relation = 'about_command' AND to_node GLOB 'command:*' AND from_node GLOB 'mem:*'`
+
+/** Programs that run the command written after them, so an anchored command may stand behind one. */
+const RUNNERS = new Set(['sudo', 'doas', 'env', 'command', 'exec', 'nohup', 'nice', 'timeout', 'xargs', 'npx'])
+
+/**
+ * The words of the command lines that can name a file, as absolute paths. No disk is read, because a
+ * word may be longer than any file name: one that names no file (`1,20p`) is a path no anchor holds.
+ */
+function namedPaths(commands: readonly ShellCommand[], cwd: string): string[] {
+  const paths = new Set<string>()
+  for (const { words, dirs } of commands) {
+    if (dirs === undefined) continue
+    for (const word of words) if (word !== undefined && word !== '' && !word.startsWith('-')) paths.add(resolve(cwd, ...dirs, word))
+  }
+  return [...paths].slice(0, MAX_COMMAND_PATHS)
+}
+
+/** Memories anchored to a file the command names, or to a symbol in it; a directory's own memories stay out. */
+function namedFileChannel(readers: Readers, paths: readonly string[], found: Map<string, Found>): void {
+  for (const op of projectOps(readers)) {
+    const { root } = op
+    if (root === undefined) continue
+    const inside = paths.filter(path => isInside(root, path)).map(path => relative(root, path))
+    for (const memory of memoriesAnchoredTo(op, inside, visibilityFor(readers, ['active']), PATH_FETCH)) {
+      const own = { ...memory, anchors: memory.anchors.filter(anchor => anchor.type !== 'directory' && inside.includes(anchor.path ?? '')) }
+      for (const path of inside) {
+        const relation = pathAnchorRelation(own, path)
+        if (relation !== undefined) addFound(found, { memory, op, relationStrength: relation.strength, reasons: relation.reasons })
+      }
+    }
+  }
+}
+
+/** Whether a command runs an anchored one: its words from the start, or anywhere behind a program that runs the rest. */
+function runsAnchored(words: readonly (string | undefined)[], anchored: readonly (string | undefined)[]): boolean {
+  const starts = RUNNERS.has(words[0] ?? '') ? words.map((_, i) => i) : [0]
+  return anchored.length > 0 && starts.some(at => anchored.every((word, i) => word !== undefined && words[at + i] === word))
+}
+
+/** Memories anchored to a command the line runs; an anchor that holds several commands needs each of them. */
+function ranCommandChannel(readers: Readers, commands: readonly ShellCommand[], found: Map<string, Found>): void {
+  for (const op of allOps(readers)) {
+    const ran = new Map<string, string>()
+    for (const row of sql(op.store.db, COMMAND_EDGES).all() as Array<{ id: string; command: string }>) {
+      const anchored = commandsOf(row.command)
+      if (anchored.length > 0 && anchored.every(one => commands.some(command => runsAnchored(command.words, one.words)))) ran.set(row.id, row.command)
+    }
+    for (const memory of memoriesAmong(op, ran.keys(), visibilityFor(readers, ['active']), MAX_CANDIDATES)) {
+      addFound(found, { memory, op, relationStrength: COMMAND_STRENGTH, reasons: [`anchor:exact-command:${ran.get(memory.id)}`] })
+    }
+  }
+}
+
+/**
+ * The memories a reminder on a Bash call's result may carry: the ones anchored to a file the command
+ * names, to a symbol in it, or to the command itself. Replayed on 488 calls, those were about the
+ * call, while a directory's memories, the graph's and the ones found by the command's words mostly
+ * were not, so no other channel runs. A memory with a trigger every Bash result fires comes with that
+ * trigger's block, so it stays out here.
+ */
+export function rankForCommand(readers: Readers, request: CommandRequest): Ranking {
+  const commands = commandsOf(request.command)
+  const found = new Map<string, Found>()
+  namedFileChannel(readers, namedPaths(commands, request.cwd), found)
+  ranCommandChannel(readers, commands, found)
+  const own = [...found.values()].filter(item => firingReasons(item.memory, BASH_RESULT, []).length === 0)
+  return gated(readers, own, new Set(found.keys()))
 }
 
 /** `blockCount` is how many memories the reminder's block carries: a name more memories hold singles none out. */

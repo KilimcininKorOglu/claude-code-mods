@@ -749,7 +749,7 @@ function readyWorld(on: On): World {
   const w = world(on)
   for (const path of ['/memory/reminded', '/memory/used', '/context/new']) w.routes.set(path, { counted: 1, epoch: 2 })
   w.routes.set('/memory/list', { memories: [], nextCursor: null, total: 0, statusCounts: {} })
-  for (const path of ['/remind/prompt', '/remind/tools']) w.routes.set(path, { candidates: [], rejected: [] })
+  for (const path of ['/remind/prompt', '/remind/tools', '/remind/command']) w.routes.set(path, { candidates: [], rejected: [] })
   w.routes.set('/remind/global', [])
   w.routes.set('/remind/trigger', [])
   // The consolidator looks up the entries about the turn's files and words.
@@ -857,6 +857,45 @@ describe('memory reminders', () => {
     expect(bodiesOf(w, '/remind/tools')).toHaveLength(2)
     expect(carrying).toHaveLength(1)
     expect(bodiesOf(w, '/memory/reminded').flatMap(b => b.ids as string[])).toEqual(['s1'])
+  })
+
+  // The user's decision: a Bash result carries the memories bound to what the command names, each once in a context, and no command is stopped.
+  withSidebar('a Bash result, a failed one too, carries the memories of what the command names, once per context', async ($, on) => {
+    const w = readyWorld(on)
+    w.cwd = '/src/my app/daemon'
+    w.routes.set('/remind/command', { candidates: [ranked(DAEMON, ['anchor:exact-file:daemon/server.ts'])], rejected: [], held: [] })
+    await $.session.start(START)
+    w.toolFails = true
+    const command = 'sed -n 1,20p server.ts'
+    const first = await $.tool.call({ tool: 'Bash', command } as never)
+    expect('deny' in first && first.deny !== undefined).toBe(false)
+    const text = 'context' in first ? (first.context ?? []).join('\n') : ''
+    expect(text).toContain('[sage-memory] memory for the command just run and the files it names')
+    expect(text).toContain('<memory id="m2"')
+    expect(bodiesOf(w, '/remind/command')).toEqual([expect.objectContaining({ sessionId: 'sess-1', loop: 'main', command, cwd: '/src/my app/daemon' })])
+    expect(bodiesOf(w, '/memory/reminded').at(-1)).toMatchObject({ trigger: 'command', ids: ['m2'] })
+    const second = await $.tool.call({ tool: 'Bash', command } as never)
+    expect('context' in second ? (second.context ?? []).join('\n') : '').not.toContain('<memory id="m2"')
+  })
+
+  withSidebar('a Bash result brings no memory the output shows, and asks nothing after a deny, with file reminders off, a full context or the mod off', async ($, on) => {
+    const w = readyWorld(on)
+    w.routes.set('/remind/command', { candidates: [ranked(PNPM, ['anchor:exact-command:pnpm install'])], rejected: [], held: [] })
+    await $.session.start(START)
+    await $.tool.call({ tool: 'Bash', command: GATED } as never)
+    expect(bodiesOf(w, '/remind/command')).toEqual([])
+    w.toolText = 'Install packages with pnpm, never with npm, in this repository.'
+    const shown = await $.tool.call({ tool: 'Bash', command: 'pnpm install' } as never)
+    expect('context' in shown ? (shown.context ?? []).join('\n') : '').not.toContain('<memory id="m1"')
+    w.percent = 95
+    await $.tool.call({ tool: 'Bash', command: 'pnpm install' } as never)
+    w.percent = 10
+    w.store.set('remindTools', false)
+    await $.tool.call({ tool: 'Bash', command: 'pnpm install' } as never)
+    w.store.set('remindTools', true)
+    await $.command.run({ command: 'sage-memory', args: 'off', origin: { kind: 'composer' } } as never)
+    await $.tool.call({ tool: 'Bash', command: 'pnpm install' } as never)
+    expect(bodiesOf(w, '/remind/command')).toHaveLength(1)
   })
 
   withSidebar('an anchored memory held back is logged with its reason once per context; a query match is not', async ($, on) => {
@@ -1393,7 +1432,7 @@ describe('memory reminders', () => {
     expect(bodiesOf(w, '/remind/tools')[0]?.glob).toBe(false)
   })
 
-  withSidebar('Bash and a nearly full context carry no reminder', async ($, on) => {
+  withSidebar('Bash asks for no file tool reminder, and a file tool in a nearly full context carries none', async ($, on) => {
     const w = readyWorld(on)
     w.routes.set('/remind/tools', { candidates: [ranked(DAEMON, ['anchor:file'])], rejected: [] })
     await $.session.start(START)

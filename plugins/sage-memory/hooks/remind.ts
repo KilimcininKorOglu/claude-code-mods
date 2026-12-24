@@ -282,7 +282,7 @@ const SAVE =
   'Save proactively, not only at the turn\'s end. Whenever you learn something durable that the next session needs — a convention, a decision with its reason, a warning, a bug root cause, a limitation, or a preference the user states — save it at once, in the middle of the turn, with mcp__sage-memory__remember; do not wait for the turn to end or for the plugin\'s own consolidation. In a project whose memory is still small, a first exploration is exactly when to save: what the project is built with, how its code is organised, which tools and commands drive it, and the conventions a first session must follow. Pick the scope from the reason behind the fact, not from how strongly it was said: a reason that names this project\'s structure, files or tools makes it project, anchored to its file or symbol; a rule the user stated for every project makes it global, with no anchor. Never save as global a fact you learned or concluded, however general it looks: it is project. To move a note to the other scope, call mcp__sage-memory__update with scope; it keeps its id.'
 
 /** The main system prompt's note about the plugin, set once per session in the environment section. */
-export const SYSTEM_NOTE = `The user installed the sage-memory plugin. It keeps notes about this project across sessions and adds the relevant ones to the conversation in [sage-memory] blocks, each note inside a <memory> element: after file tools, with the user's prompt, and when a subagent starts. Every note of the global scope is a global rule of the user and holds in every task. A global note without a trigger anchor comes with the first prompt of a context and again after a compaction. A note with a trigger anchor comes instead at every event the trigger names (a prompt, a tool call, a failed tool call, a subagent start or a session start), and a note with a glob anchor also comes at each read or edit of a file it matches. A call that a note's trigger match names is refused once with that note: change the call. ${LOOKUP} Use the notes as background; a note may be out of date, so check it against the files before relying on it. ${DATES} ${FIX} ${SAVE}`
+export const SYSTEM_NOTE = `The user installed the sage-memory plugin. It keeps notes about this project across sessions and adds the relevant ones to the conversation in [sage-memory] blocks, each note inside a <memory> element: after file tools and Bash commands, with the user's prompt, and when a subagent starts. Every note of the global scope is a global rule of the user and holds in every task. A global note without a trigger anchor comes with the first prompt of a context and again after a compaction. A note with a trigger anchor comes instead at every event the trigger names (a prompt, a tool call, a failed tool call, a subagent start or a session start), and a note with a glob anchor also comes at each read or edit of a file it matches. A call that a note's trigger match names is refused once with that note: change the call. ${LOOKUP} Use the notes as background; a note may be out of date, so check it against the files before relying on it. ${DATES} ${FIX} ${SAVE}`
 
 /** The block a reminder sends: a header, then an entry for each memory, best first, each whole. */
 export function reminderBlock(header: string, memories: readonly Memory[], framed: boolean): { text: string; sent: Memory[] } {
@@ -290,15 +290,17 @@ export function reminderBlock(header: string, memories: readonly Memory[], frame
   return { text: [head, ...memories.map(memoryEntry)].join('\n'), sent: [...memories] }
 }
 
+/** The headers of a tool's block. Every block reads both stores, so a header names memory, never project memory alone. */
+export const FILES_HEADER = 'memory for the files just used'
+export const COMMAND_HEADER = 'memory for the command just run and the files it names'
+
 /**
- * The reminder on a file tool's result: the ranked memories the context does not show yet, picked for
- * diversity, up to the budget's count.
+ * The reminder on a file tool's or a Bash call's result: the ranked memories the context does not show
+ * yet, picked for diversity, up to the budget's count.
  */
-export function toolReminder(ranked: readonly Ranked[], visible: string, budget: Budget, framed: boolean, taskAware: boolean): { text: string; sent: Memory[] } {
+export function toolReminder(ranked: readonly Ranked[], visible: string, budget: Budget, framed: boolean, header: string): { text: string; sent: Memory[] } {
   const fresh = ranked.filter(item => !isVisible(item.memory, visible))
   const picked = pickDiverse(fresh, budget.count).map(item => item.memory)
-  // Every block reads both stores, so a header names memory, never project memory alone.
-  const header = taskAware ? 'task-aware memory for the files just used' : 'memory for the files just used'
   return reminderBlock(header, picked, framed)
 }
 

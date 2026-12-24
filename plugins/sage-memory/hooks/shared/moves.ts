@@ -5,7 +5,8 @@
  * word the shell would expand (`$`, a backquote, a glob, a leading `~`) is not read as a path, and
  * neither is a redirection's target nor a here-document's text. Pure string code: the hooks module
  * asks the daemon only about a command that moves something, and the daemon checks each move on
- * disk, since a parse cannot know whether the command ran.
+ * disk, since a parse cannot know whether the command ran. The daemon also reads the commands
+ * themselves (`commandsOf`), to find the memories of the files and commands a Bash call names.
  */
 
 /** One move: its source and target as the command wrote them, and the directories entered before it, in order. */
@@ -329,30 +330,54 @@ function isPrefix(word: Word): boolean {
   return (word.literal && PREFIXES.has(word.text)) || ASSIGNMENT.test(word.text)
 }
 
-/** Reads one command: a `cd` moves the place, a move is collected; undefined once the place is no longer known. */
-function step(words: readonly Word[], place: Place, moves: Move[]): Place | undefined {
-  const start = words.findIndex(word => !isPrefix(word))
-  const name = words[start]
-  if (name === undefined || !name.literal) return place
+/** A command from its name on, and where it is read from; no place once the shell alone knows the directory. */
+type Placed = { words: Word[]; place: Place | undefined }
+
+/** The place after one command: a `cd` moves it, a pop from the directory stack loses it. */
+function placeAfter({ words, place }: Placed): Place | undefined {
+  const name = words[0]
+  if (place === undefined || name?.literal !== true) return place
   const command = name.text.toLowerCase()
-  const args = words.slice(start + 1)
-  if (CD.has(command)) return entered(args, place)
-  if (LOST.has(command)) return undefined
-  const move = moveOf(command, args, place.dirs)
-  if (move !== undefined) moves.push(move)
-  return place
+  if (CD.has(command)) return entered(words.slice(1), place)
+  return LOST.has(command) ? undefined : place
+}
+
+/** The commands of a chain, in order, each past the words that may stand before its name. */
+function placedCommands(command: string): Placed[] {
+  const commands: Placed[] = []
+  const outer: (Place | undefined)[] = []
+  let place: Place | undefined = { dirs: [] }
+  for (const piece of piecesOf(command)) {
+    if ('open' in piece) outer.push(place)
+    else if ('close' in piece) place = outer.length > 0 ? outer.pop() : place
+    else {
+      const start = piece.words.findIndex(word => !isPrefix(word))
+      if (start === -1) continue
+      const placed: Placed = { words: piece.words.slice(start), place }
+      commands.push(placed)
+      place = placeAfter(placed)
+    }
+  }
+  return commands
+}
+
+function moveIn({ words, place }: Placed): Move | undefined {
+  const [name, ...args] = words
+  return place === undefined || name?.literal !== true ? undefined : moveOf(name.text.toLowerCase(), args, place.dirs)
 }
 
 /** The moves a shell command makes, in order, each with the directories entered before it. */
 export function movesOf(command: string): Move[] {
-  const moves: Move[] = []
-  const outer: Place[] = []
-  let place: Place | undefined = { dirs: [] }
-  for (const piece of piecesOf(command)) {
-    if ('open' in piece) outer.push(place)
-    else if ('close' in piece) place = outer.pop() ?? place
-    else place = step(piece.words, place, moves)
-    if (place === undefined) break
-  }
-  return moves
+  return placedCommands(command).map(moveIn).filter((move): move is Move => move !== undefined)
+}
+
+/**
+ * One command of a chain as its words, from its name on; a word the shell would expand is undefined.
+ * `dirs` are the directories entered before it, undefined once the shell alone knows where it runs.
+ */
+export type ShellCommand = { words: (string | undefined)[]; dirs: readonly string[] | undefined }
+
+/** The commands of a shell command line, in order, without redirections and here-document texts. */
+export function commandsOf(command: string): ShellCommand[] {
+  return placedCommands(command).map(({ words, place }) => ({ words: words.map(word => (word.literal ? word.text : undefined)), dirs: place?.dirs }))
 }

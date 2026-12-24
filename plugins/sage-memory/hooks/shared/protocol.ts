@@ -32,8 +32,12 @@
  *    and `/memory/stats` answers why in `skipped`; an older daemon answers no such field.
  * 15: `/audit` with `memoryId` answers only the rows about that memory; an older daemon would answer
  *    the newest rows of every memory.
+ * 16: a `trigger` anchor's `match`, and `/remind/trigger` with `gate` and `inputs`; an older daemon
+ *    refuses the anchor and would answer the check before a call with every rule of the tool.
+ * 17: `/remind/command` ranks the memories of the files and commands a Bash call names; an older
+ *    daemon has no such route.
  */
-export const PROTOCOL = 16
+export const PROTOCOL = 17
 
 /** What `GET /hello` answers without a token: enough to tell that a daemon runs, and which build. */
 export type Hello = {

@@ -3,7 +3,7 @@ import type { Embeddings } from './embeddings.ts'
 import { opFor, placesOf } from './places.ts'
 import { TRIGGER_EVENTS, type TriggerEvent } from '../hooks/shared/model.ts'
 import { refused } from './errors.ts'
-import { audienceAgain, globalRules, rankForPrompt, rankForSubagent, rankForTools, rankForTrigger, type Readers } from './remind.ts'
+import { audienceAgain, globalRules, rankForCommand, rankForPrompt, rankForSubagent, rankForTools, rankForTrigger, type Readers } from './remind.ts'
 import { flag, optionalCount, optionalString, optionalText, requiredString, stringList, type Body } from './request.ts'
 import type { Route, Routes } from './routes.ts'
 import { transaction, type Stores } from './stores.ts'
@@ -16,7 +16,7 @@ import { transaction, type Stores } from './stores.ts'
 /** How many memories a reminder may carry at most, whatever its budget. */
 const MAX_REMINDER = 50
 
-/** A trigger request reads at most this many paths and this much edited text, so no big write slows it. */
+/** A trigger request reads at most this many paths and this much edited text, a command request this much of the command, so no big call slows it. */
 const MAX_TRIGGER_PATHS = 64
 const MAX_TRIGGER_TEXT = 200_000
 
@@ -55,6 +55,10 @@ export function remindRoutes(stores: Stores, embeddings: Embeddings): Routes {
         globOnly: flag(body, 'globOnly'),
       }
       return rankForTools(await readers(body, request.query, false), request)
+    }),
+    '/remind/command': post(async body => {
+      const request = { command: requiredString(body, 'command').slice(0, MAX_TRIGGER_TEXT), cwd: requiredString(body, 'cwd') }
+      return rankForCommand(await readers(body, '', false), request)
     }),
     '/remind/trigger': post(async body => {
       const event = requiredString(body, 'event')

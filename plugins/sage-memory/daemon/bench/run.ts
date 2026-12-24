@@ -227,7 +227,7 @@ for (const { path, want } of TOOL_PATHS) {
   const file = join(w.root, path)
   const query = hooks.queryOf([{ tool_name: 'Read', tool_input: { file_path: file } }], [file], [], w.root) as string
   const ranking = rankForTools(await readers(query, false), { paths: [file], query, mutation: false, limit: 24 }) as Ranking
-  const sent = (hooks.toolReminder(ranking.candidates, '', hooks.toolBudget(undefined), false, false) as { sent: Memory[] }).sent
+  const sent = (hooks.toolReminder(ranking.candidates, '', hooks.toolBudget(undefined), false, hooks.FILES_HEADER) as { sent: Memory[] }).sent
   count('tool', sent.map(memory => keyOf.get(memory.id)!), want, ranking.candidates, path)
 }
 const unrelatedBest = await bestCosine(LANGUAGES.flatMap(lang => UNRELATED[lang]))

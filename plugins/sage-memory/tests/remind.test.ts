@@ -37,7 +37,7 @@ describe('remind', () => {
   test('a tool block with an empty context carries eight memories, each whole, whatever its length', () => {
     const ids = ['t1', 't2', 't3', 't4', 't5', 't6', 't7', 't8', 't9']
     const ranked = ids.map(id => item(memory(id, 'x'.repeat(2500), 'warning', true), 'anchor:file'))
-    const block = toolReminder(ranked, '', toolBudget(undefined), false, false)
+    const block = toolReminder(ranked, '', toolBudget(undefined), false, 'memory for the files just used')
     expect(block.sent.map(m => m.id)).toEqual(ids.slice(0, 8))
     expect(block.text.split('x'.repeat(2500)).length - 1).toBe(8)
   })

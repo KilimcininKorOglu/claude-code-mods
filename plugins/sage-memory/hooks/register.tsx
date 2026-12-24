@@ -58,6 +58,8 @@ import {
   tasksInProgress,
   toolBudget,
   toolReminder,
+  COMMAND_HEADER,
+  FILES_HEADER,
   usedBy,
   type ToolCall,
 } from './remind'
@@ -924,7 +926,7 @@ async function modelCommand($: EngineInterface, name: string): Promise<string> {
 }
 
 const REMINDS: Record<string, { key: string; what: string }> = {
-  tools: { key: 'remindTools', what: 'reminders after file tools' },
+  tools: { key: 'remindTools', what: 'reminders after file tools and Bash commands' },
   prompt: { key: 'remindPrompt', what: 'reminders with a prompt' },
   subagent: { key: 'remindSubagent', what: 'reminders for a subagent' },
   guard: { key: 'remindGuard', what: 'the rule checks before an edit or a command' },
@@ -1094,6 +1096,13 @@ async function budgetOf($: EngineInterface, loopKey: string): Promise<ReturnType
   return toolBudget(loopKey === MAIN_LOOP ? (await $.session.usage()).context.percent : 0)
 }
 
+/** The budget of a reminder on a tool's result, or nothing while none may go: the mod or that reminder off, no daemon, or a full context. */
+async function openBudget($: EngineInterface, state: State, loopKey: string): Promise<ReturnType<typeof toolBudget> | undefined> {
+  if (!(await isReady(state)) || (await $.store.get('remindTools')) === false) return undefined
+  const budget = await budgetOf($, loopKey)
+  return budget.count === 0 ? undefined : budget
+}
+
 /**
  * The reminder bound to one file tool's result, or nothing. The result joins what the loop shows first,
  * so a memory the file already states is not sent.
@@ -1101,9 +1110,8 @@ async function budgetOf($: EngineInterface, loopKey: string): Promise<ReturnType
 async function afterCall($: EngineInterface, state: State, call: ToolCall, loopKey: string): Promise<string | undefined> {
   const loop = loopOf(state, loopKey)
   loop.visible = seen(loop.visible, responseText(call.tool_response))
-  if (!(await isReady(state)) || (await $.store.get('remindTools')) === false) return undefined
-  const budget = await budgetOf($, loopKey)
-  if (budget.count === 0) return undefined
+  const budget = await openBudget($, state, loopKey)
+  if (budget === undefined) return undefined
   const paths = pathsOf(call)
   const tasks = loopKey === MAIN_LOOP ? await tasksOf($, state) : []
   const body = {
@@ -1117,22 +1125,37 @@ async function afterCall($: EngineInterface, state: State, call: ToolCall, loopK
   }
   const ranking = await ask<Ranking>($, state, '/remind/tools', body, REMIND_MS)
   const rules = await globBlock($, state, loopKey, ranking.glob ?? [])
-  return joined(rules, await anchoredBlock($, state, loopKey, ranking, { budget, taskAware: tasks.length > 0, paths }))
+  const header = tasks.length > 0 ? `task-aware ${FILES_HEADER}` : FILES_HEADER
+  return joined(rules, await anchoredBlock($, state, loopKey, ranking, { budget, header, trigger: 'tools', paths }))
 }
 
-/** What the anchored block is cut to: the context's budget, whether tasks shaped the query, and the paths it is for. */
-type BlockFit = { budget: ReturnType<typeof toolBudget>; taskAware: boolean; paths: readonly string[] }
+/**
+ * The reminder bound to one Bash call's result, or nothing: the memories anchored to a file the
+ * command names, a symbol in it or the command itself. A failed command brings them too, because it
+ * names the same files. `cwd` is where the shell stood before the command.
+ */
+async function afterCommand($: EngineInterface, state: State, command: string, cwd: string, output: unknown, loopKey: string): Promise<string | undefined> {
+  const loop = loopOf(state, loopKey)
+  loop.visible = seen(loop.visible, responseText(output))
+  const budget = await openBudget($, state, loopKey)
+  if (budget === undefined) return undefined
+  const ranking = await ask<Ranking>($, state, '/remind/command', { sessionId: await $.session.id(), loop: loopKey, command, cwd }, REMIND_MS)
+  return anchoredBlock($, state, loopKey, ranking, { budget, header: COMMAND_HEADER, trigger: 'command', paths: [] })
+}
+
+/** What the anchored block is cut to and shown as: the context's budget, its header, the event it is recorded under, and the paths it is for. */
+type BlockFit = { budget: ReturnType<typeof toolBudget>; header: string; trigger: string; paths: readonly string[] }
 
 /** The memories the anchors, the query and the graph brought, picked to the budget, with why the rest stayed out logged. */
 async function anchoredBlock($: EngineInterface, state: State, loopKey: string, ranking: Ranking, fit: BlockFit): Promise<string | undefined> {
   const loop = loopOf(state, loopKey)
   // The pick and its claim run in one synchronous step: a parallel call's pick comes after it and skips these ids.
   const fresh = ranking.candidates.filter(item => !loop.claimed.has(item.memory.id))
-  const block = toolReminder(fresh, loop.visible, fit.budget, loopKey !== MAIN_LOOP, fit.taskAware)
+  const block = toolReminder(fresh, loop.visible, fit.budget, loopKey !== MAIN_LOOP, fit.header)
   const held = heldBack(ranking.held ?? [], ranking.candidates, loop.claimed, loop.visible, block.sent)
   for (const memory of block.sent) loop.claimed.add(memory.id)
-  const text = await deliver($, state, loopKey, 'tools', block)
-  await guarded($, state, 'logging the held memories', () => logHeld($, state, loop, held, fit.paths))
+  const text = await deliver($, state, loopKey, fit.trigger, block)
+  await guarded($, state, 'logging the held memories', () => logHeld($, state, loop, held, fit))
   return text
 }
 
@@ -1248,11 +1271,11 @@ async function toolTriggers($: EngineInterface, state: State, call: ToolCall, is
  * Logs why anchored memories did not come, each memory and gate once per context, so a note held
  * back at every touch of a deep directory writes one row, not one per tool call.
  */
-async function logHeld($: EngineInterface, state: State, loop: Loop, held: readonly Rejection[], paths: readonly string[]): Promise<undefined> {
+async function logHeld($: EngineInterface, state: State, loop: Loop, held: readonly Rejection[], fit: BlockFit): Promise<undefined> {
   const fresh = held.filter(entry => !loop.held.has(`${entry.id}:${entry.gate}`))
   if (fresh.length === 0) return undefined
   for (const entry of fresh) loop.held.add(`${entry.id}:${entry.gate}`)
-  await ask($, state, '/memory/held', { sessionId: await $.session.id(), trigger: 'tools', paths, held: fresh.slice(0, 64) })
+  await ask($, state, '/memory/held', { sessionId: await $.session.id(), trigger: fit.trigger, paths: fit.paths, held: fresh.slice(0, 64) })
   return undefined
 }
 
@@ -2774,15 +2797,15 @@ export const register: Register = on => {
     return r
   })
 
-  // The batch adds no reminder: each file tool's result carries its own (below). What the other tools
-  // returned joins what the loop shows, and the main loop's batch is evidence for the consolidator.
+  // The batch adds no reminder: each file tool's and Bash call's result carries its own (below). What the
+  // other tools returned joins what the loop shows, and the main loop's batch is evidence for the consolidator.
   on('classic.PostToolBatch', async ($, e, next) => {
     const r = await next(e)
     const loop = loopOf(state, e.agent_id ?? MAIN_LOOP)
     // The model reads the batch's results now, so the glob rules they or a deny carried are in front of it.
     loop.globPending.clear()
     loop.guardDenied.clear()
-    for (const call of e.tool_calls.filter(call => !isReminding(call))) loop.visible = seen(loop.visible, responseText(call.tool_response))
+    for (const call of e.tool_calls.filter(call => call.tool_name !== 'Bash' && !isReminding(call))) loop.visible = seen(loop.visible, responseText(call.tool_response))
     if (e.agent_id === undefined) noteBatch($, state, e.tool_calls)
     return r
   })
@@ -2882,8 +2905,11 @@ export const register: Register = on => {
       await guarded($, state, 'counting the used memories', () => countUse($, state, e.agentId ?? MAIN_LOOP, 'tool_anchor', reminded => actedOn(call, reminded)))
       await guarded($, state, 'moving anchors', () => remapMoved($, state, e.command, cwd))
     }
-    if (!('deny' in r && r.deny !== undefined)) await guarded($, state, 'capturing the outcome', () => captureOutcome($, state, e.command, r.result, !succeeded(r)))
-    return r
+    if ('deny' in r && r.deny !== undefined) return r
+    await guarded($, state, 'capturing the outcome', () => captureOutcome($, state, e.command, r.result, !succeeded(r)))
+    // After the use count, so a memory is not used by the call that brought it.
+    const text = await guarded($, state, 'the reminder after a command', () => afterCommand($, state, e.command, cwd, callOfTool(e, r).tool_response, e.agentId ?? MAIN_LOOP))
+    return withToolContext(r, entries(undefined, text))
   })
 
   on('session.end', async ($, e, next) => {
