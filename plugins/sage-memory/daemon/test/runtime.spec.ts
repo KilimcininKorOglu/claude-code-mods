@@ -86,6 +86,13 @@ describe('the setup install', () => {
     assert.equal(args[args.indexOf('--prefix') + 1], layout.runtimeDir)
   })
 
+  // Measured with npm set to `install-strategy=linked`: the install ends well and the package fails to
+  // load, because it imports onnxruntime-common, which it does not declare. npm's `hoisted` layout loads.
+  test('names the layout of node_modules itself, so an npm setting of the person cannot leave a package that does not load', async () => {
+    const args = await npmArgsOf(() => transformersRuntime(layoutOf(join(tempDir(), 'store'))).install(() => undefined, new AbortController().signal))
+    assert.ok(args.includes('--install-strategy=hoisted'), `npm ran with ${args.join(' ')}`)
+  })
+
   // npm stopped midway left the package whole and its dependencies missing in three of three real
   // installs, and the lockfile it writes last was missing in each.
   const leftovers: Array<[string, string, string | undefined]> = [

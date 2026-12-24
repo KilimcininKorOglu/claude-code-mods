@@ -144,7 +144,9 @@ function install(layout: Layout, onLine: (line: string) => void, signal: AbortSi
   if (!existsSync(manifest)) writeAtomic(manifest, `${JSON.stringify({ name: 'sage-memory-runtime', private: true, description: 'The embedding runtime /sage-memory setup installs.' }, null, 2)}\n`)
   // No package runs an install script. The only ones in the tree fetch onnxruntime's GPU binaries,
   // which the CPU model never loads (its CPU binaries ship in the package), or print a warning.
-  return runNpm(['install', '--prefix', layout.runtimeDir, `${PACKAGE}@${TRANSFORMERS_VERSION}`, '--save-exact', '--ignore-scripts', '--no-audit', '--no-fund'], onLine, signal)
+  // `hoisted` is npm's default; an npm set to `linked` installs a package that does not load, because it
+  // imports onnxruntime-common without declaring it.
+  return runNpm(['install', '--prefix', layout.runtimeDir, `${PACKAGE}@${TRANSFORMERS_VERSION}`, '--save-exact', '--ignore-scripts', '--install-strategy=hoisted', '--no-audit', '--no-fund'], onLine, signal)
 }
 
 /** transformers.js under the layout's runtime directory. */
