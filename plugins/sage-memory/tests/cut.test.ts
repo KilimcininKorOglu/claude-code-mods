@@ -61,6 +61,14 @@ describe('a text a memory stores is cut between characters', () => {
     for (const command of ['rg token src/auth.ts', 'npm run test -- --token-limit 5', 'mysql -u root shop', 'curl -u https://example.com', 'git clone https://example.com/a.git', 'mkdir -p /tmp/a && mysql --version', 'du -sh disk-usage-report-of-the-week', 'rg npm_config_user_agent src']) expect(safeCommand(command)).toBe(command)
   })
 
+  // A key copied from a web page can carry characters nobody sees; the command goes to the job model.
+  test('a command whose credential holds an invisible character is hidden too', () => {
+    for (const hidden of ['\u200B', '\u00AD', '\u2060', '\uFEFF']) {
+      expect(safeCommand(`echo ghp_x7x7x7x7${hidden}x7x7x7x7x7x7x7x7`)).toBe('[redacted sensitive command]')
+      expect(safeCommand(`PGPASS${hidden}WORD=x7x7x7x7 psql`)).toBe('[redacted sensitive command]')
+    }
+  })
+
   test('a kept memory text from the model keeps 2000 units, ended before a split character', () => {
     const kept = additionsOf(JSON.stringify({ candidates: [{ is: 'keep', memory: { text: split(2000), kind: 'fact', anchors: [] } }] }), context)
     expect(kept.map(input => input.text)).toEqual([head(2000)])

@@ -7,7 +7,7 @@
  * digests were most of what triage found as noise. Pure code; `register.tsx` makes every call.
  */
 import { openingOf, scopeLabel, wordLine, type Line } from './link'
-import { cutAt } from './shared/text'
+import { cutAt, withoutHidden } from './shared/text'
 import { ANCHOR_TYPES, isProtected, KIND_MEANINGS, MAX_NOTE_CHARS, MODEL_KINDS, oneOf, PATH_ANCHOR_TYPES, sourceTypeOf, STATE_DAYS, STRUCTURAL_KINDS, type Anchor, type AnchorType, type Audience, type Kind, type Memory, type RememberInput } from './shared/model'
 
 /** The model the LLM jobs use until the person names another with `/sage-memory model`. */
@@ -69,11 +69,19 @@ const SENSITIVE = new RegExp(
 /** What stands for a command that carries a credential. */
 export const HIDDEN = '[redacted sensitive command]'
 
-/** A command as evidence: one line, cut at 300 characters, and hidden when it carries a credential. */
+/** A command on one line, cut at 300 characters. */
+function commandLine(value: string): string {
+  return cutAt(value.trim().replace(/\s+/g, ' '), 300)
+}
+
+/**
+ * A command as evidence, hidden when it carries a credential, as written or without its invisible
+ * characters. Those go before the spaces are collapsed, because U+FEFF is both.
+ */
 export function safeCommand(value: string): string | undefined {
-  const command = cutAt(value.trim().replace(/\s+/g, ' '), 300)
+  const command = commandLine(value)
   if (command === '') return undefined
-  return SENSITIVE.test(command) ? HIDDEN : command
+  return [command, commandLine(withoutHidden(value))].some(line => SENSITIVE.test(line)) ? HIDDEN : command
 }
 
 /** A path relative to the project root, or the path itself when it lies outside. */
