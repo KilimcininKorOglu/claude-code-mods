@@ -102,10 +102,10 @@ async function sayFailed($: EngineInterface, text: string): Promise<void> {
 
 /**
  * Writes a step's line once until that step writes a different one, so a failure at every call writes one
- * line per step, also while two steps fail in turn.
+ * line per step, also while two steps fail in turn. An off mod keeps the failure to itself.
  */
 async function logOnce($: EngineInterface, state: State, step: string, text: string): Promise<void> {
-  if (text === state.lastErrors.get(step)) return
+  if (!state.enabled || text === state.lastErrors.get(step)) return
   state.lastErrors.set(step, text)
   await sayFailed($, text)
 }

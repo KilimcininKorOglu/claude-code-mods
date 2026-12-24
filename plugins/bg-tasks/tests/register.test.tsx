@@ -959,6 +959,17 @@ describe('bg-tasks', () => {
     ])
   })
 
+  // AGENTS.md rule 1: a mod that is off writes nothing.
+  test('a step that fails while the mod is off writes no line', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await $.command.run(run('off'))
+    w.storeGetFails = true
+    await background($, 'sleep 600')
+    await w.clock.advance(30_000)
+    expect([w.lines, w.logs]).toEqual([[], []])
+  })
+
   // A step says a failure once, so a new one must still reach the person, also one it said before another.
   test('a step that fails another way says so again, and the same way again stays quiet', async ($, on) => {
     const w = world(on)
