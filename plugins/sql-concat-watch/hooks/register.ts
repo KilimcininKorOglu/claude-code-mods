@@ -221,6 +221,16 @@ function statusText(state: State): string {
   return `${state.enabled ? 'on' : 'off'} · mode ${state.mode} · ${open}`
 }
 
+const NOT_YOURS_TEXT = 'ignored: only an off or a mode you run yourself works, not one from another plugin or an automated caller'
+
+/**
+ * Whether a run of the command would switch the gate off or change its mode without the person: the model runs
+ * commands through other plugins, and the gate holds the model.
+ */
+function isRefused(args: string, originKind: string): boolean {
+  return /^(?:off|mode(?:\s.*)?)$/s.test(args.trim()) && originKind !== 'composer' && originKind !== 'bridge'
+}
+
 async function runCommand($: EngineInterface, state: State, args: string): Promise<string> {
   const word = args.trim()
   if (word === 'on' || word === 'off') {
@@ -246,7 +256,10 @@ export const register: Register = on => {
   }).catch(($, e, next) => goOn($, state, 'session start', `the session start step failed, ${failureText(next.error)}`, () => next(e)))
 
   // The engine prints the plugin name in front of command text and log lines, so the texts do not repeat it.
-  on('command.run', { command: 'sql-concat-watch' }, async ($, e) => ({ text: await runCommand($, state, String(e.args ?? '')) }))
+  on('command.run', { command: 'sql-concat-watch' }, async ($, e) => {
+    const args = String(e.args ?? '')
+    return { text: isRefused(args, e.origin.kind) ? NOT_YOURS_TEXT : await runCommand($, state, args) }
+  })
 
   /*
    * The turn's end reads every open file again and owes the model a note for what is left, because a
