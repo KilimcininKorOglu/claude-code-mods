@@ -5,6 +5,7 @@ import { insertMoved, movedMemory, removeMoved } from '../move.ts'
 import { backfill, recoverMemory } from '../recover.ts'
 import { clear, deleteMemory, forget } from '../remove.ts'
 import { audit, readAudit } from '../rows.ts'
+import type { Store } from '../stores.ts'
 import { updateMemory } from '../update.ts'
 import { cleanUp } from './support.ts'
 import { world, type World } from './world.ts'
@@ -329,11 +330,31 @@ describe('recover and backfill', () => {
 })
 
 describe('the audit log', () => {
-  test('it keeps its newest thousand rows, cut every 256 writes', async () => {
+  const REMINDER_ROWS = ['memory.held', 'memory.reminded', 'memory.used']
+
+  /** Writes enough reminder rows to pass a cut, as a busy session does within hours. */
+  function busy(store: Store, at: string): void {
+    for (let i = 0; i < 1300; i++) audit(store, at, REMINDER_ROWS[i % 3]!, { detail: { i } })
+  }
+
+  // The user's decision: a delete reason and a judgment stay 90 days, as long as a deleted memory can come back; reminder rows stay capped.
+  test('a delete reason and a judgment outlive any number of reminder rows, and go after 90 days', async () => {
     const w = world()
-    await w.run(op => {
-      for (let i = 0; i < 1300; i++) audit(op.store, op.now, 'test.row', { detail: { i } })
-    })
+    const { memory } = await w.remember({ text: DEPLOYS })
+    await w.run(op => deleteMemory(op, { id: memory.id, reason: 'the branch is gone', force: true }))
+    await w.run(op => audit(op.store, op.now, 'memory.judged', { detail: { followed: [] } }))
+    const kept = (): string[] => readAudit(w.project.db, 5000).map(row => row.action).filter(action => !REMINDER_ROWS.includes(action))
+    busy(w.project, '2026-11-29T00:00:00.000Z')
+    assert.deepEqual(kept(), ['memory.judged', 'memory.deleted'], 'day 89')
+    assert.equal((readAudit(w.project.db, 5000).at(-1)?.detail as { reason: string }).reason, 'the branch is gone')
+    busy(w.project, '2026-12-01T00:00:00.000Z')
+    assert.deepEqual(kept(), [], 'day 91')
+    w.close()
+  })
+
+  test('it keeps its newest thousand reminder rows, cut every 256 writes', async () => {
+    const w = world()
+    await w.run(op => busy(op.store, op.now))
     const count = (w.project.db.prepare('SELECT COUNT(*) AS n FROM audit_log').get() as { n: number }).n
     assert.ok(count >= 1000 && count < 1000 + 256, `${count} rows kept`)
     const [newest] = readAudit(w.project.db, 1)
@@ -341,27 +362,25 @@ describe('the audit log', () => {
     w.close()
   })
 
-  test("a rewrite job's verdict on a memory that still exists outlives the cut, one on a deleted memory does not", async () => {
+  test("a rewrite job's verdict stays however old it is while its memory exists, and goes after 90 days once the memory is deleted", async () => {
     const w = world()
     const [kept, gone] = await three(w)
     const verdicts = ['memory.attribution_kept', 'memory.redate_failed', 'memory.shorten_failed']
     await w.run(op => verdicts.forEach(action => [kept, gone].forEach(memoryId => audit(op.store, op.now, action, { memoryId, detail: { version: '1.0.0' } }))))
     await w.run(op => deleteMemory(op, { id: gone, reason: 'wrong', force: true }))
-    await w.run(op => {
-      for (let i = 0; i < 1300; i++) audit(op.store, op.now, 'test.row', { detail: { i } })
-    })
+    busy(w.project, '2026-12-01T00:00:00.000Z')
     const rows = readAudit(w.project.db, 5000).filter(row => verdicts.includes(row.action))
     assert.deepEqual(rows.map(row => [row.action, row.memoryId]).sort(), verdicts.map(action => [action, kept]))
     w.close()
   })
 
-  test('it keeps its newest thousand rows also when the store closes and opens again between fewer than 256 writes', () => {
+  test('it keeps its newest thousand reminder rows also when the store closes and opens again between fewer than 256 writes', () => {
     const w = world()
     const ref = { key: 'repo-0000aaaa', name: 'repo', root: w.root, commonDir: join(w.root, '.git') }
     for (let round = 0; round < 10; round++) {
       w.close()
       const store = w.stores.project(ref)
-      for (let i = 0; i < 200; i++) audit(store, '2026-09-01T00:00:00.000Z', 'test.row', { detail: { round, i } })
+      for (let i = 0; i < 200; i++) audit(store, '2026-09-01T00:00:00.000Z', 'memory.held', { detail: { round, i } })
     }
     const store = w.stores.project(ref)
     const count = (store.db.prepare('SELECT COUNT(*) AS n FROM audit_log').get() as { n: number }).n

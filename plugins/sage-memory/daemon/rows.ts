@@ -140,20 +140,32 @@ export function writeCandidate(db: DatabaseSync, candidate: Candidate): void {
 }
 
 /**
- * The audit log keeps its last 1000 rows, cut at every 256th row so no write pays for a delete.
- * The row id counts the writes: it survives the store closing when idle, which a count kept in
- * memory did not, so a store reopened between short bursts never reached its cut.
+ * The audit log is cut at every 256th row, so no write pays for a delete. The row id counts the
+ * writes: it survives the store closing when idle, which a count kept in memory did not, so a store
+ * reopened between short bursts never reached its cut.
  */
-const AUDIT_KEEP = 1000
 const AUDIT_CUT_EVERY = 256
+/** How many reminder rows stay. */
+const REMINDER_KEEP = 1000
+/** How long every other row stays: as long as a deleted memory can come back. */
+const AUDIT_KEEP_MS = 90 * 86_400_000
+
+/** The rows each reminder writes, several hundred an hour in a busy session. */
+const REMINDER_ROWS = JSON.stringify(['memory.held', 'memory.reminded', 'memory.used'])
 
 /**
- * Drops all but the newest rows. A rewrite job's verdict on a memory that still exists stays however
- * old it is: without it the job would take the memory up again and pay for the same answer.
+ * Drops all but the newest reminder rows, and every other row by age: one count over both let the
+ * reminders push a delete's reason and the consolidator's judgments out within hours. A rewrite
+ * job's verdict on a memory that still exists stays however old it is: without it the job would
+ * take the memory up again and pay for the same answer.
  */
-const CUT = `
+const CUT_REMINDERS = `
   DELETE FROM audit_log
-  WHERE id NOT IN (SELECT id FROM audit_log ORDER BY id DESC LIMIT ?)
+  WHERE action IN (SELECT value FROM json_each(?1))
+    AND id NOT IN (SELECT id FROM audit_log WHERE action IN (SELECT value FROM json_each(?1)) ORDER BY id DESC LIMIT ?2)`
+const CUT_OLD = `
+  DELETE FROM audit_log
+  WHERE action NOT IN (SELECT value FROM json_each(?)) AND at < ?
     AND NOT (action IN ('memory.redate_failed', 'memory.shorten_failed', 'memory.attribution_kept')
       AND memory_id IN (SELECT id FROM memories WHERE status != 'deleted'))`
 
@@ -169,7 +181,8 @@ export function audit(store: Store, at: string, action: string, fields: AuditFie
     detail,
   )
   if (Number(lastInsertRowid) % AUDIT_CUT_EVERY !== 0) return
-  sql(store.db, CUT).run(AUDIT_KEEP)
+  sql(store.db, CUT_REMINDERS).run(REMINDER_ROWS, REMINDER_KEEP)
+  sql(store.db, CUT_OLD).run(REMINDER_ROWS, new Date(Date.parse(at) - AUDIT_KEEP_MS).toISOString())
 }
 
 type AuditRow = { at: string; action: string; memory_id: string | null; session_id: string | null; detail: string | null }
