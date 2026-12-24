@@ -174,15 +174,16 @@ export const register: Register = on => {
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
-    // A reload runs this hook again over the same conversation, so the count and a waiting continue prompt
-    // stand: only the person and the switch start the count again. A first start begins at zero anyway.
-    await readSettings($, state)
+    // First, so a failed read of the store leaves the person a command to run.
     await $.command.register({
       name: 'error-poke',
       description: 'Continue automatically after a turn an API error killed: status, on, off, limit (error-poke)',
       argumentHint: '[on | off | limit <n>]',
       immediate: true,
     })
+    // A reload runs this hook again over the same conversation, so the count and a waiting continue prompt
+    // stand: only the person and the switch start the count again. A first start begins at zero anyway.
+    await readSettings($, state)
     return r
   })
 

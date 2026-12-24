@@ -33,12 +33,12 @@ const run = (args: string): CommandRunInput => ({
 /**
  * The prompts submitted to the engine, how many the mod sent as the person's own words (`asUser`), the
  * logged lines, `drop` to make the engine drop a submitted prompt, `submitFails` to make it throw,
- * `hold` to make its answer wait, `storeFails` to make a settings read throw, the clock, and the store every window shares, which a test writes as another window.
+ * `hold` to make its answer wait, `storeFails` to make a settings read throw, the clock, the store every window shares, which a test writes as another window, and the commands registered.
  */
-type World = { sent: string[]; asUser: number; logs: string[]; drop?: string; submitFails?: true; hold?: Promise<void>; storeFails?: true; clock: MockClock; limits: SessionRateLimit[]; store: Map<string, unknown> }
+type World = { sent: string[]; asUser: number; logs: string[]; drop?: string; submitFails?: true; hold?: Promise<void>; storeFails?: true; clock: MockClock; limits: SessionRateLimit[]; store: Map<string, unknown>; commands: string[] }
 
 function world(on: On): World {
-  const w: World = { sent: [], asUser: 0, logs: [], clock: mock.clock(on), limits: [], store: new Map() }
+  const w: World = { sent: [], asUser: 0, logs: [], clock: mock.clock(on), limits: [], store: new Map(), commands: [] }
   on('session.usage', () => ({ value: { startedAt: 0, context: { window: 200_000 }, rateLimits: w.limits } }))
   on('store.get', (_, e) => {
     if (w.storeFails === true) throw new Error('the store cannot be read')
@@ -49,7 +49,7 @@ function world(on: On): World {
     return { value: undefined }
   })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('command.register', (_, e) => { w.commands.push(e.name); return { value: { command: e.name } } })
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
   on('classic.SessionStart', () => ({}) as never)
@@ -474,6 +474,14 @@ describe('error-poke', () => {
     release()
     await w.clock.settle()
     expect(w.logs).toEqual(before)
+  })
+
+  // Measured: a store file that is no JSON makes every read of it throw.
+  test('the command is registered when the store cannot be read', async ($, on) => {
+    const w = world(on)
+    w.storeFails = true
+    await started($)
+    expect(w.commands).toEqual(['error-poke'])
   })
 
   test('settings that cannot be read when the wait ends are reported, and nothing is sent', async ($, on) => {
