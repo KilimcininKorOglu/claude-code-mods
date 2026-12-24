@@ -66,21 +66,25 @@ const statusWord = (line: Drawn | undefined): { text: string; kind?: string } | 
 
 /**
  * The status lines and transcript lines the mod wrote, newest last, the store every window shares, which a
- * test writes as another window, the clock, and the usage the next model requests answer with.
+ * test writes as another window, the clock, the usage the next model requests answer with, the commands
+ * the mod registered, and whether a read of the store fails.
  */
-type World = { statuses: (string | undefined)[]; logs: string[]; store: Map<string, unknown>; clock: ReturnType<typeof mock.clock>; stepUsage: TurnUsage | null }
+type World = { statuses: (string | undefined)[]; logs: string[]; store: Map<string, unknown>; clock: ReturnType<typeof mock.clock>; stepUsage: TurnUsage | null; commands: string[]; isStoreDown: boolean }
 
 function world(on: On): World {
-  const w: World = { statuses: [], logs: [], store: new Map(), clock: mock.clock(on, { now: Date.UTC(2026, 0, 1) }), stepUsage: null }
+  const w: World = { statuses: [], logs: [], store: new Map(), clock: mock.clock(on, { now: Date.UTC(2026, 0, 1) }), stepUsage: null, commands: [], isStoreDown: false }
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
-  on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
+  on('store.get', (_, e) => {
+    if (w.isStoreDown) throw new Error('the store is down')
+    return { value: w.store.get(e.key) }
+  })
   on('store.set', (_, e) => {
     w.store.set(e.key, e.value)
     return { value: undefined }
   })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.id', () => ({ value: 'first' }))
-  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('command.register', (_, e) => { w.commands.push(e.name); return { value: { command: e.name } } })
   on('ui.status', (_, e) => { w.statuses.push(e.text); return { value: undefined } })
   on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
   on('classic.SessionStart', () => ({}))
@@ -507,6 +511,13 @@ describe('subagent-ledger', () => {
     await $.command.run(run('on'))
     // Its turn was not counted, because the mod was off when it ended.
     expect(bar.sections.at(-1)?.lines[0]?.text).toBe('x · fable-5-1 · 0 turn · 0s · T 0 · I 0 · O 0 · CR 0 · CW 0 · done')
+  })
+
+  test('the command is registered when the store cannot be read', async ($, on) => {
+    const w = world(on)
+    w.isStoreDown = true
+    await started($)
+    expect(w.commands).toEqual(['subagent-ledger'])
   })
 
   test('a newline in a description or model cannot forge a row in the answer', async ($, on) => {

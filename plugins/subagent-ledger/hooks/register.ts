@@ -201,15 +201,16 @@ export const register: Register = on => {
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
-    // A hooks reload gets no classic.SessionStart, so the id is asked for here when none named it yet.
-    state.sid ||= await $.session.id()
-    await readSettings($, state)
+    // First, so a failed read of the store leaves the person a command to run.
     await $.command.register({
       name: 'subagent-ledger',
       description: 'What each subagent of this session spent: status, on, off, limit <k> (subagent-ledger)',
       argumentHint: '[on | off | limit <k>]',
       immediate: true,
     })
+    // A hooks reload gets no classic.SessionStart, so the id is asked for here when none named it yet.
+    state.sid ||= await $.session.id()
+    await readSettings($, state)
     return r
   })
 
