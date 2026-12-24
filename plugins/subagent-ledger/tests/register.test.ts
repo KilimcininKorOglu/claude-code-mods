@@ -521,9 +521,8 @@ describe('subagent-ledger', () => {
   })
 
   test('a control character in a description or model is stripped from a pane row', () => {
-    const run: Run = { type: 'Explore', description: 'a\u001b[31mred\nnext', model: 'claude-fable-5-1\nX', turns: 1, ms: 1000, tokens: 1000, split: NO_SPLIT, status: 'done' }
+    const run: Run = { type: 'Explore', description: 'a\u001b[31mred\nnext\u009b2J', model: 'claude-fable-5-1\nX', turns: 1, ms: 1000, tokens: 1000, split: NO_SPLIT, status: 'done' }
     const line = sidebarLines([run], 200)[0]
-    expect(line?.text).not.toMatch(/[\u0000-\u001f\u007f]/)
-    for (const p of line?.parts ?? []) expect(p.text).not.toMatch(/[\u0000-\u001f\u007f]/)
+    for (const text of [rowText(run), line?.text, ...(line?.parts ?? []).map(p => p.text)]) expect(text).not.toMatch(/\p{Cc}/u)
   })
 })

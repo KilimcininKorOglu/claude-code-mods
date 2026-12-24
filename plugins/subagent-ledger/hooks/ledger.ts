@@ -101,8 +101,8 @@ function headOf(text: string, count: number): string {
   return text
 }
 
-/** Collapse control characters to a space, so a newline or escape in a label or model forges no line. */
-const clean = (text: string): string => text.replace(/[\u0000-\u001f\u007f]+/g, ' ')
+/** Collapse control characters to a space, so a newline or escape (C1 included) in a label or model forges no line. */
+const clean = (text: string): string => text.replace(/\p{Cc}+/gu, ' ')
 
 /** The label of one run: the work it was given, or its agent type when the spawn named none. */
 export function labelOf(run: Run): string {
