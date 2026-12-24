@@ -87,9 +87,19 @@ describe('gitCalls', () => {
     expect(calls.map(c => [c.sub, c.where])).toEqual([['commit', null], ['add', null], ['commit', null], ['commit', '']])
   })
 
+  test('gives a call the variables an earlier export set, until the subshell that set them ends', async () => {
+    const envs = (line: string) => gitCalls(line).map(c => c.env)
+    expect(envs('export HUSKY=0 A=1; git commit -m x && HUSKY=1 git push')).toEqual([['HUSKY=0', 'A=1'], ['HUSKY=1', 'A=1']])
+    expect(envs('declare -x SKIP=lint; git commit -m x')).toEqual([['SKIP=lint']])
+    expect(envs('(export HUSKY=0; git commit -m x); git push')).toEqual([['HUSKY=0'], []])
+    expect(envs('HUSKY=0; echo export HUSKY=0; git push')).toEqual([[]])
+    expect(gitCalls('export GIT_DIR=/r/.git; git add a')[0]?.where).toBe(null)
+  })
+
   // The engine skips a gate that computes for about 40 seconds, so a long command must not take that long.
-  test('reads a command of 20,000 directory changes in seconds', async () => {
+  test('reads a command of 20,000 directory changes or 5,000 exports in seconds', async () => {
     const start = performance.now()
+    expect(gitCalls(`${Array.from({ length: 5000 }, (_, i) => `export A${i}=1;`).join('')}git push`)[0]?.env.length).toBe(5000)
     expect(gitCalls(`${'cd a;'.repeat(20_000)}git push`)[0]?.where).toBe(null)
     expect(gitCalls(`${'cd ..;'.repeat(20_000)}cd /r && git push`)[0]?.where).toBe('/r')
     expect(performance.now() - start).toBeLessThan(5000)

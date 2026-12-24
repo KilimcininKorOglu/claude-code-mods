@@ -264,10 +264,26 @@ function gitOptions(words: readonly string[], start: number, cwd: string | null,
   return isElsewhere ? { ...head, where: null } : head
 }
 
+/** The shell a segment runs in: its directory, and the variables it exported so far by name, each as `NAME=value`. */
+type Shell = { cwd: string | null; exported: Map<string, string> }
+
+/** Sets each assignment (`NAME=value`) over the variables and gives them back. */
+function setVars(vars: Map<string, string>, assignments: readonly string[]): Map<string, string> {
+  for (const a of assignments) vars.set(a.slice(0, a.indexOf('=')), a)
+  return vars
+}
+
+/** The assignments of an `export` (or `declare -x`), which every later command of the shell receives. */
+function exportsOf([name, ...rest]: readonly string[]): string[] {
+  const isExport = name === 'export' || ((name === 'declare' || name === 'typeset') && rest.some(w => /^-\w*x/.test(w)))
+  return isExport ? rest.filter(w => /^[A-Za-z_]\w*=/.test(w)) : []
+}
+
 /** The git call of one simple command, or undefined when it runs no git subcommand. */
-function gitCall(words: readonly string[], cwd: string | null, home: string | undefined): GitCall | undefined {
-  const { env, at, fromXargs, moved } = commandStart(words)
+function gitCall(words: readonly string[], { cwd, exported }: Shell, home: string | undefined): GitCall | undefined {
+  const { env: own, at, fromXargs, moved } = commandStart(words)
   if (!/(^|\/)git$/.test(words[at] ?? '')) return undefined
+  const env = [...setVars(new Map(exported), own).values()]
   const head = gitOptions(words, at + 1, cwd, home)
   const sub = words[head.at]
   if (sub === undefined) return undefined
@@ -286,27 +302,27 @@ function movedTo([name, dir, ...rest]: readonly string[], cwd: string | null, ho
   return dirAfter(cwd, dir ?? '~', home)
 }
 
-/** The directory after a segment: a `cd` moves it, also behind `if`, `{` or `builtin`, and a subshell's end brings back the one it started in. */
-function cwdAfter(words: readonly string[], cwd: string | null, outer: (string | null)[], home: string | undefined): string | null {
-  const command = words.slice(commandStart(words).at)
-  if (MOVES.has(command[0] ?? '')) return movedTo(command, cwd, home)
-  if (!isParen(words)) return cwd
-  if (words[0] === '(') {
-    outer.push(cwd)
-    return cwd
+/** The shell after a segment: a `cd` moves it, also behind `if`, `{` or `builtin`, an `export` sets its variables, and a subshell's end brings back the shell it started in. */
+function shellAfter(words: readonly string[], shell: Shell, outer: Shell[], home: string | undefined): Shell {
+  if (isParen(words)) {
+    if (words[0] === ')') return outer.pop() ?? shell
+    outer.push(shell)
+    return { ...shell, exported: new Map(shell.exported) }
   }
-  const back = outer.pop()
-  return back === undefined ? cwd : back
+  const command = words.slice(commandStart(words).at)
+  if (MOVES.has(command[0] ?? '')) return { ...shell, cwd: movedTo(command, shell.cwd, home) }
+  setVars(shell.exported, exportsOf(command))
+  return shell
 }
 
 /** The git calls of a command in the order they run, each with the directory it runs in; `home` resolves `~`. */
 export function gitCalls(command: string, home?: string): GitCall[] {
   const calls: GitCall[] = []
-  const outer: (string | null)[] = []
-  let cwd: string | null = ''
+  const outer: Shell[] = []
+  let shell: Shell = { cwd: '', exported: new Map() }
   for (const words of segmentsOf(command)) {
-    cwd = cwdAfter(words, cwd, outer, home)
-    const call = gitCall(words, cwd, home)
+    shell = shellAfter(words, shell, outer, home)
+    const call = gitCall(words, shell, home)
     if (call !== undefined) calls.push(call)
   }
   return calls
