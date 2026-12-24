@@ -452,16 +452,17 @@ export const register: Register = on => {
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
-    const stored = parseTracks(await $.store.get(TRACKS_KEY))
-    state.tracks = stored ?? {}
-    await readSettings($, state)
-    if (stored === undefined) await toPerson($, state, READ_FAILED, { text: BROKEN_TRACKS, kind: 'warn' })
+    // First, so a failed read of the store leaves the person a command to run.
     await $.command.register({
       name: 'limit-watch',
       description: 'Open or close the usage limits pane, or turn the watcher off and on (limit-watch)',
       argumentHint: '[on | off]',
       immediate: true,
     })
+    const stored = parseTracks(await $.store.get(TRACKS_KEY))
+    state.tracks = stored ?? {}
+    await readSettings($, state)
+    if (stored === undefined) await toPerson($, state, READ_FAILED, { text: BROKEN_TRACKS, kind: 'warn' })
     // Declared at the start, so the tool list the prompt cache holds does not change mid-session.
     await declareTool($, state)
     // A -p run draws nothing, so only an interactive session samples on a timer. The timer is armed

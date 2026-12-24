@@ -42,6 +42,9 @@ type World = {
   /** While set, the usage endpoint answers only after it. */
   hold?: Promise<void>
   fetches: { url: string; auth?: string; beta?: string }[]
+  /** The commands registered; `storeFails` makes every read of the store throw. */
+  commands: string[]
+  storeFails?: true
 }
 
 /** The usage endpoint's answer as measured on 2026-11-12, trimmed to the parts the mod reads. */
@@ -75,13 +78,16 @@ function seatEndpoint(on: On, w: World): void {
 
 function world(on: On, store: Record<string, unknown> = {}): World {
   const endpoint = { auth: null, usage: { status: 200, body: usageBody(25) }, fetches: [] }
-  const w: World = { logs: [], panes: [], tools: [], setLimits: () => undefined, failUsage: 0, clock: mock.clock(on, { now: T0 }), store: { ...store }, ...endpoint }
+  const w: World = { logs: [], panes: [], tools: [], setLimits: () => undefined, failUsage: 0, clock: mock.clock(on, { now: T0 }), store: { ...store }, commands: [], ...endpoint }
   seatEndpoint(on, w)
   let limits: SessionRateLimit[] = []
   w.setLimits = l => {
     limits = l
   }
-  on('store.get', (_, e) => ({ value: w.store[e.key] }))
+  on('store.get', (_, e) => {
+    if (w.storeFails === true) throw new Error('the store cannot be read')
+    return { value: w.store[e.key] }
+  })
   on('store.set', (_, e) => {
     w.store[e.key] = e.value
     return { value: undefined }
@@ -89,7 +95,7 @@ function world(on: On, store: Record<string, unknown> = {}): World {
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('turn.complete', (_, e) => ({ text: e.answer }))
   on('classic.SessionStart', () => ({}))
-  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('command.register', (_, e) => { w.commands.push(e.name); return { value: { command: e.name } } })
   on('tool.register', (_, e) => {
     w.tools.push(e.name)
     return { value: { tool: `mcp__limit-watch__${e.name}` } }
@@ -151,6 +157,14 @@ function seatSidebar(on: On, bar: Bar): void {
 }
 
 describe('limit-watch', () => {
+  // Measured: a store file that is no JSON makes every read of it throw.
+  test('the command is registered when the store cannot be read', async ($, on) => {
+    const w = world(on)
+    w.storeFails = true
+    await $.session.start(session)
+    expect(w.commands).toEqual(['limit-watch'])
+  })
+
   test('with no sidebar, writes every limit to the transcript at session start, resets as clock times', async ($, on) => {
     const w = world(on)
     w.setLimits([fiveHour(23), { kind: 'seven_day', percentUsed: 8, resetsAt: '2026-09-20T00:00:00Z' }])
