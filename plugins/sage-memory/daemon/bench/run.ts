@@ -94,10 +94,10 @@ function fastest<T>(work: () => T, into: number[]): T {
  * request, a file tool's ranking (on a file no memory names) and the search tool, as their routes call them.
  */
 function timedRank(read: unknown, text: string): Ranking {
-  const readers = read as { project: { store: { db: unknown } }; user: { store: { db: unknown } }; semantic?: unknown }
+  const readers = read as { project: { store: { db: unknown } }; global: { store: { db: unknown } }; semantic?: unknown }
   fastest(() => rankForTools(read, { paths: ['src/bench/unnamed.ts'], query: text, mutation: false, limit: 24 }), toolTimings)
   const visibility = { statuses: ['active'], policies: EVERY_POLICY, audienceScoped: true }
-  fastest(() => searchHybrid([readers.project.store.db, readers.user.store.db], text, visibility, 20, readers.semantic, 0.45), searchTimings)
+  fastest(() => searchHybrid([readers.project.store.db, readers.global.store.db], text, visibility, 20, readers.semantic, 0.45), searchTimings)
   return fastest(() => rankForPrompt(read, { query: text, limit: 24, blockCount: 8 }) as Ranking, timings)
 }
 
