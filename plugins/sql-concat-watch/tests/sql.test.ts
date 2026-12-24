@@ -58,6 +58,12 @@ describe('sql', () => {
     expect(sqlLines('', `${text} + " FROM t"`)).toHaveLength(1)
   })
 
+  test('a template literal is read on its own line, not on an earlier one that holds the same text', () => {
+    const line = 'WHERE id = ${id}'
+    // The first one is a comment, which builds nothing; the second one is built.
+    expect(sqlLines('', `// ${line}\nconst q = \`\n  SELECT *\n  FROM users\n  ${line}\n\``)).toEqual([line])
+  })
+
   test('measures the reported lines in the file as it is now', () => {
     const joined = 'db.query("SELECT * FROM t WHERE id = " + id)'
     const template = 'db.query(`SELECT * FROM t WHERE id = ${id}`)'

@@ -63,14 +63,19 @@ function joinsSql(line: string): boolean {
   return JOINS.some(re => re.test(plain)) || interpolates(plain)
 }
 
+/** The line of `text` the character at `at` stands on. */
+function lineAt(text: string, at: number): string {
+  const end = text.indexOf('\n', at)
+  return text.slice(text.lastIndexOf('\n', at) + 1, end < 0 ? undefined : end)
+}
+
 /** The lines with a `${` of each untagged or unsafe-tagged template literal that holds SQL. */
 function templateLines(text: string): string[] {
   const out: string[] = []
   for (const m of text.matchAll(/([\w.$]*)`([^`]*)`/g)) {
     const body = m[2] ?? ''
     if (isSafeTag(m[1] ?? '') ||!body.includes('${') || !hasSql(body)) continue
-    const first = body.split('\n').find(l => l.includes('${')) ?? ''
-    const line = text.split('\n').find(l => l.includes(first.trim())) ?? first
+    const line = lineAt(text, m.index + m[0].length - 1 - body.length + body.indexOf('${'))
     // A template inside a commented-out line builds nothing.
     if (!COMMENT.test(line)) out.push(line)
   }
