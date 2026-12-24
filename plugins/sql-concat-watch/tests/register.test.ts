@@ -568,6 +568,27 @@ describe('sql-concat-watch', () => {
     expect(await from('on', { kind: 'plugin', name: 'x' })).toContain('on:')
   })
 
+  // plan-split drops a prompt, and one it dropped never reached the model.
+  test('a prompt dropped beneath the mod leaves the note owed for the next one', async ($, on) => {
+    const w = world(on)
+    let isDropped = true
+    const notes: string[][] = []
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    on('prompt.submit', (_, e) => {
+      if (isDropped) return { drop: 'stopped by another mod' }
+      notes.push([...(e.context ?? [])])
+      return { text: e.text }
+    })
+    await started($)
+    w.file = `${QUERY}\n`
+    await edit($, 'src/users.ts', 'const q = ""', QUERY)
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+    await $.prompt.submit({ text: 'dropped', origin: { kind: 'composer' }, wait: false })
+    isDropped = false
+    await $.prompt.submit({ text: 'next', origin: { kind: 'composer' }, wait: false })
+    expect(notes).toEqual([[expect.stringContaining('src/users.ts:1')]])
+  })
+
   test('a setting another window stored applies here at the next hook that acts on it', async ($, on) => {
     const w = world(on)
     await started($)
