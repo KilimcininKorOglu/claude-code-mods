@@ -174,32 +174,50 @@ function segmentsOf(text: string): string[][] {
  */
 export type GitCall = { env: string[]; configs: string[]; where: string | null; sub: string; args: string[]; built: string[]; fromXargs: boolean }
 
-/** Words that run the command after them, the shell's own keywords among them. */
-const WRAPPERS = new Set(['command', 'builtin', 'exec', 'time', 'nohup', 'env', 'if', 'then', 'elif', 'else', 'do', 'while', 'until', '!', '{', '}'])
+/** Words that run the command after them, the shell's own keywords among them, each with the options that take the next word as their value. */
+const WRAPPERS = new Map<string, readonly string[]>([
+  ...['command', 'builtin', 'eval', 'coproc', 'nohup', 'setsid', 'if', 'then', 'elif', 'else', 'do', 'while', 'until', '!', '{', '}'].map((name): [string, string[]] => [name, []]),
+  ['exec', ['-a']],
+  ['time', ['-f', '-o', '--format', '--output']],
+  ['env', ['-u', '-C', '-P', '--unset', '--chdir']],
+  ['sudo', ['-u', '-g', '-h', '-p', '-C', '-D', '-R', '-T', '-U', '-r', '-t', '--user', '--group', '--host', '--prompt', '--chdir']],
+  ['nice', ['-n', '--adjustment']],
+  ['timeout', ['-k', '-s', '--kill-after', '--signal']],
+  ['gtimeout', ['-k', '-s', '--kill-after', '--signal']],
+  ['caffeinate', ['-t', '-w']],
+  ['stdbuf', ['-i', '-o', '-e', '--input', '--output', '--error']],
+  ['xargs', ['-a', '-d', '-E', '-I', '-J', '-L', '-n', '-P', '-R', '-S', '-s']],
+])
 
-/** The `xargs` options that take the next word as their value. */
-const XARGS_VALUES = new Set(['-a', '-d', '-E', '-I', '-J', '-L', '-n', '-P', '-R', '-S', '-s'])
+/** A wrapper's option that runs the command in another directory. */
+const MOVING = /^(?:env (?:-C|--chdir)|sudo (?:-D|--chdir|-i|--login))/
 
-/** The index of the command `xargs` runs, from the word after `xargs`. */
-function afterXargs(words: readonly string[], start: number): number {
+/** The index of the command a wrapper runs, from the word after the wrapper, and whether an option moves it to another directory. */
+function pastOptions(words: readonly string[], start: number, name: string): { at: number; moved: boolean } {
   let at = start
-  while ((words[at] ?? '').startsWith('-')) at += XARGS_VALUES.has(words[at] ?? '') ? 2 : 1
-  return at
+  let moved = false
+  while ((words[at] ?? '').startsWith('-')) {
+    const option = words[at] ?? ''
+    moved ||= MOVING.test(`${name} ${option}`)
+    at += WRAPPERS.get(name)?.includes(option) ? 2 : 1
+  }
+  // The first operand of a timeout is its duration.
+  return { at: name.endsWith('timeout') ? at + 1 : at, moved }
 }
 
 /** Where the command's words begin: past the wrappers and the leading variable assignments (`NAME=value`). */
-function commandStart(words: readonly string[]): { env: string[]; at: number; fromXargs: boolean } {
-  const env: string[] = []
-  let at = 0
-  let fromXargs = false
+function commandStart(words: readonly string[]): { env: string[]; at: number; fromXargs: boolean; moved: boolean } {
+  const start = { env: [] as string[], at: 0, fromXargs: false, moved: false }
   for (;;) {
-    const word = words[at] ?? ''
-    if (WRAPPERS.has(word)) at++
-    else if (/^[A-Za-z_]\w*=/.test(word)) env.push(words[at++] ?? '')
-    else if (word === 'xargs') {
-      fromXargs = true
-      at = afterXargs(words, at + 1)
-    } else return { env, at, fromXargs }
+    const word = words[start.at] ?? ''
+    const name = word.slice(word.lastIndexOf('/') + 1)
+    if (/^[A-Za-z_]\w*=/.test(word)) start.env.push(words[start.at++] ?? '')
+    else if (WRAPPERS.has(name)) {
+      const past = pastOptions(words, start.at + 1, name)
+      start.at = past.at
+      start.moved ||= past.moved
+      start.fromXargs ||= name === 'xargs'
+    } else return start
   }
 }
 
@@ -248,12 +266,12 @@ function gitOptions(words: readonly string[], start: number, cwd: string | null,
 
 /** The git call of one simple command, or undefined when it runs no git subcommand. */
 function gitCall(words: readonly string[], cwd: string | null, home: string | undefined): GitCall | undefined {
-  const { env, at, fromXargs } = commandStart(words)
+  const { env, at, fromXargs, moved } = commandStart(words)
   if (!/(^|\/)git$/.test(words[at] ?? '')) return undefined
   const head = gitOptions(words, at + 1, cwd, home)
   const sub = words[head.at]
   if (sub === undefined) return undefined
-  const where = env.some(v => REPO_ENV.test(v)) ? null : head.where
+  const where = moved || env.some(v => REPO_ENV.test(v)) ? null : head.where
   const args = words.slice(head.at + 1)
   return { env: env.map(plain), configs: head.configs.map(plain), where, sub, args: args.map(plain), built: args.filter(isBuilt).map(plain), fromXargs }
 }

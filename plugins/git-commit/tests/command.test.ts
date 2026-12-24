@@ -44,6 +44,16 @@ describe('gitCalls', () => {
     expect(gitCalls('ls | xargs echo git push')).toEqual([])
   })
 
+  test('reads a call behind a command that runs it, past the options of that command', async () => {
+    const fronts = [
+      'timeout 60', 'timeout -s KILL 60', 'timeout --signal=KILL -k 5 60', 'gtimeout 1m', 'nice -n 5', 'sudo', 'sudo -u me', 'env -i', 'env -u FOO A=1', 'env --', '/usr/bin/env',
+      'time -p', 'command --', 'exec -a x', 'caffeinate -i', 'stdbuf -oL', 'setsid', 'coproc', 'eval', 'nohup nice timeout 9',
+    ]
+    for (const front of fronts) expect(gitCalls(`${front} git push origin`).map(c => [c.sub, c.args, c.where]), front).toEqual([['push', ['origin'], '']])
+    for (const front of ['env -C /r', 'sudo -D /r', 'sudo -i']) expect(gitCalls(`${front} git push`).map(c => [c.sub, c.where]), front).toEqual([['push', null]])
+    for (const line of ['timeout 60 echo git push', 'sudo echo git push', 'constructor git push', 'command -v git']) expect(gitCalls(line), line).toEqual([])
+  })
+
   test('follows cd and -C to the directory each call runs in', async () => {
     const calls = gitCalls('cd plugins/x && git add a && git -C ../y status && cd /abs && git commit')
     expect(calls.map(c => c.where)).toEqual(['plugins/x', 'plugins/y', '/abs'])
