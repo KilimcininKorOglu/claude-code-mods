@@ -211,6 +211,8 @@ export const register: Register = on => {
     // A hooks reload gets no classic.SessionStart, so the id is asked for here when none named it yet.
     state.sid ||= await $.session.id()
     await readSettings($, state)
+    // New code starts with no counts, and the section its old code left would show a subagent running for ever.
+    if (state.enabled && state.runs.size === 0) await clearShown($, state)
     return r
   })
 

@@ -268,8 +268,9 @@ describe('subagent-ledger', () => {
     expect(statusWord(bar.sections.at(-1)?.lines[0])).toEqual({ text: 'done', kind: 'ok' })
     expect(w.logs).toEqual([])
     expect(w.statuses).toEqual([])
+    const cleared = bar.cleared
     await $.command.run(run('off'))
-    expect(bar.cleared).toBe(1)
+    expect(bar.cleared).toBe(cleared + 1)
   })
 
   withSidebar('a spawned subagent is drawn yellow at once, and green when it answers', async ($, on) => {
@@ -369,8 +370,9 @@ describe('subagent-ledger', () => {
     seatSidebar(on, bar)
     await started($)
     await spawn($, 'Explore', 'x')
+    const before = bar.cleared
     await $.classic.SessionStart({ source: 'clear' } as never)
-    expect(bar.cleared).toBe(1)
+    expect(bar.cleared).toBe(before + 1)
     await spawn($, 'Plan', 'y')
     await $.command.run(run('off'))
     const cleared = bar.cleared
@@ -518,6 +520,18 @@ describe('subagent-ledger', () => {
     w.isStoreDown = true
     await started($)
     expect(w.commands).toEqual(['subagent-ledger'])
+  })
+
+  withSidebar('a module that starts with no counts takes down the ledger its old code left', async ($, on) => {
+    world(on)
+    const bar: Bar = { open: true, sections: [], cleared: 0 }
+    seatSidebar(on, bar)
+    await started($)
+    expect(bar.cleared).toBe(1)
+    // The same code started again keeps its counts and its section.
+    await spawn($, 'Explore', 'x')
+    await started($)
+    expect(bar.cleared).toBe(1)
   })
 
   test('a newline in a description or model cannot forge a row in the answer', async ($, on) => {
