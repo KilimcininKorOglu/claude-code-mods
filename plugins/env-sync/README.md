@@ -68,7 +68,7 @@ The model adds `process.env.STRIPE_KEY` to the code, commits, and `.env.example`
 
     There is no bypass; only you turn the gate off, with `/env-sync mode note`. `note` mode is the default and stops nothing.
 
-A git error is written as a yellow entry (a transcript line with the sidebar closed), once until a different error comes, and the commit's result stays as it was. A repository whose git or reference file fails leaves the others alone: a command that committed in several repositories still gives each of the others its note, a repository git could not read before the command gets no note for that commit (with no HEAD from before, an older commit could pass for this one), and at the turn's end the others are still measured and closed. A finding that could not be measured stays open, and its note still reaches the model with the next prompt. A step of the mod that fails (the session start, the turn end, a prompt) lets the event go on as it would without the mod, and one line names the step, for example `the turn end step failed, ...`, once until it fails another way.
+A git error is written as a yellow entry (a transcript line with the sidebar closed), once until a different error comes, and the commit's result stays as it was. A repository whose git or reference file fails leaves the others alone: a command that committed in several repositories still gives each of the others its note, a repository git could not read before the command gets no note for that commit (with no HEAD from before, an older commit could pass for this one), and at the turn's end the others are still measured and closed. A finding that could not be measured stays open, and its note still reaches the model with the next prompt. A step of the mod that fails (the session start, the turn end, a prompt) lets the event go on as it would without the mod, and one line names the step, for example `the turn end step failed, ...`, once until it fails another way. That line is a yellow entry too (a transcript line with the sidebar closed).
 
 In the live check the model added `process.env.STRIPE_KEY` to a file in a repository whose `.env.example` listed only `DB_URL`, committed it, and quoted the note word for word.
 
@@ -97,7 +97,7 @@ Function hooks are early access. Claude Code loads them by default, so there is 
 Validated with `claude plugin validate`:
 
     ❯ ./register.ts hooks: session.start, command.run{command=env-sync}, turn.complete, prompt.submit, tool.call{tool=Bash}
-    ❯ ./register.ts calls: $.command.register (via startSteps), $.env.get (via beforeCommit), $.fs.exists (via referenceIn, standingDir, stillRead), $.fs.read (via listedIn, stillRead), $.process.run (via git, homeRootOf, repoAt), $.session.cwd (via beforeCommit), $.session.root (via grouped, repoAt, startSteps), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via logOnce, toPerson)
+    ❯ ./register.ts calls: $.command.register (via startSteps), $.env.get (via beforeCommit), $.fs.exists (via referenceIn, standingDir, stillRead), $.fs.read (via listedIn, stillRead), $.process.run (via git, homeRootOf, repoAt), $.session.cwd (via beforeCommit), $.session.root (via grouped, repoAt, startSteps), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via toPerson)
 
 Reach L2: it runs processes.
 
