@@ -52,6 +52,8 @@ type World = {
   cutPatch: boolean
   storeThrows: boolean
   offDuringRun: boolean
+  /** What happens while git answers a call of the mod. */
+  duringGit?: () => Promise<unknown>
 }
 
 type Git = { args: string[]; cwd: string; index?: string; stdin: string }
@@ -195,8 +197,9 @@ function world(on: On): World {
     if (text === undefined) throw new Error('ENOENT')
     return { value: text } as never
   })
-  on('process.run', (_, e) => {
+  on('process.run', async (_, e) => {
     if (e.argv[0] !== 'git') return { value: hostAnswer(w, e.argv) }
+    await w.duringGit?.()
     recordGit(w, e.argv, e.init?.env)
     const g: Git = { args: e.argv.slice(1), cwd: e.init?.cwd ?? ROOT, index: e.init?.env?.GIT_INDEX_FILE, stdin: e.init?.stdin ?? '' }
     return { value: gitAnswer(w, g) }
@@ -672,6 +675,15 @@ describe('mode, settings and the other channels', () => {
     expect(r.text).toContain('  fix(b): stop y')
     expect(r.text).toContain('staged .env is a file name that holds credentials')
     expect(w.locking).toEqual([])
+  })
+
+  test('a mod turned off while it checks a commit stops nothing and says nothing', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.duringGit = () => $.command.run(run('off'))
+    expect((await bash($, COMMIT)).result).toBe('ok')
+    expect(w.ran).toEqual([COMMIT])
+    expect(w.logs).toEqual([])
   })
 
   test('a mod turned off in another window writes no note after the command, and adds no state to the skill', async ($, on) => {

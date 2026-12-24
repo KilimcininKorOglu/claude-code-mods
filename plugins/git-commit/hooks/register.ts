@@ -429,6 +429,8 @@ async function onBash($: EngineInterface, state: State, command: string, loop: s
   await readSettings($, state)
   if (!state.enabled) return run()
   const findings = await judge($, state, command, loop)
+  // A mod turned off while git answered stops nothing.
+  if (!state.enabled) return run()
   const hard = findings.filter(f => f.level === 'deny')
   if (state.mode === 'deny' && hard.length > 0) {
     await toPerson($, hard, true)
