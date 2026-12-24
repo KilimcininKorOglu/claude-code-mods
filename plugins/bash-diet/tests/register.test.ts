@@ -1694,6 +1694,23 @@ describe('bash-diet', () => {
     ])
   })
 
+  // AGENTS.md rule 1: a mod that is off writes nothing, and it still answers the person's own command.
+  test('a step that fails while the mod is off writes no line, and a command the person runs still says what it could not read', async ($, on) => {
+    const w = world(on)
+    w.store.set('enabled', false)
+    await started($)
+    w.stdout = NOISY
+    w.storeFails = true
+    expect(stdoutOf(await bash($, './build.sh'))).toBe(NOISY)
+    await $.classic.SessionStart({ source: 'clear', session_id: 's2' } as never)
+    expect(w.logs).toEqual([])
+    w.storeFails = undefined
+    put(w, GLOBAL_RULES, ruleFile('^./build.sh', 'ok'))
+    w.statFails = true
+    await $.command.run(run('filters'))
+    expect(w.logs).toEqual([expect.stringMatching(/^the filter rules were not read: no implementation for fs\.stat/)])
+  })
+
   // The store is hostile input: a value of a shape the mod never writes reads as no excludes and no trust,
   // and the filter stays on.
   test('stored excludes the mod never writes are left out, and the filter stays on', async ($, on) => {

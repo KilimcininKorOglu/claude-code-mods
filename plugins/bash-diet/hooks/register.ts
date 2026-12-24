@@ -116,12 +116,18 @@ async function toPerson($: EngineInterface, state: State, key: string, title: st
 
 /**
  * Writes a step's line once until that step writes a different one, so a failure at every call writes one
- * line per step, also while two steps fail in the same call or in turn.
+ * line per step, also while two steps fail in the same call or in turn. Called itself, it writes while the
+ * mod is off too: only for a step of the person's own command or of the `off` itself.
  */
-async function logOnce($: EngineInterface, state: State, step: string, text: string): Promise<void> {
+async function sayOnce($: EngineInterface, state: State, step: string, text: string): Promise<void> {
   if (text === state.lastErrors.get(step)) return
   state.lastErrors.set(step, text)
   await toPerson($, state, 'failed', 'a step failed', text)
+}
+
+/** `sayOnce` for a step no command asked for, which an off mod keeps to itself. */
+async function logOnce($: EngineInterface, state: State, step: string, text: string): Promise<void> {
+  if (state.enabled) await sayOnce($, state, step, text)
 }
 
 /** Writes a failure once until that step fails another way; the call's own result is never lost to it. */
@@ -203,7 +209,7 @@ async function hideGain($: EngineInterface, state: State): Promise<void> {
   } catch (err) {
     // A missing `$.sidebar` (the sidebar mod is not installed) has no section to clear.
     if (err instanceof TypeError) return
-    await report($, state, 'the saving section was not cleared', err)
+    await sayOnce($, state, 'clear', `the saving section was not cleared: ${errorText(err)}`)
   }
 }
 
@@ -547,7 +553,7 @@ async function topLevelOf($: EngineInterface, state: State, root: string): Promi
     const top = await $.process.run(['git', 'rev-parse', '--show-toplevel'], { cwd: root, timeoutMs: 5_000 })
     return top.exitCode === 0 ? top.stdout.trim() : root
   } catch (err) {
-    await report($, state, 'git did not name the repository root, so the session root stands for it', err)
+    await sayOnce($, state, 'git', `git did not name the repository root, so the session root stands for it: ${errorText(err)}`)
     return root
   }
 }
@@ -808,7 +814,7 @@ async function activeRules($: EngineInterface, state: State): Promise<Rule[]> {
   try {
     for (const f of state.files) await refreshFile($, state, f)
   } catch (err) {
-    await report($, state, 'the filter rules were not read', err)
+    await sayOnce($, state, 'rules', `the filter rules were not read: ${errorText(err)}`)
   }
   for (const f of state.files) {
     if (isTrusted(state, f) || f.rules.length === 0 || f.told === f.hash) continue
