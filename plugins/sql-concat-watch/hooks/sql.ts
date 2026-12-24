@@ -151,8 +151,8 @@ export function logText(places: string[]): string {
   return `SQL built from strings: ${namedPlaces(places)}`
 }
 
-/** A sidebar line of a finding or its closing; the count of the places left unnamed is faint. */
-export type Line = { text: string; kind: 'error' | 'ok' | 'dim' }
+/** A sidebar line of a finding, its closing or a failed step; the count of the places left unnamed is faint. */
+export type Line = { text: string; kind: 'error' | 'ok' | 'dim' | 'warn' }
 
 /**
  * One line per named place in the finding's colour, and the places past `MAX_NAMED` as one faint count,

@@ -14,12 +14,14 @@ const SIDEBAR: Plugin = {
 
 const withSidebar = (name: string, body: TestBody) => test(name, { plugins: [SIDEBAR] }, body)
 
-type Bar = { open: boolean; sections: { key: string; lines: string[] }[] }
+/** The open flag, each section written, and, when asked for, each line's colour. */
+type Bar = { open: boolean; sections: { key: string; lines: string[] }[]; kinds?: string[] }
 
 function seatSidebar(on: On, bar: Bar): void {
   on('sidebar.set', (_, e) => {
-    const s = e as unknown as { key: string; lines: { text: string }[] }
+    const s = e as unknown as { key: string; lines: { text: string; kind?: string }[] }
     if (bar.open) bar.sections.push({ key: s.key, lines: s.lines.map(l => l.text) })
+    if (bar.open) bar.kinds?.push(...s.lines.map(l => l.kind ?? ''))
     return { value: bar.open }
   })
 }
@@ -415,6 +417,24 @@ describe('sql-concat-watch', () => {
     await $.command.run(run('on'))
     await $.prompt.submit({ text: 'next', origin: { kind: 'composer' }, wait: false })
     expect(notes).toEqual([[]])
+  })
+
+  // AGENTS.md rules 2 and 8: the line of a failed step goes to the sidebar while it takes it, once per step.
+  withSidebar('an open sidebar takes the line of a failed step once, in yellow, and the transcript stays clean', async ($, on) => {
+    const w = world(on)
+    const bar: Bar = { open: true, sections: [], kinds: [] }
+    seatSidebar(on, bar)
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    const end = (turnId: string) => $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, turnId, reason: 'answer' })
+    await started($)
+    w.file = `${QUERY}\n`
+    await edit($, 'src/users.ts', 'const q = ""', QUERY)
+    w.storeFails = true
+    await end('t1')
+    await end('t2')
+    expect(bar.sections.slice(1)).toEqual([{ key: 'failed', lines: ['the turn end step failed, no implementation for store.get'] }])
+    expect(bar.kinds?.at(-1)).toBe('warn')
+    expect(w.logs).toEqual([])
   })
 
   test('a turn end whose step fails keeps its answer, says so once, and measures again once the store answers', async ($, on) => {

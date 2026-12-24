@@ -23,10 +23,10 @@ type State = { enabled: boolean; mode: Mode; open: Map<string, Finding>; owed: b
  * Writes a step's failure line once, and again only when the step fails another way. A mod that is off, as the
  * last read left it, writes none.
  */
-function logOnce($: EngineInterface, state: State, step: string, text: string): void {
-  if (!state.enabled) return
-  if (text !== state.lastErrors.get(step)) $.ui.log(text)
+async function logOnce($: EngineInterface, state: State, step: string, text: string): Promise<void> {
+  if (!state.enabled || text === state.lastErrors.get(step)) return
   state.lastErrors.set(step, text)
+  await toPerson($, 'failed', 'a step failed', [{ text, kind: 'warn' }], text)
 }
 
 /**
@@ -75,7 +75,7 @@ async function fileText($: EngineInterface, state: State, path: string): Promise
   try {
     return await $.fs.read(path)
   } catch (err) {
-    logOnce($, state, `read ${path}`, `the edited file ${path} was not read: ${errorText(err)}`)
+    await logOnce($, state, `read ${path}`, `the edited file ${path} was not read: ${errorText(err)}`)
     return undefined
   }
 }
@@ -188,7 +188,7 @@ async function isCommittable($: EngineInterface, state: State, path: string): Pr
     const top = await $.process.run(['git', 'rev-parse', '--show-toplevel'], { cwd: path.slice(0, path.lastIndexOf('/') + 1), env: { LC_ALL: 'C' }, timeoutMs: 10_000 })
     return top.exitCode === 0 || !top.stderr.includes('not a git repository')
   } catch (err) {
-    logOnce($, state, `repository of ${path}`, `git did not say whether a repository holds ${path}: ${errorText(err)}`)
+    await logOnce($, state, `repository of ${path}`, `git did not say whether a repository holds ${path}: ${errorText(err)}`)
     return true
   }
 }
@@ -252,7 +252,7 @@ async function startSteps($: EngineInterface, state: State): Promise<void> {
     }),
   ])
   // Said after the settings were read, so a mod that is off says nothing.
-  if (gitFailed !== undefined) logOnce($, state, 'repository root', gitFailed)
+  if (gitFailed !== undefined) await logOnce($, state, 'repository root', gitFailed)
   const failed = settled.filter((s): s is PromiseRejectedResult => s.status === 'rejected')
   if (failed.length > 0) throw new Error(failed.map(f => failureText(f.reason as { message?: string })).join('; '))
 }
@@ -265,7 +265,7 @@ async function startSteps($: EngineInterface, state: State): Promise<void> {
  */
 async function goOn<R>($: EngineInterface, state: State, step: string, line: string, replay: () => Promise<R>): Promise<R> {
   const r = await replay()
-  logOnce($, state, step, line)
+  await logOnce($, state, step, line)
   return r
 }
 
