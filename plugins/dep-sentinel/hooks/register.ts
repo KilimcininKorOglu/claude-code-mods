@@ -151,7 +151,7 @@ const NPM_VIEW_MS = 60_000
 
 /** npm's own reading of a package whose registry document passed the fetch limit. */
 async function npmView($: EngineInterface, p: Install): Promise<Info> {
-  const r = await $.process.run(['npm', 'view', p.name, 'time.created', 'dist-tags.latest', 'versions', '--json'], { timeoutMs: NPM_VIEW_MS })
+  const r = await $.process.run(['npm', 'view', '--json', '--', p.name, 'time.created', 'dist-tags.latest', 'versions'], { timeoutMs: NPM_VIEW_MS })
   if (r.exitCode !== 0) throw new Error(`npm view exited ${r.exitCode}: ${r.stderr.split('\n')[0] ?? ''}`)
   const info = npmViewInfo(JSON.parse(r.stdout))
   if (info === undefined) throw new Error(`npm view answered for ${p.name} in a shape the check does not read`)

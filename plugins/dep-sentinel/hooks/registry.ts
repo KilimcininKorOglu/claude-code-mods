@@ -79,7 +79,7 @@ function utf8Length(text: string): number {
 export const reachedFetchLimit = (text: string): boolean => text.length >= FETCH_BODY_LIMIT / 4 && utf8Length(text) >= FETCH_BODY_LIMIT
 
 /**
- * `npm view <name> time.created dist-tags.latest versions --json`: npm prints an array of one object; an
+ * `npm view --json -- <name> time.created dist-tags.latest versions`: npm prints an array of one object; an
  * object is read the same way.
  */
 export function npmViewInfo(json: unknown): Info | undefined {

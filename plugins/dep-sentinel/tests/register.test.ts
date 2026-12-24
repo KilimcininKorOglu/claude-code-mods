@@ -183,7 +183,8 @@ describe('dep-sentinel', () => {
       return { value: npmFails ? { exitCode: 1, stdout: '', stderr: 'npm error code E404\n', ...whole } : { exitCode: 0, stdout: JSON.stringify(view), stderr: '', ...whole } }
     })
     expect(await $.tool.call({ tool: 'Bash', command: 'npm i -D rollup' })).toEqual({ result: 'ok' })
-    expect(argvs).toEqual([['npm', 'view', 'rollup', 'time.created', 'dist-tags.latest', 'versions', '--json']])
+    // The name comes after `--`: npm reads `-x`, which `npm i a@npm:-x` installs, as a flag otherwise (measured).
+    expect(argvs).toEqual([['npm', 'view', '--json', '--', 'rollup', 'time.created', 'dist-tags.latest', 'versions']])
     expect((await $.tool.call({ tool: 'Bash', command: 'npm i rollup@4.63.4' })).deny).toMatch(/rollup@4\.63\.4 \(npm\) is not the latest version: the latest is 4\.63\.5/)
     npmFails = true
     const r = await $.tool.call({ tool: 'Bash', command: 'npm i rollup' })
