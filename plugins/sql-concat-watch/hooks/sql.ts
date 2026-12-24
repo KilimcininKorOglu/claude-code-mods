@@ -32,7 +32,7 @@ function interpolates(line: string): boolean {
   return [...line.matchAll(/"((?:[^"\\]|\\.)*)"/g)].some(m => INTERPOLATES.test(m[1] ?? ''))
 }
 
-/** The last name of a template tag that makes the values parameters: sql`...`, Prisma.sql`...`, prisma.$queryRaw`...`. */
+/** The last name of a template tag that makes the values parameters: sql`...`, sql<User[]>`...`, Prisma.sql`...`, prisma.$queryRaw`...`. */
 const SAFE_TAG = /^(sql|SQL|\$queryRaw|\$executeRaw)$/
 
 const isSafeTag = (tag: string): boolean => SAFE_TAG.test(tag.split('.').at(-1) ?? '')
@@ -63,6 +63,13 @@ function joinsSql(line: string): boolean {
   return JOINS.some(re => re.test(plain)) || interpolates(plain)
 }
 
+/**
+ * A template literal with its tag; the type arguments between them (`sql<User[]>`, `sql<Map<string, User>>`) are
+ * read past. The tag begins where a name begins: a search from every letter of a long word (embedded data) reads
+ * the rest of the word each time, and 280 KB took 36 seconds.
+ */
+const TEMPLATE = /(?<![\w.$])([\w.$]*)(?:<[^<>`]*(?:<[^<>`]*>[^<>`]*)*>)?`([^`]*)`/g
+
 /** The line of `text` the character at `at` stands on. */
 function lineAt(text: string, at: number): string {
   const end = text.indexOf('\n', at)
@@ -72,7 +79,7 @@ function lineAt(text: string, at: number): string {
 /** The lines with a `${` of each untagged or unsafe-tagged template literal that holds SQL. */
 function templateLines(text: string): string[] {
   const out: string[] = []
-  for (const m of text.matchAll(/([\w.$]*)`([^`]*)`/g)) {
+  for (const m of text.matchAll(TEMPLATE)) {
     const body = m[2] ?? ''
     if (isSafeTag(m[1] ?? '') ||!body.includes('${') || !hasSql(body)) continue
     const line = lineAt(text, m.index + m[0].length - 1 - body.length + body.indexOf('${'))

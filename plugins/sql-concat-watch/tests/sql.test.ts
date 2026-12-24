@@ -43,6 +43,15 @@ describe('sql', () => {
     for (const line of clean) expect([line, sqlLines('', line)]).toEqual([line, []])
   })
 
+  // postgres.js and Kysely document the row type as a type argument of the tag.
+  test('a type argument on a tag changes neither a safe tag nor an unsafe one', () => {
+    const safe = 'db.execute(sql`DELETE FROM t WHERE id = ${id}`)'
+    for (const type of ['<User[]>', '<{ id: string }[]>', '<Map<string, User>>']) {
+      expect(sqlLines('', safe.replace('sql`', `sql${type}\``)), type).toEqual([])
+      expect(sqlLines('', safe.replace('sql`', `raw${type}\``)), type).toHaveLength(1)
+    }
+  })
+
   test('reads a template literal over several lines, and skips lines the old text had', () => {
     const after = 'const q = `\n  SELECT *\n  FROM users\n  WHERE id = ${id}\n`\nconst r = "DELETE FROM t WHERE id = " + id'
     expect(sqlLines('', after)).toEqual(['const r = "DELETE FROM t WHERE id = " + id', 'WHERE id = ${id}'])
@@ -62,6 +71,12 @@ describe('sql', () => {
     const line = 'WHERE id = ${id}'
     // The first one is a comment, which builds nothing; the second one is built.
     expect(sqlLines('', `// ${line}\nconst q = \`\n  SELECT *\n  FROM users\n  ${line}\n\``)).toEqual([line])
+  })
+
+  // Embedded data (base64) is one long word, and a template literal can stand beside it.
+  test('reads a word of 280 KB beside a template literal', () => {
+    const line = 'const q = `SELECT a FROM t WHERE id = ${id}`'
+    expect(sqlLines('', `const data = '${'a'.repeat(280_000)}'\n${line}`)).toEqual([line])
   })
 
   test('measures the reported lines in the file as it is now', () => {
