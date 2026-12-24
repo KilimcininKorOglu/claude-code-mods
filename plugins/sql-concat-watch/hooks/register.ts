@@ -176,18 +176,40 @@ async function afterEdit($: EngineInterface, state: State, path: string, before:
 }
 
 /**
+ * Whether a commit can hold the file: false only when git says its directory lies in no repository, such as a
+ * scratch file under `/tmp`. Asked at the gate, because a `git init` can come after the edit. A git that did not
+ * answer proves nothing, so the file counts.
+ */
+async function isCommittable($: EngineInterface, state: State, path: string): Promise<boolean> {
+  try {
+    const top = await $.process.run(['git', 'rev-parse', '--show-toplevel'], { cwd: path.slice(0, path.lastIndexOf('/') + 1), env: { LC_ALL: 'C' }, timeoutMs: 10_000 })
+    return top.exitCode === 0 || !top.stderr.includes('not a git repository')
+  } catch (err) {
+    logOnce($, state, `repository of ${path}`, `git did not say whether a repository holds ${path}: ${errorText(err)}`)
+    return true
+  }
+}
+
+/** The places of the open findings a commit can hold. */
+async function heldPlaces($: EngineInterface, state: State): Promise<string[]> {
+  const found = await Promise.all([...state.open.values()].map(async f => ((await isCommittable($, state, f.path)) ? f.places : [])))
+  return found.flat()
+}
+
+/**
  * The gate of the `deny` mode: it reads each open file again, so a file the model fixed without a new
  * finding opens the gate too. While a file still builds SQL from strings, every commit, push and merge
  * stops, whatever files it holds: a command can stage a file after any read of the index the gate makes
- * (`git add a.ts && git commit`). There is no bypass.
+ * (`git add a.ts && git commit`). A file in no repository can be in no commit and stops none. There is no
+ * bypass.
  */
 async function gate($: EngineInterface, state: State, command: string): Promise<string | undefined> {
   if (state.open.size === 0 || !isGuarded(command)) return undefined
   await readSettings($, state)
   if (!state.enabled || state.mode !== 'deny') return undefined
   await closeResolved($, state)
-  if (!state.enabled || state.open.size === 0) return undefined
-  return denyText([...state.open.values()].flatMap(f => f.places))
+  const places = await heldPlaces($, state)
+  return state.enabled && places.length > 0 ? denyText(places) : undefined
 }
 
 /**

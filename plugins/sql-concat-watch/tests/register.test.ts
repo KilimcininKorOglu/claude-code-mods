@@ -682,6 +682,27 @@ describe('sql-concat-watch', () => {
     expect((await $.command.run(run(''))).text).toBe('on · mode note · 1 file(s) still build SQL from strings')
   })
 
+  // Rule 5: a finding belongs to its repository, and a scratch file outside every repository is in no commit.
+  test('a file in no git repository stops no commit, until git cannot say so', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.file = `${QUERY}\n`
+    await $.tool.call({ tool: 'Edit', file_path: '/private/tmp/try/q.ts', old_string: 'const q = ""', new_string: QUERY } as never)
+    await $.command.run(run('mode deny'))
+    const commit = () => $.tool.call({ tool: 'Bash', command: 'git commit -m x' } as never)
+    expect((await commit()).result).toBe('ok')
+    // A file of a repository beside it still stops the commit, and is named alone.
+    await edit($, 'src/users.ts', 'const q = ""', QUERY)
+    expect((await commit()).deny).toContain('stopped: 1 place(s) build SQL from strings: src/users.ts:1.')
+    // git refuses a repository another user owns, which is a repository all the same.
+    w.git = () => gitSays(128, '', "fatal: detected dubious ownership in repository at '/private/tmp/try'")
+    expect((await commit()).deny).toContain('stopped: 2 place(s)')
+    w.git = () => { throw new Error('git did not finish in time') }
+    expect((await commit()).deny).toContain('stopped: 2 place(s)')
+    await commit()
+    expect(w.logs.filter(l => l.startsWith('git did not say'))).toHaveLength(2)
+  })
+
   test('a setting another window stored applies here at the next hook that acts on it', async ($, on) => {
     const w = world(on)
     await started($)
