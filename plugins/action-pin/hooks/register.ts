@@ -171,8 +171,11 @@ async function closeResolved($: EngineInterface, state: State): Promise<Left[]> 
     const seen = await stillMoving($, path, refs)
     // A mod turned off during the reads closes nothing and writes no closing line.
     if (!state.enabled) return [...state.open].map(([p, r]) => ({ path: p, refs: [...r] }))
-    if (seen === undefined || seen.refs.length > 0) {
-      left.push({ path, refs: [...(seen?.refs ?? refs)] })
+    // A subagent's edit runs beside the reads: a finding it closed is said already, one it wrote stands whole.
+    const now = state.open.get(path)
+    if (now === undefined) continue
+    if (now !== refs || seen === undefined || seen.refs.length > 0) {
+      left.push({ path, refs: [...(now === refs ? seen?.refs ?? refs : now)] })
       continue
     }
     state.open.delete(path)

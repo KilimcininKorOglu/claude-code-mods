@@ -67,6 +67,8 @@ type World = {
   reached?: () => void
   /** The time limit of every request to api.github.com; the engine's own is 30 s when a request names none. */
   limits: (number | undefined)[]
+  /** What happens between a file read and its answer. */
+  duringRead?: () => Promise<unknown>
 }
 
 /** macOS reaches /tmp through a link to /private/tmp. */
@@ -168,7 +170,11 @@ function world(on: On): World {
   })
   on('fs.exists', (_, e) => existsAnswer(w, e.path))
   on('fs.stat', (_, e) => statAnswer(w, e.path, e.resolve === true))
-  on('fs.read', (_, e) => readAnswer(w, e.path))
+  on('fs.read', async (_, e) => {
+    const answer = readAnswer(w, e.path)
+    await w.duringRead?.()
+    return answer
+  })
   on('tool.call', { tool: 'Bash' }, () => bashTool(w))
   on('tool.call', { tool: 'Edit' }, (_, e) => editTool(w, e as never))
   on('tool.call', { tool: 'Write' }, (_, e) => editTool(w, e as never))
@@ -414,6 +420,35 @@ describe('action-pin', () => {
     await edit($, WORKFLOW, '', '  - uses: actions/checkout@v4')
     expect(bar.sections).toEqual([])
     expect(w.logs).toEqual([`${WORKFLOW} uses actions by a moving ref: actions/checkout@v4 → ${SHA}`])
+  })
+
+  // A subagent edits while the main loop works: a gate that read the workflow before that edit knows less.
+  test('a ref another edit reports while the gate reads the workflow stops the command', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await edit($, WORKFLOW, '', '  - uses: actions/checkout@v4')
+    await $.command.run(run('mode deny'))
+    w.files.set(`${ROOT}/${WORKFLOW}`, `  - uses: actions/checkout@${SHA} # v4\n`)
+    w.duringRead = async () => {
+      w.duringRead = undefined
+      await edit($, WORKFLOW, '', '  - uses: actions/cache@v4')
+    }
+    expect((await $.tool.call({ tool: 'Bash', command: 'git push' } as never)).deny).toContain('actions/cache@v4')
+    expect(w.logs.filter(line => line.includes('is pinned to a commit now'))).toEqual([])
+    expect((await $.command.run(run(''))).text).toContain('1 workflow(s) still use a moving ref')
+  })
+
+  test('two checks that run at once say a pinned workflow once', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await edit($, WORKFLOW, '', '  - uses: actions/checkout@v4')
+    w.files.set(`${ROOT}/${WORKFLOW}`, `  - uses: actions/checkout@${SHA} # v4\n`)
+    w.duringRead = async () => {
+      w.duringRead = undefined
+      await edit($, 'src/other.ts', '', 'const z = 1')
+    }
+    await edit($, 'src/clean.ts', '', 'const y = 1')
+    expect(w.logs.filter(line => line.includes('is pinned to a commit now'))).toHaveLength(1)
   })
 
   test('no note for a pinned, local or container use, another file, or when off', async ($, on) => {
