@@ -121,7 +121,7 @@ describe('subagent-ledger', () => {
     expect(split).toEqual({ input: 1000, output: 500, cacheRead: 8000, cacheWrite: 500 })
     expect(totalOf(split)).toBe(10_000)
     expect(fmtTok(81_000)).toBe('81k')
-    expect(fmtTok(1_500_000)).toBe('1.5M')
+    expect([fmtTok(1_500_000), fmtTok(999_600), fmtTok(999_400)]).toEqual(['1.5M', '1.0M', '999k'])
     expect(fmtDuration(42_000)).toBe('42s')
     expect(fmtDuration(130_000)).toBe('2m 10s')
     const parser: Run = { type: 'Explore', description: 'find the parser', model: 'claude-haiku-4-5-20251001', turns: 3, ms: 42_000, tokens: 81_000, split: { input: 2000, output: 1000, cacheRead: 70_000, cacheWrite: 8000 }, status: 'done' }

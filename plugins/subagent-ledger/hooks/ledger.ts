@@ -72,7 +72,8 @@ export function splitText(tokens: number, split: Split): string {
 }
 
 export function fmtTok(n: number): string {
-  if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`
+  // From 999,500 on, the thousands round to 1000k.
+  if (n >= 999_500) return `${(n / 1e6).toFixed(1)}M`
   return n >= 1000 ? `${Math.round(n / 1000)}k` : String(n)
 }
 
