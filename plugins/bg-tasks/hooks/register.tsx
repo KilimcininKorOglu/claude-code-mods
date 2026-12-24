@@ -1,7 +1,7 @@
 import type {} from '../types/sidebar'
 import type { Task, Who } from '../types/index.d'
 import type { BuiltinToolResults, EngineInterface, Register, ToolCallResult } from 'claude-code'
-import { bareError, byAge, doneLine, doneTitle, endedTasks, endingWith, hasAgentTask, isGone, labelOf, listText, logKey, logLine, namesItsCall, paneRowText, sectionKey, sidebarLines } from './tasks'
+import { bareError, byAge, doneLine, doneTitle, endedTasks, endingWith, hasAgentTask, isGone, labelOf, listText, logKey, logLine, namesItsCall, paneRowText, sectionKey, sidebarLines, type Line } from './tasks'
 
 type Elements = ReturnType<EngineInterface['ui']['resolve']>
 
@@ -85,13 +85,29 @@ function errorText(err: unknown): string {
   return bareError(err instanceof Error ? err.message : String(err))
 }
 
+/** One line as an entry in the sidebar's stream, or as a transcript line while the sidebar does not take it. */
+async function toStream($: EngineInterface, key: string, title: string, line: Line): Promise<void> {
+  try {
+    if (await $.sidebar.set({ consumer: 'bg-tasks', key, title, lines: [line], until: 'stream' })) return
+  } catch {
+    // The sidebar mod is not installed; the transcript takes the line.
+  }
+  $.ui.log(line.text)
+}
+
+/** Tells the person that a step of the mod failed, in yellow. */
+async function sayFailed($: EngineInterface, text: string): Promise<void> {
+  await toStream($, 'failed', 'a step failed', { text, kind: 'warn' })
+}
+
 /**
- * Logs a step's line once until that step writes a different one, so a failure at every call writes one
+ * Writes a step's line once until that step writes a different one, so a failure at every call writes one
  * line per step, also while two steps fail in turn.
  */
-function logOnce($: EngineInterface, state: State, step: string, text: string): void {
-  if (text !== state.lastErrors.get(step)) $.ui.log(text)
+async function logOnce($: EngineInterface, state: State, step: string, text: string): Promise<void> {
+  if (text === state.lastErrors.get(step)) return
   state.lastErrors.set(step, text)
+  await sayFailed($, text)
 }
 
 /** A hook failure's text; one that ran out of its time carries no message. */
@@ -107,11 +123,11 @@ function failureText(error: { message?: string }): string {
  */
 async function goOn<R>($: EngineInterface, state: State, step: string, failure: { error: { message?: string }; called: boolean }, replay: () => Promise<R>): Promise<R> {
   if (!failure.called) {
-    logOnce($, state, step, `the ${step} step failed, ${failureText(failure.error)}`)
+    await logOnce($, state, step, `the ${step} step failed, ${failureText(failure.error)}`)
     return replay()
   }
   const r = await replay()
-  logOnce($, state, step, `the ${step} step failed, ${failureText(failure.error)}`)
+  await logOnce($, state, step, `the ${step} step failed, ${failureText(failure.error)}`)
   return r
 }
 
@@ -130,20 +146,6 @@ async function toSidebar($: EngineInterface, tasks: Task[], now: number): Promis
   } catch {
     return false
   }
-}
-
-/**
- * A task that ended by itself, as an entry in the sidebar's stream named and coloured by its status, or as
- * a transcript line while the sidebar does not take it.
- */
-async function toFinished($: EngineInterface, task: Task, status: string, now: number): Promise<void> {
-  const line = doneLine(task, status, now)
-  try {
-    if (await $.sidebar.set({ consumer: 'bg-tasks', key: sectionKey(task.id), title: doneTitle(status), lines: [line], until: 'stream' })) return
-  } catch {
-    // The sidebar mod is not installed; the transcript takes the line.
-  }
-  $.ui.log(line.text)
 }
 
 async function offSidebar($: EngineInterface): Promise<void> {
@@ -205,7 +207,7 @@ async function tick($: EngineInterface, state: State): Promise<void> {
     await syncSettings($, state)
     await draw($, state)
   } catch (err) {
-    logOnce($, state, 'redraw', `the redraw step failed, ${errorText(err)}`)
+    await logOnce($, state, 'redraw', `the redraw step failed, ${errorText(err)}`)
   }
 }
 
@@ -241,7 +243,7 @@ async function pressStop($: EngineInterface, state: State, task: Task): Promise<
   try {
     await stopTask($, state, task)
   } catch (err) {
-    $.ui.log(redrawFailed(state.message ?? task.label, err))
+    await sayFailed($, redrawFailed(state.message ?? task.label, err))
   }
 }
 
@@ -269,7 +271,7 @@ async function closeTasks($: EngineInterface, state: State, ended: { task: Task;
   await readSettings($, state)
   if (state.enabled) {
     const now = await $.clock.now()
-    for (const { task, status } of ended) await toFinished($, task, status, now)
+    for (const { task, status } of ended) await toStream($, sectionKey(task.id), doneTitle(status), doneLine(task, status, now))
   }
   await changed($, state)
 }
@@ -283,7 +285,7 @@ async function afterAgentTurn($: EngineInterface, state: State, agentId: string)
   if (!hasAgentTask(state.tasks.values(), agentId)) return
   const messages = await $.session.messages({ agentId })
   // Each agent is its own step, so two agents whose turns alternate do not write their lines again.
-  if ('deny' in messages) logOnce($, state, `subagent messages ${agentId}`, `the messages of a subagent were not read, so a task that ended there stays listed: ${messages.deny}`)
+  if ('deny' in messages) await logOnce($, state, `subagent messages ${agentId}`, `the messages of a subagent were not read, so a task that ended there stays listed: ${messages.deny}`)
   else await closeEnded($, state, messages.filter(m => m.role === 'user').map(m => m.text), true)
   await closeTasks($, state, endingWith(state.tasks.values(), agentId).map(task => ({ task, status: 'killed' })))
 }

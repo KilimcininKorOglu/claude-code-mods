@@ -884,7 +884,8 @@ describe('bg-tasks', () => {
     w.messagesDeny = 'agent a1 runs in another process'
     await $.turn.complete({ ...TURN, agentId: 'a1' } as never)
     await $.turn.complete({ ...TURN, agentId: 'a1' } as never)
-    expect(w.logs).toEqual(['the messages of a subagent were not read, so a task that ended there stays listed: agent a1 runs in another process'])
+    expect(w.logs).toEqual([])
+    expect(bar.sections.filter(s => s.title === 'a step failed').map(s => s.lines)).toEqual([[{ text: 'the messages of a subagent were not read, so a task that ended there stays listed: agent a1 runs in another process', kind: 'warn' }]])
     expect((await $.command.run(run('list'))).text).toBe('on\nb1     <1m  model  sleep 15')
     expect(bar.sections.filter(s => s.title.startsWith('task ')).map(s => s.lines[0]?.text)).toEqual(['sleep 120 · killed after <1m'])
   })
@@ -935,6 +936,26 @@ describe('bg-tasks', () => {
     expect(w.logs).toEqual([
       'the new task step failed, no implementation for clock.now',
       'the redraw step failed, no implementation for clock.now',
+    ])
+  })
+
+  // AGENTS.md rule 2: a line goes to the sidebar while it takes one, and to the transcript only when it does not.
+  withSidebar('a failed step and a failed redraw after a press are yellow entries of an open sidebar, with no transcript line', async ($, on) => {
+    const w = world(on)
+    const bar: Bar = { open: true, sections: [], clears: 0 }
+    seatSidebar(on, bar)
+    await started($)
+    await background($, 'sleep 600')
+    await $.command.run(run(''))
+    const ui = await pane($)
+    w.clockFails = true
+    await w.clock.advance(30_000)
+    await ui.press({ key: 'stop:b1' })
+    await w.clock.settle()
+    expect(w.logs).toEqual([])
+    expect(bar.sections.filter(s => s.title === 'a step failed').map(s => s.lines)).toEqual([
+      [{ text: 'the redraw step failed, no implementation for clock.now', kind: 'warn' }],
+      [{ text: 'stopped: sleep 600; the redraw step failed, no implementation for clock.now', kind: 'warn' }],
     ])
   })
 
