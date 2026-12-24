@@ -22,7 +22,7 @@ export const MIN_IMPORTANCE = 0.5
 export const TURN_MIN_RELEVANCE = 0.62
 
 /** An anchor's own value as a query would spell it; too short a value matches by accident. */
-function exactAnchorValue(anchor: Anchor): string | undefined {
+export function exactAnchorValue(anchor: Anchor): string | undefined {
   const value = anchor.symbol ?? anchor.command ?? anchor.path ?? anchor.role
   if (!value) return undefined
   const normalized = value.normalize('NFKC').toLowerCase().replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '')

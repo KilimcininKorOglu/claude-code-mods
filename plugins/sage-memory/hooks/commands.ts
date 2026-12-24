@@ -6,6 +6,7 @@
 import type { Settled } from './rule'
 import {
   CONTEXT_POLICIES,
+  MAX_HISTORY,
   MODEL_KINDS,
   PERSISTENCES,
   SCOPES,
@@ -19,11 +20,13 @@ import {
   type HygieneReport,
   type Kind,
   type Memory,
+  type MemoryHistory,
   type Persistence,
   type RememberInput,
   type Scope,
   type Status,
   type StoreStats,
+  type Unreachable,
   type UpdatePatch,
   type VerifyReport,
 } from './shared/model'
@@ -298,6 +301,34 @@ export function memoryAuditText(id: string, entries: readonly AuditEntry[]): str
   return entries.map(e => `${e.at} ${e.action}${e.detail === undefined ? '' : ` ${JSON.stringify(e.detail)}`}`).join('\n')
 }
 
+/** The side of a history that reached the daemon's limit, said so instead of looking complete. */
+function cappedLine(versions: readonly Memory[], what: string): string[] {
+  return versions.length < MAX_HISTORY ? [] : [`only ${MAX_HISTORY} ${what} versions are listed`]
+}
+
+/** The versions of a memory, oldest first, the asked one marked, and what the list cannot show. */
+export function historyText({ memory, older, newer }: MemoryHistory): string {
+  const line = (m: Memory): string => `${m === memory ? '>' : ' '} ${m.createdAt} [${m.status}] ${m.id} ${cutAt(m.text.replace(/\s+/g, ' '), 160)}`
+  const isCutOff = (newer.at(-1) ?? memory).status === 'superseded'
+  return [
+    ...[...older, memory, ...newer].map(line),
+    ...cappedLine(older, 'older'),
+    ...cappedLine(newer, 'newer'),
+    ...(isCutOff ? ['the memory that replaced the last one was deleted or moved to the other store'] : []),
+    'a text rewritten in place keeps no older version',
+  ].join('\n')
+}
+
+/** The memories no reminder can bring, each with its reason, and what to do about them. */
+export function unreachableText(items: readonly Unreachable[]): string {
+  if (items.length === 0) return 'every memory can reach the model'
+  return [
+    `no reminder can bring ${items.length} ${items.length === 1 ? 'memory' : 'memories'}:`,
+    ...items.flatMap(({ memory, reason }) => [memoryLine(memory), `  ${reason}`]),
+    'raise one with /sage-memory update <id> --importance 0.6, bind it with --anchor <path>, or remove it with /sage-memory delete <id>',
+  ].join('\n')
+}
+
 function statsLine(name: string, s: StoreStats): string {
   const statuses = Object.entries(s.byStatus)
     .filter(([, n]) => n > 0)
@@ -321,7 +352,7 @@ export function verifyText(report: VerifyReport): string {
 }
 
 export function hygieneText(report: HygieneReport): string {
-  const counts = `${report.checked} checked, ${report.staled} staled, ${report.reactivated} reactivated, ${report.merged} merged, ${report.embedded} embedded, ${report.contradictions} contradiction(s), ${report.reviewsOpened} review(s) opened, ${report.sessionDeleted} session memory(ies) deleted, ${report.expiredDeleted} expired state(s) deleted, ${report.reviewsClosed} review(s) of deleted memories closed, ${report.purged} purged`
+  const counts = `${report.checked} checked, ${report.staled} staled, ${report.reactivated} reactivated, ${report.merged} merged, ${report.embedded} embedded, ${report.contradictions} contradiction(s), ${report.reviewsOpened} review(s) opened, ${report.sessionDeleted} session memory(ies) deleted, ${report.expiredDeleted} expired state(s) deleted, ${report.reviewsClosed} review(s) of deleted or replaced memories closed, ${report.purged} purged`
   return [`${report.store}: ${counts}`, ...report.notes.map(note => `  ${note}`)].join('\n')
 }
 

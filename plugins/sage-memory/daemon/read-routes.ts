@@ -1,18 +1,22 @@
-import { STATUSES, type ClosePair, type FileMemories, type GatheredPage, type GraphEdge, type Memory, type Scope, type SearchHit, type Status } from '../hooks/shared/model.ts'
+import { STATUSES, type ClosePair, type FileMemories, type GatheredPage, type GraphEdge, type Memory, type MemoryHistory, type Scope, type SearchHit, type Status } from '../hooks/shared/model.ts'
 import { closePairs } from './close-pairs.ts'
 import type { Embeddings } from './embeddings.ts'
 import { refused } from './errors.ts'
 import { fileMatches, groupFileMatches, withLastHeld } from './for-file.ts'
+import { historyIn } from './history.ts'
 import { searchHybrid } from './hybrid.ts'
 import { listPage, storeStats, type ListOptions } from './listing.ts'
+import type { Op } from './op.ts'
 import { opFor, placesOf, type Places } from './places.ts'
 import { findRelated, graphFor } from './related.ts'
 import { MEANING_FLOOR_COSINE } from './relevance.ts'
 import { flag, flagOr, optionalCount, optionalKind, optionalScope, optionalString, optionalText, requiredString, statusList, stringList, type Body } from './request.ts'
 import { memoriesForPaths, relativePaths } from './retrieve.ts'
+import { openReviews } from './reviews.ts'
 import type { Route, Routes } from './routes.ts'
 import { EVERY_POLICY, interleave, type Visibility } from './search.ts'
 import type { Store, Stores } from './stores.ts'
+import { unreachableIn } from './unreachable.ts'
 
 /**
  * The routes that read: search, the memories about a path or a file, the graph, listings and
@@ -146,6 +150,23 @@ function gather(stores: Stores, body: Body): GatheredPage {
   return { ...page, relations: pageRelations(places, scanned), relationsScanned: scanned.length }
 }
 
+/** The history of a memory, from whichever store a session sees holds it; null when none does. */
+function history(stores: Stores, body: Body): MemoryHistory | null {
+  const places = placesOf(stores, body)
+  const id = requiredString(body, 'id')
+  for (const store of [places.project, places.global, ...places.nested()]) {
+    const found = historyIn(store.db, id)
+    if (found !== null) return found
+  }
+  return null
+}
+
+/** The operations on the project's store and the global one, the project's first. */
+function bothOps(stores: Stores, body: Body): Op[] {
+  const places = placesOf(stores, body)
+  return [places.project, places.global].map(store => opFor(places, store))
+}
+
 export function readRoutes(stores: Stores, embeddings: Embeddings): Routes {
   const post = (handle: (body: Body) => unknown): Route => ({ method: 'POST', auth: true, handle: ({ body }) => handle(body) })
   return {
@@ -162,9 +183,12 @@ export function readRoutes(stores: Stores, embeddings: Embeddings): Routes {
       return listPage(storesFor(places, options.scope).map(store => store.db), options)
     }),
     '/memory/gather': post(body => gather(stores, body)),
+    '/memory/history': post(body => history(stores, body)),
+    '/memory/unreachable': post(body => bothOps(stores, body).flatMap(unreachableIn)),
+    '/candidates/reviews': post(body => openReviews(bothOps(stores, body))),
     '/memory/stats': post(body => {
       const places = placesOf(stores, body)
-      return { project: storeStats(places.project.db), global: storeStats(places.global.db), skipped: stores.skipped() }
+      return { project: storeStats(places.project.db), global: storeStats(places.global.db), skipped: stores.skipped(), reviews: openReviews(bothOps(stores, body)).length }
     }),
   }
 }

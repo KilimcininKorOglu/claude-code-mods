@@ -36,8 +36,10 @@
  *    refuses the anchor and would answer the check before a call with every rule of the tool.
  * 17: `/remind/command` ranks the memories of the files and commands a Bash call names; an older
  *    daemon has no such route.
+ * 18: `/memory/history`, `/memory/unreachable` and `/candidates/reviews`, and `/memory/stats` counts the
+ *    open reviews in `reviews`; an older daemon has no such routes and no such field.
  */
-export const PROTOCOL = 17
+export const PROTOCOL = 18
 
 /** What `GET /hello` answers without a token: enough to tell that a daemon runs, and which build. */
 export type Hello = {

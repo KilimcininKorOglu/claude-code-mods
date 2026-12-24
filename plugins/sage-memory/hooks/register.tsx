@@ -102,6 +102,7 @@ import {
   fileText,
   flagsOf,
   graphText,
+  historyText,
   hygieneText,
   importFlagsOf,
   importInput,
@@ -115,6 +116,7 @@ import {
   refusedLine,
   rememberInputOf,
   statsText,
+  unreachableText,
   verifyText,
   wordsOf,
 } from './commands'
@@ -162,12 +164,13 @@ import {
 } from './triage'
 import { addedBy, callOf, keptStaleText, resultText, editLine, OFF_TEXT, toolName, TOOLS, type Input } from './tools'
 import { notesOf, problemOf, SHORTEN_MS, SHORTEN_SYSTEM, SHORTEN_TOKENS, shortenPrompt } from './shorten'
+import { choiceOf, questionOf, reviewedText, reviewLines, waitingText, type Choice } from './review'
 import { REDATE_MS, REDATE_SYSTEM, REDATE_TOKENS, redatedOf, redatePrompt } from './redate'
 import { holdsDay, writeDays } from './shared/days'
 import { attributionsOf } from './shared/attribution'
 import { namesOf } from './shared/names'
 import { missingAnchors, RULE_SYSTEM, RULE_TOKENS, rulePrompt, ruleVerdictOf, settledLine, settledText, writtenText, type RuleVerdict, type Settled, type Writer } from './rule'
-import { MAX_NOTE_CHARS, type AuditEntry, type Candidate, type ClosePair, type FileMemories, type GraphEdge, type HygieneRun, type Memory, type MemoryPage, type StoreStats, type Ranked, type Ranking, type Rejection, type RememberInput, type RememberResult, type RemapReport, type SimilarMemory, type SubagentRanking, type TriggerEvent, type VerifyReport } from './shared/model'
+import { MAX_NOTE_CHARS, type AuditEntry, type Candidate, type ClosePair, type FileMemories, type GraphEdge, type HygieneRun, type Memory, type MemoryHistory, type MemoryPage, type OpenReview, type StoreStats, type Ranked, type Ranking, type Rejection, type RememberInput, type RememberResult, type RemapReport, type Resolution, type SimilarMemory, type SubagentRanking, type TriggerEvent, type Unreachable, type VerifyReport } from './shared/model'
 import { layoutOf, MAX_SOCKET_BYTES, utf8Bytes, type Layout } from './shared/layout'
 import type { EmbedStatus, ProjectRef, SetupJob, Status } from './shared/protocol'
 
@@ -176,10 +179,10 @@ const SECTION = { consumer: 'sage-memory', key: 'state' }
 const USAGE = [
   'expects one of:',
   '  (nothing) the state · on · off · setup',
-  '  show <id> · search <query> · file <path> · graph <id|query> · audit [n|id] · stats',
+  '  show <id> · history <id> · search <query> · file <path> · graph <id|query> · audit [n|id] · stats · unreachable',
   '  remember [flags] [--] <text> · update <id> [flags] [text] · delete <id> · forget <query> · recover <id>',
   '  audience remember --role <type> <text> | clear <id> | transfer <from> <to>',
-  '  hygiene · verify [id] · candidates [list|accept|reject|resolve] · triage [apply] · compact [apply]',
+  '  review (asks you about each open review) · hygiene · verify [id] · candidates [list|accept|reject|resolve] · triage [apply] · compact [apply]',
   '  import <path> [--section <heading>] [--kind <kind>] [--scope project|global] [--policy <p>] [--tag <t>] [--importance <n>] [--confidence <n>]',
   '  webui (the browser memory manager)',
   '  model [name] · remind tools|prompt|subagent|guard [on|off] · consolidate|curate [on|off] · daily [on|off] · capture outcomes|errors [on|off]',
@@ -207,6 +210,10 @@ type State = {
   enabled: boolean
   /** How many of this mod's own TaskList reads are in flight: its own call passes its own tool hooks. */
   ownTaskReads: number
+  /** Whether a dialog of this mod's own review is open: its call passes the mod's own tool hooks too. */
+  asking: boolean
+  /** Whether the open reviews are being asked, so a second start does not ask them beside the first. */
+  reviewing: boolean
   project?: ProjectRef
   layout?: Layout
   token?: string
@@ -240,6 +247,8 @@ type State = {
   pending?: Since
   /** The active memories of the project's store and the global one at the last draw; unset until the daemon answered. */
   stored?: StoredCounts
+  /** How many reviews waited for the person at the last draw. */
+  openReviews: number
   /** The broken stores this session already told the person about, by the daemon's reason. */
   skippedSaid: Set<string>
   /** The last compact proposal, which `/sage-memory compact apply` writes. */
@@ -349,7 +358,10 @@ async function clearSection($: EngineInterface): Promise<void> {
   }
 }
 
-/** The sidebar section, or one transcript line when the daemon's state changed while the sidebar does not take it; nothing while off. */
+/**
+ * The sidebar section; while the sidebar does not take it, one transcript line when the daemon's
+ * state changed or reviews began or stopped waiting. Nothing while off.
+ */
 async function toPerson($: EngineInterface, state: State, lines: Line[]): Promise<void> {
   if (!state.enabled) {
     state.logged = 'off'
@@ -361,17 +373,20 @@ async function toPerson($: EngineInterface, state: State, lines: Line[]): Promis
   }
   // The new conversation's own timer writes this line: one written before it is drawn over.
   if (state.screensDue > 0) return
-  const key = stateKey(state.link)
+  const waiting = state.link.state === 'ready' && state.openReviews > 0
+  const key = `${stateKey(state.link)}${waiting ? ' reviews' : ''}`
   if (key === state.logged) return
   state.logged = key
-  $.ui.log(loggedState(state.link, state.project?.name ?? '', await $.clock.now()))
+  const line = loggedState(state.link, state.project?.name ?? '', await $.clock.now())
+  $.ui.log(waiting ? `${line} · ${waitingText(state.openReviews)}: /sage-memory review` : line)
 }
 
 /** The active memories of the project's store and the global one, read again at each draw; a failed read keeps the last counts. */
 async function readStored($: EngineInterface, state: State): Promise<void> {
   try {
-    const stats = await ask<{ project: StoreStats; global: StoreStats; skipped?: unknown }>($, state, '/memory/stats', {})
+    const stats = await ask<{ project: StoreStats; global: StoreStats; skipped?: unknown; reviews: number }>($, state, '/memory/stats', {})
     state.stored = { project: stats.project.byStatus.active, global: stats.global.byStatus.active }
+    state.openReviews = stats.reviews
     for (const line of skippedLines(stats.skipped).filter(line => !state.skippedSaid.has(line))) {
       state.skippedSaid.add(line)
       await toStream($, state, 'error', { text: `a memory store was left out, so its memories are not reminded: ${line}`, kind: 'error' })
@@ -387,7 +402,7 @@ async function show($: EngineInterface, state: State): Promise<void> {
   if (state.link.state !== 'ready') return toPerson($, state, first)
   await readStored($, state)
   const job = state.working === undefined ? [] : [workingLine(state.working)]
-  await toPerson($, state, [...first, ...(state.stored === undefined ? [] : [storedLine(state.stored)]), countsLine(state.counts), ...job])
+  await toPerson($, state, [...first, ...(state.stored === undefined ? [] : [storedLine(state.stored)]), countsLine(state.counts), ...reviewLines(state.openReviews), ...job])
 }
 
 /** Names the job under way after the turn in the section, or takes its line down with `undefined`. */
@@ -740,8 +755,16 @@ async function statsCommand($: EngineInterface, state: State): Promise<string> {
   return statsText(await ask<{ project: StoreStats; global: StoreStats }>($, state, '/memory/stats', {}))
 }
 
+async function historyCommand($: EngineInterface, state: State, id: string): Promise<string> {
+  if (id === '') return 'expects history <id>'
+  const history = await ask<MemoryHistory | null>($, state, '/memory/history', { id })
+  return history === null ? `no memory ${id}` : historyText(history)
+}
+
 async function readCommand($: EngineInterface, state: State, word: string, rest: string): Promise<string> {
   if (word === 'show') return showCommand($, state, rest)
+  if (word === 'history') return historyCommand($, state, rest)
+  if (word === 'unreachable') return unreachableText(await ask<Unreachable[]>($, state, '/memory/unreachable', {}))
   if (word === 'search') return searchCommand($, state, rest)
   if (word === 'file') return fileCommand($, state, rest)
   if (word === 'graph') return graphCommand($, state, rest)
@@ -877,6 +900,87 @@ async function candidateAction($: EngineInterface, state: State, action: string,
   return `resolved ${id}: ${resolution.decision}${resolution.applied ? '' : ' (the target was left as it is)'}`
 }
 
+/**
+ * Asks the person about each open review, on a timer: a question waits as long as the person takes,
+ * and a press of the section's button is cut after 10 s.
+ */
+async function reviewCommand($: EngineInterface, state: State): Promise<string> {
+  const open = await ask<OpenReview[]>($, state, '/candidates/reviews', {})
+  if (open.length === 0) return 'no review waits for a decision'
+  if (state.reviewing) return 'the reviews are being asked already'
+  state.reviewing = true
+  $.clock.after(0, () => void reviewJob($, state))
+  return `asking about ${open.length} review(s), one at a time; Ask later leaves one open`
+}
+
+/**
+ * Asks the reviews in turn until the last one or until the person closes a question, then says what
+ * was decided. The list is read again before each question: an answer can delete the memory of a
+ * later review, and another window can decide one meanwhile.
+ */
+async function reviewJob($: EngineInterface, state: State): Promise<void> {
+  const asked = new Set<string>()
+  let decided = 0
+  let stopped: string | undefined
+  try {
+    const read = () => ask<OpenReview[]>($, state, '/candidates/reviews', {})
+    const next = (reviews: readonly OpenReview[]) => reviews.find(({ candidate }) => !asked.has(candidate.id))
+    let open = await read()
+    for (let review = next(open); review !== undefined; review = next(open)) {
+      asked.add(review.candidate.id)
+      const answer = await askReview($, state, review)
+      // Another window can turn the mod off while the question stands.
+      await follow($, state)
+      if (!state.enabled) return
+      if ('closed' in answer) {
+        stopped = answer.closed
+        break
+      }
+      const choice = choiceOf(review, answer.text)
+      if (choice !== undefined && (await decideReview($, state, review, choice))) decided += 1
+      open = await read()
+    }
+    toTranscript($, state, reviewedText(decided, open.length, stopped))
+    await show($, state)
+  } catch (err) {
+    await failureLine($, state, 'the review', err)
+  } finally {
+    state.reviewing = false
+  }
+}
+
+/** The person's answer to one review, or why there is none: a closed question and a run with nobody to ask both reject. */
+async function askReview($: EngineInterface, state: State, review: OpenReview): Promise<{ text: string } | { closed: string }> {
+  const { text, options } = questionOf(review)
+  state.asking = true
+  try {
+    return { text: await $.ui.ask(text, { options, header: 'Memory' }) }
+  } catch (err) {
+    // The engine words a dismissed question as a refused tool call, which means nothing to the person who closed it.
+    const reason = errorText(err)
+    return { closed: reason.includes('$.ui.ask: no answer') ? 'a question was closed without an answer' : reason }
+  } finally {
+    state.asking = false
+  }
+}
+
+/**
+ * Carries out one choice; answers false when another window decided the review first, which leaves
+ * every memory as that window did. The review closes before the other memory of a pair goes, so
+ * nothing is deleted on a decision that was not taken here.
+ */
+async function decideReview($: EngineInterface, state: State, review: OpenReview, choice: Choice): Promise<boolean> {
+  const { candidate, memory } = review
+  const resolution = await ask<Resolution>($, state, '/candidates/resolve', { id: candidate.id, decision: choice.decision, reason: choice.reason })
+  if (resolution.alreadyResolved === true) return false
+  // A review alone never deletes a permanent memory; the person's own choice does.
+  const own = choice.decision === 'delete' && !resolution.applied && memory.persistence === 'permanent' ? [memory] : []
+  for (const { id } of [...own, ...(choice.drop === undefined ? [] : [choice.drop])]) await ask($, state, '/memory/delete', { id, force: true, reason: `review ${candidate.id}: the person did not keep it` })
+  // A review staled the memory until someone decided; the person just did.
+  for (const { id } of choice.kept.filter(kept => kept.status === 'stale' && kept.staleReason === 'review')) await ask($, state, '/memory/update', { id, patch: { status: 'active' } })
+  return true
+}
+
 const IMPORT_USAGE = 'expects import <path> [--section <heading>] [--kind <kind>] [--scope project|global] [--policy auto|never] [--tag <tags>] [--importance <0-1>] [--confidence <0-1>]'
 
 /** Writes one imported bullet and counts what the daemon did with it. */
@@ -909,6 +1013,7 @@ async function importCommand($: EngineInterface, state: State, rest: string): Pr
 }
 
 async function upkeepCommand($: EngineInterface, state: State, word: string, rest: string): Promise<string> {
+  if (word === 'review') return reviewCommand($, state)
   if (word === 'hygiene') return hygieneCommand($, state)
   if (word === 'verify') return verifyCommand($, state, rest)
   if (word === 'candidates') return candidatesCommand($, state, rest)
@@ -954,9 +1059,9 @@ async function settingCommand($: EngineInterface, state: State, word: string, re
   return word === 'daily' ? dailyCommand($, state, rest) : captureCommand($, rest)
 }
 
-const READ_WORDS = new Set(['show', 'search', 'file', 'graph', 'audit', 'stats'])
+const READ_WORDS = new Set(['show', 'history', 'unreachable', 'search', 'file', 'graph', 'audit', 'stats'])
 const WRITE_WORDS = new Set(['remember', 'update', 'delete', 'forget', 'recover', 'audience'])
-const UPKEEP_WORDS = new Set(['hygiene', 'verify', 'candidates', 'triage', 'compact', 'import'])
+const UPKEEP_WORDS = new Set(['review', 'hygiene', 'verify', 'candidates', 'triage', 'compact', 'import'])
 const SETTING_WORDS = new Set(['model', 'remind', 'consolidate', 'curate', 'daily', 'capture'])
 
 /** The subcommands past on, off and setup: a setting answers while the daemon is down, the rest need it. */
@@ -1435,6 +1540,11 @@ const REMINDING_TOOLS = /^(Read|Grep|Glob|LSP|Edit|Write|NotebookEdit|MultiEdit|
 
 /** Every tool but this mod's own, whose result a tool trigger can ride on. */
 const TRIGGER_TOOLS = /^(?!mcp__sage-memory__).+$/
+
+/** Whether the call is this mod's own task read or review question: the model did not run it, so it fires no rule and takes no context opening. */
+function isOwnCall(state: State, tool: string): boolean {
+  return (tool === 'TaskList' && state.ownTaskReads > 0) || (tool === 'AskUserQuestion' && state.asking)
+}
 
 /** The tools that change a file, which the glob rules check runs before. */
 const GUARDED_TOOLS = /^(Edit|Write|NotebookEdit|MultiEdit)$/
@@ -2727,7 +2837,7 @@ async function takeBackPrompt($: EngineInterface, state: State, text: string, is
 }
 
 export const register: Register = on => {
-  const state: State = { enabled: true, ownTaskReads: 0, link: { state: 'off' }, polling: false, guidance: false, loops: new Map(), declared: false, turn: emptyEvidence(), worth: false, turnMid: false, asked: [], relevant: [], skippedSaid: new Set(), captured: new Map(), shortening: false, redating: false, counts: noCounts(), screensDue: 0, redrawing: false, logged: '' }
+  const state: State = { enabled: true, ownTaskReads: 0, asking: false, reviewing: false, openReviews: 0, link: { state: 'off' }, polling: false, guidance: false, loops: new Map(), declared: false, turn: emptyEvidence(), worth: false, turnMid: false, asked: [], relevant: [], skippedSaid: new Set(), captured: new Map(), shortening: false, redating: false, counts: noCounts(), screensDue: 0, redrawing: false, logged: '' }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
@@ -2836,8 +2946,7 @@ export const register: Register = on => {
 
   // Beneath the file reminder, so the rules a tool's result fires come with every tool, its failures too.
   on('tool.call', { tool: TRIGGER_TOOLS }, async ($, e, next) => {
-    // This mod's own task read is not a tool the model ran, so it fires no rule.
-    if (e.tool === 'TaskList' && state.ownTaskReads > 0) return next(e)
+    if (isOwnCall(state, e.tool)) return next(e)
     const r = await next(e)
     // A deny from beneath reads to the model as a failed call. This mod's own guard deny never gets
     // here: its hook is registered above this one and answers without calling next.

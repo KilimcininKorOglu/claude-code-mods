@@ -42,7 +42,8 @@ function chainHead(op: Op, memory: Memory): Memory | undefined {
   return 'head' in end ? end.head : undefined
 }
 
-const SUCCESSORS = `
+/** The live memories that name an id in `supersedes`. */
+export const SUCCESSORS = `
   SELECT id, data FROM memories
   WHERE status != 'deleted' AND EXISTS (SELECT 1 FROM json_each(COALESCE(json_extract(data, '$.supersedes'), '[]')) WHERE value = ?)`
 

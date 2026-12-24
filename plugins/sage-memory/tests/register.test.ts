@@ -106,9 +106,22 @@ type World = {
   paneClosed?: boolean
   /** The keys of the sections the mod cleared, in order. */
   cleared: string[]
+  /** The questions a dialog of the mod asked, in order. */
+  questions: { question: string; options: string[] }[]
+  /** What the person answers to the next dialogs, one each; without one left the person closes the dialog. */
+  answers: string[]
 }
 
-type Drawn = { text: string; kind?: string; parts?: { text: string; kind?: string }[] }
+type Drawn = { text: string; kind?: string; parts?: { text: string; kind?: string }[]; button?: { label: string; command: string; args?: string } }
+
+/** The person's answer to an AskUserQuestion dialog, or its dismissal. */
+function dialogAnswer(w: World, input: unknown): unknown {
+  const questions = (input as { questions: { question: string; options: { label: string }[] }[] }).questions
+  const question = questions[0]?.question ?? ''
+  w.questions.push({ question, options: (questions[0]?.options ?? []).map(option => option.label) })
+  const answer = w.answers.shift()
+  return answer === undefined ? { deny: 'The user closed the question.' } : { result: { questions, answers: { [question]: answer } } }
+}
 
 /** The world's answer while the daemon is lost in one of the three ways, or undefined to serve the route. */
 function lostAnswer(lost: World['lost']): { value: unknown } | undefined {
@@ -183,7 +196,7 @@ function gitAnswerIn(w: World, argv: readonly string[], dir: string) {
 }
 
 function world(on: On): World {
-  const w: World = { node: NODE_OK, routes: new Map<string, unknown>([['/status', { pid: 4242 }], ['/embed/status', OFF], ['/memory/close-pairs', []], ['/memory/long', []], ['/memory/dated', []], ['/memory/live', (body: Record<string, unknown>) => body.ids], ['/project/owner', (body: Record<string, unknown>) => body.project]]), argvs: [], fetches: [], lines: [], logs: [], store: new Map(), spawned: [], tasks: [], toolFails: false, toolText: 'ok', tools: [], asked: [], emptyReplies: 0, files: new Map(), panes: [], buttons: [], byKey: new Map(), cleared: [], clock: mock.clock(on, { now: Date.parse('2026-09-28T12:00:00Z') }) }
+  const w: World = { node: NODE_OK, routes: new Map<string, unknown>([['/status', { pid: 4242 }], ['/embed/status', OFF], ['/memory/close-pairs', []], ['/memory/long', []], ['/memory/dated', []], ['/memory/live', (body: Record<string, unknown>) => body.ids], ['/project/owner', (body: Record<string, unknown>) => body.project]]), argvs: [], fetches: [], lines: [], logs: [], store: new Map(), spawned: [], tasks: [], toolFails: false, toolText: 'ok', tools: [], asked: [], emptyReplies: 0, files: new Map(), panes: [], buttons: [], byKey: new Map(), cleared: [], questions: [], answers: [], clock: mock.clock(on, { now: Date.parse('2026-09-28T12:00:00Z') }) }
   on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
   on('store.set', (_, e) => {
     w.store.set(e.key, e.value)
@@ -261,6 +274,7 @@ function world(on: On): World {
   on('session.end', () => ({ sessionId: 'sess-1' }) as never)
   on('tool.call', (_, e) => {
     if (e.tool === 'TaskList') return { result: { tasks: w.tasks } } as never
+    if (e.tool === 'AskUserQuestion') return dialogAnswer(w, e) as never
     if ((e as { command?: string }).command === GATED) return { deny: GATE_TEXT } as never
     return { result: w.toolText, isError: w.toolFails } as never
   })
@@ -405,7 +419,7 @@ describe('sage-memory', () => {
 
   withSidebar('a request that lands while the daemon is closing relinks and asks again, with no error line', async ($, on) => {
     const w = world(on)
-    w.routes.set('/memory/stats', { project: { total: 2, byStatus: { active: 2 }, byKind: {}, edges: 0 }, global: { total: 0, byStatus: {}, byKind: {}, edges: 0 } })
+    w.routes.set('/memory/stats', { project: { total: 2, byStatus: { active: 2 }, byKind: {}, edges: 0 }, global: { total: 0, byStatus: {}, byKind: {}, edges: 0 }, reviews: 0 })
     await $.session.start(START)
     w.lost = 'closing'
     const stats = await $.command.run(run('stats'))
@@ -440,7 +454,7 @@ describe('sage-memory', () => {
   withSidebar("the section counts the active memories of the project's store and the global one, and a failed count read says so", async ($, on) => {
     const w = world(on)
     const stats = (active: number) => ({ total: active + 3, byStatus: { active, stale: 3 }, byKind: {}, edges: 0 })
-    w.routes.set('/memory/stats', { project: stats(2031), global: stats(12) })
+    w.routes.set('/memory/stats', { project: stats(2031), global: stats(12), reviews: 0 })
     await $.session.start(START)
     const section = 'daemon ready · my app / embeddings off · /sage-memory setup / this project: 2031 rules · global: 12 rules / this session: reminded 0 · added 0 · used 0 · global rules 0'
     expect(w.lines.at(-1)).toBe(section)
@@ -456,18 +470,18 @@ describe('sage-memory', () => {
     const stats = (active: number) => ({ total: active, byStatus: { active }, byKind: {}, edges: 0 })
     const broken = '/Users/u/.claude/sage-memory/old-0000aaaa/project.json does not describe the project store it sits in'
     const other = '/Users/u/.claude/sage-memory/gone-0000bbbb/project.json could not be read: Unexpected end of JSON input'
-    w.routes.set('/memory/stats', { project: stats(5), global: stats(1), skipped: [broken] })
+    w.routes.set('/memory/stats', { project: stats(5), global: stats(1), reviews: 0, skipped: [broken] })
     await $.session.start(START)
     const said = (line: string) => w.lines.filter(entry => entry === `a memory store was left out, so its memories are not reminded: ${line}`).length
     expect(said(broken)).toBe(1)
     expect(w.lines.at(-1)).toContain('this project: 5 rules · global: 1 rules')
     await w.clock.advance(60_000)
     expect(said(broken)).toBe(1)
-    w.routes.set('/memory/stats', { project: stats(5), global: stats(1), skipped: [broken, other, 7, null] })
+    w.routes.set('/memory/stats', { project: stats(5), global: stats(1), reviews: 0, skipped: [broken, other, 7, null] })
     await w.clock.advance(60_000)
     expect([said(broken), said(other)]).toEqual([1, 1])
     expect(w.lines.filter(entry => entry.startsWith('a memory store was left out')).length).toBe(2)
-    w.routes.set('/memory/stats', { project: stats(6), global: stats(1), skipped: 'not a list' })
+    w.routes.set('/memory/stats', { project: stats(6), global: stats(1), reviews: 0, skipped: 'not a list' })
     await w.clock.advance(60_000)
     expect(w.lines.at(-1)).toContain('this project: 6 rules · global: 1 rules')
     expect(w.lines.filter(entry => entry.startsWith('the store count was not read'))).toEqual([])
@@ -476,10 +490,10 @@ describe('sage-memory', () => {
   withSidebar('the section reads the counts again every 60 s, so a memory another session saved shows while this one is idle', async ($, on) => {
     const w = world(on)
     const stats = (active: number) => ({ total: active, byStatus: { active }, byKind: {}, edges: 0 })
-    w.routes.set('/memory/stats', { project: stats(5), global: stats(1) })
+    w.routes.set('/memory/stats', { project: stats(5), global: stats(1), reviews: 0 })
     await $.session.start(START)
     expect(w.lines.at(-1)).toContain('this project: 5 rules · global: 1 rules')
-    w.routes.set('/memory/stats', { project: stats(6), global: stats(2) })
+    w.routes.set('/memory/stats', { project: stats(6), global: stats(2), reviews: 0 })
     await w.clock.advance(59_000)
     expect(w.lines.at(-1)).toContain('this project: 5 rules · global: 1 rules')
     await w.clock.advance(1000)
@@ -625,7 +639,7 @@ describe('sage-memory', () => {
 
   withSidebar('a daemon that closed while idle, or was replaced, is launched again once and the request goes through', async ($, on) => {
     const w = world(on)
-    w.routes.set('/memory/stats', { project: { total: 2, byStatus: { active: 2 }, byKind: {}, edges: 0 }, global: { total: 0, byStatus: {}, byKind: {}, edges: 0 } })
+    w.routes.set('/memory/stats', { project: { total: 2, byStatus: { active: 2 }, byKind: {}, edges: 0 }, global: { total: 0, byStatus: {}, byKind: {}, edges: 0 }, reviews: 0 })
     w.routes.set('/audit', [])
     await $.session.start(START)
     const launches = () => w.argvs.filter(a => a.includes('--dir')).length
@@ -666,7 +680,7 @@ describe('sage-memory', () => {
 
   withSidebar('a request whose shared relaunch was cut launches the daemon itself and goes through', async ($, on) => {
     const w = world(on)
-    w.routes.set('/memory/stats', { project: { total: 2, byStatus: { active: 2 }, byKind: {}, edges: 0 }, global: { total: 0, byStatus: {}, byKind: {}, edges: 0 } })
+    w.routes.set('/memory/stats', { project: { total: 2, byStatus: { active: 2 }, byKind: {}, edges: 0 }, global: { total: 0, byStatus: {}, byKind: {}, edges: 0 }, reviews: 0 })
     await $.session.start(START)
     const launches = () => w.argvs.filter(a => a.includes('--dir')).length
     w.lost = 'socket'
@@ -2173,7 +2187,7 @@ describe('consolidator', () => {
   withSidebar('an answer cut inside its JSON leaves a red line, writes nothing and hands the turn to the next consolidation', async ($, on) => {
     const w = readyWorld(on)
     w.routes.set('/memory/remember', { memory: DAEMON, outcome: 'added' })
-    w.routes.set('/memory/stats', { project: { total: 1, byStatus: { active: 1 }, byKind: {}, edges: 0 }, global: { total: 0, byStatus: { active: 0 }, byKind: {}, edges: 0 } })
+    w.routes.set('/memory/stats', { project: { total: 1, byStatus: { active: 1 }, byKind: {}, edges: 0 }, global: { total: 0, byStatus: { active: 0 }, byKind: {}, edges: 0 }, reviews: 0 })
     // An answer cut at its token budget: the object never closes, but an inner one does.
     w.modelText = '{"candidates":[{"text":"The daemon closes","is":"keep","memory":{"text":"The daemon closes itself.","kind":"fact"}},{"text":"The idle'
     await $.session.start(START)
@@ -2195,7 +2209,7 @@ describe('consolidator', () => {
   withSidebar('an answer without any JSON object leaves a red line and writes nothing', async ($, on) => {
     const w = readyWorld(on)
     w.routes.set('/memory/remember', { memory: DAEMON, outcome: 'added' })
-    w.routes.set('/memory/stats', { project: { total: 1, byStatus: { active: 1 }, byKind: {}, edges: 0 }, global: { total: 0, byStatus: { active: 0 }, byKind: {}, edges: 0 } })
+    w.routes.set('/memory/stats', { project: { total: 1, byStatus: { active: 1 }, byKind: {}, edges: 0 }, global: { total: 0, byStatus: { active: 0 }, byKind: {}, edges: 0 }, reviews: 0 })
     w.modelText = 'Nothing in this turn is worth keeping.'
     await $.session.start(START)
     await $.prompt.submit(typed('what is the timeout?'))
@@ -2209,7 +2223,7 @@ describe('consolidator', () => {
   withSidebar('an answer cut inside its JSON is asked once more with twice the token budget, and the second answer is written', async ($, on) => {
     const w = readyWorld(on)
     w.routes.set('/memory/remember', { memory: DAEMON, outcome: 'added' })
-    w.routes.set('/memory/stats', { project: { total: 1, byStatus: { active: 1 }, byKind: {}, edges: 0 }, global: { total: 0, byStatus: { active: 0 }, byKind: {}, edges: 0 } })
+    w.routes.set('/memory/stats', { project: { total: 1, byStatus: { active: 1 }, byKind: {}, edges: 0 }, global: { total: 0, byStatus: { active: 0 }, byKind: {}, edges: 0 }, reviews: 0 })
     w.replies = ['{"candidates":[{"text":"The daemon closes","is":"keep","memory":{"text":"The daemon closes itself.","kind":"fact"}},{"text":"The idle']
     w.modelText = JSON.stringify({ candidates: [{ text: 'The daemon closes after five idle minutes', is: 'keep', memory: { text: 'The daemon closes itself five minutes after its last request.', kind: 'fact' } }] })
     await $.session.start(START)
@@ -2227,7 +2241,7 @@ describe('consolidator', () => {
     const w = readyWorld(on)
     w.routes.set('/memory/list', { memories: [], nextCursor: null, total: 0, statusCounts: {} })
     w.routes.set('/memory/remember', { memory: DAEMON, outcome: 'added' })
-    w.routes.set('/memory/stats', { project: { total: 1, byStatus: { active: 1 }, byKind: {}, edges: 0 }, global: { total: 0, byStatus: { active: 0 }, byKind: {}, edges: 0 } })
+    w.routes.set('/memory/stats', { project: { total: 1, byStatus: { active: 1 }, byKind: {}, edges: 0 }, global: { total: 0, byStatus: { active: 0 }, byKind: {}, edges: 0 }, reviews: 0 })
     w.modelText = JSON.stringify({ candidates: [{ text: 'The daemon closes after five idle minutes', is: 'keep', memory: { text: 'The daemon closes itself five minutes after its last request.', kind: 'fact', anchors: [{ type: 'file', path: 'daemon/server.ts' }] } }] })
     w.emptyReplies = 1
     await $.session.start(START)
@@ -2247,7 +2261,7 @@ describe('consolidator', () => {
   withSidebar('one api-error is retried once with the same request, and the retry writes what the call lost', async ($, on) => {
     const w = readyWorld(on)
     w.routes.set('/memory/remember', { memory: DAEMON, outcome: 'added' })
-    w.routes.set('/memory/stats', { project: { total: 1, byStatus: { active: 1 }, byKind: {}, edges: 0 }, global: { total: 0, byStatus: { active: 0 }, byKind: {}, edges: 0 } })
+    w.routes.set('/memory/stats', { project: { total: 1, byStatus: { active: 1 }, byKind: {}, edges: 0 }, global: { total: 0, byStatus: { active: 0 }, byKind: {}, edges: 0 }, reviews: 0 })
     w.modelText = JSON.stringify({ candidates: [{ text: 'The daemon closes after five idle minutes', is: 'keep', memory: { text: 'The daemon closes itself five minutes after its last request.', kind: 'fact', anchors: [{ type: 'file', path: 'daemon/server.ts' }] } }] })
     w.noAnswer = { reason: 'api-error', times: 1, status: 429, error: 'rate limited' }
     await $.session.start(START)
@@ -2264,7 +2278,7 @@ describe('consolidator', () => {
 
   withSidebar('one aborted call is retried once with a raised timeout', async ($, on) => {
     const w = readyWorld(on)
-    w.routes.set('/memory/stats', { project: { total: 1, byStatus: { active: 1 }, byKind: {}, edges: 0 }, global: { total: 0, byStatus: { active: 0 }, byKind: {}, edges: 0 } })
+    w.routes.set('/memory/stats', { project: { total: 1, byStatus: { active: 1 }, byKind: {}, edges: 0 }, global: { total: 0, byStatus: { active: 0 }, byKind: {}, edges: 0 }, reviews: 0 })
     w.modelText = JSON.stringify({ candidates: [] })
     w.noAnswer = { reason: 'aborted', times: 1 }
     await $.session.start(START)
@@ -2278,7 +2292,7 @@ describe('consolidator', () => {
 
   withSidebar('an api-error that survives the retry names the status in the red line', async ($, on) => {
     const w = readyWorld(on)
-    w.routes.set('/memory/stats', { project: { total: 1, byStatus: { active: 1 }, byKind: {}, edges: 0 }, global: { total: 0, byStatus: { active: 0 }, byKind: {}, edges: 0 } })
+    w.routes.set('/memory/stats', { project: { total: 1, byStatus: { active: 1 }, byKind: {}, edges: 0 }, global: { total: 0, byStatus: { active: 0 }, byKind: {}, edges: 0 }, reviews: 0 })
     w.noAnswer = { reason: 'api-error', times: 5, status: 429, error: 'rate limited' }
     await $.session.start(START)
     await $.prompt.submit(typed('what is the timeout?'))
@@ -2292,7 +2306,7 @@ describe('consolidator', () => {
   withSidebar('a turn whose daemon is not ready hands its material to the next turn', async ($, on) => {
     const w = readyWorld(on)
     w.routes.set('/memory/remember', { memory: DAEMON, outcome: 'added' })
-    w.routes.set('/memory/stats', { project: { total: 1, byStatus: { active: 1 }, byKind: {}, edges: 0 }, global: { total: 0, byStatus: { active: 0 }, byKind: {}, edges: 0 } })
+    w.routes.set('/memory/stats', { project: { total: 1, byStatus: { active: 1 }, byKind: {}, edges: 0 }, global: { total: 0, byStatus: { active: 0 }, byKind: {}, edges: 0 }, reviews: 0 })
     w.modelText = JSON.stringify({ candidates: [{ text: 'The daemon closes after five idle minutes', is: 'keep', memory: { text: 'The daemon closes itself five minutes after its last request.', kind: 'fact', anchors: [{ type: 'file', path: 'daemon/server.ts' }] } }] })
     // The launcher fails, so the first turn ends with no daemon and no consolidation.
     w.launchError = 'the port is taken'
@@ -2319,7 +2333,7 @@ describe('consolidator', () => {
   withSidebar('a long turn consolidates mid-turn, without waiting for its end', async ($, on) => {
     const w = readyWorld(on)
     w.routes.set('/memory/remember', { memory: DAEMON, outcome: 'added' })
-    w.routes.set('/memory/stats', { project: { total: 1, byStatus: { active: 1 }, byKind: {}, edges: 0 }, global: { total: 0, byStatus: { active: 0 }, byKind: {}, edges: 0 } })
+    w.routes.set('/memory/stats', { project: { total: 1, byStatus: { active: 1 }, byKind: {}, edges: 0 }, global: { total: 0, byStatus: { active: 0 }, byKind: {}, edges: 0 }, reviews: 0 })
     w.modelText = JSON.stringify({ candidates: [] })
     await $.session.start(START)
     await $.prompt.submit(typed('scan the project'))
@@ -2447,7 +2461,7 @@ function storedFrom(stored: readonly Memory[]): (body: Record<string, unknown>) 
 function curatorWorld(on: On): World {
   const w = readyWorld(on)
   const shown = [memory('m3', 'The daemon closes itself ten minutes after its last request.', { anchors: [{ type: 'file', path: 'daemon/server.ts' }] })]
-  w.routes.set('/memory/stats', { project: { total: 1, byStatus: { active: 1 }, byKind: {}, edges: 0 }, global: { total: 0, byStatus: {}, byKind: {}, edges: 0 } })
+  w.routes.set('/memory/stats', { project: { total: 1, byStatus: { active: 1 }, byKind: {}, edges: 0 }, global: { total: 0, byStatus: {}, byKind: {}, edges: 0 }, reviews: 0 })
   w.routes.set('/memory/for-path', shown)
   w.routes.set('/memory/get', storedFrom(shown))
   w.routes.set('/candidates/list', [])
@@ -2463,6 +2477,183 @@ async function curatorTurn($: Parameters<TestBody>[0], w: World): Promise<void> 
   await $.turn.complete(answered('The idle timeout is now five minutes in the daemon server.'))
   await settled(w)
 }
+
+describe('history, unreachable and review', () => {
+  const NEWER = memory('n1', 'The port is 9090.', { createdAt: '2026-09-20T00:00:00.000Z', status: 'stale', staleReason: 'review' })
+  const OLDER = memory('o1', 'The port is 8080.', { createdAt: '2026-09-10T00:00:00.000Z', status: 'stale', staleReason: 'review' })
+  const PAIR = { candidate: { id: 'c1', reviewReason: 'Possible contradiction with memory o1' }, memory: NEWER, other: OLDER }
+  const DOUBT = { candidate: { id: 'c2', reviewReason: 'confidence_low' }, memory: memory('d1', 'The cache may live in Redis.', { confidence: 0.4 }) }
+  const EMPTY = { total: 0, byStatus: { active: 0 }, byKind: {}, edges: 0 }
+  const contextOf = (r: object): string[] => ('context' in r ? [...((r.context as string[] | undefined) ?? [])] : [])
+
+  /** A world with these open reviews, whose person gives `answers` in order and then closes the dialog. */
+  function reviewWorld(on: On, reviews: unknown[], answers: string[]): World {
+    const w = readyWorld(on)
+    w.answers = [...answers]
+    w.routes.set('/candidates/reviews', reviews)
+    w.routes.set('/candidates/resolve', { decision: 'keep', applied: true })
+    w.routes.set('/memory/delete', { deleted: true })
+    w.routes.set('/memory/update', { memory: NEWER, superseded: [] })
+    w.routes.set('/memory/stats', { project: EMPTY, global: EMPTY, skipped: [], reviews: reviews.length })
+    return w
+  }
+
+  async function reviewed($: Engine, w: World): Promise<void> {
+    await $.session.start(START)
+    await $.command.run(run('review'))
+    await w.clock.settle()
+  }
+
+  /** What the review wrote: each writing route with the id and what it said about it. */
+  const writes = (w: World) =>
+    w.fetches
+      .filter(f => ['/candidates/resolve', '/memory/delete', '/memory/update'].includes(f.url))
+      .map(f => [f.url, f.body.id, f.body.decision ?? f.body.force ?? (f.body.patch as { status?: string }).status])
+
+  withSidebar('history lists the versions from the oldest to the newest with their dates, and marks the asked one', async ($, on) => {
+    const w = readyWorld(on)
+    const at = (id: string, day: string, status: Memory['status']) => memory(id, `Version ${id}`, { createdAt: `2026-09-${day}T00:00:00.000Z`, status })
+    const found = { memory: at('v2', '02', 'superseded'), older: [at('v1', '01', 'superseded')], newer: [at('v3', '03', 'active')] }
+    w.routes.set('/memory/history', (body: Record<string, unknown>) => (body.id === 'v2' ? found : null))
+    await $.session.start(START)
+    const lines = String((await $.command.run(run('history v2'))).text).split('\n')
+    const versions = lines.filter(line => line.includes('Version v'))
+    expect(versions.map(line => /Version (v\d)/.exec(line)?.[1])).toEqual(['v1', 'v2', 'v3'])
+    expect(versions.map(line => /2026-09-\d\d/.exec(line)?.[0])).toEqual(['2026-09-01', '2026-09-02', '2026-09-03'])
+    expect(versions.map(line => line.startsWith('>'))).toEqual([false, true, false])
+    expect((await $.command.run(run('history nope'))).text).toBe('no memory nope')
+    expect((await $.command.run(run('history'))).text).toBe('expects history <id>')
+  })
+
+  withSidebar('unreachable names each memory with its reason, and says so when there is none', async ($, on) => {
+    const w = readyWorld(on)
+    w.routes.set('/memory/unreachable', [{ memory: PNPM, reason: 'importance 0.4 is below 0.5' }])
+    await $.session.start(START)
+    const text = String((await $.command.run(run('unreachable'))).text)
+    expect(text).toContain('m1')
+    expect(text).toContain('importance 0.4 is below 0.5')
+    w.routes.set('/memory/unreachable', [])
+    expect((await $.command.run(run('unreachable'))).text).toBe('every memory can reach the model')
+  })
+
+  withSidebar('the section shows the waiting reviews with a button that asks them, and no such line without one', async ($, on) => {
+    const w = reviewWorld(on, [PAIR, DOUBT], [])
+    await $.session.start(START)
+    const buttons = () => (w.byKey.get('state') ?? []).filter(line => line.button !== undefined)
+    expect(buttons().at(-1)).toMatchObject({ text: '2 reviews wait for your decision', button: { command: 'sage-memory', args: 'review' } })
+    const drawn = buttons().length
+    w.routes.set('/memory/stats', { project: EMPTY, global: EMPTY, skipped: [], reviews: 0 })
+    await w.clock.advance(60_000)
+    expect(buttons()).toHaveLength(drawn)
+  })
+
+  withSidebar('a contradiction shows both texts, and keeping the first closes the review, deletes the second and wakes the first', async ($, on) => {
+    const w = reviewWorld(on, [PAIR], ['Keep the first'])
+    await reviewed($, w)
+    expect(w.questions).toHaveLength(1)
+    expect(w.questions[0]?.question).toContain('The port is 9090.')
+    expect(w.questions[0]?.question).toContain('The port is 8080.')
+    expect(w.questions[0]?.options).toEqual(['Keep the first', 'Keep the second', 'Keep both', 'Ask later'])
+    expect(writes(w)).toEqual([['/candidates/resolve', 'c1', 'keep'], ['/memory/delete', 'o1', true], ['/memory/update', 'n1', 'active']])
+  })
+
+  withSidebar('keeping the second deletes the first through its review, and keeping both deletes nothing', async ($, on) => {
+    const w = reviewWorld(on, [PAIR], ['Keep the second', 'Keep both'])
+    await reviewed($, w)
+    expect(writes(w)).toEqual([['/candidates/resolve', 'c1', 'delete'], ['/memory/update', 'o1', 'active']])
+    w.fetches.length = 0
+    await $.command.run(run('review'))
+    await w.clock.settle()
+    expect(writes(w)).toEqual([['/candidates/resolve', 'c1', 'keep'], ['/memory/update', 'n1', 'active'], ['/memory/update', 'o1', 'active']])
+  })
+
+  withSidebar('a permanent memory the person does not keep is deleted, although a review alone leaves it', async ($, on) => {
+    const w = reviewWorld(on, [{ ...DOUBT, memory: { ...DOUBT.memory, persistence: 'permanent' } }], ['Delete it'])
+    w.routes.set('/candidates/resolve', { decision: 'delete', applied: false })
+    await reviewed($, w)
+    expect(writes(w)).toEqual([['/candidates/resolve', 'c2', 'delete'], ['/memory/delete', 'd1', true]])
+  })
+
+  withSidebar('a review another window decided first deletes nothing here', async ($, on) => {
+    const w = reviewWorld(on, [PAIR], ['Keep the first'])
+    w.routes.set('/candidates/resolve', { decision: 'keep', applied: false, alreadyResolved: true })
+    w.routes.set('/candidates/reviews', () => (writes(w).length > 0 ? [] : [PAIR]))
+    await reviewed($, w)
+    expect(writes(w)).toEqual([['/candidates/resolve', 'c1', 'keep']])
+    expect(w.logs.filter(line => line.startsWith('reviews:'))).toEqual(['reviews: 0 decided, 0 still open'])
+  })
+
+  withSidebar('ask later and a typed text leave a review open, and a closed dialog ends the asking with nothing written', async ($, on) => {
+    const again = (review: { candidate: object }, id: string) => ({ ...review, candidate: { ...review.candidate, id } })
+    const w = reviewWorld(on, [PAIR, DOUBT, again(PAIR, 'c3'), again(DOUBT, 'c4')], ['Ask later', 'no idea'])
+    await reviewed($, w)
+    expect(w.questions).toHaveLength(3)
+    expect(writes(w)).toEqual([])
+    expect(w.logs.filter(line => line.startsWith('reviews:'))).toHaveLength(1)
+    // The next run asks again, so the closed dialog left no run behind.
+    await $.command.run(run('review'))
+    await w.clock.settle()
+    expect(w.questions).toHaveLength(4)
+  })
+
+  withSidebar('a mod turned off in another window while a question is open writes nothing', async ($, on) => {
+    const w = reviewWorld(on, [PAIR], [])
+    w.answers = { shift: () => { w.store.set('enabled', false); return 'Keep the first' } } as unknown as string[]
+    await reviewed($, w)
+    expect(w.questions).toHaveLength(1)
+    expect(writes(w)).toEqual([])
+    expect(w.logs.filter(line => line.startsWith('reviews:'))).toEqual([])
+  })
+
+  withSidebar('an answer that deletes the memory of a later review takes that review out of the questions', async ($, on) => {
+    const later = { candidate: { id: 'c3', reviewReason: 'confidence_low' }, memory: OLDER }
+    const w = reviewWorld(on, [PAIR, later], ['Keep the first', 'Delete it'])
+    w.routes.set('/candidates/reviews', () => (writes(w).some(([url]) => url === '/memory/delete') ? [] : [PAIR, later]))
+    await reviewed($, w)
+    expect(w.questions).toHaveLength(1)
+    expect(writes(w).map(([, id]) => id)).toEqual(['c1', 'o1', 'n1'])
+    expect(w.logs.filter(line => line.startsWith('reviews:'))).toEqual(['reviews: 1 decided, 0 still open'])
+  })
+
+  withSidebar('a contradiction whose other memory is gone asks about the one that is left, without naming the gone id', async ($, on) => {
+    const w = reviewWorld(on, [{ candidate: PAIR.candidate, memory: NEWER }], ['Keep it'])
+    await reviewed($, w)
+    expect(w.questions[0]?.options).toEqual(['Keep it', 'Delete it', 'Ask later'])
+    expect(w.questions[0]?.question).toContain('the memory it contradicted is gone')
+    expect(w.questions[0]?.question).not.toContain('o1')
+    expect(writes(w)).toEqual([['/candidates/resolve', 'c1', 'keep'], ['/memory/update', 'n1', 'active']])
+  })
+
+  withSidebar('with the pane closed the transcript says once that reviews wait and names the command', async ($, on) => {
+    const w = reviewWorld(on, [PAIR], [])
+    w.paneClosed = true
+    await $.session.start(START)
+    await w.clock.advance(180_000)
+    const said = w.logs.filter(line => line.includes('1 review waits for your decision'))
+    expect(said).toHaveLength(1)
+    expect(said[0]).toContain('/sage-memory review')
+  })
+
+  withSidebar('without an open review the command says so and asks nothing', async ($, on) => {
+    const w = reviewWorld(on, [], [])
+    await $.session.start(START)
+    expect((await $.command.run(run('review'))).text).toBe('no review waits for a decision')
+    await w.clock.settle()
+    expect(w.questions).toEqual([])
+  })
+
+  withSidebar("the mod's own question after a compaction leaves the global rules to the model's next tool", async ($, on) => {
+    const w = reviewWorld(on, [DOUBT], ['Ask later'])
+    w.routes.set('/remind/global', globalRoute(w, () => [memory('g1', 'Never commit secrets.', { scope: 'global' })]))
+    await $.session.start(START)
+    await $.prompt.submit(typed('first'))
+    await $.classic.SessionStart({ source: 'compact', session_id: 'sess-1' } as never)
+    await $.command.run(run('review'))
+    await w.clock.settle()
+    expect(w.questions).toHaveLength(1)
+    expect(contextOf(await $.tool.call({ tool: 'Bash', command: 'ls' } as never)).join('\n')).toContain('<memory id="g1"')
+  })
+})
 
 describe('triage, compact and capture', () => {
   const GRAY = memory('g1', 'The build writes its bundle into the dist folder before the tests run.')

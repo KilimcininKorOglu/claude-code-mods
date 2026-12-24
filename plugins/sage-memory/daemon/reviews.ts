@@ -1,4 +1,4 @@
-import type { Memory, SuggestedAction } from '../hooks/shared/model.ts'
+import { CONTRADICTED, type Candidate, type Memory, type OpenReview, type SuggestedAction } from '../hooks/shared/model.ts'
 import { textKey } from '../hooks/shared/text.ts'
 import { propose } from './candidates.ts'
 import { bucketKey, bucketsOf } from './dedupe.ts'
@@ -13,7 +13,7 @@ import { dropVectors } from './vectors.ts'
 /**
  * Hygiene's reviews and deletions, ported from SAGE: a pair that cannot both hold is flagged, a
  * memory that looks stale or doubtful gets a review a person decides, an expired session
- * memory or state is deleted, a pending review of a deleted memory is closed, and old tombstones
+ * memory or state is deleted, a pending review of a deleted or replaced memory is closed, and old tombstones
  * can be removed for good. A memory with a pending review
  * gets no second one, and one a person reviewed in the last 90 days is not asked about again while
  * it says the same thing.
@@ -172,18 +172,40 @@ function reviewOne(op: Op, memory: Memory, pass: Pass): void {
   if (review !== undefined && !reviewedUnchanged(pass, memory) && openReview(op, memory, review, pass.pending)) pass.reviews++
 }
 
-const PENDING_REVIEWS = "SELECT id, data FROM candidates WHERE status = 'pending' AND target_memory_id IS NOT NULL"
+const PENDING_REVIEWS = "SELECT id, data FROM candidates WHERE status = 'pending' AND target_memory_id IS NOT NULL ORDER BY id"
+
+/** The memory a pending review is about, or undefined when it is deleted, replaced or gone, so nothing is left to decide. */
+function reviewedMemory(op: Op, candidate: Candidate): Memory | undefined {
+  const target = readMemory(op.store.db, candidate.targetMemoryId as string)
+  return target === undefined || target.status === 'deleted' || target.status === 'superseded' ? undefined : target
+}
+
+/** The live memory a contradiction's reason names, in any of the stores: the pair can span the project's and the global one. */
+function pairedMemory(ops: readonly Op[], candidate: Candidate): Memory | undefined {
+  const id = CONTRADICTED.exec(candidate.reviewReason ?? '')?.[1]
+  if (id === undefined || id === candidate.targetMemoryId) return undefined
+  return ops.map(op => readMemory(op.store.db, id)).find(memory => memory?.status === 'active' || memory?.status === 'stale')
+}
+
+/** The reviews that wait for a person, with the memories they are about; a session's own memories stay out. */
+export function openReviews(ops: readonly Op[]): OpenReview[] {
+  return ops.flatMap(op =>
+    selectCandidates(op.store.db, PENDING_REVIEWS).flatMap(candidate => {
+      const memory = reviewedMemory(op, candidate)
+      return memory === undefined || memory.scope === 'session' ? [] : [{ candidate, memory, other: pairedMemory(ops, candidate) }]
+    }),
+  )
+}
 
 /**
- * Closes each pending review whose memory is deleted or gone: nothing is left to decide, and an
- * open one keeps a review list a person reads full of dead entries.
+ * Closes each pending review whose memory is deleted, replaced or gone: nothing is left to decide, and
+ * an open one keeps a review list a person reads full of dead entries.
  */
 function closeOrphanReviews(op: Op): number {
   let closed = 0
   for (const candidate of selectCandidates(op.store.db, PENDING_REVIEWS)) {
-    const target = readMemory(op.store.db, candidate.targetMemoryId as string)
-    if (target !== undefined && target.status !== 'deleted') continue
-    writeCandidate(op.store.db, { ...candidate, status: 'rejected', reason: 'the reviewed memory is deleted', updatedAt: op.now })
+    if (reviewedMemory(op, candidate) !== undefined) continue
+    writeCandidate(op.store.db, { ...candidate, status: 'rejected', reason: 'the reviewed memory is deleted or replaced', updatedAt: op.now })
     audit(op.store, op.now, 'memory.candidate_closed', { memoryId: candidate.targetMemoryId, detail: { candidateId: candidate.id } })
     closed++
   }
@@ -192,7 +214,7 @@ function closeOrphanReviews(op: Op): number {
 
 /**
  * Deletes the expired session memories and states, opens the reviews the rules ask for over every
- * memory that is neither permanent nor gone, then closes the pending reviews of deleted memories.
+ * memory that is neither permanent nor gone, then closes the pending reviews of deleted and replaced ones.
  * Each memory is read as it is when its turn comes, since a deletion takes its id out of the
  * memories that named it.
  */

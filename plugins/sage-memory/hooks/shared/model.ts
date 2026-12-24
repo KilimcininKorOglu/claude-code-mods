@@ -377,6 +377,21 @@ export type Resolution = {
   alreadyResolved?: boolean
 }
 
+/** The reason of a contradiction's review, with the other memory's id: `flagContradictions` (daemon) and `conflictProposal` (triage) write it. */
+export const CONTRADICTED = /^(?:Possible contradiction|the job model found it cannot hold together) with memory (\w+)/
+
+/** An open review as the person is asked about it: the memory it reviews, and the live one it cannot hold together with. */
+export type OpenReview = { candidate: Candidate; memory: Memory; other?: Memory }
+
+/** At most this many versions are listed on each side of a memory's history. */
+export const MAX_HISTORY = 64
+
+/** A memory with the versions it replaced and the ones that replaced it, each list oldest first. */
+export type MemoryHistory = { memory: Memory; older: Memory[]; newer: Memory[] }
+
+/** A memory no reminder can bring, and why. */
+export type Unreachable = { memory: Memory; reason: string }
+
 export type BackfillFilter = {
   ids?: string[]
   kinds?: Kind[]

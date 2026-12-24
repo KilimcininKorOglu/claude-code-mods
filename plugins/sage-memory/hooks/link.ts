@@ -83,8 +83,8 @@ export type LinkView = { state: 'off' } | { state: 'starting' } | { state: 'read
 type Tone = 'ok' | 'warn' | 'error' | 'dim' | 'info'
 /** A piece of a line in its own colour. */
 export type Part = { text: string; kind?: Tone }
-/** A line; `parts` colour pieces of it, and `text` holds the whole line for a sidebar that draws no parts. */
-export type Line = { text: string; kind?: Tone; parts?: Part[] }
+/** A line; `parts` colour pieces of it, `text` holds the whole line for a sidebar that draws no parts, and `button` runs a command when the line is pressed. */
+export type Line = { text: string; kind?: Tone; parts?: Part[]; button?: { label: string; command: string; args?: string } }
 
 export const faint = (text: string): Part => ({ text, kind: 'dim' })
 
