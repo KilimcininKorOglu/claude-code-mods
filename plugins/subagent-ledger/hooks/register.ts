@@ -139,9 +139,14 @@ async function countTurn($: EngineInterface, state: State, e: Ended): Promise<vo
   run.turns += 1
   run.ms += e.durationMs
   if (e.usage !== undefined) spend(run, run.base, e.usage)
-  run.base = run.split
-  run.status = statusAfter(e.reason)
+  endTurn(state, e)
   await show($, state)
+}
+
+/** Leaves a run where its ended turn left it. While off nothing is counted, but a row that stayed running would be false once on. */
+function endTurn(state: State, e: Ended): void {
+  const run = state.runs.get(e.agentId)
+  if (run !== undefined) Object.assign(run, { base: run.split, status: statusAfter(e.reason) })
 }
 
 /** Writes the limit the person set; it holds across sessions, because it lives in $.store. */
@@ -250,9 +255,10 @@ export const register: Register = on => {
   on('turn.complete', async ($, e, next) => {
     const r = await next(e)
     if (e.agentId === undefined) return r
+    const ended = { agentId: e.agentId, durationMs: e.durationMs, reason: e.reason, usage: e.usage }
     await readSettings($, state)
-    if (!state.enabled) return r
-    await countTurn($, state, { agentId: e.agentId, durationMs: e.durationMs, reason: e.reason, usage: e.usage })
+    if (state.enabled) await countTurn($, state, ended)
+    else endTurn(state, ended)
     return r
   })
 }

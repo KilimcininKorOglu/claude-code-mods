@@ -493,6 +493,19 @@ describe('subagent-ledger', () => {
     expect(w.logs.length).toBe(written)
   })
 
+  withSidebar('a subagent that ended while the mod was off is not drawn running once it is on', async ($, on) => {
+    world(on)
+    const bar: Bar = { open: true, sections: [], cleared: 0 }
+    seatSidebar(on, bar)
+    await started($)
+    await spawn($, 'Explore', 'x')
+    await $.command.run(run('off'))
+    await $.turn.complete(turn({ agentId: 'a-Explore' }))
+    await $.command.run(run('on'))
+    // Its turn was not counted, because the mod was off when it ended.
+    expect(bar.sections.at(-1)?.lines[0]?.text).toBe('x · fable-5-1 · 0 turn · 0s · T 0 · I 0 · O 0 · CR 0 · CW 0 · done')
+  })
+
   test('a newline in a description or model cannot forge a row in the answer', async ($, on) => {
     world(on)
     await started($)
