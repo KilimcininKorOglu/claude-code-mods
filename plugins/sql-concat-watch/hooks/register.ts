@@ -19,8 +19,12 @@ type Finding = { path: string; lines: string[]; places: string[] }
  */
 type State = { enabled: boolean; mode: Mode; reported: boolean; open: Map<string, Finding>; owed: boolean; lastErrors: Map<string, string>; root?: string }
 
-/** Writes a step's failure line once, and again only when the step fails another way. */
+/**
+ * Writes a step's failure line once, and again only when the step fails another way. A mod that is off, as the
+ * last read left it, writes none.
+ */
 function logOnce($: EngineInterface, state: State, step: string, text: string): void {
+  if (!state.enabled) return
   if (text !== state.lastErrors.get(step)) $.ui.log(text)
   state.lastErrors.set(step, text)
 }
@@ -67,7 +71,7 @@ async function fileText($: EngineInterface, state: State, path: string): Promise
   try {
     return await $.fs.read(path)
   } catch (err) {
-    if (!state.reported) $.ui.log(`line numbers were left out, the edited file was not read: ${err instanceof Error ? err.message : String(err)}`)
+    if (!state.reported && state.enabled) $.ui.log(`line numbers were left out, the edited file was not read: ${err instanceof Error ? err.message : String(err)}`)
     state.reported = true
     return undefined
   }
@@ -99,13 +103,15 @@ async function dropEntry($: EngineInterface, key: string): Promise<void> {
 /**
  * Reads each open file again. A finding whose lines are all gone closes; one that keeps some of them is
  * replaced by what the file holds now, never joined with what it held before. An unreadable file stays
- * as it stands. `skip` is the file this edit just measured, so the mod does not read it a second time.
+ * as it stands. `skip` is the file this edit just measured, so the mod does not read it a second time. A mod
+ * turned off while a file is read stops there and closes nothing.
  */
 async function closeResolved($: EngineInterface, state: State, skip?: string): Promise<void> {
   for (const [shown, found] of [...state.open]) {
     if (shown === skip) continue
     // A file that is gone holds no line any more; one that is there and unreadable proves nothing.
     const text = (await isGone($, found.path)) ? '' : await fileText($, state, found.path)
+    if (!state.enabled) return
     if (text === undefined) continue
     const left = stillBuilt(text, found.lines)
     if (left.length > 0) {
@@ -124,6 +130,8 @@ async function noteFor($: EngineInterface, state: State, path: string, before: s
   if (lines.length === 0) return undefined
   const shown = shownPath(path, state.root ?? (await $.session.root()))
   const text = before === '' ? after : await fileText($, state, path)
+  // A mod turned off while the file was read writes nothing about it.
+  if (!state.enabled) return undefined
   const held = state.open.get(shown)?.lines ?? []
   // The lines reported before are measured in the file as it is now, then this edit's lines join them.
   const kept = text === undefined ? held : stillBuilt(text, held)
@@ -156,7 +164,7 @@ async function gate($: EngineInterface, state: State, command: string): Promise<
   await readSettings($, state)
   if (!state.enabled || state.mode !== 'deny') return undefined
   await closeResolved($, state)
-  if (state.open.size === 0) return undefined
+  if (!state.enabled || state.open.size === 0) return undefined
   return denyText([...state.open.values()].flatMap(f => f.places))
 }
 

@@ -34,9 +34,9 @@ const run = (args: string): CommandRunInput => ({
  * `file` is the edited file's text after the edit; `readFails` makes the read fail, `gone` deletes it;
  * `cwd` is the shell's directory, which a Bash `cd` moves, `root` the directory the session started in;
  * `store` is the store every window shares, which a test writes as another window; `storeFails` makes
- * every read of it fail; `startFails` makes the session start beneath the mod fail, `bashFails` a Bash command.
+ * every read of it fail; `duringRead` runs while the mod reads a file; `startFails` makes the session start beneath the mod fail, `bashFails` a Bash command.
  */
-type World = { file: string; readFails: boolean; gone: boolean; reads: number; logs: string[]; cwd: string; root?: string; store: Map<string, unknown>; storeFails?: true; startFails?: true; bashFails?: true; commands: string[] }
+type World = { file: string; readFails: boolean; gone: boolean; reads: number; logs: string[]; cwd: string; root?: string; store: Map<string, unknown>; storeFails?: true; duringRead?: () => Promise<void>; startFails?: true; bashFails?: true; commands: string[] }
 
 function world(on: On): World {
   const w: World = { file: '', readFails: false, gone: false, reads: 0, logs: [], cwd: ROOT, store: new Map(), commands: [] }
@@ -61,8 +61,9 @@ function world(on: On): World {
   })
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('fs.exists', () => ({ value: !w.gone }))
-  on('fs.read', () => {
+  on('fs.read', async () => {
     w.reads++
+    await w.duringRead?.()
     if (w.readFails) throw new Error('EACCES')
     return { value: w.file } as never
   })
@@ -587,6 +588,47 @@ describe('sql-concat-watch', () => {
     isDropped = false
     await $.prompt.submit({ text: 'next', origin: { kind: 'composer' }, wait: false })
     expect(notes).toEqual([[expect.stringContaining('src/users.ts:1')]])
+  })
+
+  // Rule 1: a mod that is off writes no line, a failure of its own steps included.
+  test('an off mod writes no failure line at the session start, an edit or a turn end', async ($, on) => {
+    const w = world(on)
+    on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
+    await started($)
+    await $.command.run(run('off'))
+    w.storeFails = true
+    await started($)
+    await edit($, 'src/users.ts', 'const q = ""', QUERY)
+    await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
+    expect(w.logs).toEqual([])
+    // On again, the same failure is said.
+    w.storeFails = undefined
+    await $.command.run(run('on'))
+    w.storeFails = true
+    await edit($, 'src/users.ts', 'const q = ""', QUERY)
+    expect(w.logs).toEqual([expect.stringMatching(/^the edit was not checked: /)])
+  })
+
+  // Rule 3: a check that ends after the mod was turned off writes nothing and opens, closes or stops nothing.
+  test('a mod turned off while a file is read says nothing about it, and its gate opens', async ($, on) => {
+    const w = world(on)
+    await started($)
+    const off = async () => { await $.command.run(run('off')) }
+    w.file = `${QUERY}\n`
+    w.duringRead = off
+    expect((await edit($, 'src/late.ts', 'const q = ""', QUERY)).context).toBe(undefined)
+    expect(w.logs).toEqual([])
+    expect((await $.command.run(run(''))).text).toBe('off · mode note · no file is open')
+    w.duringRead = undefined
+    await $.command.run(run('on'))
+    await $.command.run(run('mode deny'))
+    await edit($, 'src/users.ts', 'const q = ""', QUERY)
+    const said = w.logs.length
+    w.duringRead = off
+    w.file = ''
+    expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m x' } as never)).result).toBe('ok')
+    expect(w.logs).toHaveLength(said)
+    expect((await $.command.run(run(''))).text).toBe('off · mode deny · 1 file(s) still build SQL from strings')
   })
 
   test('a setting another window stored applies here at the next hook that acts on it', async ($, on) => {
