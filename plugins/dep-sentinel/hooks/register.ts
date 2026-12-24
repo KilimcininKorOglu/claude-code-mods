@@ -362,18 +362,20 @@ async function runSkipped($: EngineInterface, state: State, plan: Plan, run: () 
 
 /**
  * Checks an install before it runs: a reason stops it, and a package the registry or OSV.dev did not answer
- * for runs unchecked and stays open. A mod turned off while the check ran stops nothing.
+ * for runs unchecked and stays open. A mod turned off while the check ran stops nothing. Only an install that
+ * ran closes the package an earlier one left unchecked: one that was stopped replaced nothing, and one whose
+ * command failed may not have.
  */
 async function checkInstall($: EngineInterface, state: State, plan: Plan, run: () => Promise<ToolCallResult>): Promise<ToolCallResult> {
   if (plan.skipped) return runSkipped($, state, plan, run)
   const before = new Map(state.open)
   const outcomes = await checkAll($, plan.installs, await $.clock.now())
   if (!state.enabled) return run()
-  await closeChecked($, state, checkedOf(plan.installs, outcomes), before)
   const reasons = outcomes.flatMap(o => o.reasons)
   if (reasons.length > 0) return { deny: denyText(reasons.map(textOf)) }
   const unchecked = plan.installs.filter((_, i) => outcomes[i]?.failure !== undefined)
   const r = await run()
+  if (state.enabled && r.deny === undefined && r.isError !== true) await closeChecked($, state, checkedOf(plan.installs, outcomes), before)
   if (unchecked.length === 0) return r
   return ranUnchecked($, state, unchecked, outcomes.map(o => o.failure).filter((f): f is Failure => f !== undefined), r)
 }

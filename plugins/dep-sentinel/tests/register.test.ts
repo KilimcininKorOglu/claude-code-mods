@@ -807,6 +807,31 @@ describe('dep-sentinel', () => {
     expect((await $.command.run(run(''))).text).toContain('1 package(s) still unchecked')
   })
 
+  // README item 8: a later install of the package closes the finding. One the mod stopped replaced nothing.
+  test('an install the mod stops leaves the package an earlier install brought unchecked open', async ($, on) => {
+    const w = world(on)
+    w.down = true
+    await $.tool.call({ tool: 'Bash', command: 'npm i lodash' })
+    w.down = false
+    w.osv = OSV_BAD
+    expect((await $.tool.call({ tool: 'Bash', command: 'npm i lodash@4.17.15' })).deny).toContain('lodash@4.17.15')
+    expect(w.logs.filter(line => line.includes('a later install checked'))).toEqual([])
+    expect((await $.command.run(run(''))).text).toContain('1 package(s) still unchecked')
+  })
+
+  test('an install stopped beneath the mod, or one whose command failed, closes no finding', async ($, on) => {
+    const w = world(on)
+    w.down = true
+    await $.tool.call({ tool: 'Bash', command: 'npm i lodash' })
+    w.down = false
+    w.bashAnswer = { deny: 'stopped by another mod' }
+    expect((await $.tool.call({ tool: 'Bash', command: 'npm i lodash' })).deny).toBe('stopped by another mod')
+    expect((await $.command.run(run(''))).text).toContain('1 package(s) still unchecked')
+    w.bashAnswer = { isError: true, result: 'exit code 1' }
+    await $.tool.call({ tool: 'Bash', command: 'npm i lodash' })
+    expect((await $.command.run(run(''))).text).toContain('1 package(s) still unchecked')
+  })
+
   test('only the word mode is the mode command, and the store keeps what it held', async ($, on) => {
     const w = world(on)
     expect((await $.command.run(run('modedeny'))).text).toBe('expects nothing (the status), on, off or mode note | deny')
