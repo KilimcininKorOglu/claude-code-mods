@@ -101,17 +101,32 @@ function errorText(err: unknown): string {
 }
 
 /**
- * Logs a step's line once until that step writes a different one, so a failure at every call writes one
- * line per step, also while two steps fail in the same call or in turn.
+ * One line the person reads: a yellow entry in the shared sidebar's stream while it is open, else the
+ * transcript line. An off mod writes a line only beside the answer to the person's own command, so the
+ * transcript that holds the answer holds it too.
  */
-function logOnce($: EngineInterface, state: State, step: string, text: string): void {
-  if (text !== state.lastErrors.get(step)) $.ui.log(text)
-  state.lastErrors.set(step, text)
+async function toPerson($: EngineInterface, state: State, key: string, title: string, text: string): Promise<void> {
+  try {
+    if (state.enabled && (await $.sidebar.set({ consumer: 'bash-diet', key, title, lines: [{ text, kind: 'warn' }], until: 'stream' }))) return
+  } catch {
+    // The sidebar mod is not installed; the transcript takes the line.
+  }
+  $.ui.log(text)
 }
 
-/** Logs a failure once until that step fails another way; the call's own result is never lost to it. */
-function report($: EngineInterface, state: State, what: string, err: unknown): void {
-  logOnce($, state, what, `${what}: ${errorText(err)}`)
+/**
+ * Writes a step's line once until that step writes a different one, so a failure at every call writes one
+ * line per step, also while two steps fail in the same call or in turn.
+ */
+async function logOnce($: EngineInterface, state: State, step: string, text: string): Promise<void> {
+  if (text === state.lastErrors.get(step)) return
+  state.lastErrors.set(step, text)
+  await toPerson($, state, 'failed', 'a step failed', text)
+}
+
+/** Writes a failure once until that step fails another way; the call's own result is never lost to it. */
+async function report($: EngineInterface, state: State, what: string, err: unknown): Promise<void> {
+  await logOnce($, state, what, `${what}: ${errorText(err)}`)
 }
 
 /** A hook failure as one line: what was thrown, or the time limit when nothing was. */
@@ -126,11 +141,11 @@ function failureText(error: { message?: string }): string {
  */
 async function goOn<R>($: EngineInterface, state: State, step: string, failure: { error: { message?: string }; called: boolean }, replay: () => Promise<R>): Promise<R> {
   if (!failure.called) {
-    logOnce($, state, step, `the ${step} step failed, ${failureText(failure.error)}`)
+    await logOnce($, state, step, `the ${step} step failed, ${failureText(failure.error)}`)
     return replay()
   }
   const r = await replay()
-  logOnce($, state, step, `the ${step} step failed, ${failureText(failure.error)}`)
+  await logOnce($, state, step, `the ${step} step failed, ${failureText(failure.error)}`)
   return r
 }
 
@@ -188,7 +203,7 @@ async function hideGain($: EngineInterface, state: State): Promise<void> {
   } catch (err) {
     // A missing `$.sidebar` (the sidebar mod is not installed) has no section to clear.
     if (err instanceof TypeError) return
-    report($, state, 'the saving section was not cleared', err)
+    await report($, state, 'the saving section was not cleared', err)
   }
 }
 
@@ -273,7 +288,7 @@ async function pruneRecall($: EngineInterface, state: State): Promise<void> {
     const files = (await $.fs.list(dir)).filter(f => f.kind === 'file').map(f => ({ name: f.name, mtimeMs: f.mtimeMs }))
     await removeAll($, staleFiles(files, await $.clock.now()).map(n => `${dir}/${n}`))
   } catch (err) {
-    report($, state, 'old full-output files were not pruned', err)
+    await report($, state, 'old full-output files were not pruned', err)
   }
 }
 
@@ -284,7 +299,7 @@ async function fullPath($: EngineInterface, state: State, call: Call, command: s
     return `${await recallDir($, state)}/${await hashOf(command, out.text)}.log`
   } catch (err) {
     if (wasCut(err, call)) throw new StoppedCall()
-    report($, state, 'the full output was not kept', err)
+    await report($, state, 'the full output was not kept', err)
     return undefined
   }
 }
@@ -305,7 +320,7 @@ async function keepFull($: EngineInterface, state: State, call: Call, path: stri
     return true
   } catch (err) {
     if (err instanceof StoppedCall || wasCut(err, call)) throw new StoppedCall()
-    report($, state, 'the full output was not kept', err)
+    await report($, state, 'the full output was not kept', err)
     return false
   }
 }
@@ -461,7 +476,7 @@ async function takeBack($: EngineInterface, state: State, call: Call): Promise<v
     state.shownChars -= counted.shown
     await showGain($, state)
   } catch (err) {
-    report($, state, 'the saving of a stopped call was not taken back', err)
+    await report($, state, 'the saving of a stopped call was not taken back', err)
   }
 }
 
@@ -518,7 +533,7 @@ async function located($: EngineInterface, state: State): Promise<boolean> {
     await placesOf($, state)
     return true
   } catch (err) {
-    logOnce($, state, 'places', `${UNREAD_PLACES}: ${errorText(err)}`)
+    await logOnce($, state, 'places', `${UNREAD_PLACES}: ${errorText(err)}`)
     return false
   }
 }
@@ -532,7 +547,7 @@ async function topLevelOf($: EngineInterface, state: State, root: string): Promi
     const top = await $.process.run(['git', 'rev-parse', '--show-toplevel'], { cwd: root, timeoutMs: 5_000 })
     return top.exitCode === 0 ? top.stdout.trim() : root
   } catch (err) {
-    report($, state, 'git did not name the repository root, so the session root stands for it', err)
+    await report($, state, 'git did not name the repository root, so the session root stands for it', err)
     return root
   }
 }
@@ -565,7 +580,7 @@ async function recordGain($: EngineInterface, state: State, call: Call, family: 
     call.record = record
   } catch (err) {
     const cut = err instanceof StoppedCall || wasCut(err, call)
-    if (!cut) { report($, state, 'the saving was not recorded', err); return }
+    if (!cut) return report($, state, 'the saving was not recorded', err)
     if (record !== undefined && call.record === undefined) dropRecord(state, record)
     throw new StoppedCall()
   }
@@ -606,7 +621,7 @@ async function readOwnGain($: EngineInterface, state: State, g: NonNullable<Stat
   } catch (err) {
     // A read the person's Escape cut is no failure: the next result that is counted reads them again.
     if (wasCut(err)) return
-    report($, state, 'the saving records of this session were not read', err)
+    await report($, state, 'the saving records of this session were not read', err)
   }
 }
 
@@ -617,7 +632,7 @@ async function pruneGain($: EngineInterface, state: State): Promise<void> {
   try {
     await removeAll($, staleGainFiles(await filesIn($, dir), await $.clock.now()).map(n => `${dir}/${n}`))
   } catch (err) {
-    report($, state, 'old saving records were not pruned', err)
+    await report($, state, 'old saving records were not pruned', err)
   }
 }
 
@@ -769,7 +784,7 @@ async function costCommand($: EngineInterface, state: State): Promise<string> {
 }
 
 /** Reads a rule file again when it changed; a file with errors keeps its good rules and says what is wrong. */
-async function refreshFile($: EngineInterface, f: RuleFile): Promise<void> {
+async function refreshFile($: EngineInterface, state: State, f: RuleFile): Promise<void> {
   if (!(await $.fs.exists(f.path))) {
     Object.assign(f, { mtimeMs: undefined, hash: undefined, rules: [] })
     return
@@ -779,7 +794,7 @@ async function refreshFile($: EngineInterface, f: RuleFile): Promise<void> {
   const text = await $.fs.read(f.path)
   const compiled = rulesOf(text, f.source)
   Object.assign(f, { mtimeMs, hash: await sha256Of(text), rules: compiled.rules })
-  if (compiled.errors.length > 0) $.ui.log(`${f.shown}: ${cutLine(compiled.errors.join('; '), MISTAKES_SHOWN)}`)
+  if (compiled.errors.length > 0) await toPerson($, state, 'rules', 'filter rules', `${f.shown}: ${cutLine(compiled.errors.join('; '), MISTAKES_SHOWN)}`)
 }
 
 const isTrusted = (state: State, f: RuleFile): boolean => f.source === 'global' || (f.hash !== undefined && state.trusted[f.path] === f.hash)
@@ -791,14 +806,14 @@ const isTrusted = (state: State, f: RuleFile): boolean => f.source === 'global' 
 async function activeRules($: EngineInterface, state: State): Promise<Rule[]> {
   if (!(await located($, state))) return []
   try {
-    for (const f of state.files) await refreshFile($, f)
+    for (const f of state.files) await refreshFile($, state, f)
   } catch (err) {
-    report($, state, 'the filter rules were not read', err)
+    await report($, state, 'the filter rules were not read', err)
   }
   for (const f of state.files) {
     if (isTrusted(state, f) || f.rules.length === 0 || f.told === f.hash) continue
     f.told = f.hash
-    $.ui.log(`${f.shown}: ${f.rules.length} filter rule(s) are not trusted and do not run; /bash-diet trust runs them`)
+    await toPerson($, state, 'rules', 'filter rules', `${f.shown}: ${f.rules.length} filter rule(s) are not trusted and do not run; /bash-diet trust runs them`)
   }
   return state.files.filter(f => isTrusted(state, f)).flatMap(f => f.rules)
 }
@@ -931,7 +946,7 @@ async function shrunk($: EngineInterface, state: State, call: Call, command: str
       await takeBack($, state, call)
       return r
     }
-    logOnce($, state, 'filter', `the filter step failed, ${errorText(err)}`)
+    await logOnce($, state, 'filter', `the filter step failed, ${errorText(err)}`)
     if (!flagged || r.deny !== undefined) return r
     return { ...r, context: [...(r.context ?? []), flagNote([...plan.env, ...plan.flags])] } as ToolCallResult<'Bash'>
   }

@@ -17,10 +17,10 @@ const SIDEBAR: Plugin = {
 const withSidebar = (name: string, body: TestBody) => test(name, { plugins: [SIDEBAR] }, body)
 
 /**
- * Whether the pane is open, the sections it took, the keys it was asked to clear, and whether the engine
- * cuts the next draw, as Escape does.
+ * Whether the pane is open, the sections it took, the stream entries among them with their colours, the keys
+ * it was asked to clear, and whether the engine cuts the next draw, as Escape does.
  */
-type Bar = { open: boolean; sections: { key: string; title: string; lines: string[] }[]; cleared?: string[]; cut?: true }
+type Bar = { open: boolean; sections: { key: string; title: string; lines: string[] }[]; stream?: { title: string; lines: { text: string; kind?: string }[] }[]; cleared?: string[]; cut?: true }
 
 function seatSidebar(on: On, bar: Bar): void {
   on('sidebar.clear', (_, e) => {
@@ -32,8 +32,9 @@ function seatSidebar(on: On, bar: Bar): void {
       bar.cut = undefined
       return { deny: 'aborted' } as never
     }
-    const s = e as unknown as { key: string; title: string; lines: { text: string }[] }
+    const s = e as unknown as { key: string; title: string; lines: { text: string; kind?: string }[]; until: string }
     if (bar.open) bar.sections.push({ key: s.key, title: s.title, lines: s.lines.map(l => l.text) })
+    if (bar.open && s.until === 'stream') bar.stream = [...(bar.stream ?? []), { title: s.title, lines: s.lines }]
     return { value: bar.open }
   })
 }
@@ -1671,6 +1672,25 @@ describe('bash-diet', () => {
       expect.stringMatching(/^the filter step failed, no implementation for store\.get/),
       expect.stringMatching(/^the filter step failed, no implementation for tool\.check/),
       expect.stringMatching(/^the filter step failed, no implementation for store\.get/),
+    ])
+  })
+
+  // AGENTS.md rule 2: a line goes to the sidebar while it takes one, and to the transcript only when it does not.
+  withSidebar('a failed step and a rule file that does not run are yellow entries of an open sidebar, with no transcript line', async ($, on) => {
+    const w = world(on)
+    const bar: Bar = { open: true, sections: [] }
+    seatSidebar(on, bar)
+    await started($)
+    put(w, GLOBAL_RULES, '{ "filters": { "bad": { "match_command": "^x", "colour": true } } }')
+    put(w, PROJECT_RULES, ruleFile('^./build.sh', 'ok'))
+    await bash($, './build.sh')
+    w.storeFails = true
+    await bash($, './build.sh')
+    expect(w.logs).toEqual([])
+    expect(bar.stream).toEqual([
+      { title: 'filter rules', lines: [{ text: '~/.claude/bash-diet/filters.json: bad: unknown field colour', kind: 'warn' }] },
+      { title: 'filter rules', lines: [{ text: '.bash-diet/filters.json: 1 filter rule(s) are not trusted and do not run; /bash-diet trust runs them', kind: 'warn' }] },
+      { title: 'a step failed', lines: [{ text: expect.stringMatching(/^the filter step failed, no implementation for store\.get/), kind: 'warn' }] },
     ])
   })
 
