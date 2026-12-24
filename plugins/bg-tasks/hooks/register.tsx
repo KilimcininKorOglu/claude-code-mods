@@ -237,13 +237,14 @@ function redrawFailed(result: string, err: unknown): string {
 
 /**
  * A pane press, which nothing awaits. A redraw that fails leaves the pane as it was, so the person reads
- * the stop's result nowhere else: the line carries it and is written at every press, not once per step.
+ * the stop's result nowhere else: the line carries it and is written at every press, not once per step. A
+ * mod turned off while the stop ran writes none.
  */
 async function pressStop($: EngineInterface, state: State, task: Task): Promise<void> {
   try {
     await stopTask($, state, task)
   } catch (err) {
-    await sayFailed($, redrawFailed(state.message ?? task.label, err))
+    if (state.enabled) await sayFailed($, redrawFailed(state.message ?? task.label, err))
   }
 }
 

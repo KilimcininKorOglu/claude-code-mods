@@ -970,6 +970,24 @@ describe('bg-tasks', () => {
     expect([w.lines, w.logs]).toEqual([[], []])
   })
 
+  // AGENTS.md rules 1 and 3: a press whose redraw fails after an off writes nothing.
+  test('a pane stop whose redraw fails after the mod was turned off writes no line', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await background($, 'sleep 600')
+    await $.command.run(run(''))
+    const ui = await pane($)
+    const redraw = park(w, 'clock.now')
+    await ui.press({ key: 'stop:b1' })
+    await redraw.reached
+    await $.command.run(run('off'))
+    w.clockFails = true
+    redraw.release()
+    await w.clock.settle()
+    expect(w.stopped).toEqual(['b1'])
+    expect(w.logs).toEqual([])
+  })
+
   // A step says a failure once, so a new one must still reach the person, also one it said before another.
   test('a step that fails another way says so again, and the same way again stays quiet', async ($, on) => {
     const w = world(on)
