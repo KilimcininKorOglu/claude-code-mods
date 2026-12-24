@@ -1,5 +1,5 @@
 import { describe, expect, mock, test, tier, type Engine, type Plugin, type TestBody } from 'claude-code/testing'
-import type { CommandRunInput, On, TurnCompleteInput, TurnUsage } from 'claude-code'
+import type { AgentSpawnInput, CommandRunInput, On, TurnCompleteInput, TurnUsage } from 'claude-code'
 
 import { addSplit, fmtDuration, fmtTok, limitOf, modelTone, NO_SPLIT, rowText, shortModel, sidebarLines, statusAfter, tokensOf, totalText, type Run } from '../hooks/ledger'
 
@@ -98,7 +98,7 @@ async function started($: Engine): Promise<void> {
  * One spawn of a named agent type, which answers with the agent id the test then raises turns for. The
  * engine fills the pinned fields of a real spawn; a test raises the event, so it sends them itself.
  */
-async function spawn($: Engine, subagentType: string, description: string): Promise<void> {
+async function spawn($: Engine, subagentType: string, description: string, over: Partial<AgentSpawnInput> = {}): Promise<void> {
   await $.agent.spawn({
     tool_use_id: `u-${subagentType}`,
     prompt: 'do it',
@@ -108,6 +108,7 @@ async function spawn($: Engine, subagentType: string, description: string): Prom
     parentModel: 'claude-fable-5-1',
     background: false,
     fork: false,
+    ...over,
   })
 }
 
@@ -417,6 +418,34 @@ describe('subagent-ledger', () => {
     await spawn($, 'Explore', 'find the parser')
     await $.turn.complete(turn({ agentId: 'a-Explore' }))
     expect((await $.command.run(run(''))).text).toContain('on · limit 200k · 1 subagent · 2 turn · 2s · 20k')
+  })
+
+  // Measured live: a workflow outlives /clear, and its next agent's spawn is raised in the new conversation.
+  test('what a left conversation\'s workflow or subagent starts later is not counted here', async ($, on) => {
+    world(on)
+    await started($)
+    const agentOf = (agentIndex: number): Partial<AgentSpawnInput> => ({ tool_use_id: 'wf-call', workflow: { runId: 'wf_1', agentIndex } })
+    await spawn($, 'one', 'x', agentOf(1))
+    await $.classic.SessionStart({ source: 'clear', session_id: 'second' } as never)
+    await spawn($, 'two', 'y', agentOf(2))
+    await $.turn.complete(turn({ agentId: 'a-two' }))
+    await spawn($, 'child', 'z', { parentAgentId: 'a-one' })
+    await $.turn.complete(turn({ agentId: 'a-child' }))
+    expect((await $.command.run(run(''))).text).toBe('on · limit 200k · no subagent ran yet')
+    // Back in the first conversation, the same workflow's next agent is counted.
+    await $.classic.SessionStart({ source: 'resume', session_id: 'first' } as never)
+    await spawn($, 'three', 'w', agentOf(3))
+    expect((await $.command.run(run(''))).text).toContain('on · limit 200k · 1 subagent')
+  })
+
+  // AGENTS.md rule 3: a late result belongs to the conversation it was started in, however often that one was left.
+  test('a subagent of a conversation left twice is not counted in the other', async ($, on) => {
+    world(on)
+    await started($)
+    await spawn($, 'first', 'x')
+    for (const session_id of ['second', 'first', 'second']) await $.classic.SessionStart({ source: 'resume', session_id } as never)
+    await $.turn.complete(turn({ agentId: 'a-first' }))
+    expect((await $.command.run(run(''))).text).toBe('on · limit 200k · no subagent ran yet')
   })
 
   test('a newline in a description or model cannot forge a row in the answer', async ($, on) => {

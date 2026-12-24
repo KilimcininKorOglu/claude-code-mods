@@ -12,10 +12,10 @@ const SECTION = { consumer: 'subagent-ledger', key: 'subagents' }
 
 /**
  * The on/off setting, the limit in thousands of tokens, the session id of this conversation, one run per
- * subagent of it, the subagents of the conversations left behind with the session id each belongs to, and
- * the state (`stateKey`) of the last line written to the transcript while the sidebar did not take the ledger.
+ * subagent of it, the session id each subagent and each Workflow call belongs to, and the state
+ * (`stateKey`) of the last line written to the transcript while the sidebar did not take the ledger.
  */
-type State = { enabled: boolean; limitK: number; sid: string; runs: Map<string, Run>; dropped: Map<string, string>; shown?: string }
+type State = { enabled: boolean; limitK: number; sid: string; runs: Map<string, Run>; owners: Map<string, string>; shown?: string }
 
 /** The session starts that begin a new conversation; a compaction keeps the one it compacts. */
 const NEW_CONVERSATION: readonly string[] = ['clear', 'resume', 'fork']
@@ -50,10 +50,31 @@ async function clearShown($: EngineInterface, state: State): Promise<void> {
   }
 }
 
+/** Whether a subagent is this conversation's; one whose spawn was not seen belongs to where it is first met. */
+function isOurs(state: State, agentId: string): boolean {
+  return (state.owners.get(agentId) ?? state.sid) === state.sid
+}
+
+/** The fields of an `agent.spawn` that say whose the subagent is. */
+type Spawned = { parentAgentId?: string; tool_use_id: string; workflow?: object }
+
+/**
+ * Files a started subagent under the conversation it belongs to: its parent's for one a subagent started, the
+ * run's for a workflow's agent (all of them carry the Workflow call's id), else `sid`, the one it was spawned in.
+ */
+function own(state: State, e: Spawned, agentId: string, sid: string): void {
+  const call = e.workflow === undefined ? '' : e.tool_use_id
+  const owner = state.owners.get(e.parentAgentId ?? '') ?? state.owners.get(call) ?? sid
+  state.owners.set(agentId, owner)
+  // A resumed run can carry an empty id, which would tie every such run to one conversation.
+  if (call !== '') state.owners.set(call, owner)
+}
+
 /** The run of one subagent, started with what its spawn said it is. */
 function runOf(state: State, agentId: string): Run {
   const had = state.runs.get(agentId)
   if (had !== undefined) return had
+  state.owners.set(agentId, state.sid)
   const made: Run = { type: 'agent', description: '', model: '', turns: 0, ms: 0, tokens: 0, split: NO_SPLIT, status: 'running' }
   state.runs.set(agentId, made)
   return made
@@ -61,20 +82,18 @@ function runOf(state: State, agentId: string): Run {
 
 /**
  * Starts the ledger of the conversation `sid`. A subagent of a conversation left behind can still finish a
- * turn, so its id is kept with that conversation's and its late turns are not counted. A resume back into
- * a conversation counts the subagents of that one again. While off, the counts go without a word (rule 1).
+ * turn or start another one; `owners` keeps those out, and lets them in again after a resume back into
+ * theirs. While off, the counts go without a word (rule 1).
  */
 async function newConversation($: EngineInterface, state: State, sid: string): Promise<void> {
-  for (const id of state.runs.keys()) state.dropped.set(id, state.sid)
   state.runs.clear()
   state.sid = sid
-  for (const [id, owner] of state.dropped) if (owner === sid) state.dropped.delete(id)
   if (state.enabled) await clearShown($, state)
 }
 
 /** Draws a subagent's row as running again, once per run: a SendMessage resumes a subagent that had answered. */
 async function markRunning($: EngineInterface, state: State, agentId: string): Promise<void> {
-  if (state.dropped.has(agentId)) return
+  if (!isOurs(state, agentId)) return
   const run = runOf(state, agentId)
   if (run.status === 'running') return
   run.status = 'running'
@@ -86,7 +105,7 @@ type Ended = { agentId: string; durationMs: number; reason: string; usage?: Usag
 
 /** Counts one turn of one subagent (its turns, duration, tokens and model) and where the turn left it. */
 async function countTurn($: EngineInterface, state: State, e: Ended): Promise<void> {
-  if (state.dropped.has(e.agentId)) return
+  if (!isOurs(state, e.agentId)) return
   const run = runOf(state, e.agentId)
   const usage = e.usage
   run.turns += 1
@@ -147,7 +166,7 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
 }
 
 export const register: Register = on => {
-  const state: State = { enabled: true, limitK: DEFAULT_LIMIT_K, sid: '', runs: new Map(), dropped: new Map() }
+  const state: State = { enabled: true, limitK: DEFAULT_LIMIT_K, sid: '', runs: new Map(), owners: new Map() }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
@@ -178,13 +197,14 @@ export const register: Register = on => {
 
   // The spawn names what the subagent is and draws it running; only its own turns say what it spent.
   on('agent.spawn', async ($, e, next) => {
+    const sid = state.sid
     const r = await next(e)
     if (r.agentId === undefined) return r
     // A SendMessage spawns a finished subagent again under its old id, also from a fork of its conversation,
     // and the conversation that continues it is the one it now belongs to.
-    state.dropped.delete(r.agentId)
+    own(state, e, r.agentId, sid)
     await readSettings($, state)
-    if (!state.enabled) return r
+    if (!state.enabled || !isOurs(state, r.agentId)) return r
     // A subagent continued in this conversation keeps what it has spent: the message starts another turn of it.
     state.runs.set(r.agentId, { ...runOf(state, r.agentId), type: e.subagentType, description: e.description, model: r.model, status: 'running' })
     await show($, state)
