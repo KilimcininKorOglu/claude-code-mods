@@ -118,7 +118,7 @@ Model `package.json` dosyasına bir dependency ekler ve sadece bu dosyayı commi
 
     Gate'i atlamanın bir yolu yoktur. Gate'i sadece siz `/lockfile-sync mode note` ile kapatabilirsiniz. Varsayılan mod `note` modudur ve hiçbir işlemi durdurmaz.
 
-Bir git hatası sarı bir kayıt olarak yazılır (sidebar kapalıysa transcript'e). Kayıt, farklı bir hata gelene kadar sadece bir kez yazılır ve commit'in sonucu değiştirilmez. Aynı komut birkaç repository'de commit yaptıysa, birindeki git hatası diğerlerinin notlarını silmez. Git'in komuttan önce okuyamadığı bir repository o commit için not almaz. Önceki HEAD bilinmediği için eski bir commit bu commit sanılabilir. Turn sonunda da diğer repository'lerin sorunları yine ölçülür. Açık kalan sorunlar, ölçülemeyen de dahil, bir sonraki prompt'unuzla modele yine gönderilir. Modun bir adımı başarısız olursa (session başlangıcı, turn sonu, bir prompt) olay, mod hiç yokmuş gibi devam eder. Tek bir satır adımın adını yazar, örneğin `the turn end step failed, ...`. Bu satır, adım başka bir şekilde başarısız olana kadar bir kez yazılır.
+Bir git hatası sarı bir kayıt olarak yazılır (sidebar kapalıysa transcript'e). Kayıt, farklı bir hata gelene kadar sadece bir kez yazılır ve commit'in sonucu değiştirilmez. Aynı komut birkaç repository'de commit yaptıysa, birindeki git hatası diğerlerinin notlarını silmez. Git'in komuttan önce okuyamadığı bir repository o commit için not almaz. Önceki HEAD bilinmediği için eski bir commit bu commit sanılabilir. Turn sonunda da diğer repository'lerin sorunları yine ölçülür. Açık kalan sorunlar, ölçülemeyen de dahil, bir sonraki prompt'unuzla modele yine gönderilir. Modun bir adımı başarısız olursa (session başlangıcı, turn sonu, bir prompt) olay, mod hiç yokmuş gibi devam eder. Tek bir satır adımın adını yazar, örneğin `the turn end step failed, ...`. Bu satır, adım başka bir şekilde başarısız olana kadar bir kez yazılır. Bu satır da sarı bir kayıttır (sidebar kapalıysa transcript'e yazılır).
 
 `deny` modundaki canlı testte model bir `package.json` dependency'sinin sürümünü yükseltti ve sadece bu dosyayı commit etti. Push durdu. `npm install` lockfile'ı yazdıktan sonra da durdu. Lockfile'ın commit'i çalıştı ve sorunu kapattı. Sonraki push git'e ulaştı.
 
@@ -147,7 +147,7 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 `claude plugin validate` ile doğrulandı:
 
     ❯ ./register.ts hooks: session.start, command.run{command=lockfile-sync}, turn.complete, prompt.submit, tool.call{tool=Bash}
-    ❯ ./register.ts calls: $.command.register (via startSteps), $.env.get (via beforeCommit, tmpDir), $.fs.exists (via isRepo, lockOnDisk, standingDir), $.fs.read (via treeText), $.process.run (via git, homeRootOf, lockVerdict, repoAt), $.session.cwd (via beforeCommit), $.session.root (via isHome, repoAt, startSteps), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via logOnce, toPerson)
+    ❯ ./register.ts calls: $.command.register (via startSteps), $.env.get (via beforeCommit, tmpDir), $.fs.exists (via isRepo, lockOnDisk, standingDir), $.fs.read (via treeText), $.process.run (via git, homeRootOf, lockVerdict, repoAt), $.session.cwd (via beforeCommit), $.session.root (via isHome, repoAt, startSteps), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via toPerson)
 
 Reach L3: mod network'e erişen process'ler çalıştırır.
 

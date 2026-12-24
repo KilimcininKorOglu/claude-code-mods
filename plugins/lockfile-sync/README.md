@@ -108,7 +108,7 @@ The model adds a dependency to `package.json`, commits that file alone, and the 
 
     There is no bypass; only you turn the gate off, with `/lockfile-sync mode note`. `note` mode is the default and stops nothing.
 
-A git error is written as a yellow entry (the transcript line with the sidebar closed), once until a different one comes, and the commit's result stays as it was. A git error in one repository leaves the notes of the other repositories the same command committed in, a repository git could not read before the command gets no note for that commit (with no HEAD from before, an older commit could pass for this one), and the turn's end still measures the findings of the other repositories; what stands, the unmeasured one included, still reaches the model with the next prompt. A step of the mod that fails (the session start, the turn end, a prompt) lets the event go on as if the mod were not there, and one line names the step, for example `the turn end step failed, ...`, once until the step fails another way.
+A git error is written as a yellow entry (the transcript line with the sidebar closed), once until a different one comes, and the commit's result stays as it was. A git error in one repository leaves the notes of the other repositories the same command committed in, a repository git could not read before the command gets no note for that commit (with no HEAD from before, an older commit could pass for this one), and the turn's end still measures the findings of the other repositories; what stands, the unmeasured one included, still reaches the model with the next prompt. A step of the mod that fails (the session start, the turn end, a prompt) lets the event go on as if the mod were not there, and one line names the step, for example `the turn end step failed, ...`, once until the step fails another way. That line is a yellow entry too (a transcript line with the sidebar closed).
 
 In the live check in `deny` mode the model raised a `package.json` dependency and committed only that file. The push stopped, and it stopped again after `npm install` had written the lockfile. The commit of the lockfile ran and closed the finding, and the next push reached git.
 
@@ -137,7 +137,7 @@ Function hooks are early access. Claude Code loads them by default, so there is 
 Validated with `claude plugin validate`:
 
     ❯ ./register.ts hooks: session.start, command.run{command=lockfile-sync}, turn.complete, prompt.submit, tool.call{tool=Bash}
-    ❯ ./register.ts calls: $.command.register (via startSteps), $.env.get (via beforeCommit, tmpDir), $.fs.exists (via isRepo, lockOnDisk, standingDir), $.fs.read (via treeText), $.process.run (via git, homeRootOf, lockVerdict, repoAt), $.session.cwd (via beforeCommit), $.session.root (via isHome, repoAt, startSteps), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via logOnce, toPerson)
+    ❯ ./register.ts calls: $.command.register (via startSteps), $.env.get (via beforeCommit, tmpDir), $.fs.exists (via isRepo, lockOnDisk, standingDir), $.fs.read (via treeText), $.process.run (via git, homeRootOf, lockVerdict, repoAt), $.session.cwd (via beforeCommit), $.session.root (via isHome, repoAt, startSteps), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via toPerson)
 
 Reach L3, runs processes that reach the network.
 

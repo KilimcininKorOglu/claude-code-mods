@@ -82,10 +82,10 @@ type Before = { dirs: string[]; heads: Map<string, string>; unread: Set<string> 
  * Writes a failure line only when it differs from the last one of the same step, so a failure that repeats
  * at every turn's end is said once, and a new one is said at once. A mod that is off writes none.
  */
-function logOnce($: EngineInterface, state: State, step: string, text: string): void {
-  if (!state.enabled) return
-  if (text !== state.lastErrors.get(step)) $.ui.log(text)
+async function logOnce($: EngineInterface, state: State, step: string, text: string): Promise<void> {
+  if (!state.enabled || text === state.lastErrors.get(step)) return
   state.lastErrors.set(step, text)
+  await toPerson($, 'failed', 'a step failed', [{ text, kind: 'warn' }], text)
 }
 
 /** A failed hook's error as the person reads it; a hook cut at its time limit carries no message. */
@@ -100,7 +100,7 @@ function failureLine(error: { message?: string }): string {
  */
 async function goOn<R>($: EngineInterface, state: State, step: string, line: string, replay: () => Promise<R>): Promise<R> {
   const r = await replay()
-  logOnce($, state, step, line)
+  await logOnce($, state, step, line)
   return r
 }
 
@@ -225,7 +225,7 @@ async function lockVerdict($: EngineInterface, state: State, root: string, pair:
     const ran = await $.process.run(check.argv(`${root}/${pair.manifest}`), init)
     return { verdict: check.judge(ran, lockText), tool: check.tool }
   } catch (err) {
-    logOnce($, state, 'package manager', `${check.tool} did not run: ${errorText(err)}; the manifest's dependencies decide`)
+    await logOnce($, state, 'package manager', `${check.tool} did not run: ${errorText(err)}; the manifest's dependencies decide`)
     return { verdict: 'unknown' }
   }
 }
@@ -620,7 +620,7 @@ async function bashFailed($: EngineInterface, state: State, command: string, why
     return { deny: `stopped: the gate could not measure the open lockfiles (${why}). Run the command again; there is no way around this gate.` }
   }
   if (isCommit(command)) await report($, state, new Error(why))
-  else logOnce($, state, 'bash', `the Bash step failed, ${why}`)
+  else await logOnce($, state, 'bash', `the Bash step failed, ${why}`)
   return run()
 }
 
@@ -639,7 +639,7 @@ async function startSteps($: EngineInterface, state: State): Promise<void> {
   ])
   // A git that could not name the repository leaves files shown against the session's directory: say so once while
   // the mod is on (rule 8), and nothing while off (rule 1).
-  if (state.enabled && gitFailed !== undefined) logOnce($, state, 'repository root', gitFailed)
+  if (state.enabled && gitFailed !== undefined) await logOnce($, state, 'repository root', gitFailed)
   const failed = settled.filter((s): s is PromiseRejectedResult => s.status === 'rejected')
   if (failed.length > 0) throw new Error(failed.map(f => failureLine(f.reason as { message?: string })).join('; '))
 }
