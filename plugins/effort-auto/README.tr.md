@@ -14,7 +14,7 @@ Tek bir effort ayarı bir session'ın tamamına uymaz. `max` bir "teşekkürler"
 6. Puanlanan bir turn'ün başlattığı subagent, bütün çalışması boyunca turn'ün seviyesiyle çalışır. Turn bittikten sonra arka planda devam etse de bu geçerlidir. Bu subagent'ın başlattığı subagent da aynı seviyeyle çalışır. Ölçülen davranış şudur: sadece ana loop'un istekleri değiştirildiğinde bir subagent'ın istekleri hâlâ session'ın effort'unu taşıdı. İlk isteği session'ınkinden farklı bir effort taşıyan bir subagent'ın tanımında kendi effort'u vardır. Bu subagent kendi effort'unu korur.
 7. Session'ın ayarlarına hiçbir şey yazılmaz. Turn bitince bir sonraki turn yine session'ın effort'u ile başlar. Bunun tek istisnası, o turn'ün kendi prompt'unun puanlanmasıdır.
 8. Şu prompt'lar puanlanmaz: bir task bildirimi, bir plugin'in prompt'u ya da çalışan bir turn sırasında yazdığınız bir prompt. Bu prompt'un turn'ü ve subagent'ları session'ın effort'u ile çalışır. Bir slash command ve içinde `ultrathink` geçen bir prompt da puanlanmaz. Bunlar Claude Code'un verdiği effort'u korur: bir skill kendi effort'unu belirtebilir, `ultrathink` ise turn'ü `xhigh` seviyesine çıkarır.
-9. Haiku 8 saniye içinde cevap vermezse ya da seviye veya `same` olmayan bir cevap verirse turn session'ın effort'u ile çalışır. Bunu tek bir satır söyler.
+9. Haiku 8 saniye içinde cevap vermezse ya da seviye veya `same` olmayan bir cevap verirse turn session'ın effort'u ile çalışır. Bunu tek bir satır söyler. Bu satır sidebar açıksa oraya sarı bir kayıt olarak, değilse transcript'e yazılır.
 10. Puanlanan her turn'ün seviyesini ve izinli seviyeleri görürsünüz. [sidebar](../sidebar) açıksa bu bilgi, session boyunca kalan iki satırlık bir section'da gösterilir. Seviye `low` için gri, `medium` için yeşil, `high` için sarı, `xhigh` ve `max` için kırmızı renktedir. Bu renkler session-watch'ın effort için kullandığı renklerle aynıdır. Bir turn çalışırken ilk satır, o turn'ün effort'unu session'ın effort'unun yanında gösterir. Turn'ler arasında ise son biten turn'ün effort'unu gösterir. İkinci satır izinli seviyeleri gösterir:
 
        this turn high · session low
@@ -80,7 +80,7 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 `claude plugin validate` ile doğrulandı:
 
     ❯ ./register.ts hooks: session.start, classic.SessionStart, command.run{command=effort-auto}, prompt.submit, turn.step, agent.spawn, turn.complete
-    ❯ ./register.ts calls: $.command.register, $.model.complete (via rate), $.session.model, $.sidebar.clear (via dropLine), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via setLevels, switchTo), $.ui.log (via rate, toPerson)
+    ❯ ./register.ts calls: $.command.register, $.model.complete (via rate), $.session.model, $.sidebar.clear (via dropLine), $.sidebar.set (via sayFailed, toPerson), $.store.get (via readSettings), $.store.set (via setLevels, switchTo), $.ui.log (via sayFailed, toPerson)
 
 Reach L3: mod puanladığı her prompt için bir model isteği gönderir.
 

@@ -555,6 +555,30 @@ withSidebar('a skill the model runs in a rated turn keeps its own effort, which 
   expect(sections.at(-1)?.lines[0]?.text).toBe('last turn max · session high')
 })
 
+// AGENTS.md rule 2: a line goes to the sidebar while it takes one, and to the transcript only when it does not.
+withSidebar('a rater that gives no level is a yellow entry of an open sidebar, and a transcript line beside a closed one', async ($, on) => {
+  const w = world(on)
+  const sections: { key: string }[] = []
+  let open = true
+  on('sidebar.set', (_, e) => {
+    if (open) sections.push(e as never)
+    return { value: open }
+  })
+  on('sidebar.clear', () => ({ value: undefined }))
+  await started($)
+  w.reply = null
+  await prompt($, 'hard work')
+  expect(sections.filter(s => s.key === 'failed')).toEqual([{
+    consumer: 'effort-auto', key: 'failed', title: 'a step failed', until: 'stream',
+    lines: [{ text: "the rater did not answer (api-error), so this turn keeps the session's effort", kind: 'warn' }],
+  }] as never)
+  expect(w.logs).toEqual([])
+  open = false
+  w.reply = 'it depends'
+  await prompt($, 'hard work')
+  expect(w.logs).toEqual(['the rater answered "it depends", so this turn keeps the session\'s effort'])
+})
+
 withSidebar("a store read that fails at a turn's end still frees the section for the next turn", async ($, on) => {
   const w = world(on)
   const sections: { lines: { text: string }[] }[] = []

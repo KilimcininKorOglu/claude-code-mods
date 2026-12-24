@@ -14,7 +14,7 @@ One effort setting never fits a whole session: `max` wastes minutes and tokens o
 6. A subagent a rated turn starts runs at the turn's level for its whole run, also when it goes on in the background after the turn ended, and so does a subagent it starts. Measured: when only the main loop's requests were changed, a subagent's requests still carried the session's effort. A subagent whose first request carries an effort other than the session's has an effort of its own in its definition, and keeps it.
 7. Nothing is written to the session's settings. When the turn ends, the next one starts from the session's effort again, unless its own prompt gets rated.
 8. A task notification, a plugin's prompt, or a prompt you type over a running turn is not rated, so its turn and its subagents run at the session's effort. A slash command and a prompt with `ultrathink` in it are not rated either, and keep the effort Claude Code gives them: a skill can name its own, and `ultrathink` raises the turn to `xhigh`.
-9. If haiku does not answer within 8 seconds, or answers something that is neither a level nor `same`, the turn runs at the session's effort and one line says so.
+9. If haiku does not answer within 8 seconds, or answers something that is neither a level nor `same`, the turn runs at the session's effort and one line says so: a yellow entry in the sidebar while it is open, else in the transcript.
 10. You see the level of each rated turn and the allowed levels. With the [sidebar](../sidebar) open, it is a standing section of two lines that stays for the whole session. A level is faint for `low`, green for `medium`, yellow for `high` and red for `xhigh` and `max`, the same colours session-watch gives the effort. While a turn runs, the first line shows that turn's effort beside the session's own; between turns, the effort of the last turn that ended. The second line shows the allowed levels:
 
        this turn high · session low
@@ -80,7 +80,7 @@ Function hooks are early access. Claude Code loads them by default, so there is 
 Validated with `claude plugin validate`:
 
     ❯ ./register.ts hooks: session.start, classic.SessionStart, command.run{command=effort-auto}, prompt.submit, turn.step, agent.spawn, turn.complete
-    ❯ ./register.ts calls: $.command.register, $.model.complete (via rate), $.session.model, $.sidebar.clear (via dropLine), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via setLevels, switchTo), $.ui.log (via rate, toPerson)
+    ❯ ./register.ts calls: $.command.register, $.model.complete (via rate), $.session.model, $.sidebar.clear (via dropLine), $.sidebar.set (via sayFailed, toPerson), $.store.get (via readSettings), $.store.set (via setLevels, switchTo), $.ui.log (via sayFailed, toPerson)
 
 Reach L3: one model request per rated prompt.
 

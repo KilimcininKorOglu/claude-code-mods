@@ -48,6 +48,16 @@ async function toPerson($: EngineInterface, state: State, lines: Line[], log: st
   if (log !== undefined) $.ui.log(log)
 }
 
+/** One line about a step that failed: an entry in the sidebar's stream while it is open, else one transcript line. */
+async function sayFailed($: EngineInterface, text: string): Promise<void> {
+  try {
+    if (await $.sidebar.set({ consumer: SECTION.consumer, key: 'failed', title: 'a step failed', lines: [{ text, kind: 'warn' }], until: 'stream' })) return
+  } catch {
+    // The sidebar mod is not installed; the transcript takes the line.
+  }
+  $.ui.log(text)
+}
+
 /** The effort line once a request told the session's effort, and the allowed levels under it. */
 function sectionLines(state: State): [Line, ...Line[]] {
   const known = state.current !== undefined || state.last !== undefined || state.session !== undefined
@@ -109,12 +119,12 @@ async function rate($: EngineInterface, state: State, text: string): Promise<Rat
   const r = await $.model.complete({ model: RATER_MODEL, system: RATER_SYSTEM, prompt: raterPrompt(text), effort: 'low', maxTokens: RATE_MAX_TOKENS, timeoutMs: RATE_TIMEOUT_MS }).catch(() => RATER_REFUSED)
   if (!state.enabled) return undefined
   if (!r.isAnswered) {
-    $.ui.log(`the rater did not answer (${r.reason}), so this turn keeps the session's effort`)
+    await sayFailed($, `the rater did not answer (${r.reason}), so this turn keeps the session's effort`)
     return undefined
   }
   const rating = ratingOf(r.text, text)
   if (rating === undefined) {
-    $.ui.log(`the rater answered "${r.text.slice(0, 40)}", so this turn keeps the session's effort`)
+    await sayFailed($, `the rater answered "${r.text.slice(0, 40)}", so this turn keeps the session's effort`)
     return undefined
   }
   if (rating === 'same') return state.kept && { ...state.kept, level: levelFor(state.kept, state.allowed), same: true }
