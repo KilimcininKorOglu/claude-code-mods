@@ -40,20 +40,24 @@ async function readSettings($: EngineInterface, state: State): Promise<void> {
 
 /**
  * The git repository the session started in, so a file in a sibling directory of a session opened in a
- * subdirectory still reads short; the directory the session started in where git does not answer. A
- * reload runs the session start again at the shell's directory, which a Bash `cd` moved, so git is asked
- * from `$.session.root()`, never from `$.session.cwd()`.
+ * subdirectory still reads short; the directory the session started in where git names no repository. A git
+ * that did not run (missing, or cut at its time limit) also falls back, and says why in `failed`. A reload
+ * runs the session start again at the shell's directory, which a Bash `cd` moved, so git is asked from
+ * `$.session.root()`, never from `$.session.cwd()`.
  */
-async function shownRootOf($: EngineInterface): Promise<string> {
+async function shownRootOf($: EngineInterface): Promise<{ root: string; failed?: string }> {
   const start = await $.session.root()
   try {
-    const top = await $.process.run(['git', 'rev-parse', '--show-toplevel'], { cwd: start })
+    const top = await $.process.run(['git', 'rev-parse', '--show-toplevel'], { cwd: start, timeoutMs: 10_000 })
     const root = top.stdout.trim()
-    return top.exitCode === 0 && root !== '' ? root : start
-  } catch {
-    // No git here, or the command did not run: paths are shown against the session's directory.
-    return start
+    return { root: top.exitCode === 0 && root !== '' ? root : start }
+  } catch (err) {
+    return { root: start, failed: `git did not run, so files are shown against ${start}: ${errorText(err)}` }
   }
+}
+
+function errorText(err: unknown): string {
+  return bareError(err instanceof Error ? err.message : String(err))
 }
 
 /** Whether the file is no longer there, so a finding of it closes instead of standing for good. */
@@ -71,7 +75,7 @@ async function fileText($: EngineInterface, state: State, path: string): Promise
   try {
     return await $.fs.read(path)
   } catch (err) {
-    logOnce($, state, `read ${path}`, `the edited file ${path} was not read: ${bareError(err instanceof Error ? err.message : String(err))}`)
+    logOnce($, state, `read ${path}`, `the edited file ${path} was not read: ${errorText(err)}`)
     return undefined
   }
 }
@@ -195,11 +199,17 @@ async function recheckNow($: EngineInterface, state: State): Promise<void> {
  * report.
  */
 async function startSteps($: EngineInterface, state: State): Promise<void> {
+  let gitFailed: string | undefined
   const settled = await Promise.allSettled([
     $.command.register({ name: 'sql-concat-watch', description: 'SQL an edit builds from strings: status, on, off, mode (sql-concat-watch)', argumentHint: '[on | off | mode note | deny]' }),
     readSettings($, state),
-    shownRootOf($).then(root => { state.root = root }),
+    shownRootOf($).then(shown => {
+      state.root = shown.root
+      gitFailed = shown.failed
+    }),
   ])
+  // Said after the settings were read, so a mod that is off says nothing.
+  if (gitFailed !== undefined) logOnce($, state, 'repository root', gitFailed)
   const failed = settled.filter((s): s is PromiseRejectedResult => s.status === 'rejected')
   if (failed.length > 0) throw new Error(failed.map(f => failureText(f.reason as { message?: string })).join('; '))
 }

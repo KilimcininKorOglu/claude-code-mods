@@ -30,16 +30,26 @@ const run = (args: string): CommandRunInput => ({
   command: 'sql-concat-watch', args, origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 },
 })
 
+type GitAnswer = { exitCode: number; stdout: string; stderr: string; isStdoutTruncated: boolean; isStderrTruncated: boolean }
+
+const gitSays = (exitCode: number, stdout: string, stderr = ''): GitAnswer => ({ exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false })
+
+/** `git rev-parse --show-toplevel` as git answers it in `dir`: `top` when `dir` lies in it, else exit 128. */
+function topAnswer(top: string, dir: string): GitAnswer {
+  return `${dir}/`.startsWith(`${top}/`) ? gitSays(0, `${top}\n`) : gitSays(128, '', 'fatal: not a git repository (or any of the parent directories): .git')
+}
+
 /**
  * `file` is the edited file's text after the edit; `readFails` makes the read fail, `gone` deletes it;
  * `cwd` is the shell's directory, which a Bash `cd` moves, `root` the directory the session started in;
  * `store` is the store every window shares, which a test writes as another window; `storeFails` makes
- * every read of it fail; `duringRead` runs while the mod reads a file; `startFails` makes the session start beneath the mod fail, `bashFails` a Bash command.
+ * every read of it fail; `git` answers a git command run in a directory; `duringRead` runs while the mod reads a file; `startFails` makes the session start beneath the mod fail, `bashFails` a Bash command.
  */
-type World = { file: string; readFails: boolean; gone: boolean; reads: number; logs: string[]; cwd: string; root?: string; store: Map<string, unknown>; storeFails?: true; duringRead?: () => Promise<void>; startFails?: true; bashFails?: true; commands: string[] }
+type World = { file: string; readFails: boolean; gone: boolean; reads: number; logs: string[]; cwd: string; root?: string; store: Map<string, unknown>; storeFails?: true; git: (argv: readonly string[], cwd: string) => GitAnswer; duringRead?: () => Promise<void>; startFails?: true; bashFails?: true; commands: string[] }
 
 function world(on: On): World {
-  const w: World = { file: '', readFails: false, gone: false, reads: 0, logs: [], cwd: ROOT, store: new Map(), commands: [] }
+  const w: World = { file: '', readFails: false, gone: false, reads: 0, logs: [], cwd: ROOT, store: new Map(), commands: [], git: (_, cwd) => topAnswer(ROOT, cwd) }
+  on('process.run', (_, e) => ({ value: w.git(e.argv, e.init?.cwd ?? w.cwd) }))
   on('store.get', (_, e) => {
     if (w.storeFails === true) throw new Error('the store file is locked')
     return { value: w.store.get(e.key) }
@@ -82,13 +92,6 @@ async function started($: Engine): Promise<void> {
 
 const QUERY = 'const q = "SELECT * FROM users WHERE id = " + id'
 
-/** `git rev-parse --show-toplevel` as git answers it in `dir`: `top` when `dir` lies in it, else exit 128. */
-function topAnswer(top: string, dir: string) {
-  return `${dir}/`.startsWith(`${top}/`)
-    ? { exitCode: 0, stdout: `${top}\n`, stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
-    : { exitCode: 128, stdout: '', stderr: 'fatal: not a git repository', isStdoutTruncated: false, isStderrTruncated: false }
-}
-
 const edit = ($: Engine, file: string, before: string, after: string) =>
   $.tool.call({ tool: 'Edit', file_path: `${ROOT}/${file}`, old_string: before, new_string: after } as never)
 
@@ -118,7 +121,7 @@ describe('sql-concat-watch', () => {
 
   test('a file outside the session directory is shown against the git repository the session started in', async ($, on) => {
     const w = world(on)
-    on('process.run', (_, e) => ({ value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: e.argv.includes('--show-toplevel') ? '/Users/u\n' : '', stderr: '' } }))
+    w.git = (_, cwd) => topAnswer('/Users/u', cwd)
     await started($)
     w.file = `${QUERY}\n`
     await $.tool.call({ tool: 'Edit', file_path: '/Users/u/lib/q.ts', old_string: 'const q = ""', new_string: QUERY } as never)
@@ -130,10 +133,10 @@ describe('sql-concat-watch', () => {
     const nested = `${ROOT}/vendor/lib`
     let top = ROOT
     let gitDown = false
-    on('process.run', (_, e) => {
+    w.git = (_, cwd) => {
       if (gitDown) throw new Error('git did not run')
-      return { value: topAnswer(top, (e as unknown as { init?: { cwd?: string } }).init?.cwd ?? w.cwd) }
-    })
+      return topAnswer(top, cwd)
+    }
     w.root = ROOT
     w.cwd = nested
     w.file = `${QUERY}\n`
@@ -247,10 +250,7 @@ describe('sql-concat-watch', () => {
   // any read of the index the gate could make, so the gate stops every commit while a finding stands.
   test('every commit stops while a finding stands, also one whose index holds another file', async ($, on) => {
     const w = world(on)
-    on('process.run', (_, e) => {
-      const out = e.argv.includes('--show-toplevel') ? `${ROOT}\n` : 'src/other.ts\0'
-      return { value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: out, stderr: '' } }
-    })
+    w.git = argv => gitSays(0, argv.includes('--show-toplevel') ? `${ROOT}\n` : 'src/other.ts\0')
     await started($)
     w.file = `${QUERY}\n`
     await edit($, 'src/users.ts', 'const q = ""', QUERY)
@@ -320,7 +320,7 @@ describe('sql-concat-watch', () => {
   // A step that fails does not keep the others from running: the root git answers is still read.
   test('a session start whose store read fails still reads the root paths are shown against', async ($, on) => {
     const w = world(on)
-    on('process.run', () => ({ value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode: 0, stdout: '/Users/u\n', stderr: '' } }))
+    w.git = (_, cwd) => topAnswer('/Users/u', cwd)
     w.storeFails = true
     await started($)
     w.storeFails = undefined
@@ -652,6 +652,20 @@ describe('sql-concat-watch', () => {
     w.file = `${QUERY}\n${other}\n`
     await $.command.run(run('mode deny'))
     expect((await $.tool.call({ tool: 'Bash', command: 'git push' } as never)).deny).toContain('src/users.ts:1 · src/users.ts:2')
+  })
+
+  // Rule 8: the root lookup only adds to the main work, so a git that cannot run is said once and the mod falls
+  // back to the session's own directory. Rule 1: an off mod says nothing, that line included.
+  test('a git that cannot run at the session start is said once, naming the fallback directory, unless the mod is off', async ($, on) => {
+    const w = world(on)
+    w.git = () => { throw new Error('git did not finish in time') }
+    w.store.set('enabled', false)
+    await started($)
+    expect(w.logs).toEqual([])
+    w.store.set('enabled', true)
+    await started($)
+    await started($)
+    expect(w.logs).toEqual([`git did not run, so files are shown against ${ROOT}: no implementation for process.run`])
   })
 
   test('a setting another window stored applies here at the next hook that acts on it', async ($, on) => {
