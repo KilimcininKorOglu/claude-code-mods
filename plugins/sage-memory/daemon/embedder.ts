@@ -53,19 +53,25 @@ function packageDir(layout: Layout): string {
   return join(layout.runtimeDir, 'node_modules', ...PACKAGE.split('/'))
 }
 
-type PackageJson = { version?: string; exports?: { node?: { import?: { default?: string } } } }
+type PackageJson = { exports?: { node?: { import?: { default?: string } } } }
+type Lockfile = { packages?: Record<string, { version?: string } | undefined> } | null
 
-function packageJson(layout: Layout): PackageJson | undefined {
-  const file = join(packageDir(layout), 'package.json')
-  return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as PackageJson) : undefined
-}
+const manifestFile = (layout: Layout): string => join(packageDir(layout), 'package.json')
 
-function packagePresent(layout: Layout): boolean {
-  return packageJson(layout)?.version !== undefined
-}
-
-function packageReady(layout: Layout): boolean {
-  return packageJson(layout)?.version === TRANSFORMERS_VERSION
+/**
+ * The version of the package the last finished npm install left. npm writes this lockfile after it
+ * unpacked every package, and an install stopped midway left the package whole with its dependencies
+ * missing (measured), so the package's own manifest does not tell whether it loads.
+ */
+function installedVersion(layout: Layout): string | undefined {
+  const file = join(layout.runtimeDir, 'node_modules', '.package-lock.json')
+  if (!existsSync(manifestFile(layout)) || !existsSync(file)) return undefined
+  try {
+    return (JSON.parse(readFileSync(file, 'utf8')) as Lockfile)?.packages?.[`node_modules/${PACKAGE}`]?.version
+  } catch {
+    // A lockfile that does not read names no finished install, so setup runs npm again, which writes it anew.
+    return undefined
+  }
 }
 
 function modelPresent(layout: Layout): boolean {
@@ -74,7 +80,7 @@ function modelPresent(layout: Layout): boolean {
 
 /** The package's ES module entry for Node, as its `exports` names it. */
 function entryOf(layout: Layout): string {
-  const entry = packageJson(layout)?.exports?.node?.import?.default
+  const entry = (JSON.parse(readFileSync(manifestFile(layout), 'utf8')) as PackageJson).exports?.node?.import?.default
   if (entry === undefined) throw new Error(`${PACKAGE} in ${layout.runtimeDir} names no Node import entry`)
   return join(packageDir(layout), entry)
 }
@@ -144,8 +150,8 @@ function install(layout: Layout, onLine: (line: string) => void, signal: AbortSi
 /** transformers.js under the layout's runtime directory. */
 export function transformersRuntime(layout: Layout): Runtime {
   return {
-    installed: () => packagePresent(layout) && modelPresent(layout),
-    packageReady: () => packageReady(layout),
+    installed: () => installedVersion(layout) !== undefined && modelPresent(layout),
+    packageReady: () => installedVersion(layout) === TRANSFORMERS_VERSION,
     install: (onLine, signal) => install(layout, onLine, signal),
     load: options => load(layout, options),
   }
