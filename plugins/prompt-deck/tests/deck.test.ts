@@ -51,6 +51,19 @@ describe('deck', () => {
     for (const t of ['', '   ', '/prompt-deck', 'a\nb']) expect(normalizePin(t), JSON.stringify(t)).toBe(undefined)
   })
 
+  // The engine draws no tree that holds one of these, so a single prompt would hide the whole band.
+  test('keeps no prompt that holds a control character the band cannot draw', async () => {
+    for (const c of ['\u0000', '\u0007', '\u000b', '\u001b[31m', '\u007f', '\u0080', '\u009b']) {
+      const text = `a${c}b`
+      expect(normalize(text), JSON.stringify(text)).toBe(undefined)
+      expect(normalizePin(text), JSON.stringify(text)).toBe(undefined)
+      expect(asPins([text, 'ok']), JSON.stringify(text)).toEqual(['ok'])
+      expect(asCounts({ [text]: { n: 9, last: 1 }, ok: { n: 3, last: 1 } }), JSON.stringify(text)).toEqual({ ok: { n: 3, last: 1 } })
+    }
+    expect(normalize('a\tb')).toBe('a\tb')
+    expect(normalizePin('a\tb')).toBe('a\tb')
+  })
+
   test('draws the pinned prompts first, and a pinned prompt is listed and removed by its place', async () => {
     const c = uses([['a', 9], ['b', 8], ['c', 7], ['d', 6], ['e', 5]])
     expect(band(c, ['pin1', 'a'])).toEqual(['pin1', 'a', 'b', 'c', 'd'])

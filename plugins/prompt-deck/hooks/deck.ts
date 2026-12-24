@@ -37,11 +37,13 @@ export function asPins(raw: unknown): string[] {
   return out
 }
 
+/** A line break, or a control character: the engine draws no tree that holds one, so one prompt would hide the whole band. */
+const UNDRAWABLE = /[^\P{Cc}\t]/u
+
 /** The prompt as it is counted, or undefined for a prompt the deck does not keep. */
 export function normalize(text: string): string | undefined {
-  const t = text.trim()
-  if (t === '' || t.length > MAX_CHARS || t.includes('\n') || t.startsWith('/')) return undefined
-  return t
+  const t = normalizePin(text)
+  return t === undefined || t.length > MAX_CHARS ? undefined : t
 }
 
 /**
@@ -50,7 +52,7 @@ export function normalize(text: string): string | undefined {
  */
 export function normalizePin(text: string): string | undefined {
   const t = text.trim()
-  return t === '' || t.includes('\n') || t.startsWith('/') ? undefined : t
+  return t === '' || UNDRAWABLE.test(t) || t.startsWith('/') ? undefined : t
 }
 
 const byUse =([, a]: [string, { n: number; last: number }], [, b]: [string, { n: number; last: number }]): number => b.n - a.n || b.last - a.last

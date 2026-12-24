@@ -54,7 +54,7 @@ Reach L2, runs git and drives Claude: a press submits a prompt.
 
 ## Limits
 
-- A prompt longer than 80 characters or over several lines is never counted. `/prompt-deck add` takes any length on one line.
+- A prompt longer than 80 characters or over several lines is never counted. `/prompt-deck add` takes any length on one line. A prompt that holds a control character other than a tab (an escape code pasted from a terminal) is neither counted nor pinned, because Claude Code would then draw no band at all.
 - The digit keys work in the terminal. On another screen attached to the session, press the button.
 - A prompt that begins with a digit of the band sends the deck's prompt when you wait more than about 0.4 seconds after the digit, and so does a lone digit that you mean as an answer. Type a space first: the prompt box is then not empty, and the key stays text.
 - A press sends text alone. Claude Code does not attach the file of an `@file` in it; the model reads the path and opens the file itself.

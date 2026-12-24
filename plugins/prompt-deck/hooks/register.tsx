@@ -66,7 +66,7 @@ async function savePins($: EngineInterface, state: State, pins: string[]): Promi
 /** `/prompt-deck add <text>`: pins a prompt of the person's own, drawn before the counted ones. */
 async function addCommand($: EngineInterface, state: State, text: string): Promise<string> {
   const pin = normalizePin(text)
-  if (pin === undefined) return 'add expects one line of text that does not start with /'
+  if (pin === undefined) return 'add expects one line of text without control characters that does not start with /'
   if (state.pins.includes(pin)) return 'that prompt is already pinned'
   if (state.pins.length >= BAND_SIZE) return `the band holds ${BAND_SIZE} prompts and all of them are pinned; remove one first`
   await savePins($, state, [...state.pins, pin])

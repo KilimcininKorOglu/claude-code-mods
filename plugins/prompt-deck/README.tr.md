@@ -62,7 +62,7 @@ Reach L2: mod git çalıştırır ve bir tuşa basıldığında Claude'a prompt 
 
 ## Sınırlar
 
-- 80 karakterden uzun ya da birden çok satırlı bir prompt hiçbir zaman sayılmaz. `/prompt-deck add` ise tek satırda her uzunluktaki prompt'u kabul eder.
+- 80 karakterden uzun ya da birden çok satırlı bir prompt hiçbir zaman sayılmaz. `/prompt-deck add` ise tek satırda her uzunluktaki prompt'u kabul eder. Tab dışında bir kontrol karakteri içeren prompt (örneğin terminalden yapıştırılan bir renk kodu) sayılmaz ve sabitlenmez, çünkü Claude Code o durumda bandı hiç çizmez.
 - Rakam tuşları terminalde çalışır. Session'a bağlı başka bir ekranda düğmenin kendisine basın.
 - Bantta olan bir rakamla başlayan bir prompt yazarken rakamdan sonra yaklaşık 0,4 saniyeden uzun beklerseniz deck'in prompt'u gönderilir. Cevap olarak yazdığınız tek bir rakam da aynı sonucu verir. Bunu önlemek için önce bir boşluk yazın. Prompt kutusu o zaman boş olmaz ve rakam metin olarak kalır.
 - Bir tuşa basınca sadece metin gönderilir. Claude Code, metindeki bir `@dosya` için dosyayı eklemez. Model path'i okur ve dosyayı kendisi açar.

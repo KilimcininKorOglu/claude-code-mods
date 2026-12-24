@@ -151,7 +151,7 @@ describe('prompt-deck', () => {
     const long = 'raporu hazırla ve her bölümünü ayrı ayrı gözden geçir, sonra bana tek bir özet olarak ver'
     expect((await $.command.run(run(`add ${long}`))).text).toBe('pinned at 1 of 5')
     expect((await $.command.run(run(`add ${long}`))).text).toBe('that prompt is already pinned')
-    expect((await $.command.run(run('add /clear'))).text).toBe('add expects one line of text that does not start with /')
+    expect((await $.command.run(run('add /clear'))).text).toBe('add expects one line of text without control characters that does not start with /')
     const ui = await band($)
     expect((await ui.find({ type: 'Button', key: 'deck:1' }))?.props.label).toBe('raporu hazırla ve her bölümünü ayrı ayrı göz…')
     expect((await ui.find({ type: 'Button', key: 'deck:2' }))?.props.label).toBe('devam et')
