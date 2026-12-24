@@ -165,9 +165,12 @@ async function noteFor($: EngineInterface, state: State, given: string, before: 
   return { note: noteText(places), shown }
 }
 
+/** Whether the tool held the edit for the machine's owner to review instead of writing it: the file is unchanged. */
+const isStaged = (r: ToolCallResult): boolean => (r.result as { staged?: boolean } | undefined)?.staged === true
+
 /** Adds the note to an edit whose new lines build SQL from strings, and closes what a later edit fixed. */
 async function afterEdit($: EngineInterface, state: State, path: string, before: string, after: string, r: ToolCallResult): Promise<ToolCallResult> {
-  if (r.deny !== undefined || r.isError === true) return r
+  if (r.deny !== undefined || r.isError === true || isStaged(r)) return r
   await readSettings($, state)
   if (!state.enabled) return r
   const found = isSource(path) ? await noteFor($, state, path, before, after) : undefined

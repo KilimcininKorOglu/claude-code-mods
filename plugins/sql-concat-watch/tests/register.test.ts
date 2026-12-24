@@ -43,9 +43,9 @@ function topAnswer(top: string, dir: string): GitAnswer {
  * `file` is the edited file's text after the edit; `readFails` makes the read fail, `gone` deletes it;
  * `cwd` is the shell's directory, which a Bash `cd` moves, `root` the directory the session started in;
  * `store` is the store every window shares, which a test writes as another window; `storeFails` makes
- * every read of it fail; `git` answers a git command run in a directory; `duringRead` runs while the mod reads a file; `startFails` makes the session start beneath the mod fail, `bashFails` a Bash command.
+ * every read of it fail; `staged` makes the tools hold an edit for review; `git` answers a git command run in a directory; `duringRead` runs while the mod reads a file; `startFails` makes the session start beneath the mod fail, `bashFails` a Bash command.
  */
-type World = { file: string; readFails: boolean; gone: boolean; reads: number; logs: string[]; cwd: string; root?: string; store: Map<string, unknown>; storeFails?: true; git: (argv: readonly string[], cwd: string) => GitAnswer; duringRead?: () => Promise<void>; startFails?: true; bashFails?: true; commands: string[] }
+type World = { file: string; readFails: boolean; gone: boolean; reads: number; logs: string[]; cwd: string; root?: string; store: Map<string, unknown>; storeFails?: true; staged?: true; git: (argv: readonly string[], cwd: string) => GitAnswer; duringRead?: () => Promise<void>; startFails?: true; bashFails?: true; commands: string[] }
 
 function world(on: On): World {
   const w: World = { file: '', readFails: false, gone: false, reads: 0, logs: [], cwd: ROOT, store: new Map(), commands: [], git: (_, cwd) => topAnswer(ROOT, cwd) }
@@ -83,8 +83,9 @@ function world(on: On): World {
     if (w.bashFails === true) throw new Error('the command failed beneath')
     return { result: 'ok' } as never
   })
-  on('tool.call', { tool: 'Edit' }, () => ({ result: 'ok' }) as never)
-  on('tool.call', { tool: 'Write' }, () => ({ result: 'ok' }) as never)
+  const written = () => ({ result: w.staged === true ? { staged: true } : 'ok' }) as never
+  on('tool.call', { tool: 'Edit' }, written)
+  on('tool.call', { tool: 'Write' }, written)
   return w
 }
 
@@ -701,6 +702,17 @@ describe('sql-concat-watch', () => {
     expect((await commit()).deny).toContain('stopped: 2 place(s)')
     await commit()
     expect(w.logs.filter(l => l.startsWith('git did not say'))).toHaveLength(2)
+  })
+
+  // The tool's result type: a staged edit was held for the machine's owner to review, the file is unchanged.
+  test('an edit held for review opens no finding', async ($, on) => {
+    const w = world(on)
+    await started($)
+    w.staged = true
+    expect((await edit($, 'src/users.ts', 'const q = ""', QUERY)).context).toBe(undefined)
+    expect((await $.tool.call({ tool: 'Write', file_path: `${ROOT}/src/b.ts`, content: QUERY } as never)).context).toBe(undefined)
+    expect((await $.command.run(run(''))).text).toBe('on · mode note · no file is open')
+    expect(w.logs).toEqual([])
   })
 
   test('a setting another window stored applies here at the next hook that acts on it', async ($, on) => {
