@@ -106,7 +106,7 @@ Reach L3, network.
     2. Runs:     no process; one 60 second timer in an interactive session, and short timers after a turn and a new conversation
     3. Sends:    one GET to https://api.anthropic.com/api/oauth/usage at most every 5 minutes over all the account's sessions while one works, none during a 429 wait; the engine adds the session's credential, which the mod never sees; the reading goes into the model's context when the model calls mcp__limit-watch__limits, and a note naming the passed level goes into it with the next tool result or prompt of the main loop
     4. Persists: the samples and the warned levels of each limit in $.store, at most 1500 samples per limit, the last read of the usage endpoint with its time and any 429 wait, and the stored on/off setting
-    5. Hostile input: the usage figures and the endpoint's JSON; an answer of an unknown shape and a stored value of an unknown shape are reported, never trusted
+    5. Hostile input: the usage figures and the endpoint's JSON; an answer of an unknown shape and a stored value of an unknown shape are reported, never trusted; a per-model entry with no readable percentage or name is left out, and a name is cut at 40 characters
 
 ## Limits
 

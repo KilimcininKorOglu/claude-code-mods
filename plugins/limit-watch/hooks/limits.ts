@@ -136,20 +136,32 @@ export function parseTracks(value: unknown): Tracks | undefined {
   return value as Tracks
 }
 
-/** The display name of the model a usage-endpoint limit is scoped to, or undefined when it has none. */
+/** The longest model name shown: it stands in one line of the sidebar and in the model's note. */
+const MAX_MODEL_NAME = 40
+
+/**
+ * The display name of the model a usage-endpoint limit is scoped to, or undefined when it has none. The engine
+ * draws no text with a control character in it.
+ */
 function scopedModel(entry: Record<string, unknown>): string | undefined {
   const scope = entry.scope
-  if (!isRecord(scope) || !isRecord(scope.model)) return undefined
-  const name = scope.model.display_name
-  return typeof name === 'string' && name !== '' ? name : undefined
+  if (!isRecord(scope) || !isRecord(scope.model) || typeof scope.model.display_name !== 'string') return undefined
+  const name = scope.model.display_name.replace(/[\p{Cc}\s]+/gu, ' ').trim().slice(0, MAX_MODEL_NAME)
+  return name === '' ? undefined : name
 }
 
+/**
+ * One entry of the endpoint's answer as a limit. JSON reads `1e999` as Infinity and writes it back as null, which
+ * would make every stored sample unreadable. A reset time that is no date counts as none: it equals no other one,
+ * so each sample would start a new cycle and tell the model the level again.
+ */
 function scopedLimit(entry: unknown): SessionRateLimit[] {
-  if (!isRecord(entry) || entry.kind !== 'weekly_scoped' || typeof entry.percent !== 'number') return []
+  if (!isRecord(entry) || entry.kind !== 'weekly_scoped' || typeof entry.percent !== 'number' || !Number.isFinite(entry.percent)) return []
   const model = scopedModel(entry)
   if (model === undefined) return []
   const limit: SessionRateLimit = { kind: `${SCOPED_PREFIX}${model}`, percentUsed: entry.percent }
-  return typeof entry.resets_at === 'string' ? [{ ...limit, resetsAt: entry.resets_at }] : [limit]
+  const isDated = typeof entry.resets_at === 'string' && Number.isFinite(Date.parse(entry.resets_at))
+  return [isDated ? { ...limit, resetsAt: String(entry.resets_at) } : limit]
 }
 
 /**

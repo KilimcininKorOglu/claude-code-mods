@@ -67,6 +67,24 @@ describe('scopedLimits', () => {
     expect(scopedLimits({ limits: [noModel, noPercent, noReset] })).toEqual([{ kind: 'seven_day:Fable', percentUsed: 25 }])
   })
 
+  test('skips a percentage the store cannot keep', async () => {
+    const endless = JSON.parse(JSON.stringify({ limits: [fable] }).replace('"percent":25', '"percent":1e999')) as unknown
+    expect(scopedLimits(endless)).toEqual([])
+  })
+
+  test('a model name is one short line without control characters', async () => {
+    const named = (display_name: string) => scopedLimits({ limits: [{ ...fable, scope: { model: { display_name } } }] })?.map(l => l.kind)
+    expect(named('Fa\u001b\nble')).toEqual(['seven_day:Fa ble'])
+    expect(named('x'.repeat(500))).toEqual([`seven_day:${'x'.repeat(40)}`])
+    expect(named('\u0000 ')).toEqual([])
+  })
+
+  test('a reset time that is no date tells the model a passed level once, not with each sample', async () => {
+    const limit = scopedLimits({ limits: [{ ...fable, percent: 85, resets_at: 'garbage' }] })?.at(0) ?? fiveHour(0)
+    const first = noteLevels(undefined, limit)
+    expect([first.levels, noteLevels(first.noted, limit).levels]).toEqual([[80], []])
+  })
+
   test('an answer without a limits list has an unknown shape', async () => {
     expect(scopedLimits({ five_hour: null })).toBe(undefined)
     expect(scopedLimits(null)).toBe(undefined)

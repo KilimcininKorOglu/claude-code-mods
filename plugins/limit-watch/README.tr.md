@@ -116,7 +116,7 @@ Reach L3: mod network'e erişir.
     2. Çalıştırır:   hiçbir process; interaktif bir session'da 60 saniyelik bir timer, bir turn'den ve yeni bir konuşmadan sonra da kısa timer'lar
     3. Gönderir:     bir session çalışırken hesabın bütün session'ları için en fazla 5 dakikada bir, 429 beklemesi sırasında hiç, https://api.anthropic.com/api/oauth/usage adresine bir GET; session'ın credential'ını engine ekler ve mod onu hiçbir zaman görmez; model mcp__limit-watch__limits çağırdığında okuma modelin context'ine girer; geçilen seviyeyi söyleyen not da ana loop'un bir sonraki tool sonucuyla ya da prompt'uyla context'e girer
     4. Saklar:       her limitin örneklerini ve uyarılmış seviyelerini $.store içinde, her limit için en fazla 1500 örnek; usage endpoint'inin son okumasını, zamanını ve varsa 429 beklemesini; saklanan açık/kapalı ayarını
-    5. Düşman girdi: kullanım değerleri ve endpoint'in JSON'u; bilinmeyen biçimde bir cevap ve bilinmeyen biçimde saklanmış bir değer bildirilir, hiçbir zaman güvenilir kabul edilmez
+    5. Düşman girdi: kullanım değerleri ve endpoint'in JSON'u; bilinmeyen biçimde bir cevap ve bilinmeyen biçimde saklanmış bir değer bildirilir, hiçbir zaman güvenilir kabul edilmez; yüzdesi ya da adı okunamayan modele özel limit gösterilmez, model adının en fazla 40 karakteri gösterilir
 
 ## Sınırlar
 
