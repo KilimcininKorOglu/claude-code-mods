@@ -42,7 +42,7 @@ type World = {
   calls: string[]
   notes: string[][]
   logs: string[]
-  bar: { open: boolean; lines: string[] }
+  bar: { open: boolean; lines: string[]; failed: { text: string; kind?: string }[] }
   store: Map<string, unknown>
   fail: Set<string>
   /** Environment variables the engine reads as unset. */
@@ -94,7 +94,7 @@ function world(on: On, env: Record<string, string> = { HOME: '/Users/u' }): Worl
     calls: [],
     notes: [],
     logs: [],
-    bar: { open: false, lines: [] },
+    bar: { open: false, lines: [], failed: [] },
     store: new Map(),
     fail,
     unset,
@@ -162,8 +162,9 @@ function world(on: On, env: Record<string, string> = { HOME: '/Users/u' }): Worl
 /** Answers `$.sidebar.set`; only a test that loads the sidebar plugin may seat it. */
 function seatSidebar(on: On, w: World): void {
   on('sidebar.set', (_, e) => {
-    const s = e as unknown as { lines: { text: string }[] }
+    const s = e as unknown as { title: string; lines: { text: string; kind?: string }[] }
     if (w.bar.open) w.bar.lines.push(...s.lines.map(l => l.text))
+    if (w.bar.open && s.title === 'a step failed') w.bar.failed.push(...s.lines)
     return { value: w.bar.open }
   })
 }
@@ -935,6 +936,24 @@ describe('context-restore', () => {
     await call($, 'rules-skill', SKILL)
     expect(w.bar.lines).toEqual(['changed on disk, the call got the current text: rules-skill'])
     expect(w.logs).toEqual([])
+  })
+
+  // AGENTS.md rule 2: a line goes to the sidebar while it takes one, and to the transcript only when it does not.
+  withSidebar('a failed step is a yellow entry of an open sidebar, with no transcript line', async ($, on) => {
+    const w = world(on)
+    seatSidebar(on, w)
+    w.bar.open = true
+    await started($)
+    w.fail.add('store.get')
+    await prompt($)
+    w.fail.delete('store.get')
+    w.failPaths.add(RULES_FILE)
+    await attach($, RULES_ATTACHMENT)
+    expect(w.logs).toEqual([])
+    expect(w.bar.failed).toEqual([
+      { text: SETTING_LINE, kind: 'warn' },
+      { text: `${RULES_FILE} was not read, so a change to it is noticed only once it reads: no implementation for fs.stat`, kind: 'warn' },
+    ])
   })
 
   // A /clear, a resume and a fork each begin a new conversation in the same process, so the reads of the one

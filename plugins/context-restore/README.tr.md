@@ -29,6 +29,8 @@ Her olay için [sidebar](../sidebar) stream'inde tek bir satır görürsünüz. 
     context-restore: changed on disk, the new text went to the model: context7.md
     context-restore: changed on disk since the model read it, the call asks to read again: subcommands/ssrf.md (bug-report)
 
+Modun kendi adımlarından biri başarısız olursa, örneğin bir rules dosyası okunamazsa, tek bir satır bu adımı bildirir. Bu satır sidebar açıksa oraya sarı bir kayıt olarak, değilse transcript'e yazılır. Her adım kendi satırını bir kez yazar. Aynı adım farklı bir hata vermedikçe satır tekrar yazılmaz.
+
 `/context-restore` ayarı, kaç rules dosyasının izlendiğini ve son olayı yazar.
 
 ## Komut
@@ -53,7 +55,7 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 `claude plugin validate` ile doğrulandı:
 
     ❯ ./register.ts hooks: session.start, command.run{command=context-restore}, skill.prompt, tool.call{tool=Read}, tool.call{tool=Edit}, tool.call{tool=Write}, prompt.attachment{type=/"^(?:instructions|nested_memory)$"/}, prompt.submit, classic.SessionStart
-    ❯ ./register.ts calls: $.command.register, $.env.get (via readConfig), $.fs.exists (via mtimeOf, withFileText), $.fs.read (via changedRule, recordRule, withFileText), $.fs.stat (via mtimeOf), $.sidebar.set (via toPerson), $.store.get (via runCommand, settingOf), $.store.set (via setEnabled), $.ui.log (via logOnce, toPerson)
+    ❯ ./register.ts calls: $.command.register, $.env.get (via readConfig), $.fs.exists (via mtimeOf, withFileText), $.fs.read (via changedRule, recordRule, withFileText), $.fs.stat (via mtimeOf), $.sidebar.set (via toStream), $.store.get (via runCommand, settingOf), $.store.set (via setEnabled), $.ui.log (via toStream)
     ❯ ./register.ts env reads: CLAUDE_CONFIG_DIR, HOME
 
 Reach L1: mod dosya okur.

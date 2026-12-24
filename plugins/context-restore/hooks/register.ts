@@ -30,24 +30,35 @@ async function settingOf($: EngineInterface, state: State): Promise<boolean | un
   try {
     return (await $.store.get(ENABLED_KEY)) !== false
   } catch (err) {
-    logOnce($, state, 'setting', `the on/off setting was not read, so a read or a rules file is still recorded, and a call or a prompt changes nothing until it reads: ${errorText(err)}`)
+    await logOnce($, state, 'setting', `the on/off setting was not read, so a read or a rules file is still recorded, and a call or a prompt changes nothing until it reads: ${errorText(err)}`)
     return undefined
   }
 }
 
+/** One line the person reads: an entry in the sidebar's stream while it is open, else one transcript line. */
+async function toStream($: EngineInterface, key: string, title: string, line: Line): Promise<void> {
+  try {
+    if (await $.sidebar.set({ consumer: CONSUMER, key, title, lines: [line], until: 'stream' })) return
+  } catch {
+    // The sidebar mod is not installed; the transcript takes the line.
+  }
+  $.ui.log(line.text)
+}
+
 /**
- * Logs a step's line once until that step writes a different one, so a failure at every call writes one
+ * Writes a step's line once until that step writes a different one, so a failure at every call writes one
  * line per step, also while two steps fail in turn.
  */
-function logOnce($: EngineInterface, state: State, step: string, text: string): void {
-  if (text !== state.lastErrors.get(step)) $.ui.log(text)
+async function logOnce($: EngineInterface, state: State, step: string, text: string): Promise<void> {
+  if (text === state.lastErrors.get(step)) return
   state.lastErrors.set(step, text)
+  await toStream($, 'failed', 'a step failed', { text, kind: 'warn' })
 }
 
 /** Says a step that failed, or that ran out of time when nothing was thrown; an off mod says nothing. */
 async function tellFailure($: EngineInterface, state: State, step: string, error: { message?: string }): Promise<void> {
   if ((await settingOf($, state)) === false) return
-  logOnce($, state, step, `the ${step} step failed, ${error.message === undefined ? 'it took too long' : bareError(error.message)}`)
+  await logOnce($, state, step, `the ${step} step failed, ${error.message === undefined ? 'it took too long' : bareError(error.message)}`)
 }
 
 /**
@@ -78,23 +89,18 @@ async function configDir($: EngineInterface, state: State): Promise<string | und
   if (state.config !== undefined) return state.config
   try {
     const config = await readConfig($)
-    if (config === undefined) logOnce($, state, 'config directory', `neither CLAUDE_CONFIG_DIR nor HOME is set, so ${UNSEEN}`)
+    if (config === undefined) await logOnce($, state, 'config directory', `neither CLAUDE_CONFIG_DIR nor HOME is set, so ${UNSEEN}`)
     else state.config = config
   } catch (err) {
-    logOnce($, state, 'config directory', `the config directory was not read, so ${UNSEEN}: ${errorText(err)}`)
+    await logOnce($, state, 'config directory', `the config directory was not read, so ${UNSEEN}: ${errorText(err)}`)
   }
   return state.config
 }
 
-/** What the mod did, told to the person: the sidebar while it is open, else one transcript line. */
+/** What the mod did, told to the person and kept for the status. */
 async function toPerson($: EngineInterface, state: State, line: Line): Promise<void> {
   state.last = line.text
-  try {
-    if (await $.sidebar.set({ consumer: CONSUMER, key: sectionKey(line.text), title: 'context restored', lines: [line], until: 'stream' })) return
-  } catch {
-    // The sidebar mod is not installed.
-  }
-  $.ui.log(line.text)
+  await toStream($, sectionKey(line.text), 'context restored', line)
 }
 
 /** The last write of a file, or undefined when it is not there. */
@@ -153,7 +159,7 @@ async function recordRead($: EngineInterface, state: State, e: { file_path: stri
     if (at === undefined) state.reads.delete(e.file_path)
     else state.reads.set(e.file_path, at)
   } catch (err) {
-    logOnce($, state, `read ${e.file_path}`, `the write time of ${e.file_path} was not read, so a change to it is not noticed: ${errorText(err)}`)
+    await logOnce($, state, `read ${e.file_path}`, `the write time of ${e.file_path} was not read, so a change to it is not noticed: ${errorText(err)}`)
   }
 }
 
@@ -200,7 +206,7 @@ async function recordRule($: EngineInterface, state: State, path: string): Promi
   } catch (err) {
     if (state.rules.has(path)) return
     state.pending.add(path)
-    logOnce($, state, `rules ${path}`, `${path} was not read, so a change to it is noticed only once it reads: ${errorText(err)}`)
+    await logOnce($, state, `rules ${path}`, `${path} was not read, so a change to it is noticed only once it reads: ${errorText(err)}`)
   }
 }
 
@@ -251,7 +257,7 @@ async function changedRules($: EngineInterface, state: State): Promise<Change[]>
       const change = await changedRule($, state, path, seen)
       if (change !== undefined) out.push(change)
     } catch (err) {
-      logOnce($, state, `rules ${path}`, `${path} was not read, so the model keeps its earlier text of it: ${errorText(err)}`)
+      await logOnce($, state, `rules ${path}`, `${path} was not read, so the model keeps its earlier text of it: ${errorText(err)}`)
     }
   }
   return out
@@ -320,7 +326,7 @@ export const register: Register = on => {
       const text = await withRereadNote($, state, e.skill, await withFileText($, state, e, r.text))
       return text === r.text ? r : { ...r, text }
     } catch (err) {
-      logOnce($, state, `skill ${e.skill}`, `the file of ${e.skill} was not read, so the call keeps the engine's text: ${errorText(err)}`)
+      await logOnce($, state, `skill ${e.skill}`, `the file of ${e.skill} was not read, so the call keeps the engine's text: ${errorText(err)}`)
       return r
     }
   })

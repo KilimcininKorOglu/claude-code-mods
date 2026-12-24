@@ -29,6 +29,8 @@ You see one line per event in the [sidebar](../sidebar) stream, or in the transc
     context-restore: changed on disk, the new text went to the model: context7.md
     context-restore: changed on disk since the model read it, the call asks to read again: subcommands/ssrf.md (bug-report)
 
+When a step of the mod's own fails, for example when a rules file cannot be read, one line names it: a yellow entry in the sidebar while it is open, else in the transcript. Each step writes its line once until that step fails another way.
+
 `/context-restore` prints the setting, how many rules files are watched, and the last event.
 
 ## Command
@@ -53,7 +55,7 @@ Function hooks are early access. Claude Code loads them by default, so there is 
 Validated with `claude plugin validate`:
 
     ❯ ./register.ts hooks: session.start, command.run{command=context-restore}, skill.prompt, tool.call{tool=Read}, tool.call{tool=Edit}, tool.call{tool=Write}, prompt.attachment{type=/"^(?:instructions|nested_memory)$"/}, prompt.submit, classic.SessionStart
-    ❯ ./register.ts calls: $.command.register, $.env.get (via readConfig), $.fs.exists (via mtimeOf, withFileText), $.fs.read (via changedRule, recordRule, withFileText), $.fs.stat (via mtimeOf), $.sidebar.set (via toPerson), $.store.get (via runCommand, settingOf), $.store.set (via setEnabled), $.ui.log (via logOnce, toPerson)
+    ❯ ./register.ts calls: $.command.register, $.env.get (via readConfig), $.fs.exists (via mtimeOf, withFileText), $.fs.read (via changedRule, recordRule, withFileText), $.fs.stat (via mtimeOf), $.sidebar.set (via toStream), $.store.get (via runCommand, settingOf), $.store.set (via setEnabled), $.ui.log (via toStream)
     ❯ ./register.ts env reads: CLAUDE_CONFIG_DIR, HOME
 
 Reach L1: it reads files.
