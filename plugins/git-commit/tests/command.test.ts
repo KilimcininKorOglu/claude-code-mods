@@ -49,6 +49,13 @@ describe('gitCalls', () => {
     expect(calls.map(c => c.where)).toEqual(['plugins/x', 'plugins/y', '/abs'])
   })
 
+  test('follows a cd behind a shell keyword or builtin, and a pushd', async () => {
+    for (const line of ['if cd sub; then git add a; fi', '{ cd sub; git add a; }', 'builtin cd sub && git add a', 'command cd sub && git add a', 'pushd sub && git add a']) {
+      expect(gitCalls(line).map(c => c.where), line).toEqual(['sub'])
+    }
+    for (const line of ['pushd && git add a', 'pushd +1 && git add a', 'pushd sub && popd && git add a']) expect(gitCalls(line).map(c => c.where), line).toEqual([null])
+  })
+
   test('comes back to the directory a subshell started in', async () => {
     const calls = gitCalls('cd a && (cd b && git status) && git add x; v=$(cd $D; git log); git commit')
     expect(calls.map(c => c.where)).toEqual(['a/b', 'a', null, 'a'])

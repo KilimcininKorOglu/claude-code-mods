@@ -175,7 +175,7 @@ function segmentsOf(text: string): string[][] {
 export type GitCall = { env: string[]; configs: string[]; where: string | null; sub: string; args: string[]; built: string[]; fromXargs: boolean }
 
 /** Words that run the command after them, the shell's own keywords among them. */
-const WRAPPERS = new Set(['command', 'exec', 'time', 'nohup', 'env', 'if', 'then', 'elif', 'else', 'do', 'while', 'until', '!', '{', '}'])
+const WRAPPERS = new Set(['command', 'builtin', 'exec', 'time', 'nohup', 'env', 'if', 'then', 'elif', 'else', 'do', 'while', 'until', '!', '{', '}'])
 
 /** The `xargs` options that take the next word as their value. */
 const XARGS_VALUES = new Set(['-a', '-d', '-E', '-I', '-J', '-L', '-n', '-P', '-R', '-S', '-s'])
@@ -258,9 +258,20 @@ function gitCall(words: readonly string[], cwd: string | null, home: string | un
   return { env: env.map(plain), configs: head.configs.map(plain), where, sub, args: args.map(plain), built: args.filter(isBuilt).map(plain), fromXargs }
 }
 
-/** The directory after a segment: a `cd` moves it (home when it names none), and a subshell's end brings back the one it started in. */
+/** The shell's own commands that move it to another directory. */
+const MOVES = new Set(['cd', 'pushd', 'popd'])
+
+/** Where a `cd` (home when it names none) or a `pushd <dir>` leads; the directory stack itself is not followed. */
+function movedTo([name, dir, ...rest]: readonly string[], cwd: string | null, home: string | undefined): string | null {
+  if (rest.length > 0 || name === 'popd') return null
+  if (name === 'pushd' && !/^[^+-]/.test(dir ?? '')) return null
+  return dirAfter(cwd, dir ?? '~', home)
+}
+
+/** The directory after a segment: a `cd` moves it, also behind `if`, `{` or `builtin`, and a subshell's end brings back the one it started in. */
 function cwdAfter(words: readonly string[], cwd: string | null, outer: (string | null)[], home: string | undefined): string | null {
-  if (words[0] === 'cd') return words.length > 2 ? null : dirAfter(cwd, words[1] ?? '~', home)
+  const command = words.slice(commandStart(words).at)
+  if (MOVES.has(command[0] ?? '')) return movedTo(command, cwd, home)
   if (!isParen(words)) return cwd
   if (words[0] === '(') {
     outer.push(cwd)
