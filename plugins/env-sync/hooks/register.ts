@@ -290,6 +290,8 @@ async function measure($: EngineInterface, state: State, src: Sources): Promise<
   if (finding === undefined) return
   const { added, gone, left } = await sortOpen($, src, finding.open)
   const groups = await grouped($, state, root, added)
+  // A mod turned off during the reads closes nothing and writes no closing line.
+  if (!state.enabled) return
   finding.open = left
   if (left.length > 0) return
   state.findings.delete(root)
@@ -428,9 +430,10 @@ async function commitNotes($: EngineInterface, state: State, { root, commits }: 
   await followReads($, src, state.findings.get(root)?.open ?? [], reads)
   await measure($, state, src)
   const missing = await missingReads($, src, reads)
-  if (missing.length === 0) return []
-  state.findings.set(root, { open: openReads(state.findings.get(root)?.open ?? [], missing) })
   const groups = await grouped($, state, root, missing)
+  // A mod turned off during the reads opens nothing and writes nothing.
+  if (missing.length === 0 || !state.enabled) return []
+  state.findings.set(root, { open: openReads(state.findings.get(root)?.open ?? [], missing) })
   // The note goes to the model, the finding to the person: neither reads the other's channel.
   await toPerson($, rootKey(root), lackTitle(groups), sidebarLines(groups), logText(groups))
   return groups.map(([label, lacking]) => noteText(lacking, label))
@@ -467,7 +470,7 @@ async function afterCommit($: EngineInterface, state: State, before: Before, r: 
     notes.push(...done.notes)
   }
   if (ok) state.lastError = undefined
-  return notes.length === 0 ? r : { ...r, context: [...(r.context ?? []), ...notes] }
+  return notes.length === 0 || !state.enabled ? r : { ...r, context: [...(r.context ?? []), ...notes] }
 }
 
 /**
@@ -478,6 +481,8 @@ async function afterCommit($: EngineInterface, state: State, before: Before, r: 
 async function gate($: EngineInterface, state: State, command: string): Promise<{ deny: string } | undefined> {
   if (!failsClosed(state.enabled, state.mode, openCount(state)) || !isGuarded(command)) return undefined
   await measureAll($, state)
+  // A mod turned off while the gate measured denies nothing.
+  if (!state.enabled) return undefined
   for (const [root, f] of state.findings) {
     if (f.open.length > 0) return { deny: denyText(await grouped($, state, root, f.open)) }
   }

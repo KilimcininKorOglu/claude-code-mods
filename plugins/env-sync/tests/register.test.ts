@@ -84,6 +84,8 @@ type World = {
   moveLog?: string
   /** What happens while a Bash command runs. */
   during?: () => Promise<void>
+  /** What happens between a file read and its answer. */
+  duringRead?: (path: string) => Promise<unknown>
 }
 
 const REFLOG = 'git reflog -n 100 --format=%H %gs'
@@ -168,9 +170,11 @@ function world(on: On): World {
   // The session started in the repository's subdirectory, so the repository it belongs to is ROOT.
   on('session.root', () => ({ value: `${ROOT}/src` }))
   on('fs.exists', (_, e) => ({ value: exists(w, e.path) }))
-  on('fs.read', (_, e) => {
+  on('fs.read', async (_, e) => {
     if (w.readFails.has(e.path)) throw new Error('the file is locked')
-    return { value: w.files.get(e.path) ?? '' } as never
+    const text = w.files.get(e.path) ?? ''
+    await w.duringRead?.(e.path)
+    return { value: text } as never
   })
   on('process.run', (_, e) => {
     const cmd = e.argv.join(' ')
@@ -1205,6 +1209,35 @@ describe('env-sync', () => {
     w.during = () => { w.store.set('enabled', false); return Promise.resolve() }
     expect((await $.tool.call({ tool: 'Bash', command: 'npm test && git commit -m more' })).context).toBe(undefined)
     expect(w.logs).toEqual([])
+  })
+
+  test('a mod turned off while it checks a commit opens nothing and says nothing', async ($, on) => {
+    const w = world(on)
+    w.duringRead = () => $.command.run(run('off'))
+    expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m pay' })).context).toBe(undefined)
+    expect(w.logs).toEqual([])
+    expect((await $.command.run(run(''))).text).toBe('off · mode note · no variable is open')
+  })
+
+  test('a mod turned off while it checks the second of two repositories hands the model no note', async ($, on) => {
+    const w = world(on)
+    twoRepos(w, [ROOT, OTHER])
+    w.duringRead = async path => path.startsWith(OTHER) && $.command.run(run('off'))
+    const r = await $.tool.call({ tool: 'Bash', command: 'git commit -m a; cd ../../other && git commit -m b' })
+    expect(r.context).toBe(undefined)
+  })
+
+  test('a mod turned off while its gate measures stops nothing, and closes nothing', async ($, on) => {
+    const w = world(on)
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m pay' })
+    await $.command.run(run('mode deny'))
+    const said = w.logs.length
+    w.duringRead = () => $.command.run(run('off'))
+    expect((await $.tool.call({ tool: 'Bash', command: 'git push' })).deny).toBe(undefined)
+    await $.command.run(run('on'))
+    w.files.set(`${ROOT}/.env.example`, 'DB_URL=\nSTRIPE_KEY=\n')
+    expect((await $.tool.call({ tool: 'Bash', command: 'git push' })).deny).toBe(undefined)
+    expect(w.logs).toHaveLength(said)
   })
 
   test('only the word mode is the mode command, and the store keeps what it held', async ($, on) => {
