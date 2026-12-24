@@ -5,7 +5,7 @@
  */
 import { wordLine, type Line } from './link'
 import { firesInSubagent, type Anchor, type Memory, type Ranked, type Rejection } from './shared/model'
-import { collapseSpace, cutAt, textKey } from './shared/text'
+import { collapseSpace, cutAt, matchWindow, textKey } from './shared/text'
 
 /** Tools that read a file; each one's result carries the active memories about it. */
 const READ_TOOLS = new Set(['Read', 'Grep', 'Glob', 'LSP'])
@@ -282,7 +282,7 @@ const SAVE =
   'Save proactively, not only at the turn\'s end. Whenever you learn something durable that the next session needs — a convention, a decision with its reason, a warning, a bug root cause, a limitation, or a preference the user states — save it at once, in the middle of the turn, with mcp__sage-memory__remember; do not wait for the turn to end or for the plugin\'s own consolidation. In a project whose memory is still small, a first exploration is exactly when to save: what the project is built with, how its code is organised, which tools and commands drive it, and the conventions a first session must follow. Pick the scope from the reason behind the fact, not from how strongly it was said: a reason that names this project\'s structure, files or tools makes it project, anchored to its file or symbol; a rule the user stated for every project makes it global, with no anchor. Never save as global a fact you learned or concluded, however general it looks: it is project. To move a note to the other scope, call mcp__sage-memory__update with scope; it keeps its id.'
 
 /** The main system prompt's note about the plugin, set once per session in the environment section. */
-export const SYSTEM_NOTE = `The user installed the sage-memory plugin. It keeps notes about this project across sessions and adds the relevant ones to the conversation in [sage-memory] blocks, each note inside a <memory> element: after file tools, with the user's prompt, and when a subagent starts. Every note of the global scope is a global rule of the user and holds in every task. A global note without a trigger anchor comes with the first prompt of a context and again after a compaction. A note with a trigger anchor comes instead at every event the trigger names (a prompt, a tool call, a failed tool call, a subagent start or a session start), and a note with a glob anchor also comes at each read or edit of a file it matches. ${LOOKUP} Use the notes as background; a note may be out of date, so check it against the files before relying on it. ${DATES} ${FIX} ${SAVE}`
+export const SYSTEM_NOTE = `The user installed the sage-memory plugin. It keeps notes about this project across sessions and adds the relevant ones to the conversation in [sage-memory] blocks, each note inside a <memory> element: after file tools, with the user's prompt, and when a subagent starts. Every note of the global scope is a global rule of the user and holds in every task. A global note without a trigger anchor comes with the first prompt of a context and again after a compaction. A note with a trigger anchor comes instead at every event the trigger names (a prompt, a tool call, a failed tool call, a subagent start or a session start), and a note with a glob anchor also comes at each read or edit of a file it matches. A call that a note's trigger match names is refused once with that note: change the call. ${LOOKUP} Use the notes as background; a note may be out of date, so check it against the files before relying on it. ${DATES} ${FIX} ${SAVE}`
 
 /** The block a reminder sends: a header, then an entry for each memory, best first, each whole. */
 export function reminderBlock(header: string, memories: readonly Memory[], framed: boolean): { text: string; sent: Memory[] } {
@@ -323,14 +323,39 @@ const EDITED_FIELDS = ['old_string', 'new_string', 'content', 'new_source'] as c
 
 /** What a tool call writes or replaces, as one text: its own fields and every edit of a MultiEdit. */
 export function editedText(call: ToolCall): string {
+  return editedTexts(call).join('\n')
+}
+
+function editedTexts(call: ToolCall): string[] {
   const own = EDITED_FIELDS.map(key => stringField(call.tool_input, key) ?? '')
   const listed = field(call.tool_input, 'edits')
   const edits: unknown[] = Array.isArray(listed) ? listed : []
   const nested = edits.flatMap(edit => [stringField(edit, 'old_string') ?? '', stringField(edit, 'new_string') ?? ''])
-  return [...own, ...nested].filter(text => text !== '').join('\n')
+  return [...own, ...nested].filter(text => text !== '')
 }
 
-export { isTriggered } from './shared/model'
+/** The most texts of one call a match is held against. */
+const MAX_MATCH_INPUTS = 64
+
+/**
+ * The texts of a call a trigger's match is held against, each on its own, so a pattern's `$` is the
+ * end of one of them: a Bash command, or what an edit writes or replaces. A long one goes as its head and tail.
+ */
+export function matchInputs(call: ToolCall): string[] {
+  const texts = call.tool_name === 'Bash' ? [stringField(call.tool_input, 'command') ?? ''] : editedTexts(call)
+  return texts.filter(text => text !== '').slice(0, MAX_MATCH_INPUTS).map(matchWindow)
+}
+
+/** The identity of one refused call: the rules that stopped it and what it held, so only the same call passes on its retry. */
+export function matchKey(ids: readonly string[], call: ToolCall, inputs: readonly string[]): string {
+  const text = [call.tool_name, ...inputs].join('\0')
+  // FNV-1a: the key only tells two calls of one context apart, and a whole Write would be a long key.
+  let hash = 0x811c9dc5
+  for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193) >>> 0
+  return `${[...ids].sort().join(',')}:${text.length}:${hash.toString(16)}`
+}
+
+export { comesAtEvents, isTriggered } from './shared/model'
 
 /** Whether a memory holds a trigger narrowed to files, which the check before an edit also brings. */
 export function isFileTrigger(memory: Memory): boolean {

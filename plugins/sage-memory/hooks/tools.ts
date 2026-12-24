@@ -37,6 +37,7 @@ const ANCHORS: Schema = {
       pattern: text('For glob or a tool trigger, relative to the project root: **/*_test.go; without a / it matches a file name anywhere.'),
       on: choice(TRIGGER_EVENTS, 'For trigger: the event it fires on. Only tool and tool_error take tools, pattern and symbol, all of which must hold.'),
       tools: text('For a tool trigger: a regex the whole tool name matches, e.g. Write|Edit or Bash.'),
+      match: text('For a tool trigger: a regex on a Bash command or on each text an edit writes. A matching call is refused once with the memory, and no other call brings it.'),
     },
     ['type'],
   ),

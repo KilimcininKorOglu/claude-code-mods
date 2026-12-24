@@ -501,6 +501,44 @@ describe('read and reminder routes', () => {
       assert.deepEqual(await ids({ event: 'tool', tool: 'Edit', paths: [join(d.alpha.root, 'daemon/move.ts')], text: 'moveScope(memory)' }), [filed.id])
     }))
 
+  // The user's decision: a rule whose break shows in a call's input comes only for a call that matches, before it runs.
+  test('a match trigger is kept as written and answers only the check before a matching call', () =>
+    withDaemon(async d => {
+      const ids = async (body: Record<string, unknown>): Promise<string[]> => (await d.value<Ranked[]>('/remind/trigger', { project: d.alpha, paths: [], text: '', ...body })).map(item => item.memory.id).sort()
+      const grep = await d.remember(d.alpha, { text: 'Search with rg, never with grep, in a Bash command', anchors: [{ type: 'trigger', on: 'tool', tools: 'Bash', match: '(^|[|;&(]\\s*)e?grep\\b' }] })
+      const space = await d.remember(d.alpha, { text: 'An Edit string never ends in a space', anchors: [{ type: 'trigger', on: 'tool', tools: 'Edit|MultiEdit', match: ' $' }] })
+      const plain = await d.remember(d.alpha, { text: 'Every Bash result is read before the next call', anchors: [{ type: 'trigger', on: 'tool', tools: 'Bash' }] })
+      assert.equal((await d.value<Memory>('/memory/get', { project: d.alpha, id: space.id })).anchors[0]?.match, ' $', 'the pattern is stored untrimmed')
+      assert.deepEqual(await ids({ event: 'tool', tool: 'Bash', inputs: ['ls | grep foo'], gate: true }), [grep.id])
+      assert.deepEqual(await ids({ event: 'tool', tool: 'Bash', inputs: ['rg foo .'], gate: true }), [])
+      assert.deepEqual(await ids({ event: 'tool', tool: 'Bash', inputs: ['ls | grep foo'] }), [plain.id], 'a result brings only the rules without a match')
+      assert.deepEqual(await ids({ event: 'tool', tool: 'Edit', inputs: ['const a = ', 'const a = 1'], gate: true }), [space.id])
+      assert.deepEqual(await ids({ event: 'tool', tool: 'Edit', inputs: ['const a =', 'const a = 1'], gate: true }), [])
+      const rule = await d.remember(d.alpha, { text: 'Stage files with literal paths in every project', scope: 'global', anchors: [{ type: 'trigger', on: 'tool', tools: 'Bash', match: 'git add \\.' }] })
+      assert.ok((await d.value<Memory[]>('/remind/global', { project: d.alpha })).some(memory => memory.id === rule.id), 'a global rule that comes at no event is still one of the global rules')
+    }))
+
+  // Hostile input: the pattern is stored text that later runs in the daemon every window shares.
+  test('a match that is not a short pattern on a tool trigger is refused and nothing is stored', () =>
+    withDaemon(async d => {
+      const total = async (): Promise<number> => (await d.value<{ project: StoreStats }>('/memory/stats', { project: d.alpha })).project.total
+      const refusals: Array<[Record<string, unknown>, RegExp]> = [
+        [{ type: 'trigger', on: 'prompt', match: 'grep' }, /only a tool trigger takes a match/],
+        [{ type: 'trigger', on: 'tool_error', tools: 'Bash', match: 'grep' }, /only a tool trigger takes a match/],
+        [{ type: 'trigger', on: 'tool', tools: 'Bash', match: '' }, /a trigger match is a non-empty regular expression/],
+        [{ type: 'trigger', on: 'tool', tools: 'Bash', match: 7 }, /a trigger match is a non-empty regular expression/],
+        [{ type: 'trigger', on: 'tool', tools: 'Bash', match: 'a'.repeat(201) }, /a trigger match is at most 200 characters/],
+        [{ type: 'trigger', on: 'tool', tools: 'Bash', match: '(grep' }, /a trigger match must be a valid regular expression/],
+        [{ type: 'trigger', on: 'tool', tools: 'Bash', match: '(a+)+b' }, /a trigger match must be a valid regular expression: it repeats a group/],
+      ]
+      for (const [anchor, error] of refusals) {
+        const answer = await d.ask('/memory/remember', { project: d.alpha, input: { text: 'Search with rg, never with grep, in a Bash command', anchors: [anchor] } })
+        assert.equal(answer.status, 400, JSON.stringify(anchor))
+        assert.match(answer.error ?? '', error)
+      }
+      assert.equal(await total(), 0)
+    }))
+
   test('a trigger request with an unknown event is refused', () =>
     withDaemon(async d => {
       const answer = await d.ask('/remind/trigger', { project: d.alpha, event: 'turn_end', paths: [] })

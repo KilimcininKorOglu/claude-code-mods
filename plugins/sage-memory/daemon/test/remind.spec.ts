@@ -28,6 +28,39 @@ describe('a trigger whose tools pattern is not a regular expression', () => {
   })
 })
 
+// The user's decision: a rule whose break shows in a call's input comes only for a call that matches, before it runs.
+describe('a trigger with a match', () => {
+  const grep = { type: 'trigger' as const, on: 'tool' as const, tools: 'Bash', match: '(^|[|;&(]\\s*)e?grep\\b' }
+  const space = { type: 'trigger' as const, on: 'tool' as const, tools: 'Edit', match: ' $' }
+  const call = (tool: string, inputs: string[], gate = true) => ({ event: 'tool' as const, tool, paths: [], text: '', inputs, gate })
+
+  test('fires only for the check before a call, and only when one of its inputs matches', () => {
+    assert.equal(triggerFires(grep, call('Bash', ['ls | grep foo']), []), true)
+    assert.equal(triggerFires(grep, call('Bash', ['pgrep node; git log --grep=fix; rg grep .']), []), false, 'the word is at no command position')
+    assert.equal(triggerFires(grep, call('Bash', ['ls | grep foo'], false), []), false, 'a result does not bring a rule that has a match')
+    assert.equal(triggerFires(grep, call('Edit', ['grep foo']), []), false, 'the tool still has to match')
+    assert.equal(triggerFires({ ...grep, match: undefined }, call('Bash', ['ls | grep foo']), []), false, 'a rule without a match is no check before a call')
+    assert.equal(triggerFires(space, call('Edit', ['const a = ', 'const a = 1']), []), true, 'one field ends in a space')
+    assert.equal(triggerFires(space, call('Edit', ['a \nb', 'c']), []), false, 'a space before a line break inside a field is not its end')
+    assert.equal(triggerFires(space, call('Edit', []), []), false, 'a call with no input matches nothing')
+  })
+
+  test('reads the head and the tail of a long input, and a pattern that runs too long fires on nothing', t => {
+    const written: string[] = []
+    t.mock.method(process.stderr, 'write', (chunk: string | Uint8Array) => { written.push(String(chunk)); return true })
+    const filler = 'x'.repeat(10_000)
+    assert.equal(triggerFires(grep, call('Bash', [`echo ${filler}; grep foo`]), []), true, 'the tail is read')
+    assert.equal(triggerFires(grep, call('Bash', [`grep foo; echo ${filler}`]), []), true, 'the head is read')
+    assert.equal(triggerFires(grep, call('Bash', [`echo ${filler}; grep foo; echo ${filler}`]), []), false, 'the middle of a long input is not read')
+    const slow = { ...grep, match: 'a*a*a*b' }
+    const started = Date.now()
+    assert.equal(triggerFires(slow, call('Bash', ['a'.repeat(8000)]), []), false)
+    assert.equal(triggerFires(slow, call('Bash', ['a'.repeat(8000)]), []), false)
+    assert.ok(Date.now() - started < 1000, `two runs of a slow pattern took ${Date.now() - started} ms`)
+    assert.equal(written.filter(line => line.includes('a*a*a*b')).length, 1, `one line for the pattern, got ${JSON.stringify(written)}`)
+  })
+})
+
 describe("a reminder on a file tool's result", () => {
   test('a memory anchored to the touched file is a candidate; one word in common is not evidence enough', async () => {
     const w = world()

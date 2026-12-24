@@ -119,6 +119,12 @@ export type Anchor = {
   on?: TriggerEvent
   /** A regular expression the tool's name matches in full, for a `tool` or `tool_error` trigger. */
   tools?: string
+  /**
+   * A regular expression, with no flags, on what a `tool` trigger's call holds: a Bash command, or each
+   * text an edit writes or replaces. Such a trigger is a check before the call: a matching call is
+   * refused once with the memory, and no result brings it.
+   */
+  match?: string
   contentHash?: string
   gitBlobHash?: string
   lineStart?: number
@@ -196,6 +202,15 @@ export function isTriggered(memory: Pick<Memory, 'anchors'>): boolean {
   return memory.anchors.some(anchor => anchor.type === 'trigger')
 }
 
+/**
+ * Whether a trigger brings the memory at its own events, so the global block leaves it out. A trigger
+ * with a `match` only stops a matching call, so a rule that holds no other trigger opens the context
+ * with the global rules.
+ */
+export function comesAtEvents(memory: Pick<Memory, 'anchors'>): boolean {
+  return memory.anchors.some(anchor => anchor.type === 'trigger' && anchor.match === undefined)
+}
+
 /** The trigger events a subagent's loop raises: its spawn prompt, and its tool results. */
 const SUBAGENT_EVENTS: readonly string[] = ['subagent', 'tool', 'tool_error']
 
@@ -204,7 +219,7 @@ const SUBAGENT_EVENTS: readonly string[] = ['subagent', 'tool', 'tool_error']
  * block that held it too would send it twice. A rule bound only to prompts or context starts cannot.
  */
 export function firesInSubagent(memory: Pick<Memory, 'anchors'>): boolean {
-  return memory.anchors.some(anchor => anchor.type === 'trigger' && SUBAGENT_EVENTS.includes(anchor.on ?? ''))
+  return memory.anchors.some(anchor => anchor.type === 'trigger' && anchor.match === undefined && SUBAGENT_EVENTS.includes(anchor.on ?? ''))
 }
 
 /**

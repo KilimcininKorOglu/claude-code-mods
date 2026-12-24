@@ -53,7 +53,7 @@ function carried(text: string): string {
 
 /** An anchor's identity: every field it names, so a trigger differing only by its tools or pattern is its own. */
 function anchorKey(anchor: Anchor): string {
-  return JSON.stringify([anchor.type, anchor.path, anchor.symbol, anchor.command, anchor.role, anchor.pattern, anchor.on, anchor.tools])
+  return JSON.stringify([anchor.type, anchor.path, anchor.symbol, anchor.command, anchor.role, anchor.pattern, anchor.on, anchor.tools, anchor.match])
 }
 
 /**

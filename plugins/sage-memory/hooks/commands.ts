@@ -245,7 +245,7 @@ export function listText(memories: readonly Memory[], empty: string): string {
 }
 
 function anchorText(a: Anchor): string {
-  return [a.type, a.path, a.symbol !== undefined ? `#${a.symbol}` : undefined, a.command, a.role, a.pattern].filter(part => part !== undefined).join(' ')
+  return [a.type, a.path, a.symbol !== undefined ? `#${a.symbol}` : undefined, a.command, a.role, a.pattern, a.match !== undefined ? `match ${a.match}` : undefined].filter(part => part !== undefined).join(' ')
 }
 
 /** The optional lines of a memory's detail, each present only when the memory carries the field. */

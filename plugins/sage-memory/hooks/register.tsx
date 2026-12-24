@@ -41,7 +41,9 @@ import {
   triggerReminder,
   editedText,
   isFileTrigger,
-  isTriggered,
+  comesAtEvents,
+  matchInputs,
+  matchKey,
   heldBack,
   pathsOf,
   PROMPT_BUDGET,
@@ -267,7 +269,7 @@ type State = {
  * ids a tool reminder picked, marked at the pick so a parallel call does not pick them again,
  * whether the user's global rules went to it, and whether a call is opening its context now.
  */
-type Loop = { visible: string; reminded: Memory[]; claimed: Set<string>; global: boolean; opening: boolean; held: Set<string>; globSent: Set<string>; globPending: Set<string>; guardDenied: Set<string>; role?: LoopRole }
+type Loop = { visible: string; reminded: Memory[]; claimed: Set<string>; global: boolean; opening: boolean; held: Set<string>; globSent: Set<string>; globPending: Set<string>; guardDenied: Set<string>; matchDenied: Set<string>; role?: LoopRole }
 
 /** The role and mode a subagent was spawned with, held on its loop until the daemon has recorded them. */
 type LoopRole = { role: string; mode?: string }
@@ -925,7 +927,7 @@ const REMINDS: Record<string, { key: string; what: string }> = {
   tools: { key: 'remindTools', what: 'reminders after file tools' },
   prompt: { key: 'remindPrompt', what: 'reminders with a prompt' },
   subagent: { key: 'remindSubagent', what: 'reminders for a subagent' },
-  guard: { key: 'remindGuard', what: 'the glob rules check before an edit' },
+  guard: { key: 'remindGuard', what: 'the rule checks before an edit or a command' },
 }
 
 /** An on-by-default setting: stored false turns it off. */
@@ -1026,7 +1028,7 @@ async function isReady(state: State): Promise<boolean> {
 function loopOf(state: State, key: string): Loop {
   const found = state.loops.get(key)
   if (found !== undefined) return found
-  const loop: Loop = { visible: '', reminded: [], claimed: new Set(), global: false, opening: false, held: new Set(), globSent: new Set(), globPending: new Set(), guardDenied: new Set() }
+  const loop: Loop = { visible: '', reminded: [], claimed: new Set(), global: false, opening: false, held: new Set(), globSent: new Set(), globPending: new Set(), guardDenied: new Set(), matchDenied: new Set() }
   state.loops.set(key, loop)
   return loop
 }
@@ -1153,7 +1155,7 @@ async function globBlock($: EngineInterface, state: State, loopKey: string, glob
 }
 
 /** What a trigger request names besides its event: the tool, the paths it named and what it wrote. */
-type TriggerAsk = { event: TriggerEvent; tool?: string; paths?: readonly string[]; text?: string }
+type TriggerAsk = { event: TriggerEvent; tool?: string; paths?: readonly string[]; text?: string; inputs?: readonly string[]; gate?: boolean }
 
 /**
  * The memories whose trigger fires for this event, or none while the daemon is not ready. A trigger
@@ -1294,6 +1296,31 @@ async function guardText($: EngineInterface, state: State, call: ToolCall, loopK
   return `${text}\n\n${GUARD_RETRY}`
 }
 
+/** The last sentence of the deny for a call a rule's match names: the model changes the call, it does not repeat it. */
+const MATCH_RETRY = 'This is not the user declining. Change the call so that it follows these rules; send the same call again only if a rule does not apply to it.'
+
+/** The most refused calls a loop remembers; the oldest goes first. */
+const MAX_MATCH_DENIED = 256
+
+/**
+ * The deny text for a call that a rule's match names, or nothing: the call then runs. Each such call
+ * is refused once, so the same call runs on its retry, which is right when the rule does not apply
+ * to it. A failed daemon call throws to `guarded`, which lets the call run: the check only adds to it.
+ */
+async function matchText($: EngineInterface, state: State, call: ToolCall, loopKey: string): Promise<string | undefined> {
+  const inputs = matchInputs(call)
+  if (inputs.length === 0 || !(await isReady(state)) || (await $.store.get('remindGuard')) === false) return undefined
+  const fired = await triggered($, state, loopKey, { event: 'tool', tool: call.tool_name, paths: pathsOf(call), inputs, gate: true })
+  const denied = loopOf(state, loopKey).matchDenied
+  const key = matchKey(fired.map(item => item.memory.id), call, inputs)
+  if (fired.length === 0 || denied.has(key)) return undefined
+  const text = await sendTriggered($, state, loopKey, fired, 'tools')
+  // The call counts as refused only once its deny text exists: a send that failed lets it run, and its retry is still refused.
+  if (denied.size >= MAX_MATCH_DENIED) denied.delete(denied.values().next().value ?? key)
+  denied.add(key)
+  return `${text}\n\n${MATCH_RETRY}`
+}
+
 /** The rules an edit is held to: the glob rules of its files, and the tool triggers narrowed to a file or symbol it names. */
 async function editRules($: EngineInterface, state: State, call: ToolCall, loopKey: string): Promise<{ glob: Ranked[]; triggers: Ranked[] }> {
   const paths = pathsOf(call)
@@ -1328,7 +1355,7 @@ async function globalRules($: EngineInterface, state: State, loopKey: string, at
   // Each block is its own context entry, so none passes the size past which the model reads only a head.
   // A rule with a trigger comes at its own events, so the global block would send it twice.
   const texts: string[] = []
-  for (const block of globalBlocks(rules.filter(rule => !isTriggered(rule)))) {
+  for (const block of globalBlocks(rules.filter(rule => !comesAtEvents(rule)))) {
     const text = await deliver($, state, MAIN_LOOP, 'global', block)
     if (text !== undefined) texts.push(text)
   }
@@ -1388,6 +1415,9 @@ const TRIGGER_TOOLS = /^(?!mcp__sage-memory__).+$/
 
 /** The tools that change a file, which the glob rules check runs before. */
 const GUARDED_TOOLS = /^(Edit|Write|NotebookEdit|MultiEdit)$/
+
+/** The tools whose call a trigger's match reads before it runs: a command, and what an edit writes. */
+const MATCHED_TOOLS = /^(Bash|Edit|Write|NotebookEdit|MultiEdit)$/
 
 /**
  * What goes with a prompt: the user's global rules when the context has not had them, the rules of
@@ -2759,6 +2789,12 @@ export const register: Register = on => {
 
   // A file tool's result carries the memories of its own paths. Measured (10 runs each), the
   // model called a reminder there a suspicious instruction 1 time in 10, and one after the batch 4 times.
+  // A call that a rule's match names is denied once with the rule, before it runs; no result brings such a rule.
+  on('tool.call', { tool: MATCHED_TOOLS }, async ($, e, next) => {
+    const deny = await guarded($, state, 'the rules a call matches', () => matchText($, state, callOfTool(e, {}), e.agentId ?? MAIN_LOOP))
+    return deny === undefined ? next(e) : { deny }
+  })
+
   // An edit of a file whose glob rules the context does not hold yet is denied once, with the rules.
   on('tool.call', { tool: GUARDED_TOOLS }, async ($, e, next) => {
     const deny = await guarded($, state, 'the glob rules before an edit', () => guardText($, state, callOfTool(e, {}), e.agentId ?? MAIN_LOOP))

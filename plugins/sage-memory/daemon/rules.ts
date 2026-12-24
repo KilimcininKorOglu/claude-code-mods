@@ -179,11 +179,38 @@ const MAX_REPEATS = 4
  * that repeats a group (`(a+)+`), or that holds many repeats.
  */
 export function toolPattern(tools: string): RegExp {
-  const bare = tools.replace(/\\.|\[(?:\\.|[^\]\\])*\]/gs, 'x')
-  if (/\)[*+{]/.test(bare) || (bare.match(/[*+{]/g)?.length ?? 0) > MAX_REPEATS) {
-    throw new Error(`it repeats a group or holds more than ${MAX_REPEATS} repeats, which can take minutes on one tool name`)
-  }
+  refuseSlow(tools, MAX_REPEATS, 'tool name')
   return new RegExp(`^(?:${tools})$`)
+}
+
+function refuseSlow(source: string, repeats: number, what: string): void {
+  const bare = source.replace(/\\.|\[(?:\\.|[^\]\\])*\]/gs, 'x')
+  if (/\)[*+{]/.test(bare) || (bare.match(/[*+{]/g)?.length ?? 0) > repeats) {
+    throw new Error(`it repeats a group or holds more than ${repeats} repeats, which can take minutes on one ${what}`)
+  }
+}
+
+const MAX_MATCH = 200
+
+/** A match names a command with the spaces around it, so it holds more repeats than a tools pattern; the daemon also cuts its run short. */
+const MAX_MATCH_REPEATS = 12
+
+/** A trigger's match as the regular expression a tool input is held against, with no flags: `$` is the input's end. */
+export function matchPattern(match: string): RegExp {
+  refuseSlow(match, MAX_MATCH_REPEATS, 'tool input')
+  return new RegExp(match)
+}
+
+/** A trigger's match: on a `tool` trigger only, short, and one the engine can compile. */
+function checkMatch(anchor: Anchor): void {
+  if (anchor.on !== 'tool') throw refused('only a tool trigger takes a match')
+  if (typeof anchor.match !== 'string' || anchor.match === '') throw refused('a trigger match is a non-empty regular expression')
+  if (anchor.match.length > MAX_MATCH) throw refused(`a trigger match is at most ${MAX_MATCH} characters`)
+  try {
+    matchPattern(anchor.match)
+  } catch (err) {
+    throw refused(`a trigger match must be a valid regular expression: ${messageOf(err)}`)
+  }
 }
 
 /** A tool trigger's tool name regex: short, and one the engine can compile. */
@@ -214,6 +241,7 @@ function checkTrigger(anchor: Anchor): void {
 }
 
 function checkNarrowing(anchor: Anchor): void {
+  if (anchor.match !== undefined) checkMatch(anchor)
   if (anchor.tools !== undefined) checkTools(anchor.tools)
   if (anchor.pattern !== undefined) checkPattern(anchor.pattern)
   if (anchor.symbol !== undefined && (typeof anchor.symbol !== 'string' || !IDENTIFIER.test(anchor.symbol.trim()))) throw refused('a trigger symbol is one identifier of at most 128 characters')
@@ -407,7 +435,10 @@ const TARGET_KEYS: Partial<Record<Anchor['type'], (anchor: Anchor) => string | u
 
 /** A trigger's identity: its event and every condition it narrows by. */
 function triggerKey(anchor: Anchor): string | undefined {
-  return anchor.on ? `trigger:${anchor.on}|${anchor.tools ?? ''}|${anchor.pattern ?? ''}|${anchor.symbol ?? ''}` : undefined
+  if (!anchor.on) return undefined
+  // A match joins the key only when the anchor has one, so every trigger written before it keeps its key.
+  const match = anchor.match === undefined ? '' : `|${anchor.match}`
+  return `trigger:${anchor.on}|${anchor.tools ?? ''}|${anchor.pattern ?? ''}|${anchor.symbol ?? ''}${match}`
 }
 
 function pathKey(anchor: Anchor): string | undefined {

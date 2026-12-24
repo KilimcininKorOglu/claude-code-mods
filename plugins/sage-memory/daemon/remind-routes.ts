@@ -20,6 +20,9 @@ const MAX_REMINDER = 50
 const MAX_TRIGGER_PATHS = 64
 const MAX_TRIGGER_TEXT = 200_000
 
+/** A check before a call reads at most this many of the call's texts. */
+const MAX_TRIGGER_INPUTS = 64
+
 /**
  * The stores as a reminder reads them (the project's, the user's, and the project stores above or
  * below the project, each with its own root), with the vector of `query` while embeddings are on;
@@ -56,7 +59,14 @@ export function remindRoutes(stores: Stores, embeddings: Embeddings): Routes {
     '/remind/trigger': post(async body => {
       const event = requiredString(body, 'event')
       if (!(TRIGGER_EVENTS as readonly string[]).includes(event)) throw refused(`event is one of ${TRIGGER_EVENTS.join(', ')}`)
-      const request = { event: event as TriggerEvent, tool: optionalString(body, 'tool'), paths: stringList(body, 'paths').slice(0, MAX_TRIGGER_PATHS), text: optionalText(body, 'text').slice(0, MAX_TRIGGER_TEXT) }
+      const request = {
+        event: event as TriggerEvent,
+        tool: optionalString(body, 'tool'),
+        paths: stringList(body, 'paths').slice(0, MAX_TRIGGER_PATHS),
+        text: optionalText(body, 'text').slice(0, MAX_TRIGGER_TEXT),
+        inputs: (body.inputs === undefined ? [] : stringList(body, 'inputs')).slice(0, MAX_TRIGGER_INPUTS),
+        gate: flag(body, 'gate'),
+      }
       return rankForTrigger(await readers(body, '', false), request)
     }),
     '/remind/prompt': post(async body => {

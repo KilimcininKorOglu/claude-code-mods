@@ -33,7 +33,7 @@
  * 15: `/audit` with `memoryId` answers only the rows about that memory; an older daemon would answer
  *    the newest rows of every memory.
  */
-export const PROTOCOL = 15
+export const PROTOCOL = 16
 
 /** What `GET /hello` answers without a token: enough to tell that a daemon runs, and which build. */
 export type Hello = {

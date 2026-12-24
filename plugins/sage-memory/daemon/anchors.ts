@@ -45,6 +45,8 @@ function normalizeTrigger(anchor: Anchor): Anchor {
     tools: trimmed(anchor.tools),
     pattern: normalizeGlob(anchor).pattern,
     symbol: trimmed(anchor.symbol),
+    // Kept as written: a space at either end is part of the pattern.
+    match: anchor.match,
   }
   return JSON.parse(JSON.stringify(trigger)) as Anchor
 }

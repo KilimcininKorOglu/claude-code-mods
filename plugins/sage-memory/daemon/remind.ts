@@ -1,5 +1,5 @@
 import type { Anchor, Memory, Ranked, Ranking, Rejection, SearchHit, Status, SubagentRanking, TriggerEvent } from '../hooks/shared/model.ts'
-import { textKey } from '../hooks/shared/text.ts'
+import { matchWindow, textKey } from '../hooks/shared/text.ts'
 import { remindedAt, remindedIn, type LoopAudience } from './contexts.ts'
 import { searchHybrid, searchWithCosines } from './hybrid.ts'
 import { log, messageOf } from './log.ts'
@@ -10,8 +10,9 @@ import { MEANING_FLOOR_COSINE, MIN_IMPORTANCE, MIN_SCORE, RELATION_FLOOR, TURN_M
 import { namedMemories, type Named } from './named.ts'
 import { memoriesAmong, memoriesForAudience, memoriesForPaths, relativePaths } from './retrieve.ts'
 import { selectMemories, sql } from './rows.ts'
-import { toolPattern } from './rules.ts'
+import { matchPattern, toolPattern } from './rules.ts'
 import { isAbsolute, join, matchesGlob } from 'node:path'
+import { createContext, Script } from 'node:vm'
 import { rebase } from './nested.ts'
 import { REMINDED_POLICY, type Visibility } from './search.ts'
 import type { SemanticQuery } from './vectors.ts'
@@ -278,6 +279,10 @@ export type TriggerRequest = {
   paths: readonly string[]
   /** What the tool wrote or replaced: a symbol trigger fires when it names the symbol. */
   text: string
+  /** The call's texts a match is held against, each on its own: a Bash command, or what an edit writes or replaces. */
+  inputs?: readonly string[]
+  /** The check before a call, which only the triggers with a match answer; a result brings every other trigger. */
+  gate?: boolean
 }
 
 /** The relation a firing trigger carries: a rule written for this event itself. */
@@ -323,12 +328,48 @@ function symbolMatches(anchor: Anchor, request: TriggerRequest): boolean {
   return new RegExp(`(?<![\\p{L}\\p{N}_$])${symbol.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}_$])`, 'u').test(request.text)
 }
 
-/** Whether one trigger anchor fires for the request: every condition it names holds. */
+/** How long one match may run on one input: the daemon serves every window on one thread. */
+const MATCH_MS = 50
+
+/** How long a pattern that ran out of time, or that cannot be compiled, is left out. */
+const MATCH_REST_MS = 5 * 60_000
+
+/** One context for every match: `vm` is the only way to cut a regular expression's run short. */
+const MATCH_BOX = createContext({ re: /^/, text: '' }) as { re: RegExp; text: string }
+const MATCH_RUN = new Script('re.test(text)')
+const restingMatches = new Map<string, number>()
+
+/**
+ * Whether a match's pattern is in one of the call's texts. The write rules refuse a pattern that
+ * repeats a group, but not every slow one, so each run has a time limit: a pattern that passes it
+ * matches nothing for a while and daemon.log names it, and every other trigger still runs.
+ */
+function inputMatches(match: string, inputs: readonly string[] | undefined): boolean {
+  if (inputs === undefined || (restingMatches.get(match) ?? 0) > Date.now()) return false
+  try {
+    MATCH_BOX.re = matchPattern(match)
+    return inputs.some(input => {
+      MATCH_BOX.text = matchWindow(input)
+      return MATCH_RUN.runInContext(MATCH_BOX, { timeout: MATCH_MS }) === true
+    })
+  } catch (err) {
+    restingMatches.set(match, Date.now() + MATCH_REST_MS)
+    log(`trigger match pattern ${JSON.stringify(match)} cannot be used, so it stops no call for five minutes: ${messageOf(err)}`)
+    return false
+  }
+}
+
+/**
+ * Whether one trigger anchor fires for the request: every condition it names holds. An anchor with
+ * a match answers only the check before a call, and that check asks no other anchor.
+ */
 export function triggerFires(anchor: Anchor, request: TriggerRequest, paths: readonly string[]): boolean {
   if (anchor.type !== 'trigger' || anchor.on === undefined || !firedEvents(request.event).includes(anchor.on)) return false
+  if ((anchor.match !== undefined) !== (request.gate === true)) return false
   if (!toolMatches(anchor.tools, request.tool)) return false
   if (anchor.pattern !== undefined && !paths.some(path => globMatches(anchor.pattern ?? '', path))) return false
-  return symbolMatches(anchor, request)
+  if (!symbolMatches(anchor, request)) return false
+  return anchor.match === undefined || inputMatches(anchor.match, request.inputs)
 }
 
 /** The trigger anchors that fire, as reasons, or none. */

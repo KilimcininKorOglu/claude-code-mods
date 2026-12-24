@@ -900,8 +900,8 @@ describe('memory reminders', () => {
     expect(bodiesOf(w, '/remind/tools').map(b => b.glob)).toEqual([true, true])
   })
 
-  /** Answers `/remind/trigger` with the memories each event fires, as the daemon matches them. */
-  const triggerRoute = (fired: Record<string, Memory[]>) => (body: Record<string, unknown>) => (fired[String(body.event)] ?? []).map(item => ranked(item, [`anchor:trigger:${String(body.event)}`]))
+  /** Answers `/remind/trigger` with the memories each event fires, as the daemon matches them: none of these has a match, so the check before a call gets none. */
+  const triggerRoute = (fired: Record<string, Memory[]>) => (body: Record<string, unknown>) => (body.gate === true ? [] : (fired[String(body.event)] ?? [])).map(item => ranked(item, [`anchor:trigger:${String(body.event)}`]))
   const contextOf = (r: object): string[] => ('context' in r ? [...((r.context as string[] | undefined) ?? [])] : [])
   const TURKISH = memory('t1', 'Every reply to the user is written in Turkish.', { scope: 'global', anchors: [{ type: 'trigger', on: 'prompt' }, { type: 'trigger', on: 'tool' }] })
   const ROOT_CAUSE = memory('t2', 'After a failed tool call find the root cause before trying again.', { scope: 'global', anchors: [{ type: 'trigger', on: 'tool_error' }] })
@@ -942,7 +942,7 @@ describe('memory reminders', () => {
     const failed = contextOf(await $.tool.call({ tool: 'Bash', command: 'false' } as never)).join('\n')
     expect(failed).toContain('<memory id="t2"')
     // The first tool of a context also opens it and asks for the session rules, which this test does not cover.
-    expect(bodiesOf(w, '/remind/trigger').filter(b => b.event !== 'session').map(b => [b.event, b.tool])).toEqual([['tool', 'Bash'], ['tool', 'mcp__docs__read'], ['tool_error', 'Bash']])
+    expect(bodiesOf(w, '/remind/trigger').filter(b => b.event !== 'session' && b.gate !== true).map(b => [b.event, b.tool])).toEqual([['tool', 'Bash'], ['tool', 'mcp__docs__read'], ['tool_error', 'Bash']])
   })
 
   withSidebar("a tool trigger reads the tool's paths and the text an edit writes; this mod's own tools fire nothing", async ($, on) => {
@@ -951,7 +951,7 @@ describe('memory reminders', () => {
     await $.session.start(START)
     await $.tool.call({ tool: 'MultiEdit', file_path: '/src/my app/a.ts', edits: [{ old_string: 'rankForTools(', new_string: 'rankForTools(readers, ' }] } as never)
     await $.tool.call({ tool: 'mcp__sage-memory__search', query: 'x' } as never)
-    const bodies = bodiesOf(w, '/remind/trigger').filter(b => b.event === 'tool')
+    const bodies = bodiesOf(w, '/remind/trigger').filter(b => b.event === 'tool' && b.gate !== true)
     expect(bodies.map(b => b.tool)).toEqual(['MultiEdit', 'MultiEdit'])
     for (const body of bodies) {
       expect(body).toMatchObject({ paths: ['/src/my app/a.ts'] })
@@ -1131,7 +1131,7 @@ describe('memory reminders', () => {
     const context = contextOf(r).join('\n')
     expect(context.match(/<memory id="t1"/g)).toHaveLength(1)
     expect(context.match(/<memory id="t2"/g)).toHaveLength(1)
-    expect(bodiesOf(w, '/remind/trigger').filter(b => b.event !== 'session').map(b => [b.event, b.tool])).toEqual([['tool_error', 'Bash']])
+    expect(bodiesOf(w, '/remind/trigger').filter(b => b.event !== 'session' && b.gate !== true).map(b => [b.event, b.tool])).toEqual([['tool_error', 'Bash']])
   })
 
   // AGENTS.md: every active global memory goes after a compaction and to every subagent.
@@ -1307,6 +1307,69 @@ describe('memory reminders', () => {
     expect((await writeBoth()).filter(r => denyOf(r) !== undefined)).toHaveLength(0)
   })
 
+  // The user's decisions: a call that matches a rule's pattern is refused once with the rule, the same call then
+  // runs, and a call that matches nothing carries nothing of such a rule.
+  const GREP = memory('k1', 'Search with rg, never with grep, in a Bash command.', { anchors: [{ type: 'trigger', on: 'tool', tools: 'Bash', match: '(^|[|;&(]\\s*)e?grep\\b' }] })
+  const CHANGE = 'This is not the user declining. Change the call so that it follows these rules; send the same call again only if a rule does not apply to it.'
+  const gateRoute = (rules: Memory[]) => (body: Record<string, unknown>) => (body.gate === true && String((body.inputs as string[])[0]).includes('grep') ? rules.map(rule => ranked(rule, ['anchor:trigger:tool'])) : [])
+
+  withSidebar('a call that matches a rule is refused once with it, the same call then runs, and another matching call is refused again', async ($, on) => {
+    const w = readyWorld(on)
+    w.routes.set('/remind/trigger', gateRoute([GREP]))
+    await $.session.start(START)
+    const first = await $.tool.call({ tool: 'Bash', command: 'ls | grep foo' } as never)
+    expect(denyOf(first)).toContain('<memory id="k1"')
+    expect(denyOf(first)?.endsWith(CHANGE)).toBe(true)
+    expect(bodiesOf(w, '/remind/trigger').find(b => b.gate === true)).toMatchObject({ event: 'tool', tool: 'Bash', inputs: ['ls | grep foo'] })
+    await batchEnd($)
+    expect(denyOf(await $.tool.call({ tool: 'Bash', command: 'ls | grep foo' } as never))).toBe(undefined)
+    expect(denyOf(await $.tool.call({ tool: 'Bash', command: 'ls | grep bar' } as never))).toContain('<memory id="k1"')
+    expect(bodiesOf(w, '/memory/reminded').filter(b => (b.ids as string[]).includes('k1'))).toHaveLength(1)
+  })
+
+  withSidebar('a call that matches no rule runs and carries none, and an edit sends each of its texts on its own', async ($, on) => {
+    const w = readyWorld(on)
+    w.routes.set('/remind/trigger', gateRoute([GREP]))
+    await $.session.start(START)
+    const ran = await $.tool.call({ tool: 'Bash', command: 'rg foo .' } as never)
+    expect(denyOf(ran)).toBe(undefined)
+    expect(contextOf(ran).join('\n')).not.toContain('<memory id="k1"')
+    await $.tool.call({ tool: 'Edit', file_path: '/src/my app/a.ts', old_string: 'const a = ', new_string: 'const a = 1' } as never)
+    expect(bodiesOf(w, '/remind/trigger').filter(b => b.gate === true).map(b => b.inputs)).toEqual([['rg foo .'], ['const a = ', 'const a = 1']])
+    await $.tool.call({ tool: 'Read', file_path: '/src/my app/a.ts' } as never)
+    expect(bodiesOf(w, '/remind/trigger').filter(b => b.gate === true)).toHaveLength(2)
+  })
+
+  withSidebar('a failed daemon call or the guard turned off lets a matching call run', async ($, on) => {
+    const w = readyWorld(on)
+    await $.session.start(START)
+    w.routes.set('/remind/trigger', () => {
+      throw new Error('the daemon broke')
+    })
+    expect(denyOf(await $.tool.call({ tool: 'Bash', command: 'ls | grep foo' } as never))).toBe(undefined)
+    w.routes.set('/remind/trigger', gateRoute([GREP]))
+    w.store.set('remindGuard', false)
+    const asked = bodiesOf(w, '/remind/trigger').filter(b => b.gate === true).length
+    expect(denyOf(await $.tool.call({ tool: 'Bash', command: 'ls | grep bar' } as never))).toBe(undefined)
+    expect(bodiesOf(w, '/remind/trigger').filter(b => b.gate === true)).toHaveLength(asked)
+    // Off means the mod does nothing: no check, no request, and the call runs.
+    w.store.set('remindGuard', true)
+    await $.command.run(run('off'))
+    expect(denyOf(await $.tool.call({ tool: 'Bash', command: 'ls | grep baz' } as never))).toBe(undefined)
+    expect(bodiesOf(w, '/remind/trigger').filter(b => b.gate === true)).toHaveLength(asked)
+  })
+
+  withSidebar('a global rule whose every trigger has a match opens the context with the other global rules', async ($, on) => {
+    const w = readyWorld(on)
+    const everyCall = memory('k2', 'Read every Bash result before the next call.', { scope: 'global', anchors: [{ type: 'trigger', on: 'tool', tools: 'Bash' }] })
+    w.routes.set('/remind/global', globalRoute(w, () => [{ ...GREP, scope: 'global' }, everyCall]))
+    await $.session.start(START)
+    const r = await $.prompt.submit(typed('What does the daemon do?'))
+    const opening = ('context' in r ? (r.context ?? []) : []).join('\n')
+    expect(opening).toContain('<memory id="k1"')
+    expect(opening).not.toContain('<memory id="k2"')
+  })
+
   withSidebar('no glob match, a failed daemon call or the guard turned off lets an edit run', async ($, on) => {
     const w = readyWorld(on)
     const write = (name: string) => $.tool.call({ tool: 'Write', file_path: `/src/my app/internal/${name}_test.go`, content: 'x' } as never)
@@ -1462,6 +1525,7 @@ describe('memory reminders', () => {
     expect(note).toContain('A global note without a trigger anchor comes with the first prompt of a context and again after a compaction.')
     expect(note).toContain('A note with a trigger anchor comes instead at every event the trigger names')
     expect(note).toContain('a note with a glob anchor also comes at each read or edit of a file it matches')
+    expect(note).toContain("A call that a note's trigger match names is refused once with that note: change the call.")
     expect(note).not.toContain('all of them come with the first prompt')
     for (const tool of ['search', 'for_file', 'update', 'delete', 'remember']) expect(note).toContain(TOOL(tool))
     expect(note).toContain('Save proactively, not only at the turn\'s end')
@@ -3307,12 +3371,12 @@ withSidebar('only the person turns the mod off or changes a setting; another cal
   for (const origin of [{ kind: 'plugin', name: 'self-command' }, { kind: 'plugin', name: 'slash-chain', asUser: true }, { kind: 'sdk' }, { kind: 'scheduled-trigger' }]) {
     for (const args of ['off', ' OFF\n', 'remind guard off', 'remind\tguard\toff', 'consolidate off', 'curate on', 'daily off', 'capture errors on', 'model haiku']) expect(await from(origin, args)).toBe(refused)
     expect(await from(origin, '')).toContain('daemon ready')
-    expect(await from(origin, 'remind guard')).toBe('the glob rules check before an edit on')
+    expect(await from(origin, 'remind guard')).toBe('the rule checks before an edit or a command on')
     expect(await from(origin, 'model')).toContain('the LLM jobs use')
     expect(await from(origin, 'search pnpm')).toContain('m1')
   }
   expect([...w.store.keys()]).toEqual([])
-  expect(await from({ kind: 'bridge' }, 'remind guard off')).toBe('the glob rules check before an edit off')
+  expect(await from({ kind: 'bridge' }, 'remind guard off')).toBe('the rule checks before an edit or a command off')
   expect(await from({ kind: 'plugin', name: 'slash-chain' }, 'on')).toMatch(/^on · daemon ready/)
 })
 

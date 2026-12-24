@@ -28,6 +28,18 @@ export function withoutHidden(text: string): string {
   return text.replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, '')
 }
 
+/** How much of each end of a tool input a trigger's match reads. */
+const MATCH_SPAN = 2000
+
+/**
+ * The part of a tool input a trigger's match reads: all of a short one, the head and the tail of a
+ * long one on two lines, so a pattern never runs over a whole file's text. Its result is short, so
+ * the hook and the daemon can both cut the same text.
+ */
+export function matchWindow(text: string): string {
+  return text.length <= MATCH_SPAN * 2 ? text : `${text.slice(0, MATCH_SPAN)}\n${text.slice(1 - MATCH_SPAN)}`
+}
+
 /** The comparison key of a text: NFKC, lowercase, whitespace collapsed. */
 export function textKey(text: string): string {
   return collapseSpace(text.normalize('NFKC').toLowerCase())
