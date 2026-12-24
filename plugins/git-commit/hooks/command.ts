@@ -249,17 +249,21 @@ function dirAfter(base: string | null, word: string, home: string | undefined): 
 
 type GitHead = { where: string | null; configs: string[]; at: number }
 
-/** git's own options before the subcommand, from `start`: the directory `-C` leads to, the `-c` settings, and where the subcommand is. */
+/** Takes one of git's own options with its value: the directory of a `-C`, or a setting of the call. */
+function takeOption(head: GitHead, option: string, value: string, home: string | undefined): void {
+  if (option === '-C') head.where = dirAfter(head.where, value, home)
+  else if (option === '-c' || option === '--config-env') head.configs.push(value)
+}
+
+/** git's own options before the subcommand, from `start`: the directory `-C` leads to, the `-c` and `--config-env` settings, and where the subcommand is. */
 function gitOptions(words: readonly string[], start: number, cwd: string | null, home: string | undefined): GitHead {
   const head: GitHead = { where: cwd, configs: [], at: start }
   let isElsewhere = false
   while ((words[head.at] ?? '').startsWith('-')) {
     const option = words[head.at++] ?? ''
     isElsewhere ||= OTHER_REPO.test(option)
-    if (!GIT_VALUES.has(option)) continue
-    const value = words[head.at++] ?? ''
-    if (option === '-C') head.where = dirAfter(head.where, value, home)
-    else if (option === '-c') head.configs.push(value)
+    if (GIT_VALUES.has(option)) takeOption(head, option, words[head.at++] ?? '', home)
+    else if (option.startsWith('--config-env=')) takeOption(head, '--config-env', option.slice(13), home)
   }
   return isElsewhere ? { ...head, where: null } : head
 }

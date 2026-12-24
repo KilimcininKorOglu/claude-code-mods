@@ -34,11 +34,14 @@ export function typedSkill(prompt: string): Set<string> | undefined {
 /** Environment variables that switch a repository's hook runner off. */
 const HOOK_SKIPS = /^(?:HUSKY=0|HUSKY_SKIP_HOOKS=\S+|SKIP=\S+|LEFTHOOK=0)$/
 
-/** A call that skips the repository's hooks through `-c core.hooksPath` or a hook runner's variable. */
+/** `core.hooksPath` among the settings git reads from the environment, as `-c` passes them on itself. */
+const HOOKS_PATH_ENV = /^GIT_CONFIG_(?:KEY_\d+=core\.hookspath$|PARAMETERS=.*core\.hookspath)/is
+
+/** A call that skips the repository's hooks through a `core.hooksPath` of its own or a hook runner's variable. */
 export function hookSkipFindings(call: GitCall, options: ReadonlySet<string> | undefined): Finding[] {
   const out: Finding[] = []
-  if (call.configs.some(c => /^core\.hookspath=/i.test(c))) {
-    out.push(deny('-c core.hooksPath', '`-c core.hooksPath=...` replaces the repository\'s hooks for this call. Run it without that setting; when the user asked to skip the hooks, the skill uses `--no-verify`.'))
+  if (call.configs.some(c => /^core\.hookspath=/i.test(c)) || call.env.some(v => HOOKS_PATH_ENV.test(v))) {
+    out.push(deny('core.hooksPath', 'A `core.hooksPath` given to this call (`-c`, `--config-env` or `GIT_CONFIG_*`) replaces the repository\'s hooks for this call. Run it without that setting; when the user asked to skip the hooks, the skill uses `--no-verify`.'))
   }
   const skip = call.env.find(v => HOOK_SKIPS.test(v))
   if (skip !== undefined && options?.has('no-verify') !== true) {

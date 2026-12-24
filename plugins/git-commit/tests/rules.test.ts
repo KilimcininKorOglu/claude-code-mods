@@ -65,10 +65,16 @@ describe('addFlagFindings', () => {
 })
 
 describe('hookSkipFindings', () => {
-  test('stops -c core.hooksPath always and a hook runner variable without --no-verify', async () => {
-    const [viaConfig] = gitCalls('git -c core.hooksPath=/dev/null commit -m x')
+  test('stops a core.hooksPath of the call always and a hook runner variable without --no-verify', async () => {
     const [viaEnv] = gitCalls('HUSKY=0 git commit -m x')
-    expect(viaConfig === undefined ? [] : shorts(hookSkipFindings(viaConfig, new Set(['no-verify'])))).toEqual(['-c core.hooksPath'])
+    for (const front of [
+      'git -c core.hooksPath=/dev/null', 'P=/x git --config-env=core.hooksPath=P', 'P=/x git --config-env core.hookspath=P',
+      'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/x git', 'GIT_CONFIG_PARAMETERS="\'core.hookspath=/x\'" git',
+    ]) {
+      const findings = gitCalls(`${front} commit -m x`).flatMap(c => hookSkipFindings(c, new Set(['no-verify'])))
+      expect(shorts(findings), front).toEqual(['core.hooksPath'])
+    }
+    expect(gitCalls('GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name git -c user.name=x commit -m x').flatMap(c => hookSkipFindings(c, none))).toEqual([])
     expect(viaEnv === undefined ? [] : shorts(hookSkipFindings(viaEnv, none))).toEqual(['HUSKY=0 skips hooks'])
     expect(viaEnv === undefined ? [] : hookSkipFindings(viaEnv, new Set(['no-verify']))).toEqual([])
   })
