@@ -1,7 +1,7 @@
 import { describe, expect, mock, test, tier, type Engine, type Plugin, type TestBody } from 'claude-code/testing'
 import type { AgentSpawnInput, CommandRunInput, On, TurnCompleteInput, TurnUsage } from 'claude-code'
 
-import { addSplit, fmtDuration, fmtTok, limitOf, modelTone, NO_SPLIT, rowText, shortModel, sidebarLines, statusAfter, tokensOf, totalText, type Run } from '../hooks/ledger'
+import { addSplit, fmtDuration, fmtTok, limitOf, modelTone, NO_SPLIT, rowText, shortModel, sidebarLines, statusAfter, totalOf, totalText, type Run } from '../hooks/ledger'
 
 tier('user')
 
@@ -58,18 +58,20 @@ type Drawn = { text: string; kind?: string; parts?: { text: string; kind?: strin
 /** The colour of a row's `T <total>` part. */
 const totalKind = (line: Drawn | undefined): string | undefined => line?.parts?.find(p => p.text.startsWith('T '))?.kind
 
+/** The text of the first row as the sidebar last took it. */
+const firstRow = (bar: Bar): string => bar.sections.at(-1)?.lines[0]?.text ?? ''
+
 /** A row's status word, the last part. */
 const statusWord = (line: Drawn | undefined): { text: string; kind?: string } | undefined => line?.parts?.at(-1)
 
 /**
- * The status lines and transcript lines the mod wrote, newest last, and the store every window shares,
- * which a test writes as another window.
+ * The status lines and transcript lines the mod wrote, newest last, the store every window shares, which a
+ * test writes as another window, the clock, and the usage the next model requests answer with.
  */
-type World = { statuses: (string | undefined)[]; logs: string[]; store: Map<string, unknown> }
+type World = { statuses: (string | undefined)[]; logs: string[]; store: Map<string, unknown>; clock: ReturnType<typeof mock.clock>; stepUsage: TurnUsage | null }
 
 function world(on: On): World {
-  const w: World = { statuses: [], logs: [], store: new Map() }
-  mock.clock(on, { now: Date.UTC(2026, 0, 1) })
+  const w: World = { statuses: [], logs: [], store: new Map(), clock: mock.clock(on, { now: Date.UTC(2026, 0, 1) }), stepUsage: null }
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
   on('store.set', (_, e) => {
@@ -83,9 +85,9 @@ function world(on: On): World {
   on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
   on('classic.SessionStart', () => ({}))
   on('agent.spawn', (_, e) => ({ model: 'claude-fable-5-1', agentId: `a-${e.subagentType}` }))
-  // A step with no chunks: the ledger reads only that the request was made.
+  // A step with no chunks: the ledger reads only that the request was made and what it cost.
   on('turn.step', async function* (_, e) {
-    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: null, usage: null }
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: null, usage: w.stepUsage }
   })
   return w
 }
@@ -114,12 +116,10 @@ async function spawn($: Engine, subagentType: string, description: string, over:
 
 describe('subagent-ledger', () => {
   test('reads the tokens, the texts and the limit', () => {
-    expect(tokensOf(usage())).toBe(10_000)
-    expect(tokensOf(undefined)).toBe(0)
-    // The split keeps each kind apart, and its parts add up to what tokensOf counts.
-    const split = addSplit(addSplit(NO_SPLIT, usage()), undefined)
+    // The split keeps each kind apart, and its parts add up to the total.
+    const split = addSplit(addSplit(NO_SPLIT, usage()), {})
     expect(split).toEqual({ input: 1000, output: 500, cacheRead: 8000, cacheWrite: 500 })
-    expect(split.input + split.output + split.cacheRead + split.cacheWrite).toBe(tokensOf(usage()))
+    expect(totalOf(split)).toBe(10_000)
     expect(fmtTok(81_000)).toBe('81k')
     expect(fmtTok(1_500_000)).toBe('1.5M')
     expect(fmtDuration(42_000)).toBe('42s')
@@ -446,6 +446,51 @@ describe('subagent-ledger', () => {
     for (const session_id of ['second', 'first', 'second']) await $.classic.SessionStart({ source: 'resume', session_id } as never)
     await $.turn.complete(turn({ agentId: 'a-first' }))
     expect((await $.command.run(run(''))).text).toBe('on · limit 200k · no subagent ran yet')
+  })
+
+  // The README's purpose: while a subagent runs, its row says what it has spent so far, and it is marked at the limit.
+  // Measured live: a turn's usage is the sum of its requests' usages.
+  withSidebar('a running subagent shows its tokens and time at each request, and its turn\'s end adds nothing twice', async ($, on) => {
+    const w = world(on)
+    const bar: Bar = { open: true, sections: [], cleared: 0 }
+    seatSidebar(on, bar)
+    await started($)
+    await $.command.run(run('limit 20'))
+    await spawn($, 'Explore', 'x')
+    w.stepUsage = usage()
+    await w.clock.advance(3000)
+    await step($, 'a-Explore')
+    expect(firstRow(bar)).toBe('x · fable-5-1 · 0 turn · 3s · T 10k · I 1k · O 500 · CR 8k · CW 500 · running')
+    await w.clock.advance(4000)
+    await step($, 'a-Explore')
+    expect(firstRow(bar)).toContain('0 turn · 7s · T 20k')
+    expect(totalKind(bar.sections.at(-1)?.lines[0])).toBe('error')
+    await w.clock.advance(2000)
+    expect((await $.command.run(run(''))).text).toMatch(/1 subagent · 0 turn · 9s · 20k\nx · .* · running$/)
+    const whole = usage({ input_tokens: 2000, output_tokens: 1000, cache_read_input_tokens: 16_000, cache_creation_input_tokens: 1000 })
+    await $.turn.complete(turn({ agentId: 'a-Explore', durationMs: 9000, usage: whole }))
+    expect(firstRow(bar)).toBe('x · fable-5-1 · 1 turn · 9s · T 20k · I 2k · O 1k · CR 16k · CW 1k · done')
+    // Continued, its next turn adds to what the first one cost; a turn cut with no usage keeps what its requests cost.
+    await step($, 'a-Explore')
+    expect(firstRow(bar)).toContain('1 turn · 9s · T 30k')
+    await $.turn.complete({ ...aborted('a-Explore'), usage: undefined })
+    expect(firstRow(bar)).toContain('2 turn · 10s · T 30k')
+  })
+
+  test('a request of a left conversation\'s subagent is not counted here, and off counts no request', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await spawn($, 'Explore', 'x')
+    w.stepUsage = usage()
+    await $.classic.SessionStart({ source: 'clear', session_id: 'second' } as never)
+    await step($, 'a-Explore')
+    expect((await $.command.run(run(''))).text).toBe('on · limit 200k · no subagent ran yet')
+    await spawn($, 'Plan', 'y')
+    await $.command.run(run('off'))
+    const written = w.logs.length
+    await step($, 'a-Plan')
+    expect((await $.command.run(run(''))).text).toContain('off · limit 200k · 1 subagent · 0 turn · 0s · 0')
+    expect(w.logs.length).toBe(written)
   })
 
   test('a newline in a description or model cannot forge a row in the answer', async ($, on) => {

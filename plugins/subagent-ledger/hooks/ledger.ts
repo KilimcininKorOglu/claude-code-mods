@@ -29,7 +29,7 @@ export function statusAfter(reason: string): Status {
   return reason === 'answer' ? 'done' : 'stopped'
 }
 
-/** The token counts of one turn, and the model that answered it, as `turn.complete` carries them. */
+/** The token counts of one request or one turn, and the model that answered, as `turn.step` and `turn.complete` carry them. */
 export type Usage = {
   input_tokens?: number
   output_tokens?: number
@@ -46,15 +46,13 @@ export function shortModel(model: string): string {
   return model.replace(/^claude-/, '').replace(/-\d{8}$/, '')
 }
 
-/** Every token of one turn: what was sent, what was cached, and what came back. */
-export function tokensOf(usage: Usage | undefined): number {
-  if (usage === undefined) return 0
-  return (usage.input_tokens ?? 0) + (usage.output_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0)
+/** Every token of a split: what was sent, what was cached, and what came back. */
+export function totalOf(split: Split): number {
+  return split.input + split.output + split.cacheRead + split.cacheWrite
 }
 
-/** A run's split with one more turn's tokens added. */
-export function addSplit(split: Split, usage: Usage | undefined): Split {
-  if (usage === undefined) return split
+/** A split with the tokens of one more request, or of one more turn, added. */
+export function addSplit(split: Split, usage: Usage): Split {
   return {
     input: split.input + (usage.input_tokens ?? 0),
     output: split.output + (usage.output_tokens ?? 0),
@@ -115,8 +113,8 @@ export function labelOf(run: Run): string {
 /** One row of the pane: what the subagent is, what it runs on, its turns, its time and its tokens by kind. */
 export function rowText(run: Run): string {
   const model = run.model === '' ? '' : `${shortModel(run.model)} · `
-  const stopped = run.status === 'stopped' ? ' · stopped' : ''
-  return clean(`${labelOf(run)} · ${model}${run.turns} turn · ${fmtDuration(run.ms)} · ${splitText(run.tokens, run.split)}${stopped}`)
+  const status = run.status === 'done' ? '' : ` · ${run.status}`
+  return clean(`${labelOf(run)} · ${model}${run.turns} turn · ${fmtDuration(run.ms)} · ${splitText(run.tokens, run.split)}${status}`)
 }
 
 /** The runs the pane draws, the costliest first. */

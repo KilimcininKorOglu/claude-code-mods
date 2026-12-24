@@ -1,6 +1,6 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register } from 'claude-code'
-import { addSplit, DEFAULT_LIMIT_K, limitOf, limitText, loggedTotals, NO_SPLIT, sidebarLines, stateKey, statusAfter, statusText, tokensOf, type Run, type Usage } from './ledger'
+import { addSplit, DEFAULT_LIMIT_K, limitOf, limitText, loggedTotals, NO_SPLIT, sidebarLines, stateKey, statusAfter, statusText, totalOf, type Run, type Split, type Usage } from './ledger'
 
 const ENABLED_KEY = 'enabled'
 const LIMIT_KEY = 'limit'
@@ -11,22 +11,34 @@ const USAGE = 'expects nothing (the status), on, off or limit <k>'
 const SECTION = { consumer: 'subagent-ledger', key: 'subagents' }
 
 /**
+ * A run with what its running turn needs: the tokens it had before that turn (`base`), because the turn's own
+ * usage at its end replaces what its requests added, and the clock time the turn started at (`since`).
+ */
+type Tracked = Run & { base: Split; since: number }
+
+/**
  * The on/off setting, the limit in thousands of tokens, the session id of this conversation, one run per
  * subagent of it, the session id each subagent and each Workflow call belongs to, and the state
  * (`stateKey`) of the last line written to the transcript while the sidebar did not take the ledger.
  */
-type State = { enabled: boolean; limitK: number; sid: string; runs: Map<string, Run>; owners: Map<string, string>; shown?: string }
+type State = { enabled: boolean; limitK: number; sid: string; runs: Map<string, Tracked>; owners: Map<string, string>; shown?: string }
 
 /** The session starts that begin a new conversation; a compaction keeps the one it compacts. */
 const NEW_CONVERSATION: readonly string[] = ['clear', 'resume', 'fork']
 
+/** The runs as they stand at `now`: a running turn's time counts up to it, because its duration comes only at its end. */
+function runsAt(state: State, now: number): Run[] {
+  return [...state.runs.values()].map(run => (run.status === 'running' ? { ...run, ms: run.ms + Math.max(0, now - run.since) } : run))
+}
+
 /**
- * The ledger the person watches: a section of the shared sidebar, rewritten at each subagent turn. With
- * the sidebar closed, and without that mod installed, the transcript gets a line instead, only when a
- * subagent started, answered, stopped, resumed or passed the limit: totals that drift add nothing.
+ * The ledger the person watches: a section of the shared sidebar, rewritten at each model request of a
+ * subagent. With the sidebar closed, and without that mod installed, the transcript gets a line instead, only
+ * when a subagent started, answered, stopped, resumed or passed the limit: totals that drift add nothing.
  */
 async function show($: EngineInterface, state: State): Promise<void> {
-  const runs = [...state.runs.values()]
+  const now = await $.clock.now()
+  const runs = runsAt(state, now)
   // A session with no subagent has nothing to show, so draw no empty titled section.
   if (runs.length === 0) return
   try {
@@ -37,7 +49,7 @@ async function show($: EngineInterface, state: State): Promise<void> {
   const key = stateKey(runs, state.limitK)
   if (key === state.shown) return
   state.shown = key
-  $.ui.log(loggedTotals(runs, state.limitK, await $.clock.now()))
+  $.ui.log(loggedTotals(runs, state.limitK, now))
 }
 
 /** Takes the ledger down, because a session with no subagent has nothing to show. */
@@ -70,12 +82,12 @@ function own(state: State, e: Spawned, agentId: string, sid: string): void {
   if (call !== '') state.owners.set(call, owner)
 }
 
-/** The run of one subagent, started with what its spawn said it is. */
-function runOf(state: State, agentId: string): Run {
+/** The run of one subagent; one not met before starts running at `now`, under the label its spawn would have named. */
+function runOf(state: State, agentId: string, now: number): Tracked {
   const had = state.runs.get(agentId)
   if (had !== undefined) return had
   state.owners.set(agentId, state.sid)
-  const made: Run = { type: 'agent', description: '', model: '', turns: 0, ms: 0, tokens: 0, split: NO_SPLIT, status: 'running' }
+  const made: Tracked = { type: 'agent', description: '', model: '', turns: 0, ms: 0, tokens: 0, split: NO_SPLIT, status: 'running', base: NO_SPLIT, since: now }
   state.runs.set(agentId, made)
   return made
 }
@@ -93,10 +105,27 @@ async function newConversation($: EngineInterface, state: State, sid: string): P
 
 /** Draws a subagent's row as running again, once per run: a SendMessage resumes a subagent that had answered. */
 async function markRunning($: EngineInterface, state: State, agentId: string): Promise<void> {
+  if (state.runs.get(agentId)?.status === 'running') return
+  const now = await $.clock.now()
   if (!isOurs(state, agentId)) return
-  const run = runOf(state, agentId)
-  if (run.status === 'running') return
-  run.status = 'running'
+  Object.assign(runOf(state, agentId, now), { status: 'running', since: now })
+  await show($, state)
+}
+
+/** Sets a run's tokens to `from` with `usage` added, and its model to the one that answered. */
+function spend(run: Tracked, from: Split, usage: Usage): void {
+  run.split = addSplit(from, usage)
+  run.tokens = totalOf(run.split)
+  // What answered is the usage's model; the spawn's resolved model stands until one is named.
+  if (usage.model !== undefined) run.model = usage.model
+}
+
+/** Adds one model request of a running subagent, so its row says what it has spent before its turn ends. */
+async function countStep($: EngineInterface, state: State, agentId: string, usage: Usage): Promise<void> {
+  const run = state.runs.get(agentId)
+  // The run is gone when the conversation was left meanwhile, and a turn that has ended holds its whole usage.
+  if (run?.status !== 'running') return
+  spend(run, run.split, usage)
   await show($, state)
 }
 
@@ -106,15 +135,12 @@ type Ended = { agentId: string; durationMs: number; reason: string; usage?: Usag
 /** Counts one turn of one subagent (its turns, duration, tokens and model) and where the turn left it. */
 async function countTurn($: EngineInterface, state: State, e: Ended): Promise<void> {
   if (!isOurs(state, e.agentId)) return
-  const run = runOf(state, e.agentId)
-  const usage = e.usage
+  const run = runOf(state, e.agentId, 0)
   run.turns += 1
   run.ms += e.durationMs
-  run.tokens += tokensOf(usage)
-  run.split = addSplit(run.split, usage)
+  if (e.usage !== undefined) spend(run, run.base, e.usage)
+  run.base = run.split
   run.status = statusAfter(e.reason)
-  // The turn's own model is what answered; the spawn's resolved model stands until a turn names one.
-  if (usage?.model !== undefined) run.model = usage.model
   await show($, state)
 }
 
@@ -162,7 +188,7 @@ async function runCommand($: EngineInterface, state: State, args: string): Promi
   if (arg === 'on' || arg === 'off') return setEnabled($, state, arg === 'on')
   if (arg.startsWith('limit')) return setLimit($, state, arg.slice(5).trim())
   if (arg !== '' && arg !== 'status') return USAGE
-  return statusText(state.enabled, [...state.runs.values()], state.limitK)
+  return statusText(state.enabled, runsAt(state, await $.clock.now()), state.limitK)
 }
 
 export const register: Register = on => {
@@ -195,7 +221,7 @@ export const register: Register = on => {
   // The engine prints the plugin name in front of command text and transcript lines, so the texts do not repeat it.
   on('command.run', { command: 'subagent-ledger' }, async ($, e) => ({ text: await runCommand($, state, String(e.args ?? '')) }))
 
-  // The spawn names what the subagent is and draws it running; only its own turns say what it spent.
+  // The spawn names what the subagent is and draws it running; its requests and turns say what it spent.
   on('agent.spawn', async ($, e, next) => {
     const sid = state.sid
     const r = await next(e)
@@ -204,17 +230,21 @@ export const register: Register = on => {
     // and the conversation that continues it is the one it now belongs to.
     own(state, e, r.agentId, sid)
     await readSettings($, state)
+    const now = await $.clock.now()
     if (!state.enabled || !isOurs(state, r.agentId)) return r
     // A subagent continued in this conversation keeps what it has spent: the message starts another turn of it.
-    state.runs.set(r.agentId, { ...runOf(state, r.agentId), type: e.subagentType, description: e.description, model: r.model, status: 'running' })
+    Object.assign(runOf(state, r.agentId, now), { type: e.subagentType, description: e.description, model: r.model, status: 'running', since: now })
     await show($, state)
     return r
   })
 
-  // A subagent's model request means its loop runs, also after a SendMessage resumed it.
+  // A subagent's model request means its loop runs, also after a SendMessage resumed it, and its usage is what
+  // the request cost. A turn can take many requests, and `turn.complete` comes only after the last.
   on('turn.step', async function* ($, e, next) {
     if (state.enabled && e.agentId !== undefined) await markRunning($, state, e.agentId)
-    return yield* next(e)
+    const r = yield* next(e)
+    if (state.enabled && e.agentId !== undefined && r.usage !== null) await countStep($, state, e.agentId, r.usage)
+    return r
   })
 
   on('turn.complete', async ($, e, next) => {
