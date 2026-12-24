@@ -43,7 +43,7 @@ Mod, [memory-save](../memory-save) ile birlikte çalışır. memory-save, sessio
      Bir gate'in veya budget'ın dışarıda bıraktığı anchor'lı bir kayıt, nedeniyle birlikte loglanır (`memory.held`, bir context'te her kayıt ve neden için bir kez). `for_file` ve `/sage-memory file` son nedeni kaydın altında gösterir. Böylece gelmeyen bir not neden gelmediğini söyler. Path sorguya proje köküne göre eklenir. Bu yüzden kök dizinin kendi kelimeleri (ev dizini, repository adı) hiçbir kayıtla eşleşmez.
    - **Bash komutları.** Her Bash komutunun sonucunda, komut başarısız olsa bile, şu kayıtlar gönderilir: komutun adını verdiği bir dosyaya, o dosyadaki bir symbol'e ya da komutun kendisine bağlı kayıtlar. Her kayıt bir context'te bir kez gelir. Kayıt sayısı dosya tool'larındaki sınırlara uyar. Deny edilen bir komutla kayıt gelmez. Hiçbir komut bu kayıtlar için durdurulmaz.
 
-     Path, shell'in bulunduğu dizine ve ondan önceki `cd` komutuna göre okunur. Shell'in genişlettiği bir kelime (`$DIR`, `*.ts`) dosya adı sayılmaz. Bir `command` anchor'ı (`harbor test`), kelimeleri satırdaki bir komutun başındaysa ya da başka bir komutu çalıştıran bir programdan (`sudo`, `env`, `timeout`, `xargs`, `npx` ve benzerleri) sonra geliyorsa eşleşir. Bu yüzden `echo harbor test` hiçbir kayıt getirmez.
+     Path, shell'in bulunduğu dizine ve ondan önceki `cd` komutuna göre okunur. Shell'in genişlettiği bir kelime (`$DIR`, `*.ts`) dosya adı sayılmaz. Projeye bir symbolic link üzerinden ulaşan bir path de sayılmaz. Bir `command` anchor'ı (`harbor test`), kelimeleri satırdaki bir komutun başındaysa ya da başka bir komutu çalıştıran bir programdan (`sudo`, `env`, `timeout`, `xargs`, `npx` ve benzerleri) sonra geliyorsa eşleşir. Bu yüzden `echo harbor test` hiçbir kayıt getirmez.
 
      Bir dizine bağlı kayıtlar, `related` kayıtlar ve sadece bir aramanın bulacağı kayıtlar burada gelmez. 488 komutla yapılan denemede bu kayıtların çoğu komutla ilgisizdi. `/sage-memory remind tools off`, bu reminder'ı dosya tool'larının reminder'larıyla birlikte kapatır.
    - **Glob kuralları.** Bir `glob` anchor'ının uyduğu bir dosya okunduğunda veya düzenlendiğinde (Read, Edit, Write, MultiEdit, NotebookEdit) o kayıt, böyle bir dosyaya her dokunuşta gönderilir. Budget'a ve context başına bir kez kuralına takılmaz ve kendi başlığıyla gelir. Glob anchor proje köküne göre bir desen tutar (`**/*_test.go`; `/` içermeyen bir desen her dizinde dosya adına uyar). Böylece bir dosya türünün hepsi için yazılmış bir kural, örneğin her `_test.go` dosyasının test kuralları, her birinde gelir. Bir `global` kaydında desen her projede geçerlidir. Bir context'te sadece ilk gönderim reminder sayılır. Bir aramanın listesi (Grep, Glob) glob kuralı getirmez.
@@ -332,8 +332,10 @@ On altı tool vardır, `mcp__sage-memory__<ad>`: `remember`, `search`, `search_e
 
 System prompt'taki plugin notu modelden şunları ister:
 
-- daha fazla bilgi için `search` ve `for_file` kullanması,
-- yanlış bir notu `update` ya da `delete` ile düzeltmesi,
+- görev daha fazla bilgi gerektirdiğinde `search` ve `for_file` kullanması,
+- bir notu sadece o adımda ona dayanıyorsa ve sadece bir kez kontrol etmesi,
+- kod bir proje notunu yanlış çıkarıyorsa kodu esas alması,
+- yanlış bir notu `update` ya da `delete` ile düzeltmesi, ama başka yanlış notlar aramaması,
 - kalıcı bir kuralı, kararı, uyarıyı ya da kök nedeni turn'ün bitmesini beklemeden hemen `remember` ile kaydetmesi.
 
 Repository ile ilgili bir bilgi `project` scope'u ve bir anchor ile kaydedilir. Sadece sizin her proje için söylediğiniz bir kural `global` scope'u ile ve anchor olmadan kaydedilir. Modelin öğrendiği ya da çıkardığı bir bilgi `global` olarak kaydedilmez. Not ayrıca modelden scope'u, sizin ne kadar kesin söylediğinize göre değil, kuralın gerekçesine göre seçmesini ister.

@@ -3,7 +3,7 @@ name: memory-optimize
 description: Consolidate, verify and prune sage-memory notes. Reads every active note of the chosen scope (global = rules for every project, project = the open session's project), merges notes on the same topic, anchors each rule to the moment it is needed (trigger, glob), names reminder hooks a note replaces, fixes notes that the disk disproves, deletes duplicates of CLAUDE.md, import junk and one-off incident logs, and asks about notes that contradict CLAUDE.md and, on the global scope, global notes that belong to one project or are a learned fact rather than a rule for every project.
 metadata:
   author: KilimcininKorOglu
-  version: "1.7.1"
+  version: "1.7.2"
   category: memory
 argument-hint: "[global | project | all]  (default: project)"
 disable-model-invocation: true
