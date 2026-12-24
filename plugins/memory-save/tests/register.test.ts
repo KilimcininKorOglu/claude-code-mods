@@ -12,13 +12,14 @@ const SIDEBAR: Plugin = {
 
 const withSidebar = (name: string, body: TestBody) => test(name, { plugins: [SIDEBAR] }, body)
 
-/** `stream` holds the event entries, `sections` each drawing of the state section. */
-type Bar = { open: boolean; sections: { key: string; lines: string[] }[]; stream: string[] }
+/** `stream` holds the event entries, `failed` the yellow lines among them, `sections` each drawing of the state section. */
+type Bar = { open: boolean; sections: { key: string; lines: string[] }[]; stream: string[]; failed?: string[] }
 
 function seatSidebar(on: On, bar: Bar): void {
   on('sidebar.set', (_, e) => {
-    const s = e as unknown as { key: string; until: string; lines: { text: string }[] }
+    const s = e as unknown as { key: string; until: string; lines: { text: string; kind?: string }[] }
     const lines = s.lines.map(l => l.text)
+    if (bar.open && s.until === 'stream') bar.failed?.push(...s.lines.filter(l => l.kind === 'warn').map(l => l.text))
     if (bar.open && s.until === 'stream') bar.stream.push(...lines)
     else if (bar.open) bar.sections.push({ key: s.key, lines })
     return { value: bar.open }
@@ -375,6 +376,19 @@ describe('memory-save', () => {
     expect(w.logs).toEqual([])
     await w.clock.advance(1000)
     expect(w.logs).toEqual(['MEMORY.md: put into the four sections (old copy: MEMORY.pre-migration.md)'])
+  })
+
+  // AGENTS.md rules 2 and 8: an open sidebar takes the line of a failed step, and the transcript stays clean.
+  withSidebar('a save whose state cannot be written says so in the open sidebar', async ($, on) => {
+    const w = world(on, { [FILE]: OLD })
+    const bar = { open: true, sections: [], stream: [], failed: [] as string[] }
+    seatSidebar(on, bar)
+    await $.session.start(session)
+    w.clockFails = true
+    await spoken($)
+    await w.clock.settle()
+    expect(bar.failed).toEqual([expect.stringMatching(/^error: /)])
+    expect(w.logs).toEqual([])
   })
 
   test('a save whose state cannot be written says so, and the next one runs', async ($, on) => {

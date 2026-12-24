@@ -114,7 +114,7 @@ The mod has no command. To stop the saves, disable it: `claude plugin disable me
 Validated with `claude plugin validate`:
 
     ❯ ./register.ts hooks: classic.SessionStart, prompt.submit, tool.call, turn.complete
-    ❯ ./register.ts calls: $.clock.after (via later), $.clock.now (via report), $.env.get (via locate), $.fs.exists (via readFile, writeWhole), $.fs.list (via memoryContext), $.fs.read (via readFile), $.fs.remove (via writeWhole), $.fs.rename (via writeWhole), $.fs.stat (via writeWhole), $.fs.write (via writeWhole), $.model.fork (via ask), $.process.run (via git), $.session.root (via locate), $.sidebar.clear (via clearReport), $.sidebar.set (via report, toStream), $.ui.log (via ask, later, logChange, logEvent)
+    ❯ ./register.ts calls: $.clock.after (via later), $.clock.now (via report), $.env.get (via locate), $.fs.exists (via readFile, writeWhole), $.fs.list (via memoryContext), $.fs.read (via readFile), $.fs.remove (via writeWhole), $.fs.rename (via writeWhole), $.fs.stat (via writeWhole), $.fs.write (via writeWhole), $.model.fork (via ask), $.process.run (via git), $.session.root (via locate), $.sidebar.clear (via clearReport), $.sidebar.set (via report, toStream), $.ui.log (via ask, logChange, logEvent, sayFailed)
     ❯ ./register.ts env writes: nothing
     ❯ ./register.ts env reads: HOME
 

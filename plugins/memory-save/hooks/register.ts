@@ -187,13 +187,18 @@ const NEW_TRANSCRIPT_MS = 1000
  * own failure.
  */
 function later($: EngineInterface, ms: number, work: () => Promise<void>): void {
-  $.clock.after(ms, () => void work().catch((err: unknown) => $.ui.log(`error: ${message(err)}`)))
+  $.clock.after(ms, () => void work().catch((err: unknown) => sayFailed($, `error: ${message(err)}`)))
+}
+
+/** The line of timed work that failed: a yellow stream entry, or the transcript line while the sidebar does not take it. */
+async function sayFailed($: EngineInterface, text: string): Promise<void> {
+  if (!(await toStream($, text, 'warn'))) $.ui.log(text)
 }
 
 /** Writes one line into the sidebar's stream; false while the pane is closed or its mod is not installed. */
-async function toStream($: EngineInterface, text: string): Promise<boolean> {
+async function toStream($: EngineInterface, text: string, kind?: 'warn'): Promise<boolean> {
   try {
-    return await $.sidebar.set({ consumer: 'memory-save', key: 'event', title: 'MEMORY.md', lines: [{ text }], until: 'stream' })
+    return await $.sidebar.set({ consumer: 'memory-save', key: 'event', title: 'MEMORY.md', lines: [{ text, kind }], until: 'stream' })
   } catch {
     return false
   }
