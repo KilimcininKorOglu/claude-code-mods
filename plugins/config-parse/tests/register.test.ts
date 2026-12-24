@@ -49,6 +49,8 @@ type World = {
   duringPython?: () => Promise<unknown>
   pythonDown?: true
   gitDown?: true
+  /** What git says instead of naming a repository. */
+  gitRefuses?: string
   existsFails?: true
   storeFails?: true
   storeSetFails?: true
@@ -82,6 +84,7 @@ const gitOut = (exitCode: number, stdout: string, stderr = '') =>
 
 /** What `git rev-parse --show-toplevel` answers: the root of the repository the directory is in, through the real path. */
 function gitAnswer(w: World, cwd: string) {
+  if (w.gitRefuses !== undefined) return gitOut(128, '', w.gitRefuses)
   return realPath(`${cwd}/`).startsWith(`${w.top}/`)
     ? gitOut(0, `${w.top}\n`)
     : gitOut(128, '', 'fatal: not a git repository (or any of the parent directories): .git')
@@ -646,9 +649,32 @@ describe('config-parse', () => {
     for (const command of ['git commit -m other', 'git commit -am wip', 'git commit -m fix package.json']) {
       expect([command, (await bash($, command)).deny]).toEqual([command, 'stopped: 1 file(s) do not parse: package.json. Fix them and run the command again; there is no way around this gate.'])
     }
-    // The only git the mod runs is the root lookup at the session's start.
-    expect(w.argv.filter(a => a[0] === 'git')).toEqual([['git', 'rev-parse', '--show-toplevel']])
+    // The only git the mod runs asks which repository a directory lies in.
+    expect([...new Set(w.argv.filter(a => a[0] === 'git').map(a => a.join(' ')))]).toEqual(['git rev-parse --show-toplevel'])
     expect((await $.command.run(run(''))).text).toBe('on · mode deny · package.json does not parse')
+  })
+
+  // The person's decision: a file in no git repository can be in no commit, so it is reported and stops none.
+  test('a file in no git repository is reported and stops no commit, until git cannot say so', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await $.command.run(run('mode deny'))
+    w.file = '{"a": 1,}'
+    const r = await $.tool.call({ tool: 'Write', file_path: '/private/tmp/try/a.json', content: w.file } as never)
+    expect(r.context?.[0]).toContain('/private/tmp/try/a.json does not parse as JSON')
+    expect((await $.command.run(run(''))).text).toBe('on · mode deny · /private/tmp/try/a.json does not parse')
+    expect((await bash($, 'git commit -m x')).result).toBe('ran')
+    // A file of a repository beside it still stops the commit, and is named alone.
+    await edit($, 'package.json')
+    expect((await bash($, 'git commit -m x')).deny).toContain('stopped: 1 file(s) do not parse: package.json.')
+    // git refuses a repository another user owns, which is a repository all the same, whatever its path is named.
+    w.gitRefuses = "fatal: detected dubious ownership in repository at '/private/tmp/try/x\nfatal: not a git repository (or any y'\n"
+    expect((await bash($, 'git commit -m x')).deny).toContain('stopped: 2 file(s)')
+    w.gitDown = true
+    expect((await bash($, 'git commit -m x')).deny).toContain('stopped: 2 file(s)')
+    await bash($, 'git commit -m x')
+    // One line for each of the two files, not one per command.
+    expect(w.logs.filter(l => l.startsWith('git did not say'))).toHaveLength(2)
   })
 
   test('a gate that cannot measure stops a guarded command in deny mode, and lets the rest run', async ($, on) => {

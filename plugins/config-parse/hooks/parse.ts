@@ -285,6 +285,14 @@ export function isGuarded(command: string): boolean {
   return GUARDED.test(command) || GUARDED.test(shellWords(command)) || quotedRuns(command).some(isGuarded)
 }
 
+/**
+ * Whether git's message says that neither the directory nor one above it is a repository. Only the start of the
+ * message counts: another refusal quotes a path, and a path can hold the same words, also after a line break.
+ */
+export function isNoRepository(stderr: string): boolean {
+  return stderr.startsWith('fatal: not a git repository (or any ')
+}
+
 /** What the deny says: why the command stopped, and that nothing but fixing the files opens the gate. */
 export function denyText(open: readonly string[]): string {
   const named = open.slice(0, MAX_NAMED)

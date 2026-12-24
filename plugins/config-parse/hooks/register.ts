@@ -1,6 +1,6 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, ProcessRunResult, Register, ToolCallResult } from 'claude-code'
-import { allowsTrailingComma, bareError, chartFiles, denyText, doneLines, doneLog, envError, failsClosed, goneLines, goneLog, isGuarded, isJsonc, isMissingTool, isSpawnMissing, isUnparsed, jsoncText, jsonError, kindOf, logText, modeOf, noteText, openNote, pythonCode, pythonError, sectionKey, shownPath, sidebarLines, templateLines, templateLog, type Kind, type Line, type Mode } from './parse'
+import { allowsTrailingComma, bareError, chartFiles, denyText, doneLines, doneLog, envError, failsClosed, goneLines, goneLog, isGuarded, isJsonc, isMissingTool, isNoRepository, isSpawnMissing, isUnparsed, jsoncText, jsonError, kindOf, logText, modeOf, noteText, openNote, pythonCode, pythonError, sectionKey, shownPath, sidebarLines, templateLines, templateLog, type Kind, type Line, type Mode } from './parse'
 
 const ENABLED_KEY = 'enabled'
 const MODE_KEY = 'mode'
@@ -254,6 +254,41 @@ async function recheckOpen($: EngineInterface, state: State): Promise<void> {
 }
 
 /**
+ * Whether a commit can hold the file: false only when git says its directory lies in no repository, such as a
+ * scratch file under `/tmp`. Asked at the gate, because a `git init` can come after the edit. A git that did not
+ * answer proves nothing, so the file counts.
+ */
+async function isCommittable($: EngineInterface, state: State, path: string): Promise<boolean> {
+  try {
+    const top = await $.process.run(['git', 'rev-parse', '--show-toplevel'], { cwd: path.slice(0, path.lastIndexOf('/') + 1), env: { LC_ALL: 'C' }, timeoutMs: 10_000 })
+    return top.exitCode === 0 || !isNoRepository(top.stderr)
+  } catch (err) {
+    await logOnce($, state, `repository of ${path}`, `git did not say whether a repository holds ${path}: ${errorText(err)}`)
+    return true
+  }
+}
+
+/** The open files a commit can hold, as they are shown. */
+async function heldFiles($: EngineInterface, state: State): Promise<string[]> {
+  const found = await Promise.all([...state.open].map(async ([shown, f]) => ((await isCommittable($, state, f.path)) ? [shown] : [])))
+  return found.flat()
+}
+
+/**
+ * The gate of the `deny` mode: every commit, push and merge waits until every open file parses again, whatever
+ * files it holds. A file in no repository can be in no commit and stops none. There is no bypass.
+ */
+async function gate($: EngineInterface, state: State, command: string): Promise<string | undefined> {
+  if (state.open.size === 0 || !isGuarded(command)) return undefined
+  await readSettings($, state)
+  if (!state.enabled || state.mode !== 'deny') return undefined
+  await recheckOpen($, state)
+  const files = await heldFiles($, state)
+  // A mod turned off while the gate measured denies nothing.
+  return state.enabled && files.length > 0 ? denyText(files) : undefined
+}
+
+/**
  * Measures the open files at a turn's end and owes the model a note for what is left. A store that cannot be
  * read leaves the files unmeasured, yet they stay open, so their note is still owed. A turn that ends while
  * the mod is off owes nothing.
@@ -397,17 +432,12 @@ export const register: Register = on => {
   }).catch(($, e, next) => goOn($, state, 'prompt', `the prompt step failed, ${failureText(next.error)}`, () => next(e)))
 
   /*
-   * The gate: in deny mode every commit, push and merge waits until every open file parses again; it has no
-   * exception. The engine skips a failed hook and runs the command, so a failed gate answers in its `.catch`:
-   * closed in deny mode.
+   * The engine skips a failed hook and runs the command, so a failed gate answers in its `.catch`: closed in
+   * deny mode.
    */
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
-    if (state.open.size === 0 || !isGuarded(e.command)) return next(e)
-    await readSettings($, state)
-    if (!state.enabled || state.mode !== 'deny') return next(e)
-    await recheckOpen($, state)
-    if (!state.enabled || state.open.size === 0) return next(e)
-    return { deny: denyText([...state.open.keys()]) }
+    const stop = await gate($, state, e.command)
+    return stop === undefined ? next(e) : { deny: stop }
   }).catch((_, e, next) => {
     // A guarded command fails the gate before `next`; one it does not guard goes on at once.
     if (next.called || !failsClosed(state.enabled, state.mode, state.open.size)) return next(e)
