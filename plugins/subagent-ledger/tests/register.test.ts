@@ -16,11 +16,15 @@ const SIDEBAR: Plugin = {
 
 const withSidebar = (name: string, body: TestBody) => test(name, { plugins: [SIDEBAR] }, body)
 
-type Bar = { open: boolean; sections: { lines: Drawn[] }[]; cleared: number }
+/** `onSet` runs while a `$.sidebar.set` is being answered. */
+type Bar = { open: boolean; sections: { lines: Drawn[] }[]; cleared: number; onSet?: () => Promise<unknown> }
 
 function seatSidebar(on: On, bar: Bar): void {
-  on('sidebar.set', (_, e) => {
+  on('sidebar.set', async (_, e) => {
     const s = e as unknown as { lines: Drawn[] }
+    const during = bar.onSet
+    bar.onSet = undefined
+    await during?.()
     if (bar.open) bar.sections.push({ lines: s.lines })
     return { value: bar.open }
   })
@@ -533,6 +537,22 @@ describe('subagent-ledger', () => {
     await started($)
     expect(bar.cleared).toBe(1)
   })
+
+  // AGENTS.md rules 1 and 3: an off mod writes nothing, and a late result writes nothing into another conversation.
+  for (const [name, during] of [
+    ['off', ($: Engine) => $.command.run(run('off'))],
+    ['a clear', ($: Engine) => $.classic.SessionStart({ source: 'clear', session_id: 'second' } as never)],
+  ] as const) {
+    withSidebar(`${name} while the closed sidebar answers leaves no transcript line`, async ($, on) => {
+      const w = world(on)
+      const bar: Bar = { open: false, sections: [], cleared: 0, onSet: () => during($) }
+      seatSidebar(on, bar)
+      await started($)
+      await spawn($, 'Explore', 'x')
+      expect(bar.onSet).toBe(undefined)
+      expect(w.logs).toEqual([])
+    })
+  }
 
   test('a newline in a description or model cannot forge a row in the answer', async ($, on) => {
     world(on)

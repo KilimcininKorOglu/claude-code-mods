@@ -37,15 +37,18 @@ function runsAt(state: State, now: number): Run[] {
  * when a subagent started, answered, stopped, resumed or passed the limit: totals that drift add nothing.
  */
 async function show($: EngineInterface, state: State): Promise<void> {
+  const sid = state.sid
   const now = await $.clock.now()
   const runs = runsAt(state, now)
   // A session with no subagent has nothing to show, so draw no empty titled section.
-  if (runs.length === 0) return
+  if (runs.length === 0 || !state.enabled) return
   try {
     if (await $.sidebar.set({ ...SECTION, title: 'subagents', lines: sidebarLines(runs, state.limitK), until: 'session', order: 20 })) return
   } catch {
     // The sidebar mod is not installed.
   }
+  // The mod can be turned off, or the conversation left, while the sidebar answers.
+  if (!state.enabled || state.sid !== sid) return
   const key = stateKey(runs, state.limitK)
   if (key === state.shown) return
   state.shown = key
@@ -155,8 +158,7 @@ async function setLimit($: EngineInterface, state: State, arg: string): Promise<
   if (limit === undefined) return limitText(undefined)
   state.limitK = limit
   await $.store.set(LIMIT_KEY, limit)
-  // An off mod draws nothing; the stored limit applies once it is on.
-  if (state.enabled) await show($, state)
+  await show($, state)
   return limitText(limit)
 }
 
