@@ -71,7 +71,7 @@ Reach L0: mod sadece ekrana çizer ve bellekte tutar.
 ## Sınırlar
 
 - Bir istek, cevabı bitince sayılır. Bu yüzden uzun bir tool çağrısı ya da uzun bir cevap sürerken satır değişmez. `/subagent-ledger` ise şu ana kadarki süreyi verir.
-- Bir çalışma defterde sadece subagent'ın `turn.complete` olayıyla biter. Cevap, Esc, `TaskStop` ve agent listesindeki durdurma tuşu bu olayı tetikler (ölçüldü). Bir workflow'un uzak makinede çalışan agent'ı burada hiçbir olay tetiklemez, bu yüzden satırı sarı kalır.
+- Bir çalışma defterde sadece subagent'ın `turn.complete` olayıyla biter. Cevap, Esc, `TaskStop` ve agent listesindeki durdurma tuşu bu olayı tetikler (ölçüldü). Bir workflow'un uzak makinede çalışan agent'ı burada yalnızca spawn olayını tetikler. Bu yüzden satırı sarı ve boş kalır.
 - Bu modun spawn'ını görmediği bir subagent (mod yüklenmeden önce başlamış bir subagent) `agent` etiketiyle sayılır, çünkü agent type'ını sadece spawn verir. İsteklerinden biri bir model verene kadar modeli boştur. Modeli olmayan bir satır bu alan olmadan çizilir.
 - Mod, açık bir session'da güncellenirse (`/reload-plugins`) defter boş başlar.
 - Token'lar engine'in kendi sayımlarıdır. Cevap almamış bir istek token taşımaz ve toplama sıfır ekler.

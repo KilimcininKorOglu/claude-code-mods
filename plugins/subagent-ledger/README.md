@@ -60,7 +60,7 @@ Reach L0, draws and remembers.
 ## Limits
 
 - A request is counted when its response ends, so a long tool call or a long response leaves the row as it was. `/subagent-ledger` gives the time up to now.
-- A run ends in the ledger only at the subagent's `turn.complete`. An answer, Esc, `TaskStop` and the stop key of the agent list all raise it (measured). A workflow's agent that runs on a remote machine raises no event here, so its row stays yellow.
+- A run ends in the ledger only at the subagent's `turn.complete`. An answer, Esc, `TaskStop` and the stop key of the agent list all raise it (measured). A workflow's agent that runs on a remote machine raises only its spawn here, so its row stays yellow and empty.
 - A subagent whose spawn this mod did not see (one started before it loaded) is counted under the label `agent`, because only the spawn names the type. Its model is empty until a request names one, and a row without a model draws without that field.
 - An update of the mod in an open session (`/reload-plugins`) starts the ledger empty.
 - The tokens are the engine's own counts. A request that got no response carries none and adds zero.
