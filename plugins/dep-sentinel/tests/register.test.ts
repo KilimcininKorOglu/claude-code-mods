@@ -778,6 +778,35 @@ describe('dep-sentinel', () => {
     expect(w.logs.at(-1)).toBe('the registry and OSV.dev answered for the packages that stayed unchecked: lodash · left-pad')
   })
 
+  // A subagent installs while the main loop works: the answer for the older version says nothing about the newer install.
+  test('a package another install leaves unchecked while an owed check runs stays open', async ($, on) => {
+    const w = world(on)
+    w.down = true
+    await $.tool.call({ tool: 'Bash', command: 'npm i lodash' })
+    await $.command.run(run('mode deny'))
+    w.down = false
+    w.whileAsked = async () => {
+      w.whileAsked = undefined
+      w.down = true
+      await $.tool.call({ tool: 'Bash', command: 'npm i lodash@4.17.15' })
+      w.down = false
+    }
+    expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m x' })).deny).toContain('installed unchecked: lodash')
+  })
+
+  test('a package another install leaves unchecked while an install is checked stays open', async ($, on) => {
+    const w = world(on)
+    w.whileAsked = async () => {
+      w.whileAsked = undefined
+      w.down = true
+      await $.tool.call({ tool: 'Bash', command: 'npm i lodash@4.17.15' })
+      w.down = false
+    }
+    await $.tool.call({ tool: 'Bash', command: 'npm i lodash' })
+    expect(w.logs.filter(line => line.includes('a later install checked'))).toEqual([])
+    expect((await $.command.run(run(''))).text).toContain('1 package(s) still unchecked')
+  })
+
   test('only the word mode is the mode command, and the store keeps what it held', async ($, on) => {
     const w = world(on)
     expect((await $.command.run(run('modedeny'))).text).toBe('expects nothing (the status), on, off or mode note | deny')

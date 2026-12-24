@@ -260,9 +260,12 @@ function closePackage(state: State, p: Install): void {
   if (state.open.delete(openKey(p))) state.closed.set(openKey(p), p.name)
 }
 
-/** Closes the packages a later install checked, and the finding once none is left. */
-async function closeChecked($: EngineInterface, state: State, checked: readonly Install[]): Promise<void> {
-  for (const p of checked) closePackage(state, p)
+/**
+ * Closes the packages a later install checked, and the finding once none is left. `before` holds the packages open
+ * when that check began: one a subagent's install left unchecked meanwhile stays open.
+ */
+async function closeChecked($: EngineInterface, state: State, checked: readonly Install[], before: ReadonlyMap<string, Install>): Promise<void> {
+  for (const p of checked) if (state.open.get(openKey(p)) === before.get(openKey(p))) closePackage(state, p)
   await finishIfClosed($, state, checkedLog)
 }
 
@@ -280,13 +283,14 @@ async function reportLate($: EngineInterface, state: State, reasons: readonly Re
  * Runs the owed check again for every package still open. A package the registry and OSV.dev answer for
  * closes at once, with what the answer has to say, so neither a package still open nor a hook cut later
  * keeps it unsaid. The finding closes once none is left; one they still do not answer for stays open. An
- * answer that comes once the person turned the mod off is dropped, and its package stays open.
+ * answer that comes once the person turned the mod off is dropped, and its package stays open. So is one for a
+ * package another install opened again or another check closed meanwhile.
  */
 async function recheckOpen($: EngineInterface, state: State, now: number): Promise<void> {
   for (const install of [...state.open.values()]) {
     const outcome = await checkOne($, install, now)
     if (!state.enabled) return
-    if (outcome.failure !== undefined) continue
+    if (outcome.failure !== undefined || state.open.get(openKey(install)) !== install) continue
     closePackage(state, install)
     await reportLate($, state, outcome.reasons)
   }
@@ -362,9 +366,10 @@ async function runSkipped($: EngineInterface, state: State, plan: Plan, run: () 
  */
 async function checkInstall($: EngineInterface, state: State, plan: Plan, run: () => Promise<ToolCallResult>): Promise<ToolCallResult> {
   if (plan.skipped) return runSkipped($, state, plan, run)
+  const before = new Map(state.open)
   const outcomes = await checkAll($, plan.installs, await $.clock.now())
   if (!state.enabled) return run()
-  await closeChecked($, state, checkedOf(plan.installs, outcomes))
+  await closeChecked($, state, checkedOf(plan.installs, outcomes), before)
   const reasons = outcomes.flatMap(o => o.reasons)
   if (reasons.length > 0) return { deny: denyText(reasons.map(textOf)) }
   const unchecked = plan.installs.filter((_, i) => outcomes[i]?.failure !== undefined)
