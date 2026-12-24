@@ -66,6 +66,8 @@ type World = {
   bashFails?: true
   /** What a Bash command beneath the mod answers instead of running. */
   bashAnswer?: { deny: string } | { isError: true; result: string }
+  /** What happens while a Bash command runs beneath the mod, as when the person types a command. */
+  whileRuns?: () => Promise<unknown>
 }
 
 const LEFT_PAD = { 'dist-tags': { latest: '1.3.0' }, versions: Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`1.${i}.0`, {}])), time: { created: '2016-01-01T00:00:00Z' } }
@@ -110,7 +112,8 @@ function world(on: On): World {
     const hit = e.url === 'https://api.osv.dev/v1/query' ? { status: 200, body: w.osv } : w.answers.get(e.url) ?? { status: 404, body: {} }
     return { value: { status: hit.status, ok: hit.status < 300, headers: {}, text: typeof hit.body === 'string' ? hit.body : JSON.stringify(hit.body) } }
   })
-  on('tool.call', { tool: 'Bash' }, (_, e) => {
+  on('tool.call', { tool: 'Bash' }, async (_, e) => {
+    await w.whileRuns?.()
     if (w.bashFails === true) throw new Error('the command failed beneath')
     if (w.bashAnswer !== undefined) return w.bashAnswer as never
     w.ran.push(e.command)
@@ -507,6 +510,18 @@ describe('dep-sentinel', () => {
   })
 
   // AGENTS.md rules 1 and 3: an off mod denies and writes nothing, also for a check that started while it was on.
+  test('a mod turned off while an install runs closes no finding and says nothing', async ($, on) => {
+    const w = world(on)
+    w.down = true
+    await $.tool.call({ tool: 'Bash', command: 'npm i lodash' })
+    w.down = false
+    const said = w.logs.length
+    w.whileRuns = () => $.command.run(run('off'))
+    await $.tool.call({ tool: 'Bash', command: 'npm i lodash' })
+    expect(w.logs).toHaveLength(said)
+    expect((await $.command.run(run(''))).text).toContain('1 package(s) still unchecked')
+  })
+
   test('a mod turned off while a check runs stops nothing, opens nothing and says nothing', async ($, on) => {
     const w = world(on)
     on('turn.complete', (_, e) => ({ text: e.answer ?? '' }))
