@@ -19,14 +19,24 @@ const USAGE = 'expects nothing (the status), on, off or mode note | deny'
 type State = { enabled: boolean; mode: Mode; open: Map<string, Found>; owed: boolean; skipped: Set<Kind>; lastErrors: Map<string, string>; root?: string }
 
 /**
- * Writes a failure line only when it differs from the last one of the same step, so a failure that repeats
- * at every edit and every turn's end is said once, and a new one is said at once. Each file is its own
- * step, so one file's failure never hides another's. A mod that is off, as the last read left it, writes none.
+ * Whether a line differs from the last one of the same step, so one that repeats at every edit and every
+ * turn's end is said once, and a new one is said at once. Each file is its own step, so one file's line
+ * never hides another's. A mod that is off, as the last read left it, writes none.
  */
-function logOnce($: EngineInterface, state: State, step: string, text: string): void {
-  if (!state.enabled) return
-  if (text !== state.lastErrors.get(step)) $.ui.log(text)
+function isNew(state: State, step: string, text: string): boolean {
+  if (!state.enabled || text === state.lastErrors.get(step)) return false
   state.lastErrors.set(step, text)
+  return true
+}
+
+/** Writes the line of a step that failed: a yellow stream entry, or the transcript line. */
+async function logOnce($: EngineInterface, state: State, step: string, text: string): Promise<void> {
+  if (isNew(state, step, text)) await toPerson($, 'failed', 'a step failed', [{ text, kind: 'warn' }], text)
+}
+
+/** Says that a file was skipped, in the transcript alone: a skip is no finding, so the sidebar does not name it. */
+function noteSkip($: EngineInterface, state: State, step: string, text: string): void {
+  if (isNew(state, step, text)) $.ui.log(text)
 }
 
 /**
@@ -62,7 +72,7 @@ async function fileText($: EngineInterface, state: State, path: string): Promise
   try {
     return await $.fs.read(path)
   } catch (err) {
-    logOnce($, state, `read ${path}`, `the edited file ${path} was not read: ${errorText(err)}`)
+    await logOnce($, state, `read ${path}`, `the edited file ${path} was not read: ${errorText(err)}`)
     return undefined
   }
 }
@@ -70,13 +80,13 @@ async function fileText($: EngineInterface, state: State, path: string): Promise
 /** Leaves a kind this machine cannot parse unchecked for the session, and says why once. */
 function skipKind($: EngineInterface, state: State, kind: 'yaml' | 'toml', reason: string): string {
   state.skipped.add(kind)
-  logOnce($, state, `skip ${kind}`, `${kind.toUpperCase()} files are not checked on this machine: ${reason}`)
+  noteSkip($, state, `skip ${kind}`, `${kind.toUpperCase()} files are not checked on this machine: ${reason}`)
   return UNREAD
 }
 
 /** A python run that parsed nothing is no parse result: the file reads as unread, so the edit and the gate go on. */
 function notChecked($: EngineInterface, state: State, kind: 'yaml' | 'toml', path: string, reason: string): string {
-  logOnce($, state, `python ${path}`, `${kind.toUpperCase()} file ${path} was not checked: ${reason}`)
+  noteSkip($, state, `python ${path}`, `${kind.toUpperCase()} file ${path} was not checked: ${reason}`)
   return UNREAD
 }
 
@@ -277,7 +287,7 @@ async function startSteps($: EngineInterface, state: State): Promise<void> {
   ])
   // A git that did not run is said once on its own line after the settings were read, so a mod that is off
   // says nothing (rule 1).
-  if (gitFailed !== undefined) logOnce($, state, 'repository root', gitFailed)
+  if (gitFailed !== undefined) await logOnce($, state, 'repository root', gitFailed)
   const failed = settled.filter((s): s is PromiseRejectedResult => s.status === 'rejected')
   if (failed.length > 0) throw new Error(failed.map(f => failureText(f.reason as { message?: string })).join('; '))
 }
@@ -298,7 +308,7 @@ function failureText(error: { message?: string }): string {
  */
 async function goOn<R>($: EngineInterface, state: State, step: string, line: string, replay: () => Promise<R>): Promise<R> {
   const r = await replay()
-  logOnce($, state, step, line)
+  await logOnce($, state, step, line)
   return r
 }
 

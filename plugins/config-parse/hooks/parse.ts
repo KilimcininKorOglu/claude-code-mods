@@ -346,7 +346,7 @@ export function doneLog(kind: Kind, shown: string): string {
 type Part = { text: string; kind: 'error' | 'warn' }
 
 /** A sidebar line; `parts` colour pieces of it, and `text` holds the whole line for a sidebar that draws no parts. */
-export type Line = { text: string; kind: 'error' | 'ok'; parts?: Part[] }
+export type Line = { text: string; kind: 'error' | 'ok' | 'warn'; parts?: Part[] }
 
 /** Where a parser says the error is: `line 2`, `(line 3, column 5)`, `(at line 1, column 5)`. */
 const POSITION = /\(?(?:at )?line \d+(?:,? column \d+)?\)?/
