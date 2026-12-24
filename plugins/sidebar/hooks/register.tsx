@@ -602,13 +602,14 @@ export const register: Register = on => {
    * and sits above the restored entries; the pane itself opens once the session is ready.
    */
   on('session.start', async ($, e, next) => {
+    // First, so a failed read of the store leaves the person a command to run.
+    await $.command.register({ name: 'sidebar', description: 'The shared sidebar pane every mod writes into: open or close it, on, off, status, log, snapshot (sidebar)', argumentHint: '[on | off | status | log | snapshot]' })
     await openLog($, state)
     const open = await readChoice($)
     state.choice = open
     // A run that draws nowhere, such as `claude -p`, has no screen to take a line for.
     if (open && e.surface !== null) await takeSections($, state)
     const r = await next(e)
-    await $.command.register({ name: 'sidebar', description: 'The shared sidebar pane every mod writes into: open or close it, on, off, status, log, snapshot (sidebar)', argumentHint: '[on | off | status | log | snapshot]' })
     if (open) {
       if (state.open && !(await startsFullscreen($))) await switchToFullscreen($, state)
       await openPane($, state)

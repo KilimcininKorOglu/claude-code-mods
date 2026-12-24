@@ -29,11 +29,11 @@ const LINE = (consumer: string, title: string, at: number) =>
   JSON.stringify({ at, consumer, key: 'note', title, lines: [{ text: 'a finding', kind: 'error' }] })
 
 /** The store as a record the test can read back, the panes the plugin opened, the open arguments, the commands the mod ran, and the log files. */
-type World = { store: Record<string, unknown>; panes: UiPane[]; opens: unknown[]; commands: string[]; files: Map<string, string>; tools: string[]; cwd: string; heard: string[]; locked: Set<string>; clock: ReturnType<typeof mock.clock>; hasRoom: boolean; settings: Record<string, unknown> }
+type World = { store: Record<string, unknown>; panes: UiPane[]; opens: unknown[]; commands: string[]; registered: string[]; files: Map<string, string>; tools: string[]; cwd: string; heard: string[]; locked: Set<string>; clock: ReturnType<typeof mock.clock>; hasRoom: boolean; settings: Record<string, unknown> }
 
 function world(on: On, store: Record<string, unknown> = {}, files: Map<string, string> = new Map()): World {
   const now = Date.parse('2026-09-20T10:00:00Z')
-  const w: World = { store, panes: [], opens: [], commands: [], files, tools: [], cwd: ROOT, heard: [], locked: new Set(), clock: mock.clock(on, { now }), hasRoom: true, settings: {} }
+  const w: World = { store, panes: [], opens: [], commands: [], registered: [], files, tools: [], cwd: ROOT, heard: [], locked: new Set(), clock: mock.clock(on, { now }), hasRoom: true, settings: {} }
   on('command.run', async (_, e, next) => {
     if (e.command !== 'tui') return next(e)
     w.commands.push(`${e.command}${e.args === undefined ? '' : ` ${e.args}`}`)
@@ -59,7 +59,7 @@ function world(on: On, store: Record<string, unknown> = {}, files: Map<string, s
       .map(p => ({ name: p.slice(e.path.length + 1), kind: 'file' as const, size: 0, isLink: false, mtimeMs: 0 })),
   }))
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
-  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('command.register', (_, e) => { w.registered.push(e.name); return { value: { command: e.name } } })
   on('store.get', (_, e) => {
     if (w.locked.has('store')) throw new Error('EACCES')
     return { value: w.store[e.key] }
@@ -96,6 +96,14 @@ describe('sidebar', () => {
     expect(w.panes).toEqual([])
     expect(w.store.open).toBe(false)
     expect((await $.command.run(run('what'))).text).toContain('expects nothing')
+  })
+
+  // Measured: a store file that is no JSON makes every read of it throw.
+  test('the command is registered when the store cannot be read', async ($, on) => {
+    const w = world(on)
+    w.locked.add('store')
+    await started($)
+    expect(w.registered).toEqual(['sidebar'])
   })
 
   test('a session with the choice stored opens the pane by itself', async ($, on) => {
