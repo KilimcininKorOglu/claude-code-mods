@@ -28,6 +28,18 @@ describe('remember', () => {
     w.close()
   })
 
+  // A key copied from a web page can carry characters nobody sees, which hid it from the check.
+  test('a credential with an invisible character inside is refused, and nothing is stored', async () => {
+    const w = world()
+    for (const hidden of ['\u200B', '\u00AD', '\u2060', '\uFEFF', '\u202E', '\uFE0F']) {
+      await assert.rejects(w.remember({ text: `deploy with ghp_abcdefgh${hidden}ijklmnopqrstuvwxyz0123` }), /looks like it holds a secret/, `U+${hidden.charCodeAt(0).toString(16)}`)
+    }
+    assert.equal((w.project.db.prepare('SELECT COUNT(*) AS n FROM memories').get() as { n: number }).n, 0)
+    const family = 'The family icon 👨\u200D👩\u200D👧 marks a shared account'
+    assert.equal((await w.remember({ text: family })).memory.text, family, 'a text with no credential keeps its joiners')
+    w.close()
+  })
+
   test('a score the caller gives is not capped', async () => {
     const w = world()
     const { memory } = await w.remember({ text: MIGRATIONS, importance: 0.95, confidence: 0.9 })

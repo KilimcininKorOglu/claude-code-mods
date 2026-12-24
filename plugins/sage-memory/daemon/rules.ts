@@ -17,7 +17,7 @@ import {
   type Scope,
   type Source,
 } from '../hooks/shared/model.ts'
-import { collapseSpace, tokenize } from '../hooks/shared/text.ts'
+import { collapseSpace, tokenize, withoutHidden } from '../hooks/shared/text.ts'
 import { refused } from './errors.ts'
 import { messageOf } from './log.ts'
 
@@ -69,9 +69,12 @@ function stringsOf(value: unknown, out: string[] = []): string[] {
   return out
 }
 
-/** Refuses an input any string of which looks like a secret or a credential. */
+/**
+ * Refuses an input any string of which looks like a secret or a credential, as written or without
+ * its invisible characters. Both are read, because dropping one can join a key to the next word.
+ */
 export function rejectSecrets(value: unknown): void {
-  if (stringsOf(value).some(text => SECRET.test(text))) {
+  if (stringsOf(value).some(text => SECRET.test(text) || SECRET.test(withoutHidden(text)))) {
     throw refused('the input looks like it holds a secret or a credential, so nothing was stored')
   }
 }

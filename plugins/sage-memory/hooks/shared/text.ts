@@ -19,6 +19,15 @@ export function collapseSpace(text: string): string {
   return text.replace(/\s+/g, ' ').trim()
 }
 
+/**
+ * A text without the characters nobody sees (a zero width space, a soft hyphen, a direction mark).
+ * One inside a key copied from a web page hides the key from a pattern. For a check only: the
+ * joiners of an emoji go too.
+ */
+export function withoutHidden(text: string): string {
+  return text.replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, '')
+}
+
 /** The comparison key of a text: NFKC, lowercase, whitespace collapsed. */
 export function textKey(text: string): string {
   return collapseSpace(text.normalize('NFKC').toLowerCase())
