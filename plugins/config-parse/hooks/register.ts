@@ -16,7 +16,7 @@ const USAGE = 'expects nothing (the status), on, off or mode note | deny'
  * session's start from the directory the session started in (`shownRootOf`). A path is shown against that root,
  * not against `$.session.cwd()`, because a Bash `cd` moves the session's directory.
  */
-type State = { enabled: boolean; mode: Mode; open: Map<string, { path: string; kind: Kind }>; owed: boolean; skipped: Set<Kind>; lastErrors: Map<string, string>; root?: string }
+type State = { enabled: boolean; mode: Mode; open: Map<string, Found>; owed: boolean; skipped: Set<Kind>; lastErrors: Map<string, string>; root?: string }
 
 /**
  * Writes a failure line only when it differs from the last one of the same step, so a failure that repeats
@@ -175,8 +175,11 @@ async function landedPath($: EngineInterface, path: string): Promise<string> {
   }
 }
 
+/** An open finding: the file that does not parse. Each opening writes a new object, which tells a later one apart. */
+type Found = { path: string; kind: Kind }
+
 /** A configuration file an edit touched: where it landed, its kind and the path it is shown by. */
-type Edited = { path: string; kind: Kind; shown: string }
+type Edited = Found & { shown: string }
 
 /** The file to check after an edit, or undefined when it is no configuration, a template, the mod is off or its kind is skipped. */
 async function editedFile($: EngineInterface, state: State, given: string): Promise<Edited | undefined> {
@@ -196,16 +199,21 @@ async function afterEdit($: EngineInterface, state: State, given: string, r: Too
   if (r.deny !== undefined || r.isError === true) return r
   const file = await editedFile($, state, given)
   if (file === undefined) return r
-  const note = await recordCheck($, state, file, await checkFile($, state, file.kind, file.path))
+  const before = state.open.get(file.shown)
+  const note = await recordCheck($, state, file, before, await checkFile($, state, file.kind, file.path))
   return note === undefined ? r : { ...r, context: [...(r.context ?? []), note] }
 }
 
-/** Opens or closes the finding of the file an edit touched, by what its check said; the note for the model, when one opened. */
-async function recordCheck($: EngineInterface, state: State, { path, kind, shown }: Edited, error: string | undefined): Promise<string | undefined> {
+/**
+ * Opens or closes the finding of the file an edit touched, by what its check said; the note for the model, when
+ * one opened. It closes only the finding that stood before the check: a subagent's edit runs beside it, and what
+ * that edit broke meanwhile is newer than this answer.
+ */
+async function recordCheck($: EngineInterface, state: State, { path, kind, shown }: Edited, before: Found | undefined, error: string | undefined): Promise<string | undefined> {
   // A mod turned off while python ran writes nothing about what it found.
   if (!state.enabled || error === UNREAD) return undefined
   if (error === undefined) {
-    if (state.open.has(shown)) await closeOne($, state, kind, shown, 'parses')
+    if (before !== undefined && state.open.get(shown) === before) await closeOne($, state, kind, shown, 'parses')
     return undefined
   }
   state.open.set(shown, { path, kind })
@@ -225,13 +233,13 @@ async function closingOf($: EngineInterface, state: State, kind: Kind, path: str
 /**
  * Parses every open file again and closes the ones an edit fixed or a delete removed, so the gate never
  * holds a stale finding. A file that is there and cannot be read keeps its finding. A mod turned off while a
- * file is parsed stops there and closes nothing.
+ * file is parsed stops there and closes nothing. A finding another edit wrote or closed meanwhile is left to it.
  */
 async function recheckOpen($: EngineInterface, state: State): Promise<void> {
-  for (const [shown, { path, kind }] of [...state.open]) {
-    const why = await closingOf($, state, kind, path)
+  for (const [shown, found] of [...state.open]) {
+    const why = await closingOf($, state, found.kind, found.path)
     if (!state.enabled) return
-    if (why !== undefined) await closeOne($, state, kind, shown, why)
+    if (why !== undefined && state.open.get(shown) === found) await closeOne($, state, found.kind, shown, why)
   }
 }
 

@@ -514,6 +514,29 @@ describe('config-parse', () => {
     expect(w.logs).toHaveLength(said)
   })
 
+  // A subagent edits while the main loop works: a check that parsed the file before that edit knows less.
+  test('a file another edit breaks while an older check parses it stays open', async ($, on) => {
+    const w = world(on)
+    await started($)
+    const broken = { exitCode: 1, stderr: 'yaml.scanner.ScannerError: mapping values are not allowed here' }
+    const breaksMeanwhile = async () => {
+      w.duringPython = undefined
+      w.python = broken
+      await edit($, 'ci.yml')
+      w.python = { exitCode: 0, stderr: '' }
+    }
+    w.python = broken
+    await edit($, 'ci.yml')
+    await $.command.run(run('mode deny'))
+    // The gate's own check, then the check of an edit to the same file.
+    w.duringPython = breaksMeanwhile
+    expect((await bash($, 'git commit -m wip')).deny).toContain('1 file(s) do not parse: ci.yml')
+    w.duringPython = breaksMeanwhile
+    await edit($, 'ci.yml')
+    expect((await $.command.run(run(''))).text).toContain('ci.yml')
+    expect(w.logs.filter(line => line.includes('again'))).toEqual([])
+  })
+
   // AGENTS.md "sidebar": a pane that does not take the line leaves it to the transcript.
   withSidebar('a closed pane leaves the finding to the transcript line', async ($, on) => {
     const w = world(on)
