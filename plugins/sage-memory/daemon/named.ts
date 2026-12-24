@@ -14,6 +14,13 @@ import { visibilityParams, type Visibility } from './search.ts'
 
 export type Named = { memory: Memory; name: string; holders: number }
 
+/**
+ * A count, a decimal or a range (`128`, `0.60`, `3-5`): two memories share one by chance, so it names
+ * none. A version or a date has more parts and still names. `namesOf` keeps them all, because a
+ * rewritten text must keep its numbers.
+ */
+const BARE_NUMBER = /^\p{N}+(?:[./-]\p{N}+)?$/u
+
 /** Memories whose text the text index finds for the name's tokens in order; the whole-token check follows. */
 const BY_TEXT = `
   SELECT m.id AS id, m.data AS data FROM memories_fts f CROSS JOIN memories m ON m.rowid = f.rowid
@@ -69,7 +76,7 @@ function holdersOf(db: DatabaseSync, name: string, visibility: Visibility, ancho
  */
 export function namedMemories(dbs: readonly DatabaseSync[], prompt: string, visibility: Visibility, blockCount: number): Named[] {
   const found = new Map<string, Named>()
-  const names = namesOf(prompt)
+  const names = namesOf(prompt).filter(name => !BARE_NUMBER.test(name))
   // The anchor index reads every anchor of a store, so a prompt that names nothing does not build it.
   if (names.length === 0) return []
   const indexes = dbs.map(db => ({ db, anchors: anchorIndex(db, visibility) }))

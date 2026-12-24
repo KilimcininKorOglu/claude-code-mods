@@ -75,6 +75,17 @@ describe('a prompt reminder for a named memory', () => {
     w.close()
   })
 
+  test('a bare number names nothing, while a version still does', async () => {
+    const w = world()
+    await w.remember({ text: 'The upload worker reads 128 rows at a time.' })
+    await w.remember({ text: 'The cosine floor is 0.60 for a short query.' })
+    await w.remember({ text: 'A cold build of the site takes 3-5 minutes.' })
+    const pinned = (await w.remember({ text: 'The editor crashed on 2.1.336 when a pane closed.' })).memory
+    for (const query of ['Step 128 is done, go on', 'It went up by 0.60 today', 'Give me 3-5 ideas']) assert.deepEqual(sentFor(w, query), [], query)
+    assert.deepEqual(sentFor(w, 'Does 2.1.336 matter?'), [pinned.id])
+    w.close()
+  })
+
   test('a named memory still needs the importance floor', async () => {
     const w = world()
     await w.remember({ text: 'The `LEGACY_PORT` value is 8081.', importance: 0.3 })
