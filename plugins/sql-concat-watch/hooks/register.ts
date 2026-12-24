@@ -128,10 +128,28 @@ async function closeResolved($: EngineInterface, state: State, skip?: string): P
   }
 }
 
+/**
+ * Where an edited file lands: its directory resolved, with the name the tool gave. `/tmp/x/a.ts` and
+ * `/private/tmp/x/a.ts` are then one file, shown against the root git answers with its real path. The path as
+ * given when the directory cannot be resolved. The Edit and Write tools take absolute paths only, so the name
+ * follows a `/`, and the directory keeps it, so a file at `/` asks for `/`.
+ */
+async function landedPath($: EngineInterface, path: string): Promise<string> {
+  const cut = path.lastIndexOf('/')
+  try {
+    const dir = await $.fs.stat(path.slice(0, cut + 1), { resolve: true })
+    return dir.realPath === undefined ? path : `${dir.realPath.replace(/\/+$/, '')}/${path.slice(cut + 1)}`
+  } catch {
+    // The directory was not resolved: the path is used as the tool gave it.
+    return path
+  }
+}
+
 /** The note of one edit and the file it named, and the finding it opens; undefined when the edit builds no SQL. */
-async function noteFor($: EngineInterface, state: State, path: string, before: string, after: string): Promise<{ note: string; shown: string } | undefined> {
+async function noteFor($: EngineInterface, state: State, given: string, before: string, after: string): Promise<{ note: string; shown: string } | undefined> {
   const lines = sqlLines(before, after)
   if (lines.length === 0) return undefined
+  const path = await landedPath($, given)
   const shown = shownPath(path, state.root ?? (await $.session.root()))
   const text = before === '' ? after : await fileText($, state, path)
   // A mod turned off while the file was read writes nothing about it.

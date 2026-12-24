@@ -71,6 +71,8 @@ function world(on: On): World {
   })
   on('ui.log', (_, e) => { w.logs.push(e.text); return { value: undefined } })
   on('fs.exists', () => ({ value: !w.gone }))
+  // `/tmp` is a link to `/private/tmp`, as on macOS.
+  on('fs.stat', (_, e) => ({ value: { kind: 'dir', size: 0, mtimeMs: 0, isLink: false, realPath: e.path.replace(/^\/tmp(?=\/|$)/, '/private/tmp').replace(/\/$/, '') } }) as never)
   on('fs.read', async () => {
     w.reads++
     await w.duringRead?.()
@@ -168,7 +170,7 @@ describe('sql-concat-watch', () => {
     const w = world(on)
     await started($)
     const r = await $.tool.call({ tool: 'Write', file_path: '/tmp/q.py', content: 'import db\ncur.execute(f"SELECT * FROM t WHERE a = {a}")\n' } as never)
-    expect(r.context?.[0]).toContain('builds SQL from strings: /tmp/q.py:2.')
+    expect(r.context?.[0]).toContain('builds SQL from strings: /private/tmp/q.py:2.')
     expect(w.reads).toBe(0)
   })
 
@@ -666,6 +668,18 @@ describe('sql-concat-watch', () => {
     await started($)
     await started($)
     expect(w.logs).toEqual([`git did not run, so files are shown against ${ROOT}: no implementation for process.run`])
+  })
+
+  // git answers the real path of a repository opened through a link, and one file has one finding.
+  test('a file edited through a link and by its real path is one finding, shown against the repository', async ($, on) => {
+    const w = world(on)
+    w.root = '/tmp/app'
+    w.git = () => gitSays(0, '/private/tmp/app\n')
+    await started($)
+    w.file = `${QUERY}\n`
+    for (const dir of ['/tmp/app', '/private/tmp/app']) await $.tool.call({ tool: 'Edit', file_path: `${dir}/q.ts`, old_string: 'const q = ""', new_string: QUERY } as never)
+    expect(w.logs).toEqual(['SQL built from strings: q.ts:1', 'SQL built from strings: q.ts:1'])
+    expect((await $.command.run(run(''))).text).toBe('on · mode note · 1 file(s) still build SQL from strings')
   })
 
   test('a setting another window stored applies here at the next hook that acts on it', async ($, on) => {
