@@ -1,122 +1,296 @@
-/** Lines of source code that build SQL by joining or interpolating strings. */
+/** The places of a source text where a value, a name or a clause is joined into SQL. */
 
-/** Files whose lines are read. */
-const SOURCE = /\.(ts|tsx|js|jsx|mjs|cjs|py|php|go|rb|java|kt|cs|rs)$/
+import { LITERAL, stringsOf, type Built, type Lang, type Part, type Strings } from './strings'
 
-/** SQL in upper case, but for `SELECT ... FROM` (`selectsFrom`). */
-const SQL_UPPER = /\bINSERT\s+INTO\b|\bUPDATE\s+\S+\s+SET\b|\bDELETE\s+FROM\b|\b(WHERE|VALUES|ORDER BY|GROUP BY|JOIN)\b/
-
-/** SQL in any case, only in shapes English prose does not take ("select a file from the list" does not match). */
-const SQL_ANY_CASE = /\bselect\s+(\*|[\w.]+(\s*,\s*[\w.]+)+)\s+from\b|\binsert\s+into\s+[\w."`]+\s*(\(|values\b|select\b)|\bdelete\s+from\s+[\w."`]+\s+where\b|\bupdate\s+[\w."`]+\s+set\s+\w+\s*=/i
-
-/** Ways a line joins a value into a string, across the languages read. */
-const JOINS = [
-  /["']\s*\+\s*[\w$(]/, // "... " + value (JS, Java, Go, C#, Kotlin)
-  /[\w)\]]\s*\+\s*["']/, // value + " ..."
-  /\bf"[^"]*\{|\bf'[^']*\{/, // Python f-string
-  /["']\s*%\s*[\w(]/, // Python % formatting
-  /["']\s*\.format\(/, // Python str.format
-  /["']\s*\.\s*\$\w|\$\w+\s*\.\s*["']/, // PHP "..." . $var
-  /\$"[^"]*\{/, // C# $"... {x}"
-  /\b(fmt\.Sprintf|String\.format|format!)\(/, // Go, Java, Rust formatting
-]
-
-/** Interpolation inside a double-quoted string body: PHP and Kotlin `$var`, Ruby `#{x}`. */
-const INTERPOLATES = /\$[A-Za-z_{]|#\{/
-
-/**
- * Whether a double-quoted string on the line interpolates a value. Only the text between a string's own
- * quotes is read, so `fetchRow("... = ?", [$id])` does not read its parameter array as part of the SQL.
- */
-function interpolates(line: string): boolean {
-  return [...line.matchAll(/"((?:[^"\\]|\\.)*)"/g)].some(m => INTERPOLATES.test(m[1] ?? ''))
+const LANGS: Record<string, Lang> = {
+  ts: 'js', tsx: 'js', js: 'js', jsx: 'js', mjs: 'js', cjs: 'js', py: 'py', php: 'php', go: 'go', rb: 'rb', java: 'java', kt: 'kt', cs: 'cs', rs: 'rs',
 }
 
-/** The last name of a template tag that makes the values parameters: sql`...`, sql<User[]>`...`, Prisma.sql`...`, prisma.$queryRaw`...`. */
-const SAFE_TAG = /^(sql|SQL|\$queryRaw|\$executeRaw)$/
-
-const isSafeTag = (tag: string): boolean => SAFE_TAG.test(tag.split('.').at(-1) ?? '')
-
-const COMMENT = /^\s*(\/\/|#|\*|\/\*|--)/
+function langOf(path: string): Lang | undefined {
+  return LANGS[/\.(\w+)$/.exec(path)?.[1] ?? '']
+}
 
 export function isSource(path: string): boolean {
-  return SOURCE.test(path)
+  return langOf(path) !== undefined
 }
+
+/** Stands for a joined value while the SQL around it is read: a word, so it can be a table or a column. */
+const MARK = '_H_'
+
+/** A whole statement in upper case; a table name joined into a text counts only in one of these. */
+const STATEMENT = /\bINSERT\s+INTO\b|\bUPDATE\s+\S+\s+SET\b|\bDELETE\s+FROM\b/
+
+/** SQL in any case, only in shapes English prose does not take ("select a file from the list" does not match). */
+const STATEMENT_ANY_CASE = /\bselect\s+(?:\*|[\w.]+(?:\s*,\s*[\w.]+)+)\s+from\b|\binsert\s+into\s+[\w."`]+\s*(?:\(|values\b|select\b)|\bdelete\s+from\s+[\w."`]+\s+where\b|\bupdate\s+[\w."`]+\s+set\s+\w+\s*=/i
+
+/** Part of a statement in upper case; the last form is a condition a query is given piece by piece. */
+const CLAUSE = /\b(?:WHERE|ORDER BY|GROUP BY|JOIN)\b|\bVALUES\s*(?:\(|_H_|$)|^\s*(?:AND|OR)\s+[\w."`]+\s*(?:[=<>]|!=|(?:NOT\s+)?(?:LIKE|IN|BETWEEN)\b)/
 
 /**
- * Whether a `FROM` follows a `SELECT` on the line. The two are looked up one after the other, because one
- * expression for both starts again at every `SELECT`: a 420 KB line of them took twelve seconds.
+ * Whether a `FROM` follows a `SELECT`. The two are looked up one after the other, because one expression for
+ * both starts again at every `SELECT`: a 420 KB line of them took twelve seconds.
  */
-function selectsFrom(line: string): boolean {
-  const start = line.search(/\bSELECT\b/)
-  return start >= 0 && /\bFROM\b/.test(line.slice(start))
+function selectsFrom(text: string): boolean {
+  const start = text.search(/\bSELECT\b/)
+  return start >= 0 && /\bFROM\b/.test(text.slice(start))
 }
 
-function hasSql(text: string): boolean {
-  return SQL_ANY_CASE.test(text) || SQL_UPPER.test(text) || text.split('\n').some(selectsFrom)
-}
+const isStatement = (sql: string): boolean => STATEMENT.test(sql) || STATEMENT_ANY_CASE.test(sql) || selectsFrom(sql)
 
-/** A single line that holds SQL and joins a value into it; a line inside a template literal is left to `templateLines`. */
-function joinsSql(line: string): boolean {
-  if (COMMENT.test(line) || !hasSql(line)) return false
-  const plain = line.replace(/`[^`]*`/g, '``')
-  return JOINS.some(re => re.test(plain)) || interpolates(plain)
-}
+/** How much of the SQL before a value is kept to judge it. */
+const TAIL = 200
 
-/**
- * A template literal with its tag; the type arguments between them (`sql<User[]>`, `sql<Map<string, User>>`) are
- * read past. The tag begins where a name begins: a search from every letter of a long word (embedded data) reads
- * the rest of the word each time, and 280 KB took 36 seconds.
- */
-const TEMPLATE = /(?<![\w.$])([\w.$]*)(?:<[^<>`]*(?:<[^<>`]*>[^<>`]*)*>)?`([^`]*)`/g
+/** Brackets nested deeper than this are not told apart. */
+const MAX_BRACKETS = 50
 
-/** The line of `text` the character at `at` stands on. */
-function lineAt(text: string, at: number): string {
-  const end = text.indexOf('\n', at)
-  return text.slice(text.lastIndexOf('\n', at) + 1, end < 0 ? undefined : end)
-}
+/** The SQL before a value: whether a quote is open, the text before each open bracket, and its last characters. */
+type Before = { isQuoted: boolean; brackets: string[]; tail: string }
 
-/** The lines with a `${` of each untagged or unsafe-tagged template literal that holds SQL. */
-function templateLines(text: string): string[] {
-  const out: string[] = []
-  for (const m of text.matchAll(TEMPLATE)) {
-    const body = m[2] ?? ''
-    if (isSafeTag(m[1] ?? '') ||!body.includes('${') || !hasSql(body)) continue
-    const line = lineAt(text, m.index + m[0].length - 1 - body.length + body.indexOf('${'))
-    // A template inside a commented-out line builds nothing.
-    if (!COMMENT.test(line)) out.push(line)
+function advanced(before: Before, text: string): Before {
+  const all = before.tail + text
+  const brackets = [...before.brackets]
+  let { isQuoted } = before
+  const re = /['()]/g
+  re.lastIndex = before.tail.length
+  for (let m = re.exec(all); m !== null; m = re.exec(all)) {
+    if (m[0] === "'") isQuoted = !isQuoted
+    else if (isQuoted) continue
+    else if (m[0] === ')') brackets.pop()
+    else if (brackets.length < MAX_BRACKETS) brackets.push(all.slice(Math.max(0, m.index - TAIL), m.index))
   }
-  return out
+  return { isQuoted, brackets, tail: all.slice(-TAIL) }
 }
 
-/** The trimmed lines of `after` that build SQL from strings, without those `before` already had. */
-export function sqlLines(before: string, after: string): string[] {
-  const old = new Set(before.split('\n').map(l => l.trim()))
-  const found = [...after.split('\n').filter(joinsSql), ...templateLines(after)].map(l => l.trim())
-  return [...new Set(found)].filter(l => l !== '' && !old.has(l))
-}
+/** What stands right before a value: an operator or a keyword that compares, limits or adds, then an opening quote or call. */
+const TAKES_VALUE_AFTER = /(?:[=<>]|\|\||\w\s*[+-]\s|\b(?:LIKE|ILIKE|REGEXP|RLIKE|LIMIT|OFFSET|BETWEEN|INTERVAL)|\bLIMIT\s+[^\s,]+\s*,|\bBETWEEN\s+\S+\s+AND)\s*(?:\w*\(\s*)*["']?%?$/i
+
+/** The end of the SQL before a parameter the code numbers or names itself: `$${n}`, `:${name}`, `@p${i}`. */
+const PARAMETER_START = /(?:[$@]|(?<!:):)\w*$/
+
+const IN_LIST = /\bIN\s*$/i
+const VALUE_LIST = /\bVALUES\s*(?:\([^()]*\)\s*,\s*)*$/i
+
+/** A column list that is joined in too: `INSERT INTO t (${columns}) VALUES (${marks})` holds no value. */
+const JOINED_COLUMNS = new RegExp(String.raw`\(\s*${MARK}\s*\)\s*VALUES\s*$`, 'i')
+
+/** The text since the last open bracket. */
+const inBracket = (tail: string): string => tail.slice(tail.lastIndexOf('(') + 1)
 
 /**
- * The reported lines a file's text still builds SQL from strings with, measured by the same reading as a
- * new edit, so a line taken out, rewritten with parameters or commented out no longer counts.
+ * Whether a value stands in the list of an `IN (...)`. One bare variable there can hold the placeholders, but not
+ * in a query that runs without parameters.
  */
-export function stillBuilt(text: string, lines: string[]): string[] {
-  const built = sqlLines('', text)
-  return lines.filter(l => built.some(b => b.includes(l)))
+function isInList(before: Before, expr: string, after: string, isRun: boolean): boolean {
+  if (!IN_LIST.test(before.brackets.at(-1) ?? '')) return false
+  const list = inBracket(before.tail)
+  if (/\bselect\b/i.test(list)) return false
+  return isRun || list.trim() !== '' || /^\s*,/.test(after) || !/^&?[$\w.>-]+$/.test(expr)
 }
 
-/** The place of each line in the file's text now, or the bare file when the text was not read. */
-export function placesOf(shown: string, text: string | undefined, lines: string[]): string[] {
-  return lines.map(l => {
-    const n = text === undefined ? undefined : lineOf(text, l)
-    return n === undefined ? shown : `${shown}:${n}`
+function isInValues(before: Before): boolean {
+  return before.brackets.some(b => VALUE_LIST.test(b) && !JOINED_COLUMNS.test(b)) && !/\bselect\b/i.test(inBracket(before.tail))
+}
+
+/** Whether a value stands where a query parameter can: the model can fix it, so it is a finding. */
+function takesValue(before: Before, expr: string, after: string, isRun: boolean): boolean {
+  if (before.isQuoted) return true
+  // `= ${alias}.id` names a column.
+  if (/^\s*\.\s*\w/.test(after)) return false
+  return TAKES_VALUE_AFTER.test(before.tail) || isInList(before, expr, after, isRun) || isInValues(before)
+}
+
+/** A constant of the code, by its name: `TABLE`, `User.TABLE`, `self::TABLE`. */
+const CONSTANT = /^(?:[\w$]+(?:\.|::))*[A-Z][A-Z0-9_]*$/
+
+const PLACEHOLDER_NAME = /placeholder|question_?mark|(?:\b|_)q?marks\b/i
+
+/**
+ * A list of placeholders by its short name, only where it is joined: `strings.Join(ph, ",")`, `ph.join(",")`. A lone
+ * `ph` can be a value. The call's text is bounded, so a hostile expression is not read to its end at each call.
+ */
+const PLACEHOLDER_LIST = /(?:[jJ]oin|implode)\([^()]{0,40}\b(?:[a-z]?ph|[a-zA-Z]{0,20}[a-z]PH)\b|\b(?:[a-z]?ph|[a-zA-Z]{0,20}[a-z]PH)\.join\(/
+
+/** One placeholder in a variable: `= ${placeholder}`. A field of that name (`input.placeholder`) is a value. */
+const ONE_PLACEHOLDER = /^[$&]?\w*placeholders?$/i
+
+/** Whether a value holds placeholders by its name: a list of them only in a list, because `= ${total_marks}` is a value. */
+function isNamedPlaceholders(before: Before, expr: string): boolean {
+  if (TAKES_VALUE_AFTER.test(before.tail)) return ONE_PLACEHOLDER.test(expr)
+  return PLACEHOLDER_NAME.test(expr) || PLACEHOLDER_LIST.test(expr)
+}
+
+/** A literal of placeholders alone: `?`, `?, ?`, `%s`. */
+const PLACEHOLDERS = /^[\s,()]*(?:\?|%s)(?:[\s,()?]|%s)*$/
+
+/** `condition ? "a" : "b"`, both of them written in the code. */
+const TWO_LITERALS = new RegExp(String.raw`\?\s*${LITERAL}+\s*:\s*${LITERAL}+\s*\)?$`)
+
+/** A parameter's name as the last argument of a call that wraps it: `sprintf($cast, ':id')`. */
+const WRAPPED = new RegExp(String.raw`,\s*${LITERAL}+\s*\)$`)
+const PARAMETER_NAME = /^(?::[A-Za-z_]\w*|\$\d+)$/
+
+function isWrappedParameter(plain: string, chains: Built[]): boolean {
+  const last = chains.at(-1)?.parts
+  const text = last?.length === 1 ? textOf(last[0]) : ''
+  return PARAMETER_NAME.test(text) && WRAPPED.test(plain)
+}
+
+/** Whether one string of an expression builds placeholders: a literal of them, or `$` and a number. */
+function buildsPlaceholders({ parts }: Built): boolean {
+  const [first] = parts
+  if (first === undefined || 'expr' in first) return false
+  return parts.length === 1 ? PLACEHOLDERS.test(first.text) : /^\s*\(?\s*(?:[$@:]\w*)$/.test(first.text)
+}
+
+type Place = { line: string; at: number }
+
+/** The values joined into SQL, which a parameter replaces, and the names and clauses, which none can. */
+export type Joined = { values: Place[]; names: Place[] }
+
+type Found = { values: Set<number>; names: Set<number> }
+
+/** Strings inside a value of a string are read this deep. */
+const MAX_NESTED = 3
+
+type Context = { lang: Lang; found: Found; isStatement: boolean; isRun: boolean; depth: number }
+
+/** Whether a value holds parameters and no value; a parameter between quotes is text, so a value there never does. */
+function holdsParameters(before: Before, expr: string, { plain, chains }: Strings): boolean {
+  if (before.isQuoted) return false
+  return chains.some(buildsPlaceholders) || isWrappedParameter(plain, chains) || isNamedPlaceholders(before, expr)
+}
+
+/** One value of a string: judged by the SQL before it, and so is each string its own expression builds. */
+function judgeValue(context: Context, before: Before, part: { expr: string; at: number }, after: string): void {
+  const inner = stringsOf(part.expr, context.lang)
+  if (CONSTANT.test(part.expr) || holdsParameters(before, part.expr, inner)) return
+  if (context.depth < MAX_NESTED) {
+    for (const { parts } of inner.chains) judgeParts({ ...context, depth: context.depth + 1 }, before, parts, part.at)
+  }
+  if (TWO_LITERALS.test(inner.plain)) return
+  if (takesValue(before, part.expr, after, context.isRun)) context.found.values.add(part.at)
+  else if (context.isStatement) context.found.names.add(part.at)
+}
+
+const textOf = (part: Part | undefined): string => (part === undefined ? '' : 'expr' in part ? MARK : part.text)
+
+/** The end of the SQL before the second `${c}` of `SET ${c} = ${c} + 1`. */
+const ASSIGNED_NAME = new RegExp(String.raw`${MARK}["\`]?\s*=\s*["\`]?$`)
+
+/** Whether what stands before a value makes it a parameter's own name, or the column it is assigned to. */
+function isNoValue(before: Before, expr: string, previous: string): boolean {
+  if (before.isQuoted) return false
+  return PARAMETER_START.test(before.tail) || (expr === previous && ASSIGNED_NAME.test(before.tail))
+}
+
+/** Reads a string from its start; `offset` is where the expression it was found in stands. */
+function judgeParts(context: Context, start: Before, parts: Part[], offset: number): void {
+  let before = start
+  let previous = ''
+  parts.forEach((part, i) => {
+    if ('expr' in part) {
+      if (!isNoValue(before, part.expr, previous)) judgeValue(context, before, { expr: part.expr, at: offset + part.at }, textOf(parts[i + 1]))
+      previous = part.expr
+    }
+    before = advanced(before, textOf(part))
   })
 }
 
-/** The 1-based number of the first line of `text` that holds `line`; an Edit's text can be part of a line. */
-export function lineOf(text: string, line: string): number | undefined {
-  const i = text.split('\n').findIndex(l => l.includes(line))
-  return i < 0 ? undefined : i + 1
+function judge(found: Found, lang: Lang, { parts, isRun }: Built): void {
+  if (!parts.some(p => 'expr' in p)) return
+  const sql = parts.map(textOf).join('')
+  const context: Context = { lang, found, isStatement: isStatement(sql), isRun, depth: 0 }
+  if (context.isStatement || CLAUSE.test(sql)) judgeParts(context, { isQuoted: false, brackets: [], tail: '' }, parts, 0)
+}
+
+/** The lines the offsets stand on, each once and in order. */
+function placesAt(text: string, offsets: Set<number>): Place[] {
+  const places = new Map<number, Place>()
+  let line = 1
+  let lineStart = 0
+  for (const offset of [...offsets].sort((a, b) => a - b)) {
+    for (let end = text.indexOf('\n', lineStart); end >= 0 && end < offset; end = text.indexOf('\n', lineStart)) {
+      line++
+      lineStart = end + 1
+    }
+    if (places.has(line)) continue
+    const end = text.indexOf('\n', lineStart)
+    places.set(line, { line: text.slice(lineStart, end < 0 ? undefined : end).trim(), at: line })
+  }
+  return [...places.values()]
+}
+
+/** What a source text joins into SQL; a line that holds a value is no name's place too. */
+export function joinedIn(text: string, path: string): Joined {
+  const lang = langOf(path)
+  if (lang === undefined) return { values: [], names: [] }
+  const found: Found = { values: new Set(), names: new Set() }
+  for (const built of stringsOf(text, lang).chains) judge(found, lang, built)
+  const values = placesAt(text, found.values)
+  const taken = new Set(values.map(p => p.at))
+  return { values, names: placesAt(text, found.names).filter(p => !taken.has(p.at)) }
+}
+
+function countsOf(places: Place[]): Map<string, number> {
+  const counts = new Map<string, number>()
+  for (const { line } of places) counts.set(line, (counts.get(line) ?? 0) + 1)
+  return counts
+}
+
+/** The places whose line the text before did not hold as often. */
+function addedTo(now: Place[], before: Place[]): Place[] {
+  const [has, had] = [countsOf(now), countsOf(before)]
+  return now.filter(({ line }) => (has.get(line) ?? 0) > (had.get(line) ?? 0))
+}
+
+/** One file's open finding: the lines that join a value into SQL, and the places they were reported at. */
+export type Finding = { path: string; lines: string[]; places: string[]; isPart: boolean }
+
+/** The places that hold one of a finding's lines; a line of an edit's own text (`isPart`) can be part of the file's. */
+export function stillIn(now: Place[], { lines, isPart }: Pick<Finding, 'lines' | 'isPart'>): Place[] {
+  return now.filter(p => lines.some(l => (isPart ? p.line.includes(l) : p.line === l)))
+}
+
+/** An edit: the text it replaced and wrote, and the whole file before and after it where each was read. */
+export type Edited = { path: string; before: string; after: string; fileBefore?: string; fileAfter?: string }
+
+/**
+ * What an edit joined into SQL. The file is compared with the file, so an edit of one line inside a query and
+ * one that only takes the tag off a query are both seen. `file` holds every place of the file now; where the
+ * file was not read, the edit's own text is all there is, and `added` stands in no numbered line.
+ */
+export function measured(e: Edited): { file?: Joined; added: Joined } {
+  const file = e.fileAfter === undefined ? undefined : joinedIn(e.fileAfter, e.path)
+  if (file !== undefined && e.fileBefore !== undefined) {
+    if (file.values.length + file.names.length === 0) return { file, added: file }
+    const old = joinedIn(e.fileBefore, e.path)
+    return { file, added: { values: addedTo(file.values, old.values), names: addedTo(file.names, old.names) } }
+  }
+  const [now, old] = [joinedIn(e.after, e.path), joinedIn(e.before, e.path)]
+  const own = { values: addedTo(now.values, old.values), names: addedTo(now.names, old.names) }
+  if (file === undefined) return { added: own }
+  const placed = (all: Place[], some: Place[]) => stillIn(all, { lines: some.map(p => p.line), isPart: true })
+  return { file, added: { values: placed(file.values, own.values), names: placed(file.names, own.names) } }
+}
+
+/** The places as the notes name them: `file:line`, or the bare file when it was not read. */
+export function shownPlaces(shown: string, places: Place[], isRead: boolean): string[] {
+  return [...new Set(places.map(p => (isRead ? `${shown}:${p.at}` : shown)))]
+}
+
+/** The finding the file holds, from the places that stand in it now. */
+export function findingOf(path: string, shown: string, places: Place[]): Finding {
+  return { path, lines: places.map(p => p.line), places: shownPlaces(shown, places, true), isPart: false }
+}
+
+/** A file's finding with what an edit added; what it held before stays only as far as the file still holds it. */
+export function withAdded(held: Finding | undefined, path: string, shown: string, file: Joined | undefined, added: Place[]): Finding {
+  if (file !== undefined) {
+    const stands = new Set([...added, ...(held === undefined ? [] : stillIn(file.values, held))])
+    return findingOf(path, shown, file.values.filter(p => stands.has(p)))
+  }
+  const lines = [...(held?.lines ?? []), ...added.map(p => p.line)]
+  return { path, lines: [...new Set(lines)], places: [...new Set([...(held?.places ?? []), shown])], isPart: true }
 }
 
 /** `path` shown relative to the session directory when it is inside it. */
@@ -136,6 +310,14 @@ function namedPlaces(places: string[]): string {
 
 export function noteText(places: string[]): string {
   return `sql-concat-watch: this edit builds SQL from strings: ${namedPlaces(places)}. Pass values as query parameters (?, $1, :name) instead of joining them into the SQL text.`
+}
+
+/**
+ * The note of a joined table, column or clause, or of a list that can hold placeholders, said once at the edit:
+ * it opens no finding and stops nothing.
+ */
+export function namesText(places: string[]): string {
+  return `sql-concat-watch: this edit joins a name, a clause or a list into SQL: ${namedPlaces(places)}. No query parameter can replace a name or a clause: choose it from names fixed in the code, never from outside input. A list must hold placeholders (?, ?), never the values.`
 }
 
 /**

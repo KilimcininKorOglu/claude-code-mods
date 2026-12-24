@@ -6,19 +6,27 @@ The model writes `` db.query(`SELECT * FROM users WHERE id = ${id}`) ``, the que
 
 ## What it does
 
-1. The mod hooks the Edit and Write tools. After a successful call on a source file (`.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.py`, `.php`, `.go`, `.rb`, `.java`, `.kt`, `.cs`, `.rs`), it reads the lines the edit added: those of `new_string` that `old_string` does not have, or every line of a Write. An edit the tool held for a review instead of writing it is not read.
-2. A line counts when it holds SQL and joins a value into it:
+1. The mod hooks the Edit and Write tools. After a successful call on a source file (`.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.py`, `.php`, `.go`, `.rb`, `.java`, `.kt`, `.cs`, `.rs`), it compares the file with what it held before the call and takes the places the call added. So an edit that changes one line of a query over several lines counts, and so does one that takes the `sql` tag off a template. What the file held before is not reported. An edit the tool held for a review instead of writing it is not read.
+2. A place counts when a string holds SQL and joins a value into it. The mod reads each string whole, from its first quote to its last joined piece, also over several lines:
 
-   | SQL                                                                                                                            | Joins                                                   |
-   |--------------------------------------------------------------------------------------------------------------------------------|---------------------------------------------------------|
-   | `SELECT … FROM`, `INSERT INTO`, `UPDATE … SET`, `DELETE FROM`, `WHERE`, `VALUES`, `ORDER BY`, `GROUP BY`, `JOIN` in upper case | `"…" + x` and `x + "…"` (JS, Java, Go, C#, Kotlin)      |
-   | `select *` or `select a, b from`, `insert into t (`, `delete from t where`, `update t set a =` in any case                     | Python f-strings, `%` and `.format(`                    |
-   |                                                                                                                                | PHP `"… $var"` and `"…" . $var`, Kotlin `"… $var"`      |
-   |                                                                                                                                | C# `$"… {x}"`, Ruby `"… #{x}"`                          |
-   |                                                                                                                                | `fmt.Sprintf(`, `String.format(`, `format!(`            |
-   |                                                                                                                                | a template literal with `${…}`, also over several lines |
+   | SQL                                                                                                                              | Joins                                                                                     |
+   |----------------------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------|
+   | `SELECT … FROM`, `INSERT INTO`, `UPDATE … SET`, `DELETE FROM`, `WHERE`, `VALUES (`, `ORDER BY`, `GROUP BY`, `JOIN` in upper case | `"…" + x` and `"…" + x + "…"` (JS, Java, Go, C#, Kotlin)                                  |
+   | `select *` or `select a, b from`, `insert into t (`, `delete from t where`, `update t set a =` in any case                       | Python f-strings, `%` and `.format(`                                                      |
+   |                                                                                                                                  | PHP `"… $var"`, `"…" . $var` and heredoc, Kotlin `"… $var"`                               |
+   |                                                                                                                                  | C# `$"… {x}"` and `$@"… {x}"`, Ruby `"… #{x}"` and heredoc                                |
+   |                                                                                                                                  | `fmt.Sprintf(`, `sprintf(`, `String.format(`, `string.Format(`, `.formatted(`, `format!(` |
+   |                                                                                                                                  | a template literal with `${…}`                                                            |
 
-   A template literal whose tag passes the values as parameters is left alone, also with a type argument: `` sql`…` ``, `` sql<User[]>`…` ``, `` Prisma.sql`…` ``, `` prisma.$queryRaw`…` ``, `` $executeRaw`…` ``. `$queryRawUnsafe` is not such a tag. Comment lines and English prose (`"select a file from the list: " + name`) do not count.
+   A template literal whose tag passes the values as parameters is left alone, also with a type argument: `` sql`…` ``, `` sql<User[]>`…` ``, `` Prisma.sql`…` ``, `` prisma.$queryRaw`…` ``, `` $executeRaw`…` ``. `$queryRawUnsafe` is not such a tag. Comments, docstrings, SQL inside another string, a value joined beside the query (`["%" + q + "%"]` for a `LIKE ?`) and English prose (`"select a file from the list: " + name`) do not count.
+
+   What stands before the joined piece in the SQL decides what it is. After a comparison, `LIKE`, `LIMIT`, `VALUES (` or an open quote it is a value, and a parameter can replace it. Anywhere else in a whole statement it is a name or a clause (a table, a column, a condition), and no parameter can replace it. The mod tells the model about a name once and opens no finding for it, so it stops no commit and you read nothing:
+
+       sql-concat-watch: this edit joins a name, a clause or a list into SQL: src/db.ts:14. No query parameter can replace a name or a clause: choose it from names fixed in the code, never from outside input. A list must hold placeholders (?, ?), never the values.
+
+   A list held in one variable (`IN ($ids)`) can hold the values or their placeholders. It is a value when a call whose name starts with `query` or `exec` (`execute`, `executeQuery`) runs the query as its only argument (`$conn->query("… IN ($ids)")`), because no parameters go with it. With `prepare`, with parameters beside the query or bound right after the call (`.all(ids)`, `.bind(ids)`), or with the query written to a variable first, the model is told once as above.
+
+   A constant in upper case (`TABLE`, `self::TABLE`), two literals chosen by a condition (`isUp ? 'ASC' : 'DESC'`) and a list of placeholders (`IN (${placeholders})`) are neither.
 3. The model reads this note after the Edit's result:
 
        sql-concat-watch: this edit builds SQL from strings: src/db.ts:14 · src/db.ts:22. Pass values as query parameters (?, $1, :name) instead of joining them into the SQL text.
@@ -72,22 +80,27 @@ Function hooks are early access. Claude Code loads them by default, so there is 
 Validated with `claude plugin validate`:
 
     ❯ ./register.ts hooks: session.start, command.run{command=sql-concat-watch}, turn.complete, prompt.submit, tool.call{tool=Bash}, tool.call{tool=Edit}, tool.call{tool=Write}
-    ❯ ./register.ts calls: $.command.register (via startSteps), $.fs.exists (via isGone), $.fs.read (via fileText), $.fs.stat (via landedPath), $.process.run (via isCommittable, shownRootOf), $.session.root (via noteFor, shownRootOf), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via toPerson)
+    ❯ ./register.ts calls: $.command.register (via startSteps), $.fs.exists (via isGone), $.fs.read (via fileText, textBefore), $.fs.stat (via landedPath), $.process.run (via isCommittable, shownRootOf), $.session.root (via notesFor, shownRootOf), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via toPerson)
 
 Reach L2, it runs git to find the repository root.
 
-    1. Reads:    the text of each Edit and Write call; the Bash command text; the edited file after an Edit that joins SQL, for the line numbers, and the real path of its directory; each open file again while a finding stands
+    1. Reads:    the text of each Edit and Write call; the Bash command text; a source file before each Edit and Write and after each Edit, to compare the two, and the real path of its directory; each open file again while a finding stands
     2. Runs:     git rev-parse --show-toplevel, once at the session's start to show paths against the repository root, and once in the directory of each open file before a guarded git command in deny mode
-    3. Sends:    a note to the model after an edit that joins SQL, one more with the next prompt while a finding stands, and one line to the transcript; nothing leaves the machine
+    3. Sends:    a note to the model after an edit that joins a value, a name or a clause into SQL, one more with the next prompt while a finding stands, and one line to the transcript; nothing leaves the machine
     4. Persists: in $.store, the on/off setting and the mode
     5. Hostile input: the edited text is only matched by regular expressions and printed as file:line, never run
 
 ## Limits
 
-- The check is line by line with regular expressions, not a parser. Outside a template literal, the SQL and the joined value must stand on one line; inside one, a `SELECT` and its `FROM` must share a line unless the text also holds another form of the table above, such as `WHERE`. A Python `f"""…"""` over several lines, a heredoc, a string that spans lines, a `+` or `%` that starts the next line, and a `fmt.Sprintf(`, `String.format(` or `format!(` whose string starts on the next line are not seen. PHP's `sprintf(` and C#'s `string.Format(` and `$@"…"` are not seen either.
-- An Edit is read by its own text, so one that changes a single line inside a template literal (`WHERE id = ${id}`) is not seen. A query built in a variable over several statements (`q = "SELECT …"; q += id`) is not seen.
-- Any join on a line that holds SQL counts. A safe line is reported too when it joins a value beside the query (`["%" + q + "%"]` for a `LIKE ?`), when it is SQL text inside another string, a block comment or a docstring, or when a comment follows the code on the line.
-- A value joined where a parameter cannot stand, a table or column name or a list of placeholders (`IN (${placeholders})`), is reported too, and in `deny` mode it stops a commit like any other finding. Only you can open the gate then, with `/sql-concat-watch mode note`.
+- The mod reads strings and what is joined to them; it does not run or type-check the code. A piece added in a statement of its own is judged by its own text: `q += " WHERE id = " + id` counts, `q += id` does not. Pieces joined by a method (`StringBuilder.append`, `.concat(`) and a value joined in front of the first string (`x + " FROM t"`) are not seen.
+- A line that already stood in the file is named again when the edit adds a second line with the same text.
+- A list in one variable that holds outside values is a hole that stops no commit when the query is written to a variable first or built by a format call. The model is told once.
+- The mod does not know where a value comes from. A number made safe by a cast (`(int) $id`), a `LIMIT` from a constant in lower case and a value a function already quoted count too, because a parameter can stand there. In `deny` mode they stop a commit until the model passes them as parameters.
+- A table name, a column name or a clause that comes from outside input is a hole too, and it stops no commit. The model is told once, and the choice of a fixed list is its own.
+- A subquery held in a variable (`IN ($subquery)`) counts as a value too in a `query` or `exec` call without parameters. Write the subquery into the string.
+- A list of placeholders is told by its name (`placeholders`, `marks`, a joined `ph`) or by the literal it is built from (`'?'`, `` `$${i}` ``). The name counts only where a list can stand: after a comparison only a variable whose name ends in `placeholder` or `placeholders` passes, and between quotes none does. A parameter wrapped by a call (`sprintf($cast, ':id')`) is no value. Under another name, a joined list (`IN (" + strings.Join(parts, ",") + ")`) counts as values.
+- When the file cannot be read before or after the edit, the edit is measured by its own text alone, so a change of one line inside a longer query can be missed.
+- An expression longer than 1000 characters and values nested deeper than 20 levels are not read to their end. After more than 20 quotes that never close, the rest of the file is not read. `.mts` and `.cts` files are not read.
 - A query builder call (`knex.raw`, `DB::raw`, `whereRaw`) with a joined string is seen only when the string itself holds SQL keywords.
 - An edit through Bash is not checked.
 - A finding closes when the reported lines are gone from the file, also when they were moved to another one. An Edit or Write that puts them there opens a finding on that file; a Bash command that moves them opens none.

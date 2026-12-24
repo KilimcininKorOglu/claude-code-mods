@@ -1,92 +1,35 @@
 import { describe, expect, test, tier } from 'claude-code/testing'
 
-import { bareError, denyText, doneLines, failsClosed, isGuarded, lineOf, modeOf, noteText, placesOf, sectionKey, sidebarLines, sqlLines, stillBuilt } from '../hooks/sql'
+import { bareError, denyText, doneLines, failsClosed, isGuarded, joinedIn, modeOf, namesText, noteText, sectionKey, sidebarLines } from '../hooks/sql'
+import SHAPES, { HOSTILE } from './shapes.mts'
 
 tier('user')
 
-describe('sql', () => {
-  test('finds each language form of SQL joined from strings', () => {
-    const flagged = [
-      'db.query(`SELECT * FROM users WHERE id = ${id}`)',
-      'const q = "SELECT name FROM users WHERE id = " + id',
-      'String q = "DELETE FROM orders WHERE id=" + orderId;',
-      'cur.execute(f"SELECT * FROM t WHERE name = \'{name}\'")',
-      'cur.execute("SELECT * FROM t WHERE id = %s" % uid)',
-      'cur.execute("UPDATE t SET a = {}".format(a))',
-      '$db->query("SELECT * FROM users WHERE email = \'$email\'");',
-      "$db->query('DELETE FROM users WHERE id = ' . $id);",
-      'q := fmt.Sprintf("SELECT * FROM users WHERE id = %d", id)',
-      'User.find_by_sql("SELECT * FROM users WHERE name = \'#{name}\'")',
-      'var q = $"INSERT INTO logs VALUES ({msg})";',
-      'prisma.$queryRawUnsafe(`SELECT * FROM users WHERE id = ${id}`)',
-      'const q = "select id, name from users where id = " + id',
-    ]
-    for (const line of flagged) expect([line, sqlLines('', line)]).toEqual([line, [line]])
-  })
+type Shape = { name: string; ext: string; code: string; values?: number[]; names?: number[] }
 
-  test('leaves parameters, safe tags, comments and prose alone', () => {
-    const clean = [
-      'db.query("SELECT * FROM users WHERE id = ?", [id])',
-      'db.query("SELECT * FROM users WHERE id = $1", [id])',
-      'await sql`SELECT * FROM users WHERE id = ${id}`',
-      'await prisma.$queryRaw`SELECT * FROM users WHERE id = ${id}`',
-      'db.execute(sql`DELETE FROM t WHERE id = ${id}`)',
-      '// const q = "SELECT * FROM t WHERE id = " + id',
-      'const msg = "Please select a file from the list: " + name',
-      'const label = `where to go: ${place}`',
-      'const total = a + " items"',
-      // A PHP or Ruby parameter array after the string's closing quote is not part of the SQL.
-      '$status = \\Database::fetchRow("SELECT status FROM email_queue WHERE id = ?", [$id])[\'status\'] ?? null;',
-      'User.find_by_sql(["SELECT * FROM users WHERE name = ?", name]) # #{note}',
-      '$db->query("SELECT * FROM users WHERE note = \\"x\\" AND id = ?", [$id]);',
-    ]
-    for (const line of clean) expect([line, sqlLines('', line)]).toEqual([line, []])
-  })
-
-  // postgres.js and Kysely document the row type as a type argument of the tag.
-  test('a type argument on a tag changes neither a safe tag nor an unsafe one', () => {
-    const safe = 'db.execute(sql`DELETE FROM t WHERE id = ${id}`)'
-    for (const type of ['<User[]>', '<{ id: string }[]>', '<Map<string, User>>']) {
-      expect(sqlLines('', safe.replace('sql`', `sql${type}\``)), type).toEqual([])
-      expect(sqlLines('', safe.replace('sql`', `raw${type}\``)), type).toHaveLength(1)
-    }
-  })
-
-  test('reads a template literal over several lines, and skips lines the old text had', () => {
-    const after = 'const q = `\n  SELECT *\n  FROM users\n  WHERE id = ${id}\n`\nconst r = "DELETE FROM t WHERE id = " + id'
-    expect(sqlLines('', after)).toEqual(['const r = "DELETE FROM t WHERE id = " + id', 'WHERE id = ${id}'])
-    expect(sqlLines('const r = "DELETE FROM t WHERE id = " + id', after)).toEqual(['WHERE id = ${id}'])
-    expect(lineOf(after, 'WHERE id = ${id}')).toBe(4)
-    expect(lineOf(after, 'nope')).toBe(undefined)
-  })
+describe('joinedIn', () => {
+  for (const s of SHAPES as Shape[]) {
+    test(s.name, () => {
+      const found = joinedIn(s.code, `a.${s.ext}`)
+      expect({ values: found.values.map(p => p.at), names: found.names.map(p => p.at) }).toEqual({ values: s.values ?? [], names: s.names ?? [] })
+    })
+  }
 
   // A generated or minified file can be one line; the engine ends a hooks module that computes too long.
-  test('reads a line of 420 KB that repeats a keyword', () => {
-    const text = `x = "${'SELECT '.repeat(60_000)}" + id`
-    expect(sqlLines('', text)).toEqual([])
-    expect(sqlLines('', `${text} + " FROM t"`)).toHaveLength(1)
-  })
+  for (const { name, ext, make, values } of HOSTILE) {
+    test(`reads 300 KB of ${name} in time`, () => {
+      const start = performance.now()
+      expect(joinedIn(make(300_000), `a.${ext}`).values).toHaveLength(values)
+      expect(performance.now() - start).toBeLessThan(5000)
+    })
+  }
+})
 
-  test('a template literal is read on its own line, not on an earlier one that holds the same text', () => {
-    const line = 'WHERE id = ${id}'
-    // The first one is a comment, which builds nothing; the second one is built.
-    expect(sqlLines('', `// ${line}\nconst q = \`\n  SELECT *\n  FROM users\n  ${line}\n\``)).toEqual([line])
-  })
-
-  // Embedded data (base64) is one long word, and a template literal can stand beside it.
-  test('reads a word of 280 KB beside a template literal', () => {
-    const line = 'const q = `SELECT a FROM t WHERE id = ${id}`'
-    expect(sqlLines('', `const data = '${'a'.repeat(280_000)}'\n${line}`)).toEqual([line])
-  })
-
-  test('measures the reported lines in the file as it is now', () => {
-    const joined = 'db.query("SELECT * FROM t WHERE id = " + id)'
-    const template = 'db.query(`SELECT * FROM t WHERE id = ${id}`)'
-    expect(stillBuilt(`${joined}\n${template}\n`, [joined, template])).toEqual([joined, template])
-    expect(stillBuilt(`// ${joined}\n  // ${template}\n`, [joined, template])).toEqual([])
-    expect(stillBuilt('db.query("SELECT * FROM t WHERE id = ?", [id])\n', [joined])).toEqual([])
-    expect(placesOf('a.ts', `x\n${joined}\n`, [joined])).toEqual(['a.ts:2'])
-    expect(placesOf('a.ts', undefined, [joined])).toEqual(['a.ts'])
+describe('sql', () => {
+  test('the note of a name says that no parameter can replace it', () => {
+    expect(namesText(['src/db.ts:14'])).toBe(
+      'sql-concat-watch: this edit joins a name, a clause or a list into SQL: src/db.ts:14. No query parameter can replace a name or a clause: choose it from names fixed in the code, never from outside input. A list must hold placeholders (?, ?), never the values.',
+    )
   })
 
   test('the note names at most eight places', () => {

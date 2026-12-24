@@ -1,6 +1,8 @@
 import { describe, expect, test, tier, type Engine, type Plugin, type TestBody } from 'claude-code/testing'
 import type { CommandRunInput, On } from 'claude-code'
 
+import { PARAMETER, TABLE_NAME, TAGGED, UNTAGGED } from './shapes.mts'
+
 tier('user')
 
 /** sidebar as an inline plugin: it adds `$.sidebar`, whose calls the hooks of `seatSidebar` answer. */
@@ -41,13 +43,16 @@ function topAnswer(top: string, dir: string): GitAnswer {
   return `${dir}/`.startsWith(`${top}/`) ? gitSays(0, `${top}\n`) : gitSays(128, '', 'fatal: not a git repository (or any of the parent directories): .git')
 }
 
+/** The edit under way: until the tool ran, the file still holds the text the edit replaces. */
+let editing: { before: string; after: string } | undefined
+
 /**
  * `file` is the edited file's text after the edit; `readFails` makes the read fail, `gone` deletes it;
  * `cwd` is the shell's directory, which a Bash `cd` moves, `root` the directory the session started in;
  * `store` is the store every window shares, which a test writes as another window; `storeFails` makes
- * every read of it fail; `staged` makes the tools hold an edit for review; `git` answers a git command run in a directory; `duringRead` runs while the mod reads a file; `startFails` makes the session start beneath the mod fail, `bashFails` a Bash command.
+ * every read of it fail; `staged` makes the tools hold an edit for review; `git` answers a git command run in a directory; `duringRead` runs while the mod reads a file after an edit; `startFails` makes the session start beneath the mod fail, `bashFails` a Bash command.
  */
-type World = { file: string; readFails: boolean; gone: boolean; reads: number; logs: string[]; cwd: string; root?: string; store: Map<string, unknown>; storeFails?: true; staged?: true; git: (argv: readonly string[], cwd: string) => GitAnswer; duringRead?: () => Promise<void>; startFails?: true; bashFails?: true; commands: string[] }
+type World = { file: string; readFails: boolean; gone: boolean; reads: number; logs: string[]; cwd: string; root?: string; store: Map<string, unknown>; storeFails?: true; staged?: true; git: (argv: readonly string[], cwd: string) => GitAnswer; duringRead?: (path: string) => Promise<void>; startFails?: true; bashFails?: true; commands: string[] }
 
 function world(on: On): World {
   const w: World = { file: '', readFails: false, gone: false, reads: 0, logs: [], cwd: ROOT, store: new Map(), commands: [], git: (_, cwd) => topAnswer(ROOT, cwd) }
@@ -75,17 +80,22 @@ function world(on: On): World {
   on('fs.exists', () => ({ value: !w.gone }))
   // `/tmp` is a link to `/private/tmp`, as on macOS.
   on('fs.stat', (_, e) => ({ value: { kind: 'dir', size: 0, mtimeMs: 0, isLink: false, realPath: e.path.replace(/^\/tmp(?=\/|$)/, '/private/tmp').replace(/\/$/, '') } }) as never)
-  on('fs.read', async () => {
+  editing = undefined
+  on('fs.read', async (_, e) => {
     w.reads++
-    await w.duringRead?.()
+    const under = editing
+    if (under === undefined) await w.duringRead?.(e.path)
     if (w.readFails) throw new Error('EACCES')
-    return { value: w.file } as never
+    return { value: under === undefined ? w.file : w.file.replace(under.after, () => under.before) } as never
   })
   on('tool.call', { tool: 'Bash' }, () => {
     if (w.bashFails === true) throw new Error('the command failed beneath')
     return { result: 'ok' } as never
   })
-  const written = () => ({ result: w.staged === true ? { staged: true } : 'ok' }) as never
+  const written = () => {
+    editing = undefined
+    return { result: w.staged === true ? { staged: true } : 'ok' } as never
+  }
   on('tool.call', { tool: 'Edit' }, written)
   on('tool.call', { tool: 'Write' }, written)
   return w
@@ -97,8 +107,12 @@ async function started($: Engine): Promise<void> {
 
 const QUERY = 'const q = "SELECT * FROM users WHERE id = " + id'
 
-const edit = ($: Engine, file: string, before: string, after: string) =>
-  $.tool.call({ tool: 'Edit', file_path: `${ROOT}/${file}`, old_string: before, new_string: after } as never)
+const editAt = ($: Engine, path: string, before: string, after: string) => {
+  editing = { before, after }
+  return $.tool.call({ tool: 'Edit', file_path: path, old_string: before, new_string: after } as never)
+}
+
+const edit = ($: Engine, file: string, before: string, after: string) => editAt($, `${ROOT}/${file}`, before, after)
 
 describe('sql-concat-watch', () => {
   test('an edit that joins SQL gets the note with the line in the file', async ($, on) => {
@@ -129,7 +143,7 @@ describe('sql-concat-watch', () => {
     w.git = (_, cwd) => topAnswer('/Users/u', cwd)
     await started($)
     w.file = `${QUERY}\n`
-    await $.tool.call({ tool: 'Edit', file_path: '/Users/u/lib/q.ts', old_string: 'const q = ""', new_string: QUERY } as never)
+    await editAt($, '/Users/u/lib/q.ts', 'const q = ""', QUERY)
     expect(w.logs).toEqual(['SQL built from strings: lib/q.ts:1'])
   })
 
@@ -169,12 +183,50 @@ describe('sql-concat-watch', () => {
     expect(w.logs).toEqual(['SQL built from strings: src/users.ts:1'])
   })
 
-  test('a Write is numbered from its own content, without a read', async ($, on) => {
+  // The model fixes a value with a parameter; a file it opens beside an old query is not its finding.
+  test('an edit is measured in the whole file: one line of a query, a tag taken off, and nothing the file already held', async ($, on) => {
+    const w = world(on)
+    await started($)
+    const noted = async (file: string, before: string, after: string) => {
+      w.file = file
+      return (await edit($, 'src/db.ts', before, after)).context
+    }
+    expect(await noted(UNTAGGED, 'id = $1', 'id = ${id}')).toEqual([expect.stringContaining('builds SQL from strings: src/db.ts:3.')])
+    expect(await noted(PARAMETER, 'id = ${id}', 'id = $1')).toBe(undefined)
+    expect((await $.command.run(run(''))).text).toBe('on · mode note · no file is open')
+    expect(await noted(UNTAGGED, 'sql`', '`')).toEqual([expect.stringContaining('src/db.ts:3.')])
+    expect(await noted(TAGGED, '= `', '= sql`')).toBe(undefined)
+    expect(await noted(`${UNTAGGED}const b = 2\n`, 'const b = 1', 'const b = 2')).toBe(undefined)
+    // A Write over the file reports only what the file did not hold either.
+    const write = (content: string) => $.tool.call({ tool: 'Write', file_path: `${ROOT}/src/db.ts`, content } as never)
+    w.file = UNTAGGED
+    expect((await write(`${UNTAGGED}const c = 3\n`)).context).toBe(undefined)
+    w.file = PARAMETER
+    expect((await write(UNTAGGED)).context).toEqual([expect.stringContaining('src/db.ts:3.')])
+  })
+
+  // No parameter can replace a table name, so a finding of one could never be closed.
+  test('a joined table name is told to the model once and stops nothing', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await $.command.run(run('mode deny'))
+    w.file = TABLE_NAME
+    expect((await edit($, 'src/db.ts', 'FROM t', 'FROM ${table}')).context).toEqual([
+      'sql-concat-watch: this edit joins a name, a clause or a list into SQL: src/db.ts:2. No query parameter can replace a name or a clause: choose it from names fixed in the code, never from outside input. A list must hold placeholders (?, ?), never the values.',
+    ])
+    expect(w.logs).toEqual([])
+    expect((await $.command.run(run(''))).text).toBe('on · mode deny · no file is open')
+    expect((await $.tool.call({ tool: 'Bash', command: 'git commit -m x' } as never)).result).toBe('ok')
+    w.file = `${TABLE_NAME}const b = 2\n`
+    expect((await edit($, 'src/db.ts', 'const b = 1', 'const b = 2')).context).toBe(undefined)
+  })
+
+  test('a Write is numbered from its own content, and the file is read before it alone', async ($, on) => {
     const w = world(on)
     await started($)
     const r = await $.tool.call({ tool: 'Write', file_path: '/tmp/q.py', content: 'import db\ncur.execute(f"SELECT * FROM t WHERE a = {a}")\n' } as never)
     expect(r.context?.[0]).toContain('builds SQL from strings: /private/tmp/q.py:2.')
-    expect(w.reads).toBe(0)
+    expect(w.reads).toBe(1)
   })
 
   test('no note for clean SQL, a non-source file, or when off', async ($, on) => {
@@ -330,7 +382,7 @@ describe('sql-concat-watch', () => {
     await started($)
     w.storeFails = undefined
     w.file = `${QUERY}\n`
-    await $.tool.call({ tool: 'Edit', file_path: '/Users/u/lib/q.ts', old_string: 'const q = ""', new_string: QUERY } as never)
+    await editAt($, '/Users/u/lib/q.ts', 'const q = ""', QUERY)
     expect(w.logs.at(-1)).toBe('SQL built from strings: lib/q.ts:1')
   })
 
@@ -662,8 +714,8 @@ describe('sql-concat-watch', () => {
     w.file = `${QUERY}\n`
     await edit($, 'src/users.ts', 'const q = ""', QUERY)
     let isFirst = true
-    w.duringRead = async () => {
-      if (!isFirst) return
+    w.duringRead = async path => {
+      if (!isFirst || !path.endsWith('users.ts')) return
       isFirst = false
       const held = w.file
       w.file = `${QUERY}\n${other}\n`
@@ -698,7 +750,7 @@ describe('sql-concat-watch', () => {
     w.git = () => gitSays(0, '/private/tmp/app\n')
     await started($)
     w.file = `${QUERY}\n`
-    for (const dir of ['/tmp/app', '/private/tmp/app']) await $.tool.call({ tool: 'Edit', file_path: `${dir}/q.ts`, old_string: 'const q = ""', new_string: QUERY } as never)
+    for (const dir of ['/tmp/app', '/private/tmp/app']) await editAt($, `${dir}/q.ts`, 'const q = ""', QUERY)
     expect(w.logs).toEqual(['SQL built from strings: q.ts:1', 'SQL built from strings: q.ts:1'])
     expect((await $.command.run(run(''))).text).toBe('on · mode note · 1 file(s) still build SQL from strings')
   })
@@ -708,7 +760,7 @@ describe('sql-concat-watch', () => {
     const w = world(on)
     await started($)
     w.file = `${QUERY}\n`
-    await $.tool.call({ tool: 'Edit', file_path: '/private/tmp/try/q.ts', old_string: 'const q = ""', new_string: QUERY } as never)
+    await editAt($, '/private/tmp/try/q.ts', 'const q = ""', QUERY)
     await $.command.run(run('mode deny'))
     const commit = () => $.tool.call({ tool: 'Bash', command: 'git commit -m x' } as never)
     expect((await commit()).result).toBe('ok')

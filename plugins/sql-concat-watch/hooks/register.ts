@@ -1,14 +1,11 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
-import { bareError, denyText, doneLines, doneLog, failsClosed, isGuarded, isNoRepository, isSource, logText, modeOf, noteText, openNote, placesOf, sectionKey, shownPath, sidebarLines, sqlLines, stillBuilt, type Line, type Mode } from './sql'
+import { bareError, denyText, doneLines, doneLog, failsClosed, findingOf, isGuarded, isNoRepository, isSource, joinedIn, logText, measured, modeOf, namesText, noteText, openNote, sectionKey, shownPath, shownPlaces, sidebarLines, stillIn, withAdded, type Edited, type Finding, type Line, type Mode } from './sql'
 
 const ENABLED_KEY = 'enabled'
 const MODE_KEY = 'mode'
 
 const USAGE = 'expects nothing (the status), on, off or mode note | deny'
-
-/** One file's open finding: the file on disk, the lines that build SQL, and the places they were reported at. */
-type Finding = { path: string; lines: string[]; places: string[] }
 
 /**
  * The on/off setting and the mode as the store held them at the last read, the open findings by shown path,
@@ -117,9 +114,9 @@ async function closeResolved($: EngineInterface, state: State, skip?: string): P
     const text = (await isGone($, found.path)) ? '' : await fileText($, state, found.path)
     if (!state.enabled) return
     if (text === undefined || state.open.get(shown) !== found) continue
-    const left = stillBuilt(text, found.lines)
+    const left = stillIn(joinedIn(text, found.path).values, found)
     if (left.length > 0) {
-      state.open.set(shown, { path: found.path, lines: left, places: placesOf(shown, text, left) })
+      state.open.set(shown, findingOf(found.path, shown, left))
       continue
     }
     state.open.delete(shown)
@@ -145,37 +142,49 @@ async function landedPath($: EngineInterface, path: string): Promise<string> {
   }
 }
 
-/** The note of one edit and the file it named, and the finding it opens; undefined when the edit builds no SQL. */
-async function noteFor($: EngineInterface, state: State, given: string, before: string, after: string): Promise<{ note: string; shown: string } | undefined> {
-  const lines = sqlLines(before, after)
-  if (lines.length === 0) return undefined
-  const path = await landedPath($, given)
+/**
+ * The file's text before an edit, empty for a file the edit creates. Read here, because the tool's result leaves
+ * the old text of a large file out. Undefined for a file that was not read, whose edit is measured by its own text.
+ */
+async function textBefore($: EngineInterface, state: State, path: string): Promise<string | undefined> {
+  if (!state.enabled || !isSource(path)) return undefined
+  try {
+    return await $.fs.read(path)
+  } catch {
+    // The edit tool reports a file it cannot read; one that is not there yet held nothing.
+    return (await isGone($, path)) ? '' : undefined
+  }
+}
+
+/** The notes of one edit, and the file whose finding it measured; undefined when the edit joins nothing into SQL. */
+async function notesFor($: EngineInterface, state: State, edit: Edited): Promise<{ notes: string[]; shown?: string } | undefined> {
+  const path = await landedPath($, edit.path)
+  const fileAfter = edit.fileAfter ?? (await fileText($, state, path))
   const shown = shownPath(path, state.root ?? (await $.session.root()))
-  const text = before === '' ? after : await fileText($, state, path)
   // A mod turned off while the file was read writes nothing about it.
   if (!state.enabled) return undefined
-  const held = state.open.get(shown)?.lines ?? []
-  // The lines reported before are measured in the file as it is now, then this edit's lines join them.
-  const kept = text === undefined ? held : stillBuilt(text, held)
-  const all = [...new Set([...kept, ...lines])]
-  state.open.set(shown, { path, lines: all, places: placesOf(shown, text, all) })
-  const places = placesOf(shown, text, lines)
+  const { file, added } = measured({ ...edit, path, fileAfter })
+  const names = shownPlaces(shown, added.names, file !== undefined)
+  const notes = names.length > 0 ? [namesText(names)] : []
+  if (added.values.length === 0) return { notes }
+  state.open.set(shown, withAdded(state.open.get(shown), path, shown, file, added.values))
+  const places = shownPlaces(shown, added.values, file !== undefined)
   // The note goes to the model, the line to the person: neither reads the other's channel.
   await toPerson($, shown, 'SQL built from strings', sidebarLines(places), logText(places))
-  return { note: noteText(places), shown }
+  return { notes: [noteText(places), ...notes], shown }
 }
 
 /** Whether the tool held the edit for the machine's owner to review instead of writing it: the file is unchanged. */
 const isStaged = (r: ToolCallResult): boolean => (r.result as { staged?: boolean } | undefined)?.staged === true
 
 /** Adds the note to an edit whose new lines build SQL from strings, and closes what a later edit fixed. */
-async function afterEdit($: EngineInterface, state: State, path: string, before: string, after: string, r: ToolCallResult): Promise<ToolCallResult> {
+async function afterEdit($: EngineInterface, state: State, edit: Edited, r: ToolCallResult): Promise<ToolCallResult> {
   if (r.deny !== undefined || r.isError === true || isStaged(r)) return r
   await readSettings($, state)
   if (!state.enabled) return r
-  const found = isSource(path) ? await noteFor($, state, path, before, after) : undefined
+  const found = isSource(edit.path) ? await notesFor($, state, edit) : undefined
   await closeResolved($, state, found?.shown)
-  return found === undefined ? r : { ...r, context: [...(r.context ?? []), found.note] }
+  return found === undefined || found.notes.length === 0 ? r : { ...r, context: [...(r.context ?? []), ...found.notes] }
 }
 
 /**
@@ -364,8 +373,12 @@ export const register: Register = on => {
   })
 
   // The edit already ran when its check fails: it stands, and the person reads once that it went unchecked.
-  on('tool.call', { tool: 'Edit' }, async ($, e, next) => afterEdit($, state, e.file_path, e.old_string, e.new_string, await next(e)))
-    .catch(($, e, next) => goOn($, state, 'edit', `the edit was not checked: ${failureText(next.error)}`, () => next(e)))
-  on('tool.call', { tool: 'Write' }, async ($, e, next) => afterEdit($, state, e.file_path, '', e.content, await next(e)))
-    .catch(($, e, next) => goOn($, state, 'edit', `the edit was not checked: ${failureText(next.error)}`, () => next(e)))
+  on('tool.call', { tool: 'Edit' }, async ($, e, next) => {
+    const fileBefore = await textBefore($, state, e.file_path)
+    return afterEdit($, state, { path: e.file_path, before: e.old_string, after: e.new_string, fileBefore }, await next(e))
+  }).catch(($, e, next) => goOn($, state, 'edit', `the edit was not checked: ${failureText(next.error)}`, () => next(e)))
+  on('tool.call', { tool: 'Write' }, async ($, e, next) => {
+    const fileBefore = await textBefore($, state, e.file_path)
+    return afterEdit($, state, { path: e.file_path, before: '', after: e.content, fileBefore, fileAfter: e.content }, await next(e))
+  }).catch(($, e, next) => goOn($, state, 'edit', `the edit was not checked: ${failureText(next.error)}`, () => next(e)))
 }
