@@ -32,7 +32,7 @@ When the model installs a package, it types a name from memory. That name can be
        dep-sentinel: the install ran unchecked for: lodash (api.osv.dev answered HTTP 503)
 
    The note and the line are separate channels: the model never reads the line, and you never read the note.
-7. With the [sidebar](../sidebar) open, the unchecked and the skipped packages go into its stream instead, one line per package, and the transcript stays clean. An unchecked package shows its name red and the reason faint. A package skipped on request is yellow, because you asked for it, and a known vulnerability of it is red. An entry stays until newer ones push it off the pane. With the sidebar closed, or not installed, the lines land in the transcript as above.
+7. With the [sidebar](../sidebar) open, the unchecked and the skipped packages go into its stream instead, one line per package, and the transcript stays clean. An unchecked package shows its name red and the reason faint. A package skipped on request is yellow, because you asked for it, and a known vulnerability of it is red. An entry stays until newer ones push it off the pane. With the sidebar closed, or not installed, the lines land in the transcript as above. A failed step of the mod goes the same way, as one yellow line.
 
 8. An unchecked finding is never a remembered answer. The check it is owed runs again, so it closes in two ways. A later install of the same package in the same ecosystem checks it (an npm `lodash` does not close a PyPI `lodash`, and an install that was stopped or whose command failed closes nothing), and a guarded git command runs the check itself, in both modes. The entry is cleared and a new one takes its place:
 
@@ -82,7 +82,7 @@ Function hooks are early access. Claude Code loads them by default, so there is 
 Validated with `claude plugin validate`:
 
     ❯ ./register.ts hooks: session.start, command.run{command=dep-sentinel}, turn.complete, prompt.submit, tool.call{tool=Bash}
-    ❯ ./register.ts calls: $.clock.now (via checkInstall, gate, recheckNow, runSkipped), $.command.register (via startSteps), $.http.fetch (via fetchText, osvCheck), $.process.run (via npmView), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via logOnce, toPerson)
+    ❯ ./register.ts calls: $.clock.now (via checkInstall, gate, recheckNow, runSkipped), $.command.register (via startSteps), $.http.fetch (via fetchText, osvCheck), $.process.run (via npmView), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via toPerson)
 
 Reach L3: it reaches the network.
 

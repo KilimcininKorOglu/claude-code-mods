@@ -32,7 +32,7 @@ Model bir paket yüklerken paketin adını hafızasından yazar. Bu ad yanlış 
        dep-sentinel: the install ran unchecked for: lodash (api.osv.dev answered HTTP 503)
 
    Not ve satır ayrı kanallardan gider. Model satırı görmez, siz de notu görmezsiniz.
-7. [sidebar](../sidebar) açıksa kontrol edilmeyen ve atlanan paketler transcript yerine sidebar'ın stream'ine yazılır. Her paket için bir satır yazılır. Böylece transcript temiz kalır. Kontrol edilmeyen bir paketin adı kırmızı, nedeni gri renktedir. İsteğinizle atlanan bir paket sarı renktedir, çünkü atlamayı siz istemişsinizdir. Paketin bilinen güvenlik açığı kırmızıdır. Bir kayıt, yeni kayıtlar onu pane'den çıkarana kadar görünür. Sidebar kapalıysa ya da yüklü değilse satırlar yukarıdaki gibi transcript'e yazılır.
+7. [sidebar](../sidebar) açıksa kontrol edilmeyen ve atlanan paketler transcript yerine sidebar'ın stream'ine yazılır. Her paket için bir satır yazılır. Böylece transcript temiz kalır. Kontrol edilmeyen bir paketin adı kırmızı, nedeni gri renktedir. İsteğinizle atlanan bir paket sarı renktedir, çünkü atlamayı siz istemişsinizdir. Paketin bilinen güvenlik açığı kırmızıdır. Bir kayıt, yeni kayıtlar onu pane'den çıkarana kadar görünür. Sidebar kapalıysa ya da yüklü değilse satırlar yukarıdaki gibi transcript'e yazılır. Modun bir adımı başarısız olursa bu da aynı yere sarı tek bir satır olarak yazılır.
 
 8. Kontrol edilmeyen bir paket için mod bellekteki eski bir cevaba güvenmez. Eksik kalan kontrol yeniden çalıştırılır. Sorun iki yoldan kapanır. Birincisi, aynı paketin aynı ekosistemde sonradan yüklenmesidir. Bu yükleme paketi kontrol eder. npm'deki `lodash`, PyPI'deki `lodash` sorununu kapatmaz. Durdurulan ya da komutu hata veren bir yükleme de sorunu kapatmaz. İkincisi, korunan bir git komutudur. Bu komut kontrolü kendisi çalıştırır. Bu iki modda da geçerlidir. Mevcut kayıt silinir ve yerine yenisi yazılır:
 
@@ -82,7 +82,7 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 `claude plugin validate` ile doğrulandı:
 
     ❯ ./register.ts hooks: session.start, command.run{command=dep-sentinel}, turn.complete, prompt.submit, tool.call{tool=Bash}
-    ❯ ./register.ts calls: $.clock.now (via checkInstall, gate, recheckNow, runSkipped), $.command.register (via startSteps), $.http.fetch (via fetchText, osvCheck), $.process.run (via npmView), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via logOnce, toPerson)
+    ❯ ./register.ts calls: $.clock.now (via checkInstall, gate, recheckNow, runSkipped), $.command.register (via startSteps), $.http.fetch (via fetchText, osvCheck), $.process.run (via npmView), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via toPerson)
 
 Reach L3: mod network'e erişir.
 

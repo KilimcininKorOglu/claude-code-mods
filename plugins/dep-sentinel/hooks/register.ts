@@ -73,10 +73,10 @@ async function readSettings($: EngineInterface, state: State): Promise<void> {
  * Writes a failure line only when it differs from the last one of the same step, so a failure that repeats
  * at every turn's end is said once, and a new one is said at once. An off mod says nothing.
  */
-function logOnce($: EngineInterface, state: State, step: string, text: string): void {
-  if (!state.enabled) return
-  if (text !== state.lastErrors.get(step)) $.ui.log(text)
+async function logOnce($: EngineInterface, state: State, step: string, text: string): Promise<void> {
+  if (!state.enabled || text === state.lastErrors.get(step)) return
   state.lastErrors.set(step, text)
+  await toPerson($, 'failed', 'a step failed', [{ text, kind: 'warn' }], text)
 }
 
 /** A failed hook's error as the person reads it; a hook cut at its time limit carries no message. */
@@ -91,7 +91,7 @@ function failureLine(error: { message?: string }): string {
  */
 async function goOn<R>($: EngineInterface, state: State, step: string, line: string, replay: () => Promise<R>): Promise<R> {
   const r = await replay()
-  logOnce($, state, step, line)
+  await logOnce($, state, step, line)
   return r
 }
 
