@@ -1240,6 +1240,24 @@ describe('env-sync', () => {
     expect(w.logs).toHaveLength(said)
   })
 
+  // A subagent commits while the main loop works: a measure that began before that commit knows less.
+  test('a variable another commit reports while a measure runs stays open', async ($, on) => {
+    const w = world(on)
+    await $.tool.call({ tool: 'Bash', command: 'git commit -m pay' })
+    await $.command.run(run('mode deny'))
+    w.files.set(`${ROOT}/.env.example`, 'DB_URL=\nSTRIPE_KEY=\n')
+    w.files.set(`${ROOT}/src/mail.ts`, 'const m = process.env.MAIL_KEY\n')
+    w.diffs.set('ccc', '+++ b/src/mail.ts\n@@ -0,0 +1 @@\n+const m = process.env.MAIL_KEY\n')
+    w.next = 'ccc'
+    w.duringRead = async () => {
+      w.duringRead = undefined
+      await $.command.run(run('mode note'))
+      await $.tool.call({ tool: 'Bash', command: 'git commit -m mail' })
+      await $.command.run(run('mode deny'))
+    }
+    expect((await $.tool.call({ tool: 'Bash', command: 'git push' })).deny).toContain('still lacks 1 variable(s): MAIL_KEY')
+  })
+
   test('only the word mode is the mode command, and the store keeps what it held', async ($, on) => {
     const w = world(on)
     expect((await $.command.run(run('modedeny'))).text).toBe('expects nothing (the status), on, off or mode note | deny')

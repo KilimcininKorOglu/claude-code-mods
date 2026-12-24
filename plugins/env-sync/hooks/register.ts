@@ -290,8 +290,9 @@ async function measure($: EngineInterface, state: State, src: Sources): Promise<
   if (finding === undefined) return
   const { added, gone, left } = await sortOpen($, src, finding.open)
   const groups = await grouped($, state, root, added)
-  // A mod turned off during the reads closes nothing and writes no closing line.
-  if (!state.enabled) return
+  // A mod turned off during the reads closes nothing and writes no closing line. A subagent's commit runs beside
+  // them: a finding it wrote meanwhile is newer than this answer, and one it closed is said already.
+  if (!state.enabled || state.findings.get(root) !== finding) return
   finding.open = left
   if (left.length > 0) return
   state.findings.delete(root)
