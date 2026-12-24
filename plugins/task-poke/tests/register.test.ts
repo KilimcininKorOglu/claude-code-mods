@@ -87,18 +87,24 @@ type World = {
   /** What the engine refuses that call with, when it has no list to answer. */
   listDeny: string
   setMessages: (m: SessionMessage[]) => void
-  /** The store every window shares, which a test writes as another window; `setFails` makes it refuse a write. */
+  /** The store every window shares, which a test writes as another window; `setFails` makes it refuse a write, `getFails` a read. */
   store: Map<string, unknown>
   setFails?: true
+  getFails?: true
+  /** The commands registered. */
+  commands: string[]
 }
 
 function world(on: On, env: Record<string, string> = {}, store: Record<string, unknown> = {}): World {
-  const w: World = { submitted: [], asUser: 0, clock: mock.clock(on), logs: [], envSets: [], listCalls: 0, listDeny: 'no tool named "TaskList" in this session', setMessages: () => undefined, store: new Map(Object.entries(store)) }
+  const w: World = { submitted: [], asUser: 0, clock: mock.clock(on), logs: [], envSets: [], listCalls: 0, listDeny: 'no tool named "TaskList" in this session', setMessages: () => undefined, store: new Map(Object.entries(store)), commands: [] }
   let messages: SessionMessage[] = []
   w.setMessages = m => {
     messages = m
   }
-  on('store.get', (_, e) => ({ value: w.store.get(e.key) }))
+  on('store.get', (_, e) => {
+    if (w.getFails === true) throw new Error('the store cannot be read')
+    return { value: w.store.get(e.key) }
+  })
   on('store.set', (_, e) => {
     if (w.setFails === true) throw new Error('the store is not writable')
     w.store.set(e.key, e.value)
@@ -110,7 +116,7 @@ function world(on: On, env: Record<string, string> = {}, store: Record<string, u
     return { value: {} }
   })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('command.register', (_, e) => { w.commands.push(e.name); return { value: { command: e.name } } })
   on('session.messages', () => ({ value: messages }))
   on('tool.call', async (_, e) => {
     if (e.tool !== 'TaskList') throw new Error(`the world answers TaskList only, not ${e.tool}`)
@@ -165,6 +171,14 @@ function seatSidebar(on: On, bar: Bar): void {
 }
 
 describe('task-poke', () => {
+  // Measured: a store file that is no JSON makes every read of it throw.
+  test('the command is registered when the store cannot be read', async ($, on) => {
+    const w = world(on)
+    w.getFails = true
+    await $.session.start(session)
+    expect(w.commands).toEqual(['task-poke'])
+  })
+
   test('pokes while a TodoWrite list has unfinished tasks', async ($, on) => {
     const w = world(on)
     w.setMessages([todoWrite('completed', 'in_progress', 'pending')])

@@ -303,22 +303,22 @@ export const register: Register = on => {
   }
 
   on('session.start', async ($, e, next) => {
-    await readSettings($, state)
-    // Claude Code offers TaskCreate and TodoWrite on some models only, and without them there is nothing
-    // to count. Turn them on unless the user set the variable. It must be set before next(e).
-    if (state.enabled && (await $.env.get('CLAUDE_CODE_ENABLE_TODO_TOOLS')) === undefined) {
-      await $.env.set('CLAUDE_CODE_ENABLE_TODO_TOOLS', '1')
-    }
-    const r = await next(e)
-    // A reload runs this hook again over the same conversation, so the count stands: only the person, the
-    // switch and a new conversation start it again. A first start begins at zero anyway.
+    // First, so a failed read of the store leaves the person a command to run.
     await $.command.register({
       name: 'task-poke',
       description: 'Continue automatically while the task list has unfinished tasks: status, on, off, limit (task-poke)',
       argumentHint: '[on | off | limit <n>]',
       immediate: true,
     })
-    return r
+    // A reload runs this hook again over the same conversation, so the count stands: only the person, the
+    // switch and a new conversation start it again. A first start begins at zero anyway.
+    await readSettings($, state)
+    // Claude Code offers TaskCreate and TodoWrite on some models only, and without them there is nothing
+    // to count. Turn them on unless the user set the variable. It must be set before next(e).
+    if (state.enabled && (await $.env.get('CLAUDE_CODE_ENABLE_TODO_TOOLS')) === undefined) {
+      await $.env.set('CLAUDE_CODE_ENABLE_TODO_TOOLS', '1')
+    }
+    return next(e)
   })
 
   on('command.run', { command: 'task-poke' }, async ($, e) => {
