@@ -34,7 +34,7 @@ Context'in ne kadar dolu olduğu, session'ın maliyeti, son isteğin hangi effor
 - `tokens`: session'ın toplamları.
   - `T` toplam, `I` input, `O` output, `TH` thinking token'ları (`O`'nun bir parçası), `CR` cache read, `CW` cache write ve `CH` cache hit oranıdır.
   - Cache hit oranı, input token'larının cache'ten okunan payıdır: `CR / (I + CR + CW)`. Oran aşağı yuvarlanır. Böylece tek bir soğuk cache write'ı olan bir session hiçbir zaman %100 göstermez.
-  - Sadece yüzde renklidir: %90 ve üstü yeşil, %70 ile %90 arası sarı, %70'in altı kırmızı. İlk input'tan önce satır yazılmaz.
+  - Sadece yüzde renklidir: %90 ve üstü yeşil, %70 ile %90 arası sarı, %70'in altı kırmızı. İlk input'tan önce `CH` yazılmaz.
   - Toplamları saklanmamış bir session, toplamlarını bir kez kendi transcript'lerinden okur: ana loop'un ve her subagent'ın transcript'inden (bir workflow'un subagent'ları da dahil). Her model cevabı bir kez sayılır. Ardından her istek, bittiğinde kendi token'larını ekler. Bir subagent'ın istekleri de eklenir.
   - Bir istek, bittiği anda açık olan konuşmada sayılır. `/cost` da böyle sayar: `/clear` sırasında çalışmaya devam eden bir subagent, yeni konuşmaya sadece `/clear`'dan sonra biten isteklerini ekler.
   - `/branch` ile ya da `--fork-session` ile başlayan bir konuşma sıfırdan sayar. Önceki konuşmadan kopyalanan cevaplar sayılmaz.
