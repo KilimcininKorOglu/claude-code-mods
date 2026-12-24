@@ -19,7 +19,7 @@ A GitHub Actions step written as `actions/checkout@v4` runs whatever code that t
        action-pin: .github/workflows/ci.yml uses actions by a moving ref: actions/checkout@v4 → 08c6903cd8c0fde910a37f88322edcfb5dd907a8
 
    The note and the line are separate channels: the model never reads the line, and you never read the note. The workflow is shown relative to the git repository the session started in, or to the session's directory outside a repository. That path also keys its sidebar entry, so each workflow keeps an entry of its own. The root comes from the directory the session started in, so neither a Bash `cd` nor a hooks reload after it moves it. The workflow's directory is resolved to its real path first, so `/tmp/x/.github/workflows/ci.yml` and `/private/tmp/x/.github/workflows/ci.yml` are one workflow with one finding.
-6. With the [sidebar](../sidebar) open, the finding goes into its stream instead and the transcript stays clean. The workflow comes first in red, then one line per action: the action in the default colour, the moving ref red, the commit it points at faint. Without the sidebar, the line lands in the transcript as above.
+6. With the [sidebar](../sidebar) open, the finding goes into its stream instead and the transcript stays clean. The workflow comes first in red, then one line per action: the action in the default colour, the moving ref red, the commit it points at faint. Without the sidebar, the line lands in the transcript as above. A failed step of the mod and a failed SHA lookup go the same way, each as one yellow line.
 7. A finding stays open until the workflow pins those actions. After each later Edit or Write the mod reads every open workflow again, and one whose refs are all pinned closes. A workflow that is no longer there closes too, because it uses no action any more. One that is there but cannot be read keeps its finding, because an unread file proves nothing:
 
        action-pin: every action of .github/workflows/ci.yml is pinned to a commit now: actions/checkout@v4
@@ -63,7 +63,7 @@ Validated with `claude plugin validate`:
     ❯ ./register.ts gating hook with .catch: tool.call{tool=Bash}
     ❯ ./register.ts gating hook with .catch: tool.call{tool=Edit}
     ❯ ./register.ts gating hook with .catch: tool.call{tool=Write}
-    ❯ ./register.ts calls: $.command.register (via startSteps), $.fs.exists (via isThere, workflowText), $.fs.read (via stillMoving, workflowText), $.fs.stat (via landedPath), $.http.fetch (via resolveSha), $.process.run (via shownRootOf), $.session.root (via startSteps), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via logOnce, report, toPerson)
+    ❯ ./register.ts calls: $.command.register (via startSteps), $.fs.exists (via isThere, workflowText), $.fs.read (via stillMoving, workflowText), $.fs.stat (via landedPath), $.http.fetch (via resolveSha), $.process.run (via shownRootOf), $.session.root (via startSteps), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via toPerson)
 
 Reach L3: it reaches the network.
 

@@ -19,7 +19,7 @@ GitHub Actions'ta `actions/checkout@v4` olarak yazılan bir adım, workflow'un �
        action-pin: .github/workflows/ci.yml uses actions by a moving ref: actions/checkout@v4 → 08c6903cd8c0fde910a37f88322edcfb5dd907a8
 
    Not ve satır ayrı kanallardan gider. Model satırı görmez. Siz de notu görmezsiniz. Workflow path'i, session'ın başladığı git repository'sinin köküne göre yazılır. Dosya repository dışındaysa path, session'ın dizinine göre yazılır. Bu path aynı zamanda sidebar kaydının key'idir. Böylece her workflow'un kendi kaydı olur. Kök dizin session'ın başladığı dizinden alınır. Bu yüzden Bash'te çalışan bir `cd` komutu ve ondan sonraki bir yeniden yükleme onu değiştirmez. Mod önce workflow'un dizinini gerçek path'ine çevirir. Bu yüzden `/tmp/x/.github/workflows/ci.yml` ve `/private/tmp/x/.github/workflows/ci.yml` tek bir workflow'dur ve tek bir sorun açar.
-6. [sidebar](../sidebar) açıksa sorun transcript yerine sidebar'ın stream'ine yazılır. Böylece transcript temiz kalır. Önce workflow kırmızı renkte yazılır. Ardından her action için bir satır gelir. Bu satırda action adı varsayılan renkte, değişken ref kırmızı, ref'in gösterdiği commit gri renktedir. Sidebar yoksa satır yukarıdaki gibi transcript'e yazılır.
+6. [sidebar](../sidebar) açıksa sorun transcript yerine sidebar'ın stream'ine yazılır. Böylece transcript temiz kalır. Önce workflow kırmızı renkte yazılır. Ardından her action için bir satır gelir. Bu satırda action adı varsayılan renkte, değişken ref kırmızı, ref'in gösterdiği commit gri renktedir. Sidebar yoksa satır yukarıdaki gibi transcript'e yazılır. Modun bir adımı ya da bir SHA sorgusu başarısız olursa bu da aynı yere sarı tek bir satır olarak yazılır.
 7. Sorun, workflow bu action'ları sabitleyene kadar açık kalır. Mod sonraki her Edit ve Write çağrısından sonra açık bütün workflow'ları yeniden okur. Bütün ref'leri sabitlenen workflow'un sorunu kapanır. Silinen bir workflow'un sorunu da kapanır, çünkü dosya artık hiçbir action kullanmaz. Dosya yerinde duruyor ama okunamıyorsa sorun açık kalır, çünkü okunamayan bir dosya hiçbir şeyi kanıtlamaz:
 
        action-pin: every action of .github/workflows/ci.yml is pinned to a commit now: actions/checkout@v4
@@ -63,7 +63,7 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
     ❯ ./register.ts gating hook with .catch: tool.call{tool=Bash}
     ❯ ./register.ts gating hook with .catch: tool.call{tool=Edit}
     ❯ ./register.ts gating hook with .catch: tool.call{tool=Write}
-    ❯ ./register.ts calls: $.command.register (via startSteps), $.fs.exists (via isThere, workflowText), $.fs.read (via stillMoving, workflowText), $.fs.stat (via landedPath), $.http.fetch (via resolveSha), $.process.run (via shownRootOf), $.session.root (via startSteps), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via logOnce, report, toPerson)
+    ❯ ./register.ts calls: $.command.register (via startSteps), $.fs.exists (via isThere, workflowText), $.fs.read (via stillMoving, workflowText), $.fs.stat (via landedPath), $.http.fetch (via resolveSha), $.process.run (via shownRootOf), $.session.root (via startSteps), $.sidebar.clear (via dropEntry), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via toPerson)
 
 Reach L3: network'e erişir.
 

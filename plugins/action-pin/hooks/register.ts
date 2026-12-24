@@ -23,13 +23,18 @@ const LOOKUP_MS = 10_000
 type State = { enabled: boolean; mode: Mode; shas: Map<string, string>; open: Map<string, string[]>; owed: string[]; lastErrors: Map<string, string>; lookupErrors: Set<string>; root?: string }
 
 /**
- * Logs a step's line once until that step writes a different one, so a failure at every edit writes one
+ * Writes a step's line once until that step writes a different one, so a failure at every edit writes one
  * line per step, also while two steps fail in turn. A mod that is off, as the last read left it, writes none.
  */
-function logOnce($: EngineInterface, state: State, step: string, text: string): void {
-  if (!state.enabled) return
-  if (text !== state.lastErrors.get(step)) $.ui.log(text)
+async function logOnce($: EngineInterface, state: State, step: string, text: string): Promise<void> {
+  if (!state.enabled || text === state.lastErrors.get(step)) return
   state.lastErrors.set(step, text)
+  await failedToPerson($, text)
+}
+
+/** The line of a step or a lookup that failed: a yellow stream entry, or the transcript line. */
+async function failedToPerson($: EngineInterface, text: string): Promise<void> {
+  await toPerson($, 'failed', 'a step failed', [{ text, kind: 'warn' }], text)
 }
 
 /**
@@ -79,13 +84,14 @@ async function resolveSha($: EngineInterface, state: State, use: Unpinned): Prom
 }
 
 /**
- * Logs a lookup error the first time it comes, so several actions that fail in one edit, as under a rate
- * limit, are each logged once and not again at every edit.
+ * Writes a lookup error the first time it comes, so several actions that fail in one edit, as under a rate
+ * limit, are each said once and not again at every edit.
  */
-function report($: EngineInterface, state: State, err: unknown): void {
+async function report($: EngineInterface, state: State, err: unknown): Promise<void> {
   const text = `a commit SHA was not resolved: ${errorText(err)}`
-  if (!state.lookupErrors.has(text)) $.ui.log(text)
+  if (state.lookupErrors.has(text)) return
   state.lookupErrors.add(text)
+  await failedToPerson($, text)
 }
 
 /**
@@ -100,12 +106,12 @@ async function withShas($: EngineInterface, state: State, uses: readonly Unpinne
   // A mod turned off while the lookups ran reports none of them.
   if (!state.enabled) return [...uses]
   if (settled.every(r => r.status === 'fulfilled')) state.lookupErrors.clear()
-  const out = named.map((use, i) => {
+  const out: Unpinned[] = []
+  for (const [i, use] of named.entries()) {
     const r = settled[i]
-    if (r?.status === 'fulfilled') return { ...use, sha: r.value }
-    report($, state, r?.reason)
-    return use
-  })
+    if (r?.status === 'rejected') await report($, state, r.reason)
+    out.push(r?.status === 'fulfilled' ? { ...use, sha: r.value } : use)
+  }
   return [...out, ...uses.slice(MAX_NAMED)]
 }
 
@@ -300,7 +306,7 @@ async function startSteps($: EngineInterface, state: State): Promise<void> {
       gitFailed = shown.failed
     }),
   ])
-  if (gitFailed !== undefined) logOnce($, state, 'repository root', gitFailed)
+  if (gitFailed !== undefined) await logOnce($, state, 'repository root', gitFailed)
   const failed = settled.filter((s): s is PromiseRejectedResult => s.status === 'rejected')
   if (failed.length > 0) throw new Error(failed.map(f => failureText(f.reason as { message?: string })).join('; '))
 }
@@ -318,7 +324,7 @@ function failureText(error: { message?: string }): string {
  */
 async function goOn<R>($: EngineInterface, state: State, step: string, line: string, replay: () => Promise<R>): Promise<R> {
   const r = await replay()
-  logOnce($, state, step, line)
+  await logOnce($, state, step, line)
   return r
 }
 
