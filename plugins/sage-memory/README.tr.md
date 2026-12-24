@@ -266,7 +266,7 @@ Listener yalnızca `127.0.0.1`'e bağlanır ve hiçbir token ya da session taş�
     /sage-memory on | off                 modu her pencerede açar ya da kapatır
     /sage-memory setup                    embedding runtime'ını ve modelini yükler, her kaydı embed eder
     /sage-memory webui                    browser memory yöneticisi
-    /sage-memory show <id> | search <sorgu> | file <path> | graph <id|sorgu> | audit [n] | stats
+    /sage-memory show <id> | search <sorgu> | file <path> | graph <id|sorgu> | audit [n|id] | stats
     /sage-memory remember [flag'ler] [--] <metin>  bir kayıt yazar; `--scope session` bu session'a aittir; `--kelime` içeren bir metin tek başına yazılan `--` işaretinden sonra gelir
     /sage-memory update <id> [flag'ler] [metin]  `--scope project|global` kaydı o store'a taşır
     /sage-memory delete <id> | forget <sorgu> | recover <id>
@@ -286,6 +286,8 @@ Flag'ler: `--kind --scope --status --persistence --expires <ISO tarih> --policy 
 `off`, `model <ad>` ve `remind`, `consolidate`, `curate`, `daily` ile `capture` komutlarının her `on` ya da `off` değeri sadece siz çalıştırdığınızda işler: terminalde ya da Remote Control üzerinden. Başka bir plugin'den ya da otomatik bir kaynaktan gelen çağrı reddedilir. Çünkü böyle bir çağrıyı model de başlatabilir ve düzenlemeden önceki kontrol modeli denetler. Durum, `on`, aramalar ve kayıt komutları her çağrıya yanıt verir.
 
 `forget` bir kaydı metninden, tag'lerinden ve anchor'larının adını verdiği her şeyden (bir path, symbol, komut, desen ya da tool) bulur. Sildiği her kaydın id'sini yazar.
+
+`audit`, audit log'un en yeni satırlarını gösterir (30 satır ya da verdiğiniz sayı kadar). `audit <id>`, tek bir kayıtla ilgili bütün satırları ayrıntılarıyla gösterir, örneğin kaydın silinme nedenini. Log, hatırlatma ve kullanım satırlarının son 1000'ini tutar. Diğer her satır 90 gün kalır. Silinen bir kayıt da bu süre içinde geri alınabilir. Bir kaydın başarısız olan ya da reddedilen yeniden yazma denemeleri, kayıt var olduğu sürece kalır. Böylece hiçbir iş aynı cevap için yeniden ödeme yapmaz.
 
 ### triage
 
@@ -386,7 +388,7 @@ Reach L3: mod uzun süre çalışan yerel bir process başlatır, turn'leri bir 
     2. Çalıştırır:   node (sürüm kontrolü, launcher, daemon), git rev-parse, git hash-object ve git cat-file, setup sırasında npm install, tarayıcıdaki memory yöneticisini açmak için open, xdg-open ya da cmd; hepsi argv ile, shell kullanılmadan
     3. Gönderir:     consolidate edilen her turn'ü, curate edilen her dosya grubunu, triage ve compact isteklerini seçtiğiniz modele (varsayılan haiku); setup sırasında npm registry'ye ve Hugging Face'e istekler; daemon ~/.claude/sage-memory içindeki bir Unix socket'i dinler ve browser memory yöneticisi açıkken OS'un seçtiği bir 127.0.0.1 port'unu dinler
     4. Saklar:       kayıtları, kayıtların grafiğini, audit log'u ve reminder kaydını ~/.claude/sage-memory altında SQLite'ta; ayarları modun $.store dosyasında
-    5. Düşman girdi: bir kayıt, bir modelin ya da bir tool'un yazdığı bir metindir ve escape edilmiş bir <memory> bloğu içinde geri verilir; secret'a benzeyen bir metin (bir sağlayıcının anahtarı; bir atamadaki, option'daki, header'daki ya da adresteki parola veya token) yazılırken reddedilir; bir kayıt sadece daemon üzerinden değişir; daemon her socket isteğinin token'ını, tarayıcıdaki memory yöneticisinin her isteğinde ise `Host` ve `Origin`'in listener'ın kendisi olduğunu kontrol eder (o listener token taşımaz)
+    5. Düşman girdi: bir kayıt, bir modelin ya da bir tool'un yazdığı bir metindir ve escape edilmiş bir <memory> bloğu içinde geri verilir; secret'a benzeyen bir metin (bir sağlayıcının anahtarı; bir atamadaki, option'daki, header'daki ya da adresteki parola veya token), içine görünmeyen bir karakter girmiş olsa da yazılırken reddedilir; bir kayıt sadece daemon üzerinden değişir; daemon her socket isteğinin token'ını, tarayıcıdaki memory yöneticisinin her isteğinde ise `Host` ve `Origin`'in listener'ın kendisi olduğunu kontrol eder (o listener token taşımaz)
 
 ## Ölçümler
 

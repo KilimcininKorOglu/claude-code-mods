@@ -108,7 +108,7 @@ The listener binds to `127.0.0.1` alone and carries no token or session. It serv
     /sage-memory on | off                 turn the mod on or off in every window
     /sage-memory setup                    install the embedding runtime and model, and embed every memory
     /sage-memory webui                    the browser memory manager
-    /sage-memory show <id> | search <query> | file <path> | graph <id|query> | audit [n] | stats
+    /sage-memory show <id> | search <query> | file <path> | graph <id|query> | audit [n|id] | stats
     /sage-memory remember [flags] [--] <text>  write a memory; `--scope session` belongs to this session; a text that holds a `--word` goes after a lone `--`
     /sage-memory update <id> [flags] [text]  `--scope project|global` moves the memory to that store
     /sage-memory delete <id> | forget <query> | recover <id>
@@ -128,6 +128,8 @@ Flags: `--kind --scope --status --persistence --expires <ISO date> --policy --ta
 `off`, `model <name>` and every `on` or `off` of `remind`, `consolidate`, `curate`, `daily` and `capture` work only when you run them, in the terminal or over Remote Control. A run from another plugin or an automated caller is refused, because the model can start one and the check before an edit holds the model. The status, `on`, the searches and the memory commands answer every caller.
 
 `forget` finds a memory by its text, its tags and everything its anchors name (a path, a symbol, a command, a pattern, a tool), and names the id of each memory it deleted.
+
+`audit` shows the newest rows of the audit log (30, or the count you give). `audit <id>` shows every row about one memory with its details, such as the reason it was deleted. The log keeps the last 1000 rows about reminders and uses, and every other row for 90 days, as long as a deleted memory can come back. The failed or refused rewrites of a memory stay while the memory exists, so no job pays for the same answer again.
 
 `triage` runs in the background: the command answers at once, four questions go to the model at a time, and the report reaches the transcript when the run ends, with a count of the questions the model left unanswered and the reason for each. It sorts every memory by rules, a value score and a rating from the model, then lists what `apply` would write: each deletion with its reason, each merge, each score patch, and a review for a memory of importance 0.9 or more, which it never deletes. A memory the model rated 1 or 2, and debris the rules or the score find (a `wip:` note, an expired one), is deleted. A memory the model rated 3 with a value score under 50 stays active with its confidence lowered to 0.4 (one at 50 or above is kept as it is), because stale marks a memory whose anchored source changed, and a stale global memory reaches no session. SAGE also kept every memory an answer had used; that rule is gone, because an answer that names a memory to say it is wrong counts as a use. A state is kept until its end date, because the model rates a transient state as debris. It compares the pairs the embeddings find close first, with the containment and conflict questions (see Duplicates and contradictions), then the memories that share an anchor or three tags with the merge question; in such a group of more than five, only the pairs whose texts overlap by half are asked. The daily run rates a bounded number of memories and records which it judged, so the next day starts with those never judged, then those judged longest ago, and every memory is reached in turn.
 
@@ -195,7 +197,7 @@ Reach L3, starts a long-lived local process, sends turns to a model, and downloa
     2. Runs:     node (the version check, the launcher, the daemon), git rev-parse, git hash-object and git cat-file, npm install on setup, open, xdg-open or cmd to open the browser memory manager; all by argv, no shell
     3. Sends:    each consolidated turn, curated file set, triage and compact request to the model you set (haiku by default); on setup, requests to the npm registry and Hugging Face; the daemon listens on a Unix socket in ~/.claude/sage-memory, and, while the browser memory manager is open, on a 127.0.0.1 port the OS picks
     4. Persists: the memories, their graph, audit log and reminder ledger in SQLite under ~/.claude/sage-memory; the settings in the mod's $.store
-    5. Hostile input: a memory is text a model or a tool wrote, handed back inside an escaped <memory> fence; a text that looks like a secret (a provider's key, a password or a token in an assignment, an option, a header or an address) is refused at write; a memory changes only through the daemon, which checks the token of each socket request, and of each browser memory manager request that its Host and Origin are the listener's own (that listener carries no token)
+    5. Hostile input: a memory is text a model or a tool wrote, handed back inside an escaped <memory> fence; a text that looks like a secret (a provider's key, a password or a token in an assignment, an option, a header or an address) is refused at write, also when an invisible character splits it; a memory changes only through the daemon, which checks the token of each socket request, and of each browser memory manager request that its Host and Origin are the listener's own (that listener carries no token)
 
 ## Measured
 

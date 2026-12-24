@@ -30,8 +30,10 @@
  *    daemon has no such route.
  * 14: a store whose `project.json` cannot be read is left out instead of failing every project,
  *    and `/memory/stats` answers why in `skipped`; an older daemon answers no such field.
+ * 15: `/audit` with `memoryId` answers only the rows about that memory; an older daemon would answer
+ *    the newest rows of every memory.
  */
-export const PROTOCOL = 14
+export const PROTOCOL = 15
 
 /** What `GET /hello` answers without a token: enough to tell that a daemon runs, and which build. */
 export type Hello = {

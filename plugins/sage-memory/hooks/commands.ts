@@ -292,6 +292,12 @@ export function auditText(entries: readonly AuditEntry[]): string {
   return entries.length === 0 ? 'the audit log is empty' : entries.map(e => `${e.at} ${e.action}${e.memoryId !== undefined ? ` ${e.memoryId}` : ''}`).join('\n')
 }
 
+/** The rows about one memory with their details, such as the reason of its delete. */
+export function memoryAuditText(id: string, entries: readonly AuditEntry[]): string {
+  if (entries.length === 0) return `the audit log holds nothing about ${id}`
+  return entries.map(e => `${e.at} ${e.action}${e.detail === undefined ? '' : ` ${JSON.stringify(e.detail)}`}`).join('\n')
+}
+
 function statsLine(name: string, s: StoreStats): string {
   const statuses = Object.entries(s.byStatus)
     .filter(([, n]) => n > 0)

@@ -139,6 +139,19 @@ describe('where a memory is kept', () => {
       assert.equal((await d.value<AuditEntry[]>('/audit', { project: d.alpha, limit: 1 })).length, 1)
     }))
 
+  test('the audit log of one memory finds its delete reason behind newer rows, in either store', () =>
+    withDaemon(async d => {
+      const project = await d.remember(d.alpha, { text: MIGRATIONS })
+      const global = await d.remember(d.alpha, { text: PREFERENCE, scope: 'global' })
+      await d.value('/memory/delete', { project: d.alpha, id: project.id, force: true, reason: 'pnpm is gone' })
+      await d.value('/memory/delete', { project: d.alpha, id: global.id, force: true, reason: 'npm again' })
+      for (const [id, reason] of [[project.id, 'pnpm is gone'], [global.id, 'npm again']]) {
+        const entries = await d.value<AuditEntry[]>('/audit', { project: d.alpha, limit: 1, memoryId: id })
+        assert.deepEqual(entries.map(entry => [entry.memoryId, (entry.detail as { reason: string }).reason]), [[id, reason]])
+      }
+      assert.deepEqual(await d.value('/audit', { project: d.alpha, memoryId: "x' OR 1=1 --" }), [])
+    }))
+
   test('an update with the other scope moves the memory under its own id, and the store it left keeps no copy', () =>
     withDaemon(async d => {
       const anchors = [{ type: 'command', command: 'pnpm install' }, { type: 'file', path: 'package.json' }]

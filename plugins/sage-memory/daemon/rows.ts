@@ -187,9 +187,14 @@ export function audit(store: Store, at: string, action: string, fields: AuditFie
 
 type AuditRow = { at: string; action: string; memory_id: string | null; session_id: string | null; detail: string | null }
 
-/** The newest `limit` audit rows, newest first. */
-export function readAudit(db: DatabaseSync, limit: number): AuditEntry[] {
-  const rows = sql(db, 'SELECT at, action, memory_id, session_id, detail FROM audit_log ORDER BY id DESC LIMIT ?').all(limit) as AuditRow[]
+const NEWEST_AUDIT = `
+  SELECT at, action, memory_id, session_id, detail FROM audit_log
+  WHERE ?1 IS NULL OR memory_id = ?1
+  ORDER BY id DESC LIMIT ?2`
+
+/** The newest `limit` audit rows, newest first; with `memoryId` only the rows about that memory. */
+export function readAudit(db: DatabaseSync, limit: number, memoryId?: string): AuditEntry[] {
+  const rows = sql(db, NEWEST_AUDIT).all(memoryId ?? null, limit) as AuditRow[]
   return rows.map(row => {
     const entry: AuditEntry = { at: row.at, action: row.action }
     if (row.memory_id !== null) entry.memoryId = row.memory_id

@@ -192,7 +192,8 @@ export function memoryRoutes(stores: Stores, embeddings: Embeddings): Routes {
     ...candidateRoutes(stores, embeddings, post),
     '/audit': post(async body => {
       const limit = optionalCount(body, 'limit', 1000) ?? 50
-      const logs = await both(stores, body, op => readAudit(op.store.db, limit))
+      const memoryId = optionalString(body, 'memoryId')
+      const logs = await both(stores, body, op => readAudit(op.store.db, limit, memoryId))
       return [...logs.project, ...logs.global].sort((a: AuditEntry, b: AuditEntry) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0)).slice(0, limit)
     }),
   }

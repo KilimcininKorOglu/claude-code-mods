@@ -106,6 +106,7 @@ import {
   typedWords,
   type ImportTally,
   listText,
+  memoryAuditText,
   patchOf as flagPatchOf,
   refusedLine,
   rememberInputOf,
@@ -171,7 +172,7 @@ const SECTION = { consumer: 'sage-memory', key: 'state' }
 const USAGE = [
   'expects one of:',
   '  (nothing) the state · on · off · setup',
-  '  show <id> · search <query> · file <path> · graph <id|query> · audit [n] · stats',
+  '  show <id> · search <query> · file <path> · graph <id|query> · audit [n|id] · stats',
   '  remember [flags] [--] <text> · update <id> [flags] [text] · delete <id> · forget <query> · recover <id>',
   '  audience remember --role <type> <text> | clear <id> | transfer <from> <to>',
   '  hygiene · verify [id] · candidates [list|accept|reject|resolve] · triage [apply] · compact [apply]',
@@ -725,7 +726,9 @@ async function graphCommand($: EngineInterface, state: State, query: string): Pr
 }
 
 async function auditCommand($: EngineInterface, state: State, rest: string): Promise<string> {
-  const limit = /^\d+$/.test(rest) ? Math.min(Number(rest), 1000) : 30
+  const isCount = /^\d+$/.test(rest)
+  if (rest !== '' && !isCount) return memoryAuditText(rest, await ask<AuditEntry[]>($, state, '/audit', { limit: 1000, memoryId: rest }))
+  const limit = isCount ? Math.min(Number(rest), 1000) : 30
   return auditText(await ask<AuditEntry[]>($, state, '/audit', { limit: Math.max(limit, 1) }))
 }
 

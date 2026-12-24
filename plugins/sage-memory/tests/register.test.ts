@@ -612,6 +612,17 @@ describe('sage-memory', () => {
     expect(w.argvs.filter(a => a.includes('--dir'))).toHaveLength(1)
   })
 
+  withSidebar('audit with a memory id answers the rows of that memory with their details, and without one the newest rows', async ($, on) => {
+    const w = world(on)
+    const row = { at: '2026-09-02T00:00:00.000Z', action: 'memory.deleted', memoryId: 'm1', detail: { reason: 'the branch is gone' } }
+    w.routes.set('/audit', (body: Record<string, unknown>) => (body.memoryId === 'm2' ? [] : [row]))
+    await $.session.start(START)
+    expect((await $.command.run(run('audit m1'))).text).toBe('2026-09-02T00:00:00.000Z memory.deleted {"reason":"the branch is gone"}')
+    expect((await $.command.run(run('audit m2'))).text).toBe('the audit log holds nothing about m2')
+    expect((await $.command.run(run('audit 5'))).text).toBe('2026-09-02T00:00:00.000Z memory.deleted m1')
+    expect(bodiesOf(w, '/audit').map(body => [body.limit, body.memoryId])).toEqual([[1000, 'm1'], [1000, 'm2'], [5, undefined]])
+  })
+
   withSidebar('a daemon that closed while idle, or was replaced, is launched again once and the request goes through', async ($, on) => {
     const w = world(on)
     w.routes.set('/memory/stats', { project: { total: 2, byStatus: { active: 2 }, byKind: {}, edges: 0 }, global: { total: 0, byStatus: {}, byKind: {}, edges: 0 } })
