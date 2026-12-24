@@ -956,6 +956,24 @@ describe('context-restore', () => {
     ])
   })
 
+  // AGENTS.md rule 1: a mod that is off writes nothing, whichever window turned it off.
+  test('a store that fails while the mod is off writes no line', async ($, on) => {
+    const w = world(on)
+    await started($)
+    await $.command.run(run('off'))
+    w.fail.add('store.get')
+    await prompt($)
+    expect(w.logs).toEqual([])
+    w.fail.delete('store.get')
+    await $.command.run(run('on'))
+    w.store.set('enabled', false)
+    await prompt($)
+    w.fail.add('store.get')
+    await prompt($)
+    await read($, RULES_FILE)
+    expect(w.logs).toEqual([])
+  })
+
   // A /clear, a resume and a fork each begin a new conversation in the same process, so the reads of the one
   // before them no longer sit in the model's context and must not be named.
   for (const source of ['clear', 'resume', 'fork'] as const) {

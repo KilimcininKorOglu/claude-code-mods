@@ -13,7 +13,7 @@ const USAGE = 'expects nothing (the status), on or off'
  * records wait to be read anew (`renewRules`), every file the main loop's Read tool read with the time it was
  * last written then, the last thing the mod did, and the last failure line of each step.
  */
-type State = { config?: string; rules: Map<string, { at: number; text: string }>; pending: Set<string>; stashed: string[]; onDemand: Set<string>; renew: boolean; reads: Map<string, number>; last?: string; lastErrors: Map<string, string> }
+type State = { isOff: boolean; config?: string; rules: Map<string, { at: number; text: string }>; pending: Set<string>; stashed: string[]; onDemand: Set<string>; renew: boolean; reads: Map<string, number>; last?: string; lastErrors: Map<string, string> }
 
 const UNSEEN = 'the global rules are not checked'
 
@@ -24,12 +24,15 @@ function errorText(err: unknown): string {
 /**
  * The on/off setting for a hook that acts on it, read from the store again, which every window shares:
  * undefined when the store cannot be read, said once. A read or a rules file is then still recorded, so a
- * change after it is not lost, and a call or a prompt changes nothing until the setting reads.
+ * change after it is not lost, and a call or a prompt changes nothing until the setting reads. A mod that was
+ * off at the last read stays off and says nothing.
  */
 async function settingOf($: EngineInterface, state: State): Promise<boolean | undefined> {
   try {
-    return (await $.store.get(ENABLED_KEY)) !== false
+    state.isOff = (await $.store.get(ENABLED_KEY)) === false
+    return !state.isOff
   } catch (err) {
+    if (state.isOff) return false
     await logOnce($, state, 'setting', `the on/off setting was not read, so a read or a rules file is still recorded, and a call or a prompt changes nothing until it reads: ${errorText(err)}`)
     return undefined
   }
@@ -294,20 +297,21 @@ function dropRules(state: State, all: boolean): void {
   if (all) state.stashed = []
 }
 
-async function setEnabled($: EngineInterface, on: boolean): Promise<string> {
+async function setEnabled($: EngineInterface, state: State, on: boolean): Promise<string> {
   await $.store.set(ENABLED_KEY, on)
+  state.isOff = !on
   return on ? 'on: a call of a changed skill or command gets its current text, and a changed rules file reaches the model' : 'off: the engine\'s text stays as it is'
 }
 
 async function runCommand($: EngineInterface, state: State, args: string): Promise<string> {
   const word = args.trim()
-  if (word === 'on' || word === 'off') return setEnabled($, word === 'on')
+  if (word === 'on' || word === 'off') return setEnabled($, state, word === 'on')
   if (word !== '') return USAGE
   return statusText((await $.store.get(ENABLED_KEY)) !== false, state.rules.size, state.last)
 }
 
 export const register: Register = on => {
-  const state: State = { rules: new Map(), pending: new Set(), stashed: [], onDemand: new Set(), renew: false, reads: new Map(), lastErrors: new Map() }
+  const state: State = { isOff: false, rules: new Map(), pending: new Set(), stashed: [], onDemand: new Set(), renew: false, reads: new Map(), lastErrors: new Map() }
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
