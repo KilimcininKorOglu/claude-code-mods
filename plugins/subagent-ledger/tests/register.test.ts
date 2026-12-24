@@ -16,8 +16,8 @@ const SIDEBAR: Plugin = {
 
 const withSidebar = (name: string, body: TestBody) => test(name, { plugins: [SIDEBAR] }, body)
 
-/** `onSet` runs while a `$.sidebar.set` is being answered. */
-type Bar = { open: boolean; sections: { lines: Drawn[] }[]; cleared: number; onSet?: () => Promise<unknown> }
+/** `onSet` runs while a `$.sidebar.set` is being answered; `isDrawn` says whether the pane holds the section. */
+type Bar = { open: boolean; sections: { lines: Drawn[] }[]; cleared: number; onSet?: () => Promise<unknown>; isDrawn?: boolean }
 
 function seatSidebar(on: On, bar: Bar): void {
   on('sidebar.set', async (_, e) => {
@@ -26,9 +26,10 @@ function seatSidebar(on: On, bar: Bar): void {
     bar.onSet = undefined
     await during?.()
     if (bar.open) bar.sections.push({ lines: s.lines })
+    if (bar.open) bar.isDrawn = true
     return { value: bar.open }
   })
-  on('sidebar.clear', () => { bar.cleared += 1; return { value: undefined } })
+  on('sidebar.clear', () => { bar.cleared += 1; bar.isDrawn = false; return { value: undefined } })
 }
 
 const run = (args: string): CommandRunInput => ({
@@ -551,6 +552,16 @@ describe('subagent-ledger', () => {
       await spawn($, 'Explore', 'x')
       expect(bar.onSet).toBe(undefined)
       expect(w.logs).toEqual([])
+    })
+
+    withSidebar(`${name} while the open sidebar answers leaves no section`, async ($, on) => {
+      world(on)
+      const bar: Bar = { open: true, sections: [], cleared: 0, onSet: () => during($) }
+      seatSidebar(on, bar)
+      await started($)
+      await spawn($, 'Explore', 'x')
+      expect(bar.onSet).toBe(undefined)
+      expect(bar.isDrawn).toBe(false)
     })
   }
 

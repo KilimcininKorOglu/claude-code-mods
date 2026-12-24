@@ -42,13 +42,15 @@ async function show($: EngineInterface, state: State): Promise<void> {
   const runs = runsAt(state, now)
   // A session with no subagent has nothing to show, so draw no empty titled section.
   if (runs.length === 0 || !state.enabled) return
+  let isTaken = false
   try {
-    if (await $.sidebar.set({ ...SECTION, title: 'subagents', lines: sidebarLines(runs, state.limitK), until: 'session', order: 20 })) return
+    isTaken = await $.sidebar.set({ ...SECTION, title: 'subagents', lines: sidebarLines(runs, state.limitK), until: 'session', order: 20 })
   } catch {
     // The sidebar mod is not installed.
   }
-  // The mod can be turned off, or the conversation left, while the sidebar answers.
-  if (!state.enabled || state.sid !== sid) return
+  // The mod can be turned off, or the conversation left, while the sidebar answers: these rows are not to stay.
+  if (!state.enabled || state.sid !== sid) return isTaken ? redraw($, state) : undefined
+  if (isTaken) return
   const key = stateKey(runs, state.limitK)
   if (key === state.shown) return
   state.shown = key
@@ -63,6 +65,12 @@ async function clearShown($: EngineInterface, state: State): Promise<void> {
   } catch {
     // The sidebar mod is not installed.
   }
+}
+
+/** Takes a draw that came too late down, and draws what the ledger holds now, if anything. */
+async function redraw($: EngineInterface, state: State): Promise<void> {
+  await clearShown($, state)
+  await show($, state)
 }
 
 /** Whether a subagent is this conversation's; one whose spawn was not seen belongs to where it is first met. */
