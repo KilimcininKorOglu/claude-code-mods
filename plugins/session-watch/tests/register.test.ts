@@ -466,6 +466,18 @@ describe('session-watch', () => {
     expect((await $.command.run(run)).text?.split('\n')[0]).toBe('ctx 12% · 120k / 1.0M · CR 100 · CW 10 · CH 86%')
   })
 
+  // Measured: a /resume appends an assistant line of the engine's own, `No response requested.`, with zero usage.
+  test('a line the engine wrote in the model\'s place is no response, so the real one before it is shown', async ($, on) => {
+    const w = world(on)
+    const real = JSON.stringify({ ...(JSON.parse(response('m1', 5, 7)) as object), effort: 'xhigh' })
+    const zeros = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }
+    const synthetic = JSON.stringify({ type: 'assistant', message: { id: 's1', role: 'assistant', model: '<synthetic>', usage: zeros } })
+    w.files.set(MAIN, `${real}\n${JSON.stringify({ type: 'attachment', text: 'x'.repeat(300_000) })}\n${synthetic}\n`)
+    await started($, w)
+    const lines = (await $.command.run(run)).text?.split('\n')
+    expect([lines?.[0], lines?.[3]]).toEqual(['ctx 12% · 120k / 1.0M · CR 100 · CW 10 · CH 86%', 'model opus-5-5 · effort xhigh'])
+  })
+
   test('a new session with no transcript line shows the settings\' effort level until its first request', async ($, on) => {
     const w = world(on)
     w.settings = { effortLevel: 'low' }

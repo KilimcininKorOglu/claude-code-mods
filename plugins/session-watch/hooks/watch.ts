@@ -230,15 +230,23 @@ function effortValue(v: unknown): string | number | undefined {
   return (typeof v === 'string' && v !== '') || typeof v === 'number' ? v : undefined
 }
 
-/** The last assistant line of a transcript's tail that `pick` finds a value on; a line the tail cut in two is skipped. */
-function lastAssistant<T>(tail: string, pick: (row: { effort?: unknown; message?: { usage?: unknown } }) => T | undefined): T | undefined {
+type AssistantRow = { type?: unknown; effort?: unknown; message?: { model?: unknown; usage?: unknown } }
+
+/**
+ * Whether a row is a model's response. The engine writes assistant lines of its own too, with zero usage and
+ * no effort: an API error, and `No response requested.` at each `/resume` (measured).
+ */
+const isModelResponse = (row: AssistantRow): boolean => row.type === 'assistant' && row.message?.model !== '<synthetic>'
+
+/** The last response of a transcript's tail that `pick` finds a value on; a line the tail cut in two is skipped. */
+function lastAssistant<T>(tail: string, pick: (row: AssistantRow) => T | undefined): T | undefined {
   const lines = tail.split('\n')
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i] ?? ''
     if (!line.includes('"assistant"')) continue
     try {
-      const d = JSON.parse(line) as { type?: unknown; effort?: unknown; message?: { usage?: unknown } }
-      const found = d.type === 'assistant' ? pick(d) : undefined
+      const d = JSON.parse(line) as AssistantRow
+      const found = isModelResponse(d) ? pick(d) : undefined
       if (found !== undefined) return found
     } catch {
       // A line the tail cut in two is not a record.
