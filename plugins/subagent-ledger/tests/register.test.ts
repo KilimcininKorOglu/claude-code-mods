@@ -408,6 +408,17 @@ describe('subagent-ledger', () => {
     expect(w.logs.length).toBe(before)
   })
 
+  // Measured live: a SendMessage to a finished subagent raises agent.spawn again with its old id.
+  test('a subagent continued with a message keeps what it spent before', async ($, on) => {
+    world(on)
+    await started($)
+    await spawn($, 'Explore', 'find the parser')
+    await $.turn.complete(turn({ agentId: 'a-Explore' }))
+    await spawn($, 'Explore', 'find the parser')
+    await $.turn.complete(turn({ agentId: 'a-Explore' }))
+    expect((await $.command.run(run(''))).text).toContain('on · limit 200k · 1 subagent · 2 turn · 2s · 20k')
+  })
+
   test('a newline in a description or model cannot forge a row in the answer', async ($, on) => {
     world(on)
     await started($)

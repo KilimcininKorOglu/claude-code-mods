@@ -185,7 +185,8 @@ export const register: Register = on => {
     state.dropped.delete(r.agentId)
     await readSettings($, state)
     if (!state.enabled) return r
-    state.runs.set(r.agentId, { type: e.subagentType, description: e.description, model: r.model, turns: 0, ms: 0, tokens: 0, split: NO_SPLIT, status: 'running' })
+    // A subagent continued in this conversation keeps what it has spent: the message starts another turn of it.
+    state.runs.set(r.agentId, { ...runOf(state, r.agentId), type: e.subagentType, description: e.description, model: r.model, status: 'running' })
     await show($, state)
     return r
   })
