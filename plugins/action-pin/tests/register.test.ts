@@ -603,8 +603,33 @@ describe('action-pin', () => {
     for (const command of commands) {
       expect([command, (await $.tool.call({ tool: 'Bash', command } as never)).deny]).toEqual([command, deny])
     }
-    // The only git the mod runs is the root lookup at the session's start.
-    expect(argv).toEqual([['git', 'rev-parse', '--show-toplevel']])
+    // The only git the mod runs asks which repository a directory lies in.
+    expect([...new Set(argv.map(a => a.join(' ')))]).toEqual(['git rev-parse --show-toplevel'])
+  })
+
+  // The person's decision: a workflow in no git repository can be in no commit, so it is reported and stops none.
+  test('a workflow in no git repository is reported and stops no commit, until git cannot say so', async ($, on) => {
+    const w = world(on)
+    const gitSays = (exitCode: number, stdout: string, stderr: string) => ({ value: { isStdoutTruncated: false, isStderrTruncated: false, exitCode, stdout, stderr } })
+    const scratch: { answer: () => unknown } = { answer: () => gitSays(128, '', 'fatal: not a git repository (or any of the parent directories): .git\n') }
+    w.git = e => (e.init?.cwd?.startsWith('/private/tmp/try/') === true ? scratch.answer() : gitSays(0, `${ROOT}\n`, ''))
+    await started($)
+    await $.command.run(run('mode deny'))
+    const r = await $.tool.call({ tool: 'Write', file_path: `/private/tmp/try/${WORKFLOW}`, content: '  - uses: actions/cache@v4\n' } as never)
+    expect(r.context?.[0]).toContain('actions/cache@v4')
+    expect((await $.command.run(run(''))).text).toBe('on · mode deny · 1 workflow(s) still use a moving ref')
+    const commit = () => $.tool.call({ tool: 'Bash', command: 'git commit -m x' } as never)
+    expect((await commit()).result).toBe('ok')
+    // A workflow of a repository beside it still stops the commit, and is named alone.
+    await edit($, WORKFLOW, '', '  - uses: actions/checkout@v4')
+    expect((await commit()).deny).toContain('stopped: 1 action(s) are used by a moving ref: actions/checkout@v4.')
+    // git refuses a repository another user owns, which is a repository all the same, whatever its path is named.
+    scratch.answer = () => gitSays(128, '', "fatal: detected dubious ownership in repository at '/private/tmp/try/x\nfatal: not a git repository (or any y'\n")
+    expect((await commit()).deny).toContain('stopped: 2 action(s)')
+    scratch.answer = () => { throw new Error('git did not finish in time') }
+    expect((await commit()).deny).toContain('stopped: 2 action(s)')
+    await commit()
+    expect(w.logs.filter(l => l.startsWith('git did not say'))).toHaveLength(1)
   })
 
   test('the turn end reads the open workflow again and the next prompt carries the note', async ($, on) => {

@@ -1,6 +1,6 @@
 import type {} from '../types/sidebar'
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
-import { bareError, commitUrl, denyText, doneLines, doneLog, doneTitle, failsClosed, isGuarded, isWorkflow, logText, MAX_NAMED, modeOf, noteText, openNote, openRefs, refOf, sectionKey, shownPath, sidebarLines, unpinnedUses, type Line, type Mode, type Unpinned } from './pin'
+import { bareError, commitUrl, denyText, doneLines, doneLog, doneTitle, failsClosed, isGuarded, isNoRepository, isWorkflow, logText, MAX_NAMED, modeOf, noteText, openNote, openRefs, refOf, sectionKey, shownPath, sidebarLines, unpinnedUses, type Line, type Mode, type Unpinned } from './pin'
 
 const ENABLED_KEY = 'enabled'
 const MODE_KEY = 'mode'
@@ -265,18 +265,38 @@ async function afterEdit($: EngineInterface, state: State, given: string, before
 }
 
 /**
+ * Whether a commit can hold the file: false only when git says its directory lies in no repository, such as a
+ * scratch file under `/tmp`. Asked at the gate, because a `git init` can come after the edit. A git that did not
+ * answer proves nothing, so the file counts.
+ */
+async function isCommittable($: EngineInterface, state: State, path: string): Promise<boolean> {
+  try {
+    const top = await $.process.run(['git', 'rev-parse', '--show-toplevel'], { cwd: path.slice(0, path.lastIndexOf('/') + 1), env: { LC_ALL: 'C' }, timeoutMs: 10_000 })
+    return top.exitCode === 0 || !isNoRepository(top.stderr)
+  } catch (err) {
+    await logOnce($, state, `repository of ${path}`, `git did not say whether a repository holds ${path}: ${errorText(err)}`)
+    return true
+  }
+}
+
+/** The refs of the open workflows a commit can hold. */
+async function heldRefs($: EngineInterface, state: State, left: readonly Left[]): Promise<string[]> {
+  const found = await Promise.all(left.map(async l => ((await isCommittable($, state, l.path)) ? l.refs : [])))
+  return found.flat()
+}
+
+/**
  * The gate of the `deny` mode: it reads each open workflow again, so a ref the model pinned without a
  * new finding opens the gate too. While a ref still moves, every commit, push and merge stops, whatever
- * files it holds, and there is no bypass.
+ * files it holds. A workflow in no repository can be in no commit and stops none. There is no bypass.
  */
 async function gate($: EngineInterface, state: State, command: string): Promise<string | undefined> {
   if (state.open.size === 0 || !isGuarded(command)) return undefined
   await readSettings($, state)
   if (!state.enabled || state.mode !== 'deny') return undefined
-  const left = await closeResolved($, state)
+  const refs = await heldRefs($, state, await closeResolved($, state))
   // A mod turned off while the gate measured denies nothing.
-  if (left.length === 0 || !state.enabled) return undefined
-  return denyText(left.flatMap(l => l.refs))
+  return state.enabled && refs.length > 0 ? denyText(refs) : undefined
 }
 
 async function setMode($: EngineInterface, state: State, word: string): Promise<string> {

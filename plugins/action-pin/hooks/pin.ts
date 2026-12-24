@@ -247,6 +247,14 @@ export function isGuarded(command: string): boolean {
   return GUARDED.test(command) || GUARDED.test(shellWords(command)) || quotedRuns(command).some(isGuarded)
 }
 
+/**
+ * Whether git's message says that neither the directory nor one above it is a repository. Only the start of the
+ * message counts: another refusal quotes a path, and a path can hold the same words, also after a line break.
+ */
+export function isNoRepository(stderr: string): boolean {
+  return stderr.startsWith('fatal: not a git repository (or any ')
+}
+
 /** The mode of the mod: a note only, or a note and a gate on git commit, push and merge. */
 export type Mode = 'note' | 'deny'
 
