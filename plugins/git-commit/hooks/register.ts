@@ -401,11 +401,11 @@ async function judgeCall($: EngineInterface, state: State, run: Run, call: GitCa
   return [...judgeArgs(state, run, call), ...(isCommit(call) ? await judgeContinue($, run, call) : [])]
 }
 
-/** Deletes the command's temporary index files; the person reads which ones stayed behind. */
-async function dropTemps($: EngineInterface, run: Run): Promise<void> {
+/** Deletes the command's temporary index files; the person reads which ones stayed behind, unless the mod was turned off meanwhile. */
+async function dropTemps($: EngineInterface, state: State, run: Run): Promise<void> {
   if (run.temps.length === 0) return
   const done = await $.process.run(['rm', '-f', '--', ...run.temps]).catch(() => undefined)
-  if (done?.exitCode === 0) return
+  if (done?.exitCode === 0 || !state.enabled) return
   const text = `temporary index files were left behind: ${run.temps.join(', ')}`
   await toPerson($, 'failed', 'a step failed', [{ text, kind: 'warn' }], text)
 }
@@ -420,7 +420,7 @@ async function judge($: EngineInterface, state: State, command: string, loop: st
     for (const call of calls) out.push(...(await judgeCall($, state, run, call)))
     return out
   } finally {
-    await dropTemps($, run)
+    await dropTemps($, state, run)
   }
 }
 

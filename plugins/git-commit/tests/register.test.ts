@@ -689,6 +689,18 @@ describe('mode, settings and the other channels', () => {
     expect(w.logs).toEqual([])
   })
 
+  // AGENTS.md rule 1: an off mod writes no line, a failed step's included.
+  test('a mod turned off while it checks a commit does not name the index files left behind', async ($, on) => {
+    const w = world(on)
+    w.staged = ['src/a.ts']
+    w.rmFails = true
+    await started($)
+    w.duringGit = () => $.command.run(run('off'))
+    await bash($, 'git add src/b.ts && git commit -m "docs: note it"')
+    expect(w.removed.length).toBeGreaterThan(0)
+    expect(w.logs).toEqual([])
+  })
+
   test('a mod turned off in another window writes no note after the command, and adds no state to the skill', async ($, on) => {
     const w = world(on)
     w.untracked = ['new.ts']
