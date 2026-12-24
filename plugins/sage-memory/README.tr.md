@@ -113,7 +113,7 @@ Mod, [memory-save](../memory-save) ile birlikte çalışır. memory-save, sessio
 5. **Düzeltme.** Yanlış bir kayıt tutulmaz, silinir: artık doğru olmayan bir kayıt sonraki her session'ı yanıltmaya devam eder. System prompt notu modelden, yanlış bulduğu bir kaydı hemen düzeltmesini ister: güncel bilgiyi biliyorsa `update` ile, bilmiyorsa `delete` ile. Her düzeltme stream'de bir satır olarak görünür. Silinen bir kayıt 90 gün boyunca `recover` ile geri alınabilir. Bu süreden sonra otomatik hygiene kaydı kalıcı olarak siler. `permanent` bir kayıt silinmez.
 6. **Doğrulama.** Bir düzenleme, değişen dosyaya bağlı kayıtları yeniden kontrol eder (path, content hash, symbol, komut, agent, git blob, branch, tag ya da commit). Bir kayıt, anchor'larının hiçbiri artık geçerli değilse stale olur. Adını verdiği bir dosya, symbol ya da komut hâlâ yerindeyse kayıt aktif kalır. Stale olmuş bir kayıt da bir anchor'ı yeniden geçerli olunca geri döner. Kontrol edilemeyen bir anchor hiçbir kaydı stale yapmaz: proje kökü yerinde değilken bütün path'ler, git'in arayamadığı bir git adı, bir plugin'in getirdiği subagent tipi. Bir `mv`, `git mv` ya da `Move-Item`, taşıma diskte tamamlandığında anchor'ları dosyayla birlikte taşır.
 
-   Session sonunda daemon, hygiene işlemini arka planda, her store için saatte en fazla bir kez çalıştırır. Hygiene şunları yapar: doğrulama, metni birebir aynı kopyaların birleştirilmesi, vector'ü olmayan kayıtların embed edilmesi, çelişkiler (Kopyalar ve çelişkiler bölümüne bakın), inceleme önerileri, transcript'i silinmiş session'ların session kayıtlarının silinmesi ve 90 günden önce silinmiş kayıtların bağlantıları ve vector'leriyle birlikte kalıcı olarak silinmesi. `permanent` bir kayıt bu yolla silinmez. Sizin ya da modelin istediği bir hygiene, silinmiş kayıtları yalnızca `purgeDeletedAfterDays` verilirse siler.
+   Session sonunda daemon, hygiene işlemini arka planda, her store için saatte en fazla bir kez çalıştırır. Hygiene şunları yapar: doğrulama, metni birebir aynı kopyaların birleştirilmesi, vector'ü olmayan kayıtların embed edilmesi, çelişkiler (Kopyalar ve çelişkiler bölümüne bakın), inceleme önerileri, kaydı silinmiş ya da yerine yenisi yazılmış incelemelerin kapatılması, transcript'i silinmiş session'ların session kayıtlarının silinmesi ve 90 günden önce silinmiş kayıtların bağlantıları ve vector'leriyle birlikte kalıcı olarak silinmesi. `permanent` bir kayıt bu yolla silinmez. Sizin ya da modelin istediği bir hygiene, silinmiş kayıtları yalnızca `purgeDeletedAfterDays` verilirse siler.
 7. **Arama.** Tam metin arama (FTS5) her zaman kullanılır.
 
    - İki harfli bir kelime sadece kendisiyle eşleşir. Daha uzun bir kelime, onunla başlayan kelimelerle de eşleşir.
@@ -241,6 +241,7 @@ Daemon, alanları birbirine uymayan bir kaydı reddeder ve ret mesajında neyin 
     embeddings off · /sage-memory setup
     this project: 2031 rules · global: 12 rules
     this session: reminded 4 · added 2 · used 1 · global rules 40
+    [ review ] 2 reviews wait for your decision
     [ manage ]
 
 Satırlar şunları gösterir:
@@ -258,9 +259,11 @@ Hatırlatılan bir kayıt şu durumlarda bir kez kullanılmış sayılır: cevap
 - Bir okuma sayılmaz, çünkü kayıtları getiren zaten dosyanın okunmasıdır.
 - Sayı bir alt sınırdır: modelin id'sini yazmadan ya da anchor'ını kullanmadan uyduğu bir kayıt sayılmaz.
 
-Bir ana loop turn'ünden sonraki işler çalışırken mavi renkteki beşinci satır o anki işi gösterir: consolidator'ın modeli cevap verirken `consolidating…`, saklanan kayıtlar yazılırken `saving 2 memories…`, curator turn'ün yazdığı dosyaların kayıtlarını kontrol ederken `curating 3 memories…`. İşler bittiğinde satır kaldırılır.
+Kararınızı bekleyen incelemeler varsa sarı bir satır bunların sayısını gösterir. Satırdaki `review` button'u incelemeleri size tek tek sorar (Komut bölümüne bakın). Bekleyen inceleme yoksa bu satır çizilmez.
 
-Bu satırların altındaki stream, her reminder'ı gri renkte gösterir. Sadece `reminded` kelimesi mavi renktedir. Bir kayıttaki her değişiklik de bir satır olarak gösterilir. Değişikliği model, consolidator, curator ya da bir kontrol yapmış olabilir. Satırda sadece ne olduğunu söyleyen kelime renklidir: eklenen yeşil, değişen sarı (güncellenen, birleştirilen, arşivlenen, stale olan, taşınan), silinen kırmızı. Geri alınan bir kayıt yeşildir. Bir hata kırmızı bir satırdır. Boş bir model cevabı, bu satır yazılmadan önce, token bütçesi iki katına çıkarılarak bir kez daha denenir, çünkü thinking yapan bir job model bütün bütçeyi düşünmeye harcayıp hiç metin bırakmayabilir. Sidebar kapalıysa stream satırları transcript'e yazılır. Daemon satırı da saatiyle birlikte transcript'e yazılır (`daemon ready · my app · embeddings off · /sage-memory setup · 14:05`). Bu satır daemon'un durumu değiştiğinde bir kez yazılır (başlıyor, hazır, hata, embedding'ler veya setup işi), ayrıca bir `/clear`, resume veya fork'tan sonra tekrar yazılır. Yeniden çizim ve ilerleyen bir setup adımı satır yazmaz. Mod kapalıyken section kaldırılır ve hiçbir satır yazılmaz.
+Bir ana loop turn'ünden sonraki işler çalışırken mavi renkteki son satır o anki işi gösterir: consolidator'ın modeli cevap verirken `consolidating…`, saklanan kayıtlar yazılırken `saving 2 memories…`, curator turn'ün yazdığı dosyaların kayıtlarını kontrol ederken `curating 3 memories…`. İşler bittiğinde satır kaldırılır.
+
+Bu satırların altındaki stream, her reminder'ı gri renkte gösterir. Sadece `reminded` kelimesi mavi renktedir. Bir kayıttaki her değişiklik de bir satır olarak gösterilir. Değişikliği model, consolidator, curator ya da bir kontrol yapmış olabilir. Satırda sadece ne olduğunu söyleyen kelime renklidir: eklenen yeşil, değişen sarı (güncellenen, birleştirilen, arşivlenen, stale olan, taşınan), silinen kırmızı. Geri alınan bir kayıt yeşildir. Bir hata kırmızı bir satırdır. Boş bir model cevabı, bu satır yazılmadan önce, token bütçesi iki katına çıkarılarak bir kez daha denenir, çünkü thinking yapan bir job model bütün bütçeyi düşünmeye harcayıp hiç metin bırakmayabilir. Sidebar kapalıysa stream satırları transcript'e yazılır. Daemon satırı da saatiyle birlikte transcript'e yazılır (`daemon ready · my app · embeddings off · /sage-memory setup · 14:05`). Bu satır daemon'un durumu değiştiğinde bir kez yazılır (başlıyor, hazır, hata, embedding'ler veya setup işi), ayrıca bir `/clear`, resume veya fork'tan sonra tekrar yazılır. Bekleyen incelemeler varsa bu satır sayılarını ve `/sage-memory review` komutunu da gösterir. İlk inceleme açıldığında ve son inceleme kapandığında satır yeniden yazılır. Yeniden çizim ve ilerleyen bir setup adımı satır yazmaz. Mod kapalıyken section kaldırılır ve hiçbir satır yazılmaz.
 
 ## Memory yöneticisi
 
@@ -275,11 +278,14 @@ Listener yalnızca `127.0.0.1`'e bağlanır ve hiçbir token ya da session taş�
     /sage-memory setup                    embedding runtime'ını ve modelini yükler, her kaydı embed eder
     /sage-memory webui                    browser memory yöneticisi
     /sage-memory show <id> | search <sorgu> | file <path> | graph <id|sorgu> | audit [n|id] | stats
+    /sage-memory history <id>             bir kaydın yerini aldığı ve onun yerini alan sürümler, tarihleriyle
+    /sage-memory unreachable              hiçbir hatırlatmanın getiremediği kayıtlar, nedenleriyle
     /sage-memory remember [flag'ler] [--] <metin>  bir kayıt yazar; `--scope session` bu session'a aittir; `--kelime` içeren bir metin tek başına yazılan `--` işaretinden sonra gelir
     /sage-memory update <id> [flag'ler] [metin]  `--scope project|global` kaydı o store'a taşır
     /sage-memory delete <id> | forget <sorgu> | recover <id>
     /sage-memory audience remember --role <tip> <metin> | clear <id> | transfer <eski> <yeni>
     /sage-memory hygiene | verify [id] | candidates [list|accept|reject|resolve]
+    /sage-memory review                   bekleyen her incelemeyi size tek tek sorar
     /sage-memory triage [apply]           her değişikliği listeleyen, bütün kayıtların incelemesi; `apply` olmadan hiçbir şey yazmaz
     /sage-memory compact [apply]          kısaltma ve birleştirme önerisi; `apply` yazar
     /sage-memory import <path> [--section <başlık>] [--kind <kind>] [--scope project|global] [--policy auto|never] [--tag <tag'ler>] [--importance <n>] [--confidence <n>]
@@ -296,6 +302,18 @@ Flag'ler: `--kind --scope --status --persistence --expires <ISO tarih> --policy 
 `forget` bir kaydı metninden, tag'lerinden ve anchor'larının adını verdiği her şeyden (bir path, symbol, komut, desen ya da tool) bulur. Sildiği her kaydın id'sini yazar.
 
 `audit`, audit log'un en yeni satırlarını gösterir (30 satır ya da verdiğiniz sayı kadar). `audit <id>`, tek bir kayıtla ilgili bütün satırları ayrıntılarıyla gösterir, örneğin kaydın silinme nedenini. Log, hatırlatma ve kullanım satırlarının son 1000'ini tutar. Diğer her satır 90 gün kalır. Silinen bir kayıt da bu süre içinde geri alınabilir. Bir kaydın başarısız olan ya da reddedilen yeniden yazma denemeleri, kayıt var olduğu sürece kalır. Böylece hiçbir iş aynı cevap için yeniden ödeme yapmaz.
+
+`history <id>`, bir kaydın sürümlerini en eskiden en yeniye sıralar. Her sürümün tarihini, durumunu ve metnini gösterir, sorduğunuz sürümü işaretler. Komut, kayıtların birbirinin yerini almasını (`supersedes`) izler ve her yönde en çok 64 sürüm listeler. `update` ile yerinde değiştirilen bir metnin eski hali saklanmaz. Bu yüzden böyle bir değişiklik listede yer almaz.
+
+`unreachable`, bu projenin store'unda ve global store'da hiçbir hatırlatmanın getiremediği kayıtları listeler. Bunlar şunlardır: importance değeri 0.5'in altında olan bir proje kaydı, hiçbir düzenlemenin bulamadığı ya da puanı çok düşük kalan stale bir kayıt ve policy değeri `never` olan bir kayıt. Konusu henüz açılmamış bir kayıt listelenmez, çünkü o kayıt hâlâ gelebilir. Arama, listedeki kayıtları da bulur.
+
+`review`, bekleyen her incelemeyi size bir soru penceresinde sorar:
+
+- Birlikte doğru olamayacak iki kayıt için iki metni de gösterir. Birincisini, ikincisini ya da ikisini de tutabilirsiniz. Tutmadığınız kayıt silinir ve 90 gün boyunca `recover` ile geri alınabilir.
+- Tek bir şüpheli kayıt için nedeni gösterir. Kaydı tutabilir ya da silebilirsiniz.
+- Tuttuğunuz kaydı bir inceleme stale yapmışsa kayıt yeniden aktif olur.
+- `Ask later` seçeneği ve elle yazılan bir metin, incelemeyi açık bırakır. Pencereyi kapatırsanız sorular biter.
+- Kaydı silinmiş ya da yerine yenisi yazılmış bir inceleme sorulmaz. Sonraki hygiene onu kapatır.
 
 ### triage
 
@@ -389,7 +407,7 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
     ❯ ./register.tsx hooks: command.run{command=sage-memory}, turn.start
     ❯ ./register.tsx calls: $.clock.after, $.clock.every, $.clock.now (via captureOutcome, consolidate, dailyCleanup, fileProposals, markFailed, retryLink, scheduleDaily, toPerson, triageReport), $.command.register, $.env.get (via layoutFor), $.fs.exists (via groundedInput), $.fs.read (via importCommand, launch), $.http.fetch (via send), $.model.complete (via completeOnce), $.model.fork, $.process.run (via checkNode, git, launch, openWebUi), $.session.cwd
     ❯ ./register.tsx calls: $.session.id (via afterCall, afterCommand, captureOutcome, consolidate, countUse, curate, editRules, globalRules, importCommand, logHeld, newContext, promptRelated, record, remapMoved, rememberCommand, send, sendRole, serveTool, subagentRanking, subagentRules, triggered, verifyChanged), $.session.root (via resolveProject), $.session.usage (via budgetOf), $.sidebar.clear (via clearSection), $.sidebar.set (via toSidebar, toStream), $.store.get (via captureOutcome, consolidate, curate, dailyCleanup, follow, guardText, isDailyOn, jobModel, matchText, onByDefault, openBudget, promptRelated, readEnabled, scheduleDaily, subagentRanking, subagentRules, toggle, triageRun)
-    ❯ ./register.tsx calls: $.store.set (via dailyCleanup, modelCommand, onByDefault, setEnabled, toggle, triageRun), $.tool.call (via taskList), $.tool.register (via declareTools), $.ui.log (via toPerson, toTranscript)
+    ❯ ./register.tsx calls: $.store.set (via dailyCleanup, modelCommand, onByDefault, setEnabled, toggle, triageRun), $.tool.call (via taskList), $.tool.register (via declareTools), $.ui.ask (via askReview), $.ui.log (via toPerson, toTranscript)
     ❯ ./register.tsx env writes: nothing
     ❯ ./register.tsx env reads: CLAUDE_CONFIG_DIR, HOME
 
