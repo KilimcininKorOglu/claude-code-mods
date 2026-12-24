@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import type { Anchor } from '../../hooks/shared/model.ts'
@@ -38,6 +39,18 @@ describe('the memories a Bash command brings', () => {
     for (const command of ['ls src', 'cat app.ts', 'cat src/app.tsx', 'cat src/*.ts', 'cd "$DIR" && cat src/app.ts', "echo 'see src/app.ts'", 'cat ../../src/app.ts']) {
       assert.deepEqual(broughtBy(w, command), [], command)
     }
+    w.close()
+  })
+
+  test('a shell that reached the project through a link names its files, a link written in the command names none', async () => {
+    const w = world()
+    const file = await anchored(w, 'file', { type: 'file', path: 'src/app.ts' })
+    const outside = `${w.root}-link`
+    symlinkSync(w.root, outside)
+    symlinkSync(join(w.root, 'src'), join(w.root, 'link'))
+    assert.deepEqual(broughtBy(w, 'cat src/app.ts', outside), [file])
+    assert.deepEqual(broughtBy(w, 'cat app.ts', join(outside, 'src')), [file])
+    assert.deepEqual(broughtBy(w, 'cat link/app.ts'), [])
     w.close()
   })
 

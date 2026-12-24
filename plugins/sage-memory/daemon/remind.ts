@@ -15,7 +15,7 @@ import { isAbsolute, join, matchesGlob, relative, resolve } from 'node:path'
 import { createContext, Script } from 'node:vm'
 import { commandsOf, type ShellCommand } from '../hooks/shared/moves.ts'
 import { rebase } from './nested.ts'
-import { isInside } from './paths.ts'
+import { isInside, projectPathIfInside } from './paths.ts'
 import { REMINDED_POLICY, type Visibility } from './search.ts'
 import type { SemanticQuery } from './vectors.ts'
 import { wordEvidence, type WordEvidence } from './words.ts'
@@ -518,6 +518,12 @@ function namedPaths(commands: readonly ShellCommand[], cwd: string): string[] {
   return [...paths].slice(0, MAX_COMMAND_PATHS)
 }
 
+/** The shell's directory as a path under the project root, also when the shell reached it through a link. */
+function shellPlace(root: string | undefined, cwd: string): string {
+  const inside = root === undefined ? undefined : projectPathIfInside(root, cwd)
+  return root === undefined || inside === undefined ? cwd : join(root, inside)
+}
+
 /** Memories anchored to a file the command names, or to a symbol in it; a directory's own memories stay out. */
 function namedFileChannel(readers: Readers, paths: readonly string[], found: Map<string, Found>): void {
   for (const op of projectOps(readers)) {
@@ -564,7 +570,7 @@ function ranCommandChannel(readers: Readers, commands: readonly ShellCommand[], 
 export function rankForCommand(readers: Readers, request: CommandRequest): Ranking {
   const commands = commandsOf(request.command)
   const found = new Map<string, Found>()
-  namedFileChannel(readers, namedPaths(commands, request.cwd), found)
+  namedFileChannel(readers, namedPaths(commands, shellPlace(readers.project.root, request.cwd)), found)
   ranCommandChannel(readers, commands, found)
   const own = [...found.values()].filter(item => firingReasons(item.memory, BASH_RESULT, []).length === 0)
   return gated(readers, own, new Set(found.keys()))
