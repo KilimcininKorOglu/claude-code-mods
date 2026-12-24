@@ -1390,6 +1390,22 @@ describe('a ping whose window changed while its fork was out', () => {
     expect(w.stream).toEqual([])
   })
 
+  // AGENTS.md rule 1: an off mod writes no line, a failed step's included.
+  test('off during the fork: a ping step that then fails writes no line', async ($, on) => {
+    const w = world(on, [warm])
+    await $.session.start(session)
+    await $.command.run(run('cache-warm', '6h'))
+    await talk($, w)
+    const held = park(w, 'fork')
+    const moved = w.clock.advance(50 * MIN)
+    await held.reached
+    await $.command.run(run('cache-warm', 'off'))
+    w.failClock = true
+    held.release()
+    await moved
+    expect([...w.failed, ...w.logs]).toEqual([])
+  })
+
   test("another window's off applies here at the next hook: the window ends and its keys are deleted", async ($, on) => {
     const w = world(on, [warm])
     await $.session.start(session)
