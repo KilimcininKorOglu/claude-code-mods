@@ -124,7 +124,7 @@ function hookFailureText(error: HookFailure): string {
  */
 async function reportHookFailure<R>($: EngineInterface, s: State, step: string, error: HookFailure, replay: () => Promise<R>): Promise<R> {
   const r = await replay()
-  logOnce($, s, step, `the ${step} step failed, ${hookFailureText(error)}`)
+  await logOnce($, s, step, `the ${step} step failed, ${hookFailureText(error)}`)
   return r
 }
 
@@ -137,14 +137,19 @@ function toTranscript($: EngineInterface, s: State, text: string): void {
   else $.clock.after(NEW_TRANSCRIPT_MS, () => { if (s.enabled) $.ui.log(text) })
 }
 
+/** One line about a step that failed: a yellow stream entry, or the transcript line while the sidebar does not take it; nothing while off. */
+async function sayFailed($: EngineInterface, s: State, text: string): Promise<void> {
+  if (s.enabled && !(await streamEntry($, 'failed', { text, kind: 'warn' }, 'a step failed'))) toTranscript($, s, text)
+}
+
 /**
  * Writes a failure line once per step: the same failure again says nothing new, so a store that stays down
  * does not write a line at every message, and a failure of another kind is said at once.
  */
-function logOnce($: EngineInterface, s: State, step: string, text: string): void {
-  if (!s.enabled) return
-  if (text !== s.lastErrors.get(step)) toTranscript($, s, text)
+async function logOnce($: EngineInterface, s: State, step: string, text: string): Promise<void> {
+  if (!s.enabled || text === s.lastErrors.get(step)) return
   s.lastErrors.set(step, text)
+  await sayFailed($, s, text)
 }
 
 function disarm(s: State): void {
@@ -156,9 +161,9 @@ function disarm(s: State): void {
 const SECTION = { consumer: 'cache-warm', key: 'window' }
 
 /** Writes one entry into the sidebar's stream under `key`, and answers whether the sidebar took it. */
-async function streamEntry($: EngineInterface, key: string, line: Line): Promise<boolean> {
+async function streamEntry($: EngineInterface, key: string, line: Line, title = key): Promise<boolean> {
   try {
-    return await $.sidebar.set({ ...SECTION, key, title: key, lines: [line], until: 'stream' })
+    return await $.sidebar.set({ ...SECTION, key, title, lines: [line], until: 'stream' })
   } catch {
     // The sidebar mod is not installed; the caller writes the transcript line.
     return false
@@ -309,7 +314,7 @@ async function stop($: EngineInterface, s: State, why: string | null): Promise<v
   try {
     await forgetWindow($, s)
   } catch (err) {
-    logOnce($, s, 'stop', `the window stopped here, but the store did not delete it, so a reload brings it back and pings it, ${errorText(err)}`)
+    await logOnce($, s, 'stop', `the window stopped here, but the store did not delete it, so a reload brings it back and pings it, ${errorText(err)}`)
   }
   await showStatus($, s)
 }
@@ -432,7 +437,7 @@ async function guarded($: EngineInterface, s: State, failure: string, work: () =
   try {
     await work()
   } catch (err) {
-    if (s.enabled) $.ui.log(`${failure}, ${errorText(err)}`)
+    await sayFailed($, s, `${failure}, ${errorText(err)}`)
   }
 }
 
@@ -451,7 +456,7 @@ async function redrawEachMinute($: EngineInterface, s: State): Promise<void> {
     await redraw($, s)
     s.lastErrors.delete('redraw')
   } catch (err) {
-    logOnce($, s, 'redraw', `the minute's redraw failed, ${errorText(err)}`)
+    await logOnce($, s, 'redraw', `the minute's redraw failed, ${errorText(err)}`)
   }
 }
 
@@ -651,7 +656,7 @@ async function openEndless($: EngineInterface, s: State): Promise<string | null>
 /** Starts the endless loop from a hook, and says once what the store kept of the old window. */
 async function startEndless($: EngineInterface, s: State): Promise<void> {
   const kept = await openEndless($, s)
-  if (kept !== null) logOnce($, s, 'always', kept)
+  if (kept !== null) await logOnce($, s, 'always', kept)
 }
 
 async function registerCommands($: EngineInterface): Promise<void> {
@@ -953,7 +958,7 @@ async function isLoaded($: EngineInterface, s: State): Promise<boolean> {
     s.sid ||= await $.session.id()
     return (await isOn($, s)) && (await isRead($, s))
   } catch (err) {
-    logOnce($, s, 'load', `the stored window of this session was not read, ${errorText(err)}; the next message, turn or command reads it again`)
+    await logOnce($, s, 'load', `the stored window of this session was not read, ${errorText(err)}; the next message, turn or command reads it again`)
     return false
   }
 }
@@ -964,7 +969,7 @@ async function isRead($: EngineInterface, s: State): Promise<boolean> {
     await loadStored($, s)
     return s.loaded
   } catch (err) {
-    logOnce($, s, 'load', `the stored window of this session was not read, ${errorText(err)}; the next message, turn or command reads it again`)
+    await logOnce($, s, 'load', `the stored window of this session was not read, ${errorText(err)}; the next message, turn or command reads it again`)
     return false
   }
 }
@@ -1011,12 +1016,12 @@ function scheduleKeepWarm($: EngineInterface, s: State): void {
 async function seedFromTranscript($: EngineInterface, s: State): Promise<void> {
   const { transcriptPath: path } = await $.session.info()
   if (path === '') {
-    toTranscript($, s, 'the last request time of this session was not read: the session keeps no transcript on this machine')
+    await sayFailed($, s, 'the last request time of this session was not read: the session keeps no transcript on this machine')
     return
   }
   try {
     if (!(await $.fs.exists(path))) {
-      toTranscript($, s, `the last request time of this session was not read: ${path} does not exist`)
+      await sayFailed($, s, `the last request time of this session was not read: ${path} does not exist`)
       return
     }
     const { mtimeMs } = await $.fs.stat(path)
@@ -1024,7 +1029,7 @@ async function seedFromTranscript($: EngineInterface, s: State): Promise<void> {
     const now = await $.clock.now()
     if (!isAhead(mtimeMs, now) && now - mtimeMs < TTL_MS) s.lastRequestAt = mtimeMs
   } catch (err) {
-    toTranscript($, s, `the last request time of this session was not read from ${path}: ${errorText(err)}`)
+    await sayFailed($, s, `the last request time of this session was not read from ${path}: ${errorText(err)}`)
   }
 }
 
@@ -1081,7 +1086,7 @@ export const register: Register = on => {
       try {
         await stampRequest($, s)
       } catch (err) {
-        logOnce($, s, 'request', `the request step failed, ${errorText(err)}`)
+        await logOnce($, s, 'request', `the request step failed, ${errorText(err)}`)
       }
     }
     const r = yield* next(e)

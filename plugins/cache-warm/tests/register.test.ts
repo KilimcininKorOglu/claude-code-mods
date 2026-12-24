@@ -25,10 +25,11 @@ type Bar = { open: boolean; sections: { key: string; lines: string[] }[] }
  */
 function seatSidebar(on: On, w: World): void {
   on('sidebar.set', (_, e) => {
-    const s = e as unknown as { key: string; lines: { text: string }[] }
+    const s = e as unknown as { key: string; title: string; until: string; lines: { text: string; kind?: string }[] }
     if (!w.bar.open) return { value: false }
     w.bar.sections.push({ key: s.key, lines: s.lines.map(l => l.text) })
-    if (s.key === 'window') w.statuses.push(s.lines[0]?.text)
+    if (s.title === 'a step failed' && s.until === 'stream') w.failed.push(...s.lines.filter(l => l.kind === 'warn').map(l => l.text))
+    else if (s.key === 'window') w.statuses.push(s.lines[0]?.text)
     else w.stream.push(...s.lines.map(l => l.text))
     return { value: true }
   })
@@ -95,6 +96,8 @@ type World = {
   bar: Bar
   /** Each stream entry the open pane took, in order. */
   stream: string[]
+  /** Each yellow line about a failed step the open pane took into its stream, in order. */
+  failed: string[]
   /** Each text the mod gave `$.ui.status`, which it never uses. */
   uiStatus: (string | undefined)[]
   logs: string[]
@@ -200,6 +203,7 @@ function world(on: On, answers: ForkAnswer[], opts: { store?: [string, unknown][
     statuses: [],
     bar: { open: true, sections: [] },
     stream: [],
+    failed: [],
     uiStatus: [],
     logs: [],
     live: {},
@@ -417,6 +421,18 @@ describe('keep warm', () => {
     expect(w.logs.filter(l => l.startsWith('ping'))).toEqual(['ping sent · read 200k · wrote 0 · $0.05'])
   })
 
+  // AGENTS.md rule 2: a line goes to the sidebar while it takes one, and to the transcript only when it does not.
+  withSidebar('an open sidebar takes the line of a failed step alone, and a closed one leaves it to the transcript', async ($, on) => {
+    const w = world(on, [])
+    await $.session.start({ ...session, isInteractive: false })
+    w.failClock = true
+    await step($)
+    expect([w.failed, w.logs]).toEqual([['the request step failed, no implementation for clock.now'], []])
+    w.bar.open = false
+    await $.session.compact({ trigger: 'manual', messages: [{ role: 'user', text: 'old', toolUses: [] }] })
+    expect(w.logs).toEqual(['the compaction step failed, no implementation for clock.now'])
+  })
+
   withSidebar('the section carries the last transcript line under the window state', async ($, on) => {
     const w = world(on, [warm])
     const bar: Bar = { open: true, sections: [] }
@@ -452,7 +468,7 @@ describe('keep warm', () => {
     const messages = [{ role: 'user' as const, text: 'old', toolUses: [] }]
     const r = await $.session.compact({ trigger: 'manual', messages })
     expect(r.messages).toEqual(messages)
-    expect(w.logs.at(-1)).toMatch(/^the compaction step failed, no implementation for \S+$/)
+    expect(w.failed.at(-1)).toMatch(/^the compaction step failed, no implementation for \S+$/)
   })
 
   test('a compaction that fails beneath the mod reaches the caller as it came, with no line from the mod', async ($, on) => {
@@ -461,7 +477,7 @@ describe('keep warm', () => {
     w.failBeneath = true
     const messages = [{ role: 'user' as const, text: 'old', toolUses: [] }]
     await expect($.session.compact({ trigger: 'manual', messages })).rejects.toThrow(/^no implementation for session\.compact/)
-    expect(w.logs.filter(l => l.includes('step failed'))).toEqual([])
+    expect([...w.logs, ...w.failed].filter(l => l.includes('step failed'))).toEqual([])
   })
 
   test('a new turn moves the ping later', async ($, on) => {
@@ -956,7 +972,7 @@ describe('always', () => {
     const w = world(on, [], { store: [['always', true]] })
     w.live.tokens = 200_000
     await $.session.start(session)
-    expect(w.logs).toEqual([`the last request time of this session was not read: ${TRANSCRIPT} does not exist`])
+    expect(w.failed).toEqual([`the last request time of this session was not read: ${TRANSCRIPT} does not exist`])
   })
 
   test('a reload in a session that keeps no transcript on this machine says so and waits for the first turn', async ($, on) => {
@@ -964,7 +980,7 @@ describe('always', () => {
     w.live.tokens = 200_000
     w.transcriptPath = ''
     await $.session.start(session)
-    expect(w.logs).toEqual(['the last request time of this session was not read: the session keeps no transcript on this machine'])
+    expect(w.failed).toEqual(['the last request time of this session was not read: the session keeps no transcript on this machine'])
     expect((await $.command.run(run('cache-warm', 'status'))).text).toBe('always · waiting for the first turn')
   })
 
@@ -983,12 +999,12 @@ describe('always', () => {
     await $.session.start(session)
     w.failStore = true
     await w.clock.advance(3 * MIN)
-    expect(w.logs).toEqual([expect.stringMatching(/^the minute's redraw failed, no implementation for \S+$/)])
+    expect(w.failed).toEqual([expect.stringMatching(/^the minute's redraw failed, no implementation for \S+$/)])
     w.failStore = false
     await w.clock.advance(MIN)
     w.failStore = true
     await w.clock.advance(MIN)
-    expect(w.logs).toEqual([expect.stringMatching(/^the minute's redraw failed, /), expect.stringMatching(/^the minute's redraw failed, /)])
+    expect(w.failed).toEqual([expect.stringMatching(/^the minute's redraw failed, /), expect.stringMatching(/^the minute's redraw failed, /)])
   })
 
   test('a redraw that fails another way within a streak says so at once', async ($, on) => {
@@ -999,7 +1015,7 @@ describe('always', () => {
     w.failStore = false
     w.failClock = true
     await w.clock.advance(2 * MIN)
-    expect(w.logs).toEqual([
+    expect(w.failed).toEqual([
       "the minute's redraw failed, no implementation for store.get",
       "the minute's redraw failed, no implementation for clock.now",
     ])
@@ -1011,7 +1027,7 @@ describe('always', () => {
     w.failClock = true
     await step($)
     await step($, 1)
-    expect([w.requests, w.logs]).toEqual([2, ['the request step failed, no implementation for clock.now']])
+    expect([w.requests, w.failed]).toEqual([2,['the request step failed, no implementation for clock.now']])
   })
 
   test('a request that fails beneath the mod reaches the caller as it came, sent once and with no line from the mod', async ($, on) => {
@@ -1019,7 +1035,7 @@ describe('always', () => {
     await $.session.start({ ...session, isInteractive: false })
     w.failBeneath = true
     await expect(step($)).rejects.toThrow(/^no implementation for turn\.step/)
-    expect([w.requests, w.logs]).toEqual([1, []])
+    expect([w.requests, w.logs, w.failed]).toEqual([1, [], []])
   })
 
   test('a turn end whose step fails keeps its answer, says so once, and the next turn arms the ping once the store answers', async ($, on) => {
@@ -1029,7 +1045,7 @@ describe('always', () => {
     // The store reads and refuses each write, so the switch is read and the turn end's own write fails.
     w.refuse = () => true
     const answers = [(await $.turn.complete(turn({ answer: 'one' }))).text, (await $.turn.complete(turn({ answer: 'two' }))).text]
-    expect([answers, w.logs]).toEqual([['one', 'two'], ['the turn end step failed, no implementation for store.set']])
+    expect([answers, w.failed]).toEqual([['one', 'two'], ['the turn end step failed, no implementation for store.set']])
     w.refuse = undefined
     await $.turn.complete(turn())
     expect(w.store.get('request:S1')).toBe(START)
@@ -1044,7 +1060,7 @@ describe('always', () => {
     w.failStore = true
     await w.clock.advance(50 * MIN)
     expect(w.statuses.at(-1)).toBe('stopped: the ping step failed, no implementation for store.get')
-    expect(w.logs).toEqual([KEPT_WINDOW])
+    expect(w.failed).toEqual([KEPT_WINDOW])
   })
 
   test('a resume whose step fails is reported, not lost', async ($, on) => {
@@ -1056,7 +1072,7 @@ describe('always', () => {
     w.failStore = true
     await $.classic.SessionStart(resumed(2 * 3600))
     // The switch is the first read that fails, and the next hook reads it again.
-    expect(w.logs.at(-1)).toBe('the stored window of this session was not read, no implementation for store.get; the next message, turn or command reads it again')
+    expect(w.failed.at(-1)).toBe('the stored window of this session was not read, no implementation for store.get; the next message, turn or command reads it again')
   })
 
   test('a resume that fails beneath the mod reaches the caller as it came, with no line from the mod', async ($, on) => {
@@ -1064,7 +1080,7 @@ describe('always', () => {
     await $.session.start({ ...session, isInteractive: false })
     w.failBeneath = true
     await expect($.classic.SessionStart(resumed(30 * 60))).rejects.toThrow(/^no implementation for classic\.SessionStart/)
-    expect(w.logs.filter(l => l.includes('step failed'))).toEqual([])
+    expect([...w.logs, ...w.failed].filter(l => l.includes('step failed'))).toEqual([])
   })
 
   test('the endless loop keeps pinging past six hours', async ($, on) => {
@@ -1664,7 +1680,7 @@ describe('store per session', () => {
     w.refuse = () => true
     const r = await $.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'composer' } })
     expect(r).toMatchObject({ text: 'go on' })
-    expect(w.logs.at(-1)).toMatch(/^the prompt step failed, no implementation for \S+$/)
+    expect(w.failed.at(-1)).toMatch(/^the prompt step failed, no implementation for \S+$/)
   })
 
   test('a prompt step that fails the same way again says nothing new, and one that fails another way says so at once', async ($, on) => {
@@ -1679,7 +1695,7 @@ describe('store per session', () => {
     w.failClock = true
     await $.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'composer' } })
     // The window goes to the store before anything else, so its first write is what fails.
-    expect(w.logs.filter(l => l.includes('step failed'))).toEqual([
+    expect(w.failed.filter(l => l.includes('step failed'))).toEqual([
       'the prompt step failed, no implementation for store.delete',
       'the prompt step failed, no implementation for clock.now',
     ])
@@ -1697,7 +1713,7 @@ describe('store per session', () => {
     await $.session.compact({ trigger: 'manual', messages })
     await $.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'composer' } })
     await $.session.compact({ trigger: 'manual', messages })
-    expect(w.logs.filter(l => l.includes('step failed'))).toEqual([
+    expect(w.failed.filter(l => l.includes('step failed'))).toEqual([
       'the prompt step failed, no implementation for clock.now',
       'the compaction step failed, no implementation for clock.now',
     ])
@@ -1708,7 +1724,7 @@ describe('store per session', () => {
     await $.session.start({ ...session, isInteractive: false })
     w.failBeneath = true
     await expect($.prompt.submit({ text: 'go on', wait: false, origin: { kind: 'composer' } })).rejects.toThrow(/^no implementation for prompt\.submit/)
-    expect(w.logs.filter(l => l.includes('step failed'))).toEqual([])
+    expect([...w.logs, ...w.failed].filter(l => l.includes('step failed'))).toEqual([])
   })
 
   test('a window stored without its length ends without coming back', async ($, on) => {
@@ -1949,7 +1965,7 @@ describe('keep warm after a resume', () => {
     w.failStore = true
     await w.clock.advance(3000)
     expect(w.sent).toEqual([])
-    expect(w.logs.at(-1)).toBe('the stored window of this session was not read, no implementation for store.get; the next message, turn or command reads it again')
+    expect(w.failed.at(-1)).toBe('the stored window of this session was not read, no implementation for store.get; the next message, turn or command reads it again')
   })
 
   test('a resume with the cache still warm sends the keep-warm message, and its turn arms the ping', async ($, on) => {
@@ -2106,7 +2122,7 @@ describe('a store that cannot be read at the session start', () => {
     await $.turn.complete(turn())
     w.failStore = false
     await $.turn.complete(turn())
-    expect(w.logs.filter(l => l.includes('was not read'))).toEqual([notRead('store.get')])
+    expect(w.failed.filter(l => l.includes('was not read'))).toEqual([notRead('store.get')])
     expect([w.store.get('deadline:S1'), w.store.get('window:S1')]).toEqual([START + 80 * MIN, 90 * MIN])
     await w.clock.advance(50 * MIN)
     expect(w.forks).toBe(1)
@@ -2121,7 +2137,7 @@ describe('a store that cannot be read at the session start', () => {
     await $.turn.complete(turn())
     expect(keysWithNoId(w)).toEqual([])
     expect(w.store.get('deadline:S1')).toBe(START + 2 * HOUR)
-    expect(w.logs.filter(l => l.includes('was not read'))).toEqual([notRead('session.id')])
+    expect(w.failed.filter(l => l.includes('was not read'))).toEqual([notRead('session.id')])
   })
 
   test('a command the engine refuses to register is said once, and the stored window still pings on time', async ($, on) => {
@@ -2129,7 +2145,7 @@ describe('a store that cannot be read at the session start', () => {
     w.live.tokens = 300_000
     w.failRegister = true
     await $.session.start(session)
-    expect(w.logs.filter(l => l.includes('step failed'))).toEqual(['the session start step failed, no implementation for command.register'])
+    expect(w.failed.filter(l => l.includes('step failed'))).toEqual(['the session start step failed, no implementation for command.register'])
     await w.clock.advance(40 * MIN - 1000)
     expect(w.forks).toBe(0)
     await w.clock.advance(1000)
@@ -2204,7 +2220,7 @@ describe('a store that cannot be read at the session start', () => {
     w.live.tokens = 300_000
     w.failStore = true
     await $.classic.SessionStart(resumed(2 * 3600))
-    expect(w.logs).toEqual(['the stored window of this session was not read, no implementation for store.get; the next message, turn or command reads it again'])
+    expect(w.failed).toEqual(['the stored window of this session was not read, no implementation for store.get; the next message, turn or command reads it again'])
   })
 
   test('the keep-warm wait reads the stored window once the store answers, and sends the message for it', async ($, on) => {
@@ -2335,7 +2351,7 @@ describe('a store that refuses part of a change', () => {
     w.refuse = op => op === 'delete'
     await w.clock.advance(50 * MIN)
     expect(w.statuses.at(-1)).toBe('stopped: the ping read 0 and wrote 180k tokens ($3.60), the cache was already gone')
-    expect(w.logs.filter(l => l === KEPT_WINDOW)).toEqual([KEPT_WINDOW])
+    expect(w.failed.filter(l => l === KEPT_WINDOW)).toEqual([KEPT_WINDOW])
     await w.clock.advance(2 * HOUR)
     expect(w.forks).toBe(1)
   })
@@ -2349,7 +2365,7 @@ describe('a store that refuses part of a change', () => {
       await $.turn.complete(turn())
       await w.clock.advance(2 * MIN)
     }
-    expect([w.forks, w.logs.filter(l => l === KEPT_WINDOW).length]).toEqual([2, 1])
+    expect([w.forks, w.failed.filter(l => l === KEPT_WINDOW).length]).toEqual([2, 1])
   })
 
   test('a window that runs out while the store keeps it is still armed again by the next message', async ($, on) => {
@@ -2441,12 +2457,12 @@ describe('a store that refuses part of a change', () => {
     w.live.tokens = 200_000
     w.refuse = (op, key) => op === 'delete' && key.startsWith('deadline:')
     await $.session.start(session)
-    expect(w.logs).toEqual([KEPT_OLD_END])
+    expect(w.failed).toEqual([KEPT_OLD_END])
     await w.clock.advance(45 * MIN)
     expect(w.forks).toBe(1)
     w.sid = 'B'
     await $.classic.SessionStart(cleared('B'))
-    expect(w.logs.filter(l => l === KEPT_OLD_END)).toEqual([KEPT_OLD_END])
+    expect(w.failed.filter(l => l === KEPT_OLD_END)).toEqual([KEPT_OLD_END])
   })
 })
 
