@@ -36,6 +36,7 @@ describe('commitFlagFindings', () => {
   test('always stops the flags the skill never uses', async () => {
     const c = commitArgs(['--allow-empty', '-p', '-m', 'x'])
     expect(shorts(commitFlagFindings(c, new Set(['all', 'amend'])))).toEqual(['--allow-empty', 'commit -p'])
+    expect(shorts(commitFlagFindings(commitArgs(['--pathspec-from-file=list', '-m', 'x']), new Set(['all'])))).toEqual(['commit --pathspec-from-file'])
   })
 })
 

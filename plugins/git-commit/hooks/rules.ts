@@ -64,6 +64,7 @@ const NEVER: { flag: string; short: string; text: string }[] = [
   { flag: 'allow-empty-message', short: '--allow-empty-message', text: '`--allow-empty-message` records a commit without a message, which the skill never does.' },
   { flag: 'interactive', short: 'commit --interactive', text: '`git commit --interactive` opens an interactive session, which does not work here. Stage explicit paths with `git add <path>`.' },
   { flag: 'patch', short: 'commit -p', text: '`git commit -p` asks which hunks to take interactively, which does not work here. Stage explicit paths with `git add <path>`.' },
+  { flag: 'pathspec-from-file', short: 'commit --pathspec-from-file', text: '`--pathspec-from-file` hides which files the commit holds. Stage them by name with `git add <path> <path>`, then commit.' },
 ]
 
 /** What a `git commit` breaks by its options alone: the skill not opened, a gated flag, a flag the skill never uses. */
