@@ -18,7 +18,7 @@ A commit skill tells the model how to commit: explicit paths, no AI signature, n
        There is no way around this gate.
 
    In `note` mode the command runs, and the model reads the broken rules after its result. A soft rule never stops a command: in both modes its note comes after the result. When the check itself fails, `deny` mode stops a command that holds a git call the mod rules on, and any other command runs.
-7. You read one line per rule: in the [sidebar](../sidebar) stream while it is open (red for a hard rule, yellow for a soft one, under `git command stopped` or `git command noted`), else one transcript line such as `git-commit: stopped: skill not opened`.
+7. You read one line per rule: in the [sidebar](../sidebar) stream while it is open (red for a hard rule, yellow for a soft one, under `git command stopped` or `git command noted`), else one transcript line such as `git-commit: stopped: skill not opened`. A temporary index file the mod could not delete is named in the same place, in yellow.
 8. While the mod is on, the engine's commit attribution text is empty, so the model is not told to add a `Co-Authored-By` trailer.
 
 In the live check the gate stopped a `git commit` run without the skill, a `git add .`, a `git add -f` of a file `.gitignore` names, a commit with a `Co-Authored-By: Claude` line, and a `git push` the prompt did not ask for. After the model opened `git-commit:commit`, it read the state block and the same commit ran. In `note` mode `git add .` ran, and the model read the broken rule and the three new files it staged.
@@ -85,7 +85,7 @@ Function hooks are early access. Claude Code loads them by default, so there is 
 Validated with `claude plugin validate`:
 
     ❯ ./register.ts hooks: session.start, command.run{command=git-commit}, turn.start, prompt.submit, tool.call{tool=Skill}, skill.prompt{skill=git-commit:commit}, attribution.text{kind=commit}, tool.call{tool=Bash}, classic.SessionStart, turn.complete
-    ❯ ./register.ts calls: $.command.register, $.env.get (via judge), $.fs.exists (via directoryFindings, judgeCheckout, scratchIndex), $.fs.read (via fileTextOf), $.fs.stat (via directoryFindings), $.process.run (via dropTemps, git, scratchIndex), $.session.cwd (via judge, repoBlock), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via dropTemps, toPerson)
+    ❯ ./register.ts calls: $.command.register, $.env.get (via judge), $.fs.exists (via directoryFindings, judgeCheckout, scratchIndex), $.fs.read (via fileTextOf), $.fs.stat (via directoryFindings), $.process.run (via dropTemps, git, scratchIndex), $.session.cwd (via judge, repoBlock), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via toPerson)
 
 Reach L2, it runs git, `cp` and `rm`.
 

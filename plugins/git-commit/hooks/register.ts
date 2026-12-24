@@ -98,19 +98,21 @@ async function topOf($: EngineInterface, dir: string): Promise<string | undefine
   return (await gitOut($, ['rev-parse', '--show-toplevel'], dir))?.trim() || undefined
 }
 
-/**
- * The finding the person reads: an entry in the shared sidebar's stream while it is open, else the
- * transcript line. The model reads the deny text or the note, another channel.
- */
-async function toPerson($: EngineInterface, findings: readonly Finding[], stopped: boolean): Promise<void> {
-  const lines = findings.map(f => ({ text: f.short, kind: f.level === 'deny' ? ('error' as const) : ('warn' as const) }))
+/** What the person reads: an entry in the shared sidebar's stream while it is open, else the transcript line. */
+async function toPerson($: EngineInterface, key: string, title: string, lines: { text: string; kind: 'error' | 'warn' }[], line: string): Promise<void> {
   try {
-    const taken = await $.sidebar.set({ consumer: 'git-commit', key: 'git', title: stopped ? 'git command stopped' : 'git command noted', lines, until: 'stream' })
+    const taken = await $.sidebar.set({ consumer: 'git-commit', key, title, lines, until: 'stream' })
     if (taken) return
   } catch {
     // The sidebar mod is not installed.
   }
-  $.ui.log(logText(findings, stopped))
+  $.ui.log(line)
+}
+
+/** Tells the person which rules a command broke. The model reads the deny text or the note, another channel. */
+async function sayFindings($: EngineInterface, findings: readonly Finding[], stopped: boolean): Promise<void> {
+  const lines = findings.map(f => ({ text: f.short, kind: f.level === 'deny' ? ('error' as const) : ('warn' as const) }))
+  await toPerson($, 'git', stopped ? 'git command stopped' : 'git command noted', lines, logText(findings, stopped))
 }
 
 /** A note for a call whose paths the mod could not measure. */
@@ -399,11 +401,13 @@ async function judgeCall($: EngineInterface, state: State, run: Run, call: GitCa
   return [...judgeArgs(state, run, call), ...(isCommit(call) ? await judgeContinue($, run, call) : [])]
 }
 
-/** Deletes the command's temporary index files; one that stays behind is named in the transcript. */
+/** Deletes the command's temporary index files; the person reads which ones stayed behind. */
 async function dropTemps($: EngineInterface, run: Run): Promise<void> {
   if (run.temps.length === 0) return
   const done = await $.process.run(['rm', '-f', '--', ...run.temps]).catch(() => undefined)
-  if (done?.exitCode !== 0) $.ui.log(`temporary index files were left behind: ${run.temps.join(', ')}`)
+  if (done?.exitCode === 0) return
+  const text = `temporary index files were left behind: ${run.temps.join(', ')}`
+  await toPerson($, 'failed', 'a step failed', [{ text, kind: 'warn' }], text)
 }
 
 /** Every rule of the skill a Bash command breaks, call by call, in the order the calls run. */
@@ -433,7 +437,7 @@ async function onBash($: EngineInterface, state: State, command: string, loop: s
   if (!state.enabled) return run()
   const hard = findings.filter(f => f.level === 'deny')
   if (state.mode === 'deny' && hard.length > 0) {
-    await toPerson($, hard, true)
+    await sayFindings($, hard, true)
     return { deny: denyText(hard) }
   }
   const r = await run()
@@ -441,7 +445,7 @@ async function onBash($: EngineInterface, state: State, command: string, loop: s
   // The command may have run for minutes, and an off mod writes nothing.
   await readSettings($, state)
   if (!state.enabled) return r
-  await toPerson($, findings, false)
+  await sayFindings($, findings, false)
   return { ...r, context: [...(r.context ?? []), noteText(findings)] }
 }
 
@@ -452,7 +456,7 @@ async function onBash($: EngineInterface, state: State, command: string, loop: s
 async function gateFailed($: EngineInterface, state: State, command: string, error: unknown, run: () => Promise<ToolCallResult>): Promise<ToolCallResult> {
   if (!state.enabled || state.mode === 'note' || !gitCalls(command).some(isRuled)) return run()
   const failed = [deny('check failed', `The mod could not check this command (${String(error)}), so it did not run. Run it again; when it stops again, tell the user.`)]
-  await toPerson($, failed, true)
+  await sayFindings($, failed, true)
   return { deny: denyText(failed) }
 }
 

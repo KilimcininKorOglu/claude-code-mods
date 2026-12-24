@@ -29,6 +29,8 @@ const AWS = 'AKIA' + 'ABCDEFGHIJKLMNOP'
  * which the mod must never run, and `locking` a git call that may lock the real index.
  */
 type World = {
+  /** The temporary index files cannot be deleted. */
+  rmFails?: true
   store: Map<string, unknown>
   logs: string[]
   ran: string[]
@@ -162,8 +164,9 @@ function recordGit(w: World, argv: readonly string[], env: Record<string, string
 
 function hostAnswer(w: World, argv: readonly string[]): Answer {
   if (argv[0] === 'cp') w.indexes.set(argv.at(-1) ?? '', new Set(w.staged))
-  if (argv[0] === 'rm') w.removed.push(...operands(argv))
-  return ok()
+  if (argv[0] !== 'rm') return ok()
+  w.removed.push(...operands(argv))
+  return w.rmFails === true ? failed() : ok()
 }
 
 function world(on: On): World {
@@ -720,6 +723,30 @@ describe('mode, settings and the other channels', () => {
     await bash($, COMMIT)
     expect(entries).toEqual([{ title: 'git command stopped', lines: ['skill not opened'] }])
     expect(w.logs).toEqual([])
+  })
+
+  // AGENTS.md rules 2 and 8: the line of a failed step goes to the sidebar, and to the transcript while the
+  // sidebar does not take it.
+  withSidebar('index files left behind are a yellow sidebar entry, and a transcript line with the sidebar closed', async ($, on) => {
+    const w = world(on)
+    const bar: { open: boolean; entries: unknown[] } = { open: true, entries: [] }
+    on('sidebar.set', (_, e) => {
+      const s = e as unknown as { key: string; title: string; lines: { text: string; kind?: string }[] }
+      if (bar.open && s.key === 'failed') bar.entries.push({ title: s.title, lines: s.lines })
+      return { value: bar.open }
+    })
+    w.staged = ['src/a.ts']
+    w.rmFails = true
+    await started($)
+    await bash($, 'git add src/b.ts && git commit -m "docs: note it"')
+    const left = `temporary index files were left behind: ${w.removed.join(', ')}`
+    expect(w.removed.length).toBeGreaterThan(0)
+    expect(bar.entries).toEqual([{ title: 'a step failed', lines: [{ text: left, kind: 'warn' }] }])
+    expect(w.logs).toEqual([])
+    bar.open = false
+    w.removed = []
+    await bash($, 'git add src/b.ts && git commit -m "docs: note it"')
+    expect(w.logs).toContain(`temporary index files were left behind: ${w.removed.join(', ')}`)
   })
 
   test('a setting another window stored applies here at the next hook that acts on it', async ($, on) => {

@@ -42,7 +42,7 @@ Model, komutun hangi kuralı ihlal ettiğini okur ve komutu doğru biçimde yeni
        There is no way around this gate.
 
    `note` modunda komut çalışır ve model ihlal edilen kuralları komutun sonucundan sonra okur. Yumuşak bir kural hiçbir komutu durdurmaz: iki modda da notu sonuçtan sonra gelir. Kontrolün kendisi başarısız olursa `deny` modu, mod'un kural uyguladığı bir git çağrısı içeren komutu durdurur. Diğer komutlar çalışır.
-7. Her kural için size bir satır gösterilir. [sidebar](../sidebar) açıksa satırlar sidebar'ın stream'ine `git command stopped` ya da `git command noted` başlığıyla yazılır. Kesin bir kural kırmızı, yumuşak bir kural sarı renktedir. Sidebar kapalıysa transcript'e `git-commit: stopped: skill not opened` gibi tek bir satır yazılır.
+7. Her kural için size bir satır gösterilir. [sidebar](../sidebar) açıksa satırlar sidebar'ın stream'ine `git command stopped` ya da `git command noted` başlığıyla yazılır. Kesin bir kural kırmızı, yumuşak bir kural sarı renktedir. Sidebar kapalıysa transcript'e `git-commit: stopped: skill not opened` gibi tek bir satır yazılır. Modun silemediği geçici bir index dosyası da aynı yere sarı bir satır olarak yazılır.
 8. Mod açıkken engine'in commit attribution metni boştur. Böylece modele bir `Co-Authored-By` trailer'ı eklemesi söylenmez.
 
 Canlı testte gate şu komutları durdurdu: skill açılmadan çalıştırılan bir `git commit`, bir `git add .`, `.gitignore` dosyasında adı geçen bir dosya için `git add -f`, `Co-Authored-By: Claude` satırı içeren bir commit ve prompt'un istemediği bir `git push`. Model `git-commit:commit` skill'ini açınca durum bloğunu okudu ve aynı commit çalıştı. `note` modunda `git add .` çalıştı. Model ihlal edilen kuralı ve stage'lenen üç yeni dosyayı okudu.
@@ -110,7 +110,7 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 `claude plugin validate` ile doğrulandı:
 
     ❯ ./register.ts hooks: session.start, command.run{command=git-commit}, turn.start, prompt.submit, tool.call{tool=Skill}, skill.prompt{skill=git-commit:commit}, attribution.text{kind=commit}, tool.call{tool=Bash}, classic.SessionStart, turn.complete
-    ❯ ./register.ts calls: $.command.register, $.env.get (via judge), $.fs.exists (via directoryFindings, judgeCheckout, scratchIndex), $.fs.read (via fileTextOf), $.fs.stat (via directoryFindings), $.process.run (via dropTemps, git, scratchIndex), $.session.cwd (via judge, repoBlock), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via dropTemps, toPerson)
+    ❯ ./register.ts calls: $.command.register, $.env.get (via judge), $.fs.exists (via directoryFindings, judgeCheckout, scratchIndex), $.fs.read (via fileTextOf), $.fs.stat (via directoryFindings), $.process.run (via dropTemps, git, scratchIndex), $.session.cwd (via judge, repoBlock), $.sidebar.set (via toPerson), $.store.get (via readSettings), $.store.set (via runCommand, setMode), $.ui.log (via toPerson)
 
 Reach L2: mod git, `cp` ve `rm` çalıştırır.
 
