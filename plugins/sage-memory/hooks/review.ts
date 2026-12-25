@@ -6,9 +6,9 @@ import type { Line } from './link'
 import { CONTRADICTED, type Decision, type Memory, type OpenReview } from './shared/model'
 import { cutAt } from './shared/text'
 
-const LATER = 'Ask later'
-const PAIR_OPTIONS = ['Keep the first', 'Keep the second', 'Keep both', LATER] as const
-const SINGLE_OPTIONS = ['Keep it', 'Delete it', LATER] as const
+/** A dialog takes four options at most, so a pair is left open with a typed text and its question says so. */
+const PAIR_OPTIONS = ['Keep the first', 'Keep the second', 'Keep both', 'Delete both'] as const
+const SINGLE_OPTIONS = ['Keep it', 'Delete it', 'Ask later'] as const
 
 /** The daemon's reasons for a review of one memory, in words. */
 const REASONS: Record<string, string> = {
@@ -36,7 +36,7 @@ export type Question = { text: string; options: readonly string[] }
 export function questionOf(review: OpenReview): Question {
   const { memory, other, candidate } = review
   if (other !== undefined) {
-    return { text: `These two memories cannot both be true.\n\nFirst ${shown(memory)}\n\nSecond ${shown(other)}\n\nWhich one is right?`, options: PAIR_OPTIONS }
+    return { text: `These two memories cannot both be true.\n\nFirst ${shown(memory)}\n\nSecond ${shown(other)}\n\nTo decide later, type anything as your own answer.\n\nWhich one is right?`, options: PAIR_OPTIONS }
   }
   return { text: `This memory needs your decision: ${reasonText(candidate.reviewReason ?? 'a check asked for it')}.\n\n${shown(memory)}\n\nShould it stay?`, options: SINGLE_OPTIONS }
 }
@@ -53,6 +53,7 @@ export function choiceOf(review: OpenReview, answer: string): Choice | undefined
   }
   if (answer === 'Keep the first') return { decision: 'keep', reason: `the person kept it over ${other.id}`, drop: other, kept: [memory] }
   if (answer === 'Keep the second') return { decision: 'delete', reason: `the person kept ${other.id} over it`, kept: [other] }
+  if (answer === 'Delete both') return { decision: 'delete', reason: `the person kept neither it nor ${other.id}`, drop: other, kept: [] }
   return answer === 'Keep both' ? { decision: 'keep', reason: `the person kept it and ${other.id}`, kept: [memory, other] } : undefined
 }
 

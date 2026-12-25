@@ -2553,8 +2553,23 @@ describe('history, unreachable and review', () => {
     expect(w.questions).toHaveLength(1)
     expect(w.questions[0]?.question).toContain('The port is 9090.')
     expect(w.questions[0]?.question).toContain('The port is 8080.')
-    expect(w.questions[0]?.options).toEqual(['Keep the first', 'Keep the second', 'Keep both', 'Ask later'])
+    expect(w.questions[0]?.options).toEqual(['Keep the first', 'Keep the second', 'Keep both', 'Delete both'])
+    expect(w.questions[0]?.question).toContain('To decide later, type anything')
     expect(writes(w)).toEqual([['/candidates/resolve', 'c1', 'keep'], ['/memory/delete', 'o1', true], ['/memory/update', 'n1', 'active']])
+  })
+
+  withSidebar('deleting both of a contradiction deletes each one, also a permanent one, and wakes neither', async ($, on) => {
+    const w = reviewWorld(on, [PAIR], ['Delete both'])
+    w.routes.set('/candidates/resolve', { decision: 'delete', applied: true })
+    await reviewed($, w)
+    expect(writes(w)).toEqual([['/candidates/resolve', 'c1', 'delete'], ['/memory/delete', 'o1', true]])
+    w.fetches.length = 0
+    w.answers.push('Delete both')
+    w.routes.set('/candidates/reviews', [{ ...PAIR, memory: { ...NEWER, persistence: 'permanent' } }])
+    w.routes.set('/candidates/resolve', { decision: 'delete', applied: false })
+    await $.command.run(run('review'))
+    await w.clock.settle()
+    expect(writes(w)).toEqual([['/candidates/resolve', 'c1', 'delete'], ['/memory/delete', 'n1', true], ['/memory/delete', 'o1', true]])
   })
 
   withSidebar('keeping the second deletes the first through its review, and keeping both deletes nothing', async ($, on) => {
@@ -2585,7 +2600,7 @@ describe('history, unreachable and review', () => {
 
   withSidebar('ask later and a typed text leave a review open, and a closed dialog ends the asking with nothing written', async ($, on) => {
     const again = (review: { candidate: object }, id: string) => ({ ...review, candidate: { ...review.candidate, id } })
-    const w = reviewWorld(on, [PAIR, DOUBT, again(PAIR, 'c3'), again(DOUBT, 'c4')], ['Ask later', 'no idea'])
+    const w = reviewWorld(on, [DOUBT, PAIR, again(PAIR, 'c3'), again(DOUBT, 'c4')], ['Ask later', 'no idea'])
     await reviewed($, w)
     expect(w.questions).toHaveLength(3)
     expect(writes(w)).toEqual([])

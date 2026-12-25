@@ -910,7 +910,7 @@ async function reviewCommand($: EngineInterface, state: State): Promise<string> 
   if (state.reviewing) return 'the reviews are being asked already'
   state.reviewing = true
   $.clock.after(0, () => void reviewJob($, state))
-  return `asking about ${open.length} review(s), one at a time; Ask later leaves one open`
+  return `asking about ${open.length} review(s), one at a time; a typed answer leaves one open`
 }
 
 /**
