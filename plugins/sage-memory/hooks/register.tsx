@@ -164,7 +164,7 @@ import {
 } from './triage'
 import { addedBy, callOf, keptStaleText, resultText, editLine, OFF_TEXT, toolName, TOOLS, type Input } from './tools'
 import { notesOf, problemOf, SHORTEN_MS, SHORTEN_SYSTEM, SHORTEN_TOKENS, shortenPrompt } from './shorten'
-import { choiceOf, questionOf, reviewedText, reviewLines, waitingText, type Choice } from './review'
+import { adviceOf, adviceRequest, answeredOption, choiceOf, questionOf, reviewedText, reviewLines, waitingText, type Advice, type Choice } from './review'
 import { REDATE_MS, REDATE_SYSTEM, REDATE_TOKENS, redatedOf, redatePrompt } from './redate'
 import { holdsDay, writeDays } from './shared/days'
 import { attributionsOf } from './shared/attribution'
@@ -920,6 +920,7 @@ async function reviewCommand($: EngineInterface, state: State): Promise<string> 
  */
 async function reviewJob($: EngineInterface, state: State): Promise<void> {
   const asked = new Set<string>()
+  const failures = new Set<string>()
   let decided = 0
   let stopped: string | undefined
   try {
@@ -928,7 +929,7 @@ async function reviewJob($: EngineInterface, state: State): Promise<void> {
     let open = await read()
     for (let review = next(open); review !== undefined; review = next(open)) {
       asked.add(review.candidate.id)
-      const answer = await askReview($, state, review)
+      const answer = await askReview($, state, review, failures)
       // Another window can turn the mod off while the question stands.
       await follow($, state)
       if (!state.enabled) return
@@ -936,7 +937,7 @@ async function reviewJob($: EngineInterface, state: State): Promise<void> {
         stopped = answer.closed
         break
       }
-      const choice = choiceOf(review, answer.text)
+      const choice = choiceOf(review, answeredOption(answer.text))
       if (choice !== undefined && (await decideReview($, state, review, choice))) decided += 1
       open = await read()
     }
@@ -949,9 +950,32 @@ async function reviewJob($: EngineInterface, state: State): Promise<void> {
   }
 }
 
+/** How long a question waits for its recommendation; past it, it opens without one. */
+const ADVICE_MS = 20_000
+
+/**
+ * The job model's recommendation for one review, or undefined when it gave none in time. One call
+ * with no retry, because the person waits for the question. `failures` holds what this run of the
+ * reviews reported already, so a broken job model writes one red line, not one per question.
+ */
+async function adviceFor($: EngineInterface, state: State, review: OpenReview, failures: Set<string>): Promise<Advice | undefined> {
+  const today = new Date(await $.clock.now()).toISOString().slice(0, 10)
+  try {
+    const r = await completeOnce($, state, { model: await jobModel($), ...adviceRequest(review, today), maxTokens: 1024, timeoutMs: ADVICE_MS })
+    if (r.isAnswered) return adviceOf(review, r.text)
+    if (r.reason === 'api-error') throw new Error(`no answer (${r.reason}${apiErrorDetail(r)})`)
+  } catch (err) {
+    if (err instanceof OffError) throw err
+    const reason = errorText(err)
+    if (!failures.has(reason)) await failureLine($, state, 'the recommendation', err)
+    failures.add(reason)
+  }
+  return undefined
+}
+
 /** The person's answer to one review, or why there is none: a closed question and a run with nobody to ask both reject. */
-async function askReview($: EngineInterface, state: State, review: OpenReview): Promise<{ text: string } | { closed: string }> {
-  const { text, options } = questionOf(review)
+async function askReview($: EngineInterface, state: State, review: OpenReview, failures: Set<string>): Promise<{ text: string } | { closed: string }> {
+  const { text, options } = questionOf(review, await adviceFor($, state, review, failures))
   state.asking = true
   try {
     return { text: await $.ui.ask(text, { options, header: 'Memory' }) }

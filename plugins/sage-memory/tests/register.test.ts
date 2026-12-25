@@ -89,6 +89,8 @@ type World = {
   /** The containment answer for one prompt, which names the two texts in order. */
   contains?: (prompt: string) => string | undefined
   conflictText?: string
+  /** The recommendation for one review, by the question's prompt. */
+  advice?: (prompt: string) => string | undefined
   /** The rewrite of a long memory, by the question's prompt. */
   shorten?: (prompt: string) => string | undefined
   /** The text of a memory without its write days, by the question's prompt. */
@@ -171,10 +173,16 @@ function modelAnswer(w: World, system: string): string | undefined {
 
 /** The world's answer to a job model call: the questions that read their prompt first, then by the system prompt alone. */
 function answerFor(w: World, system: string, prompt: string): string | undefined {
-  if (system.startsWith('Two project memories, A and B, follow. Does B')) return w.contains?.(prompt)
-  if (system.startsWith('Stored memories follow, each after its id')) return w.rule?.(prompt)
-  if (system.startsWith('You edit one stored memory note')) return w.redate?.(prompt)
-  return system.startsWith('You rewrite one stored memory note') ? w.shorten?.(prompt) : modelAnswer(w, system)
+  const byPrompt: [string, ((prompt: string) => string | undefined) | undefined][] = [
+    ['Two project memories, A and B, follow. Does B', w.contains],
+    ['Two notes an AI coding agent keeps', w.advice],
+    ['A check flagged one note', w.advice],
+    ['Stored memories follow, each after its id', w.rule],
+    ['You edit one stored memory note', w.redate],
+    ['You rewrite one stored memory note', w.shorten],
+  ]
+  const found = byPrompt.find(([opening]) => system.startsWith(opening))
+  return found === undefined ? modelAnswer(w, system) : found[1]?.(prompt)
 }
 
 const gitValue = (exitCode: number, stdout: string, stderr = '') => ({ value: { exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false } })
@@ -2570,6 +2578,70 @@ describe('history, unreachable and review', () => {
     await $.command.run(run('review'))
     await w.clock.settle()
     expect(writes(w)).toEqual([['/candidates/resolve', 'c1', 'delete'], ['/memory/delete', 'n1', true], ['/memory/delete', 'o1', true]])
+  })
+
+  withSidebar('the recommended option carries its mark on the memory the model chose, wherever it stands, and choosing it decides', async ($, on) => {
+    const w = reviewWorld(on, [PAIR, { candidate: { id: 'c9' }, memory: OLDER, other: NEWER }, DOUBT], ['Keep the first (Recommended)', 'Keep the second (Recommended)', 'Delete it (Recommended)'])
+    // The model chooses the port 9090, so its word follows the order of the prompt.
+    w.advice = prompt => (prompt.includes('Redis') ? 'Only a guess. | DELETE' : `The later one\u0007 holds. | ${prompt.indexOf('9090') < prompt.indexOf('8080') ? 'FIRST' : 'SECOND'}`)
+    await reviewed($, w)
+    expect(w.questions.map(q => q.options)).toEqual([
+      ['Keep the first (Recommended)', 'Keep the second', 'Keep both', 'Delete both'],
+      ['Keep the first', 'Keep the second (Recommended)', 'Keep both', 'Delete both'],
+      ['Keep it', 'Delete it (Recommended)', 'Ask later'],
+    ])
+    expect(w.questions[0]?.question).toContain('Keep the first. The later one holds.')
+    expect(writes(w)).toEqual([
+      ['/candidates/resolve', 'c1', 'keep'], ['/memory/delete', 'o1', true], ['/memory/update', 'n1', 'active'],
+      ['/candidates/resolve', 'c9', 'delete'], ['/memory/update', 'n1', 'active'],
+      ['/candidates/resolve', 'c2', 'delete'],
+    ])
+  })
+
+  withSidebar('a reply that names no single option marks none, and a protected memory is never recommended for deletion', async ($, on) => {
+    const replies = ['The second is wrong. | DROP', 'One. | FIRST\nOther. | SECOND', 'I would keep the FIRST one', 'Nothing shows it. | UNSURE', 'Ask. | LATER', undefined]
+    const shielded = [{ persistence: 'permanent' }, { importance: 0.9 }, { anchors: [{ type: 'trigger', on: 'prompt' }] }]
+    const plain = replies.map((_, i) => ({ ...PAIR, candidate: { id: `p${i}` } }))
+    // Each protected kind on each side a verdict deletes: the second, the first, either of both, and a single memory.
+    const guarded = shielded.flatMap((change, i) => [
+      { verdict: 'FIRST', review: { candidate: { id: `a${i}` }, memory: NEWER, other: { ...OLDER, ...change } } },
+      { verdict: 'SECOND', review: { candidate: { id: `b${i}` }, memory: { ...NEWER, ...change }, other: OLDER } },
+      { verdict: 'NEITHER', review: { candidate: { id: `c${i}` }, memory: NEWER, other: { ...OLDER, ...change } } },
+      { verdict: 'NEITHER', review: { candidate: { id: `d${i}` }, memory: { ...NEWER, ...change }, other: OLDER } },
+      { verdict: 'DELETE', review: { candidate: { id: `e${i}` }, memory: { ...DOUBT.memory, ...change } } },
+    ])
+    const reviews = [...plain, ...guarded.map(({ review }) => review)]
+    const w = reviewWorld(on, reviews, reviews.map(() => 'later'))
+    const given = [...replies, ...guarded.map(({ verdict }) => `The later one holds. | ${verdict}`)]
+    w.advice = () => given.shift()
+    await reviewed($, w)
+    expect(given).toEqual([])
+    expect(w.questions).toHaveLength(reviews.length)
+    expect(w.questions.flatMap(q => q.options).filter(option => option.includes('Recommended'))).toEqual([])
+    expect(w.questions.every(q => q.question.includes('No recommendation'))).toBe(true)
+    expect(writes(w)).toEqual([])
+  })
+
+  withSidebar('a job model that fails is named in one red line, each question still opens, and an oversized reason is cut', async ($, on) => {
+    const w = reviewWorld(on, [PAIR, { ...PAIR, candidate: { id: 'c8' } }, DOUBT], ['later', 'later', 'Ask later'])
+    w.noAnswer = { reason: 'api-error', times: 2, status: 429, error: 'rate limited' }
+    w.advice = () => `${'long '.repeat(2000)}| KEEP`
+    await reviewed($, w)
+    expect(streamOf(w, 'error')).toEqual(['the recommendation: no answer (api-error 429 rate limited)'])
+    expect(w.questions.map(q => q.question.includes('No recommendation'))).toEqual([true, true, false])
+    expect(w.questions[2]?.options[0]).toBe('Keep it (Recommended)')
+    expect((w.questions[2]?.question ?? '').length).toBeLessThan(600)
+    expect(writes(w)).toEqual([])
+  })
+
+  withSidebar('a mod turned off in another window while the recommendation is made asks and writes nothing', async ($, on) => {
+    const w = reviewWorld(on, [PAIR], ['Keep the first'])
+    w.advice = () => { w.store.set('enabled', false); return 'The later one holds. | FIRST' }
+    await reviewed($, w)
+    expect(w.asked.some(call => call.system.includes('Advise the person'))).toBe(true)
+    expect(w.questions).toEqual([])
+    expect(writes(w)).toEqual([])
+    expect(w.logs.filter(line => line.startsWith('reviews:'))).toEqual([])
   })
 
   withSidebar('keeping the second deletes the first through its review, and keeping both deletes nothing', async ($, on) => {
