@@ -289,7 +289,7 @@ Listener yalnızca `127.0.0.1`'e bağlanır ve hiçbir token ya da session taş�
     /sage-memory triage [apply]           her değişikliği listeleyen, bütün kayıtların incelemesi; `apply` olmadan hiçbir şey yazmaz
     /sage-memory compact [apply]          kısaltma ve birleştirme önerisi; `apply` yazar
     /sage-memory import <path> [--section <başlık>] [--kind <kind>] [--scope project|global] [--policy auto|never] [--tag <tag'ler>] [--importance <n>] [--confidence <n>]
-    /sage-memory model [ad]               consolidator, curator, triage ve compact'ın modeli (haiku)
+    /sage-memory model [ad]               consolidator, curator, triage, compact ve review'un modeli (haiku)
     /sage-memory remind tools|prompt|subagent|guard [on|off]   guard: düzenlemeden ya da komuttan önceki kural kontrolleri (açık)
     /sage-memory consolidate|curate [on|off]
     /sage-memory daily [on|off]           her proje için günde bir hygiene ve uygulanan bir triage, session başladıktan bir saat sonra (açık)
@@ -309,10 +309,12 @@ Flag'ler: `--kind --scope --status --persistence --expires <ISO tarih> --policy 
 
 `review`, bekleyen her incelemeyi size bir soru penceresinde sorar:
 
-- Birlikte doğru olamayacak iki kayıt için iki metni de gösterir. Birincisini, ikincisini ya da ikisini de tutabilirsiniz. Tutmadığınız kayıt silinir ve 90 gün boyunca `recover` ile geri alınabilir.
+- Birbiriyle çelişiyor olabilecek iki kayıt için iki metni de gösterir. Birincisini, ikincisini ya da ikisini de tutabilir veya ikisini de silebilirsiniz. Tutmadığınız kayıt silinir ve 90 gün boyunca `recover` ile geri alınabilir.
 - Tek bir şüpheli kayıt için nedeni gösterir. Kaydı tutabilir ya da silebilirsiniz.
+- Her sorudan önce, arka plan işlerinin modeli kayıtların metnini, tarihini ve kaynağını okur. Projenin dosyalarına bakmaz. Önerdiği seçeneğin yanında `(Recommended)` yazar, soru da önerinin nedenini gösterir.
+- Model emin değilse ya da 20 saniye içinde cevap vermezse soru önerisiz açılır. Kalıcı bir kaydı, bir trigger kuralını ya da importance değeri 0.9 ve üstü olan bir kaydı silecek seçenek hiçbir zaman önerilmez.
 - Tuttuğunuz kaydı bir inceleme stale yapmışsa kayıt yeniden aktif olur.
-- `Ask later` seçeneği ve elle yazılan bir metin, incelemeyi açık bırakır. Pencereyi kapatırsanız sorular biter.
+- Elle yazdığınız bir metin incelemeyi açık bırakır. Tek kayıtlı soruda `Ask later` seçeneği de aynı işi yapar. Soru penceresi en fazla dört seçenek aldığı için iki kayıtlı soruda bu seçenek yoktur. Pencereyi kapatırsanız sorular biter.
 - Kaydı silinmiş ya da yerine yenisi yazılmış bir inceleme sorulmaz. Sonraki hygiene onu kapatır.
 
 ### triage
@@ -405,7 +407,7 @@ Function hook'lar early access aşamasındadır. Claude Code onları varsayılan
 
     ❯ ./register.tsx hooks: session.start, tool.describe{tool=/"^mcp__sage-memory__"/}, tool.check{tool=/"^mcp__sage-memory__"/}, tool.call{tool=/"^mcp__sage-memory__"/}, prompt.section{name=env_info_simple}, classic.SessionStart, session.compact, prompt.context, prompt.attachment, classic.PostToolBatch, tool.call{tool=/"^(Bash|Edit|Write|NotebookEdit|MultiEdit)$"/}, tool.call{tool=/"^(Edit|Write|NotebookEdit|MultiEdit)$"/}, tool.call{tool=/"^(Read|Grep|Glob|LSP|Edit|Write|NotebookEdit|MultiEdit|mcp__(?!sage-memory__).+)$"/}, tool.call{tool=/"^(?!mcp__sage-memory__).+$"/}, prompt.submit, agent.spawn, turn.complete, tool.call{tool=/"^(Edit|Write|NotebookEdit|MultiEdit)$"/}, tool.call{tool=Bash}, session.end
     ❯ ./register.tsx hooks: command.run{command=sage-memory}, turn.start
-    ❯ ./register.tsx calls: $.clock.after, $.clock.every, $.clock.now (via captureOutcome, consolidate, dailyCleanup, fileProposals, markFailed, retryLink, scheduleDaily, toPerson, triageReport), $.command.register, $.env.get (via layoutFor), $.fs.exists (via groundedInput), $.fs.read (via importCommand, launch), $.http.fetch (via send), $.model.complete (via completeOnce), $.model.fork, $.process.run (via checkNode, git, launch, openWebUi), $.session.cwd
+    ❯ ./register.tsx calls: $.clock.after, $.clock.every, $.clock.now (via adviceFor, captureOutcome, consolidate, dailyCleanup, fileProposals, markFailed, retryLink, scheduleDaily, toPerson, triageReport), $.command.register, $.env.get (via layoutFor), $.fs.exists (via groundedInput), $.fs.read (via importCommand, launch), $.http.fetch (via send), $.model.complete (via completeOnce), $.model.fork, $.process.run (via checkNode, git, launch, openWebUi), $.session.cwd
     ❯ ./register.tsx calls: $.session.id (via afterCall, afterCommand, captureOutcome, consolidate, countUse, curate, editRules, globalRules, importCommand, logHeld, newContext, promptRelated, record, remapMoved, rememberCommand, send, sendRole, serveTool, subagentRanking, subagentRules, triggered, verifyChanged), $.session.root (via resolveProject), $.session.usage (via budgetOf), $.sidebar.clear (via clearSection), $.sidebar.set (via toSidebar, toStream), $.store.get (via captureOutcome, consolidate, curate, dailyCleanup, follow, guardText, isDailyOn, jobModel, matchText, onByDefault, openBudget, promptRelated, readEnabled, scheduleDaily, subagentRanking, subagentRules, toggle, triageRun)
     ❯ ./register.tsx calls: $.store.set (via dailyCleanup, modelCommand, onByDefault, setEnabled, toggle, triageRun), $.tool.call (via taskList), $.tool.register (via declareTools), $.ui.ask (via askReview), $.ui.log (via toPerson, toTranscript)
     ❯ ./register.tsx env writes: nothing
@@ -415,7 +417,7 @@ Reach L3: mod uzun süre çalışan yerel bir process başlatır, turn'leri bir 
 
     1. Okur:         session'ın cevaplarını, prompt'larını, subagent görevlerini, dosya tool çağrılarını ve Bash komutlarını; bir kaydın bağlı olduğu dosyaları; düzenlemelerin hangi fonksiyonlarda yapıldığını bulmak için bir turn'ün düzenlediği dosyaları; içe aktardığınız markdown dosyasını; biten session'ları bulmak için transcript dizinini; memory-optimize skill'ini çalıştırdığınızda talimat dosyalarını ve ayar dosyalarındaki hook'ları
     2. Çalıştırır:   node (sürüm kontrolü, launcher, daemon), git rev-parse, git hash-object ve git cat-file, setup sırasında npm install, tarayıcıdaki memory yöneticisini açmak için open, xdg-open ya da cmd; hepsi argv ile, shell kullanılmadan
-    3. Gönderir:     consolidate edilen her turn'ü, curate edilen her dosya grubunu, triage ve compact isteklerini seçtiğiniz modele (varsayılan haiku); setup sırasında npm registry'ye ve Hugging Face'e istekler; daemon ~/.claude/sage-memory içindeki bir Unix socket'i dinler ve browser memory yöneticisi açıkken OS'un seçtiği bir 127.0.0.1 port'unu dinler
+    3. Gönderir:     consolidate edilen her turn'ü, curate edilen her dosya grubunu, triage ve compact isteklerini, her inceleme sorusunun kayıtlarını seçtiğiniz modele (varsayılan haiku); setup sırasında npm registry'ye ve Hugging Face'e istekler; daemon ~/.claude/sage-memory içindeki bir Unix socket'i dinler ve browser memory yöneticisi açıkken OS'un seçtiği bir 127.0.0.1 port'unu dinler
     4. Saklar:       kayıtları, kayıtların grafiğini, audit log'u ve reminder kaydını ~/.claude/sage-memory altında SQLite'ta; ayarları modun $.store dosyasında
     5. Düşman girdi: bir kayıt, bir modelin ya da bir tool'un yazdığı bir metindir ve escape edilmiş bir <memory> bloğu içinde geri verilir; secret'a benzeyen bir metin (bir sağlayıcının anahtarı; bir atamadaki, option'daki, header'daki ya da adresteki parola veya token), içine görünmeyen bir karakter girmiş olsa da yazılırken reddedilir; bir kayıt sadece daemon üzerinden değişir; daemon her socket isteğinin token'ını, tarayıcıdaki memory yöneticisinin her isteğinde ise `Host` ve `Origin`'in listener'ın kendisi olduğunu kontrol eder (o listener token taşımaz)
 
@@ -463,6 +465,15 @@ Eşik artık 0.45'tir. 300 kayıtlık sentetik bir bench'te, İngilizce, Türkç
 - Birleştirme sorusu, uzun bir kaydın tek bir cümlesinde geçen bir bilgiye 12 çiftin 11'inde OVERLAP cevabını verdi. Bu yüzden consolidator bunun yerine containment sorusunu sorar.
 - Containment sorusu şu cevapları verdi (her çift 3 kez): yeni metnin bir bilgi eklediği, bir sayıyı değiştirdiği ya da tersini söylediği 36 çiftin 36'sında NO; yeni metnin uzun kayıt olduğu 18 çiftin 18'inde NO; uzun kaydın söylediği 36 bilginin 24'ünde YES. Bulunamayan 12 durumun 9'unda bilgi, kayıtta olmayan bir ayrıntı ekliyordu. Bulunamayan bir bilgi ayrı bir kayıt olarak yazılır.
 - Çelişki sorusu, değiştirilmiş ya da tersine çevrilmiş 20 bilginin 20'sinde YES, birlikte doğru olabilen 122 yakın çiftin 109'unda NO cevabını verdi (her çift 2 kez).
+
+**İnceleme önerileri.** Haiku ile, uydurma 21 çift (her biri iki sırayla) ve 8 tek kayıt üzerinde ölçüldü. Her soru 3 kez soruldu, toplam 150 çalıştırma yapıldı.
+
+- Doğru bir kaydın silinmesi hiçbir çalıştırmada önerilmedi.
+- Sadece biri doğru olan çiftlerde 48 çalıştırmanın 48'inde doğru kayıt önerildi.
+- İkisi de doğru olabilen çiftlerde 48 çalıştırmanın 48'inde ikisini de tutmak önerildi.
+- Tek kayıtta 24 çalıştırmanın 24'ünde doğru cevap önerildi.
+- İkisi de değersiz olan çiftlerde 24 çalıştırmanın 13'ünde ikisini de silmek önerildi. Diğer 11'inde ya öneri çıkmadı ya da ikisini de tutmak önerildi.
+- Hangisinin doğru olduğu metinden anlaşılmayan çiftte 6 çalıştırmanın 6'sında öneri çıkmadı.
 
 ## Sınırlar
 
