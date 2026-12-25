@@ -52,6 +52,7 @@ import {
   reminderLine,
   responseText,
   seen,
+  shownIn,
   spawnPrompt,
   subagentReminder,
   SYSTEM_NOTE,
@@ -1236,7 +1237,7 @@ async function openBudget($: EngineInterface, state: State, loopKey: string): Pr
  * The reminder bound to one file tool's result, or nothing. The result joins what the loop shows first,
  * so a memory the file already states is not sent.
  */
-async function afterCall($: EngineInterface, state: State, call: ToolCall, loopKey: string): Promise<string | undefined> {
+async function afterCall($: EngineInterface, state: State, call: ToolCall, loopKey: string, shown: ReadonlySet<string>): Promise<string | undefined> {
   const loop = loopOf(state, loopKey)
   loop.visible = seen(loop.visible, responseText(call.tool_response))
   const budget = await openBudget($, state, loopKey)
@@ -1253,7 +1254,7 @@ async function afterCall($: EngineInterface, state: State, call: ToolCall, loopK
     glob: GLOB_TOOLS.has(call.tool_name),
   }
   const ranking = await ask<Ranking>($, state, '/remind/tools', body, REMIND_MS)
-  const rules = await globBlock($, state, loopKey, ranking.glob ?? [])
+  const rules = await globBlock($, state, loopKey, ranking.glob ?? [], shown)
   const header = tasks.length > 0 ? `task-aware ${FILES_HEADER}` : FILES_HEADER
   return joined(rules, await anchoredBlock($, state, loopKey, ranking, { budget, header, trigger: 'tools', paths }))
 }
@@ -1289,19 +1290,29 @@ async function anchoredBlock($: EngineInterface, state: State, loopKey: string, 
 }
 
 /**
- * The glob rules of the touched file, at every touch. Only a rule's first send in a context is
- * recorded, so the repeats count toward no reminder and no use judgment, and the loop learns which
- * rules its context holds (`globSent`, which the check before an edit reads).
+ * Marks that the loop's context holds these rules (`globSent`, which the check before an edit reads),
+ * and answers the ids it did not hold before.
  */
-async function globBlock($: EngineInterface, state: State, loopKey: string, glob: readonly Ranked[]): Promise<string | undefined> {
-  if (glob.length === 0) return undefined
-  const loop = loopOf(state, loopKey)
-  const block = globReminder(glob, loopKey !== MAIN_LOOP)
-  const first = block.sent.filter(memory => !loop.globSent.has(memory.id))
-  for (const memory of first) {
-    loop.globSent.add(memory.id)
-    loop.globPending.add(memory.id)
+function holdRules(loop: Loop, rules: readonly Ranked[]): Set<string> {
+  const added = new Set(rules.map(item => item.memory.id).filter(id => !loop.globSent.has(id)))
+  for (const id of added) {
+    loop.globSent.add(id)
+    loop.globPending.add(id)
   }
+  return added
+}
+
+/**
+ * The glob rules of the touched file, at every touch, but those `shown` names: the result already
+ * carries them. Only a rule's first send in a context is recorded, so the repeats count toward no
+ * reminder and no use judgment.
+ */
+async function globBlock($: EngineInterface, state: State, loopKey: string, glob: readonly Ranked[], shown: ReadonlySet<string>): Promise<string | undefined> {
+  const added = holdRules(loopOf(state, loopKey), glob)
+  const left = glob.filter(item => !shown.has(item.memory.id))
+  if (left.length === 0) return undefined
+  const block = globReminder(left, loopKey !== MAIN_LOOP)
+  const first = block.sent.filter(memory => added.has(memory.id))
   if (first.length > 0) await record($, state, loopKey, 'tools', { text: block.text, sent: first })
   return block.text
 }
@@ -1319,11 +1330,12 @@ async function triggered($: EngineInterface, state: State, loopKey: string, requ
 }
 
 /**
- * The rules a trigger brings for this event, at every match, but those `skip` names: the session block
- * of the same result already holds them.
+ * The rules a trigger brings for this event, at every match, but those `skip` names: another block of
+ * the same prompt or result already holds them.
  */
 async function triggerBlock($: EngineInterface, state: State, loopKey: string, request: TriggerAsk, recordAs: string, skip: ReadonlySet<string>): Promise<string | undefined> {
   const ranked = await triggered($, state, loopKey, request)
+  holdRules(loopOf(state, loopKey), ranked.filter(item => skip.has(item.memory.id)))
   return sendTriggered($, state, loopKey, ranked.filter(item => !skip.has(item.memory.id)), recordAs)
 }
 
@@ -1333,13 +1345,9 @@ async function triggerBlock($: EngineInterface, state: State, loopKey: string, r
  */
 async function sendTriggered($: EngineInterface, state: State, loopKey: string, ranked: readonly Ranked[], recordAs: string): Promise<string | undefined> {
   if (ranked.length === 0) return undefined
-  const loop = loopOf(state, loopKey)
   const block = triggerReminder(ranked, loopKey !== MAIN_LOOP)
-  const first = block.sent.filter(memory => !loop.globSent.has(memory.id))
-  for (const memory of first) {
-    loop.globSent.add(memory.id)
-    loop.globPending.add(memory.id)
-  }
+  const added = holdRules(loopOf(state, loopKey), ranked)
+  const first = block.sent.filter(memory => added.has(memory.id))
   if (first.length > 0) await record($, state, loopKey, recordAs, { text: block.text, sent: first })
   return block.text
 }
@@ -2965,7 +2973,7 @@ export const register: Register = on => {
     await guarded($, state, 'connecting again', () => retryLink($, state))
     // Counted before this call's own reminder joins the loop, so a memory is not used by the call that brought it.
     await guarded($, state, 'counting the used memories', () => countUse($, state, e.agentId ?? MAIN_LOOP, 'tool_anchor', reminded => actedOn(call, reminded)))
-    return withToolContext(r, entries(undefined, await guarded($, state, 'the reminder after the tool', () => afterCall($, state, call, e.agentId ?? MAIN_LOOP))))
+    return withToolContext(r, entries(undefined, await guarded($, state, 'the reminder after the tool', () => afterCall($, state, call, e.agentId ?? MAIN_LOOP, shownIn(r.context)))))
   })
 
   // Beneath the file reminder, so the rules a tool's result fires come with every tool, its failures too.
@@ -2980,7 +2988,9 @@ export const register: Register = on => {
     // A compaction in the middle of a turn started the main loop over, and a turn may run Bash alone:
     // the first tool of any kind brings the global and session rules back.
     const opening = await openingAfterTool($, state, agentId)
-    const text = await guarded($, state, 'the rules the tool fires', () => toolTriggers($, state, callOfTool(e, r), isError, agentId ?? MAIN_LOOP, opening.shown))
+    // The Bash hook sits beneath this one, so its block is in the result already.
+    const shown = new Set([...opening.shown, ...shownIn(r.context)])
+    const text = await guarded($, state, 'the rules the tool fires', () => toolTriggers($, state, callOfTool(e, r), isError, agentId ?? MAIN_LOOP, shown))
     if (denied) return withToolContext(r, entries(opening.texts, text))
     // Every tool kind carries it, so a subagent that only runs Bash gets its rules back after a compaction too.
     const rules = agentId === undefined ? undefined : await guarded($, state, 'the global rules after a compaction', () => subagentRules($, state, agentId))

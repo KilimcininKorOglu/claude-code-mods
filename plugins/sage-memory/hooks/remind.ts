@@ -290,6 +290,16 @@ export function reminderBlock(header: string, memories: readonly Memory[], frame
   return { text: [head, ...memories.map(memoryEntry)].join('\n'), sent: [...memories] }
 }
 
+/**
+ * The ids of the memories a tool result already carries from the hooks beneath. Two hooks add their
+ * blocks to one result, and a memory bound to the call in two ways would come in both. A body line
+ * cannot pass for an entry, because memoryEntry escapes the tag there.
+ */
+export function shownIn(context: readonly string[] | undefined): Set<string> {
+  const own = (context ?? []).filter(text => text.startsWith('[sage-memory] '))
+  return new Set(own.flatMap(text => [...text.matchAll(/^<memory id="([^"]+)"/gm)].map(found => found[1] ?? '')))
+}
+
 /** The headers of a tool's block. Every block reads both stores, so a header names memory, never project memory alone. */
 export const FILES_HEADER = 'memory for the files just used'
 export const COMMAND_HEADER = 'memory for the command just run and the files it names'

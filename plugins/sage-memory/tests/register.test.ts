@@ -1006,6 +1006,37 @@ describe('memory reminders', () => {
     expect(bodiesOf(w, '/remind/trigger').filter(b => b.event !== 'session' && b.gate !== true).map(b => [b.event, b.tool])).toEqual([['tool', 'Bash'], ['tool', 'mcp__docs__read'], ['tool_error', 'Bash']])
   })
 
+  // The user's decision: a note bound to a call in two ways comes once with its result.
+  withSidebar('a failed command carries a rule bound to the command and to the failure once', async ($, on) => {
+    const w = readyWorld(on)
+    const rule = memory('b1', 'Run make install before make lint.', { anchors: [{ type: 'command', command: 'make lint' }, { type: 'trigger', on: 'tool_error', tools: 'Bash' }] })
+    w.routes.set('/remind/command', { candidates: [ranked(rule, ['anchor:exact-command:make lint'])], rejected: [], held: [] })
+    w.routes.set('/remind/trigger', triggerRoute({ tool_error: [rule, ROOT_CAUSE] }))
+    await $.session.start(START)
+    w.toolFails = true
+    const context = contextOf(await $.tool.call({ tool: 'Bash', command: 'make lint' } as never)).join('\n')
+    expect(context.match(/<memory id="b1"/g)).toHaveLength(1)
+    expect(context.match(/<memory id="t2"/g)).toHaveLength(1)
+    // The command block brings it once per context; its trigger still brings it with every failure.
+    const again = contextOf(await $.tool.call({ tool: 'Bash', command: 'make lint' } as never)).join('\n')
+    expect(again.match(/<memory id="b1"/g)).toHaveLength(1)
+    expect(bodiesOf(w, '/memory/reminded').filter(b => (b.ids as string[]).includes('b1'))).toHaveLength(1)
+  })
+
+  withSidebar('every read of a matching file carries a rule with a glob and a tool trigger once', async ($, on) => {
+    const w = readyWorld(on)
+    const both = memory('b2', 'Every Go test file applies the six test rules at once.', { anchors: [{ type: 'glob', pattern: '**/*_test.go' }, { type: 'trigger', on: 'tool', tools: 'Read' }] })
+    const globOnly = memory('b3', 'A Go test file names its source of truth.', { anchors: [{ type: 'glob', pattern: '**/*_test.go' }] })
+    w.routes.set('/remind/tools', { candidates: [], rejected: [], held: [], glob: [ranked(both, ['anchor:glob:**/*_test.go']), ranked(globOnly, ['anchor:glob:**/*_test.go'])] })
+    w.routes.set('/remind/trigger', triggerRoute({ tool: [both] }))
+    await $.session.start(START)
+    for (const path of ['/src/my app/internal/a_test.go', '/src/my app/internal/b_test.go']) {
+      const context = contextOf(await $.tool.call({ tool: 'Read', file_path: path } as never)).join('\n')
+      expect(context.match(/<memory id="b2"/g)).toHaveLength(1)
+      expect(context.match(/<memory id="b3"/g)).toHaveLength(1)
+    }
+  })
+
   withSidebar("a tool trigger reads the tool's paths and the text an edit writes; this mod's own tools fire nothing", async ($, on) => {
     const w = readyWorld(on)
     w.routes.set('/remind/trigger', triggerRoute({}))
@@ -1046,6 +1077,16 @@ describe('memory reminders', () => {
     await $.classic.SessionStart({ source: 'compact', session_id: 'sess-1' } as never)
     return w
   }
+
+  withSidebar('a read that opens a compacted context carries a global rule with a glob once', async ($, on) => {
+    const w = await compactedMidTurn($, on)
+    const rule = memory('g1', 'Never commit secrets.', { scope: 'global', anchors: [{ type: 'glob', pattern: '**/*.ts' }] })
+    w.routes.set('/remind/tools', { candidates: [], rejected: [], held: [], glob: [ranked(rule, ['anchor:glob:**/*.ts'])] })
+    for (const path of ['/src/my app/a.ts', '/src/my app/b.ts']) {
+      const context = contextOf(await $.tool.call({ tool: 'Read', file_path: path } as never)).join('\n')
+      expect(context.match(/<memory id="g1"/g)).toHaveLength(1)
+    }
+  })
 
   // A compaction in the middle of a turn leaves no prompt to carry the opening, and a turn may run Bash alone.
   withSidebar('after a compaction in the middle of a turn, the first tool of any kind brings the global and session rules back, once', async ($, on) => {
