@@ -969,7 +969,7 @@ export const register: Register = on => {
     await $.command.register({
       name: 'bash-diet',
       description: 'Filters Bash results: status, on, off, exclude, include, filters, trust, gain, discover, learn, cost (bash-diet)',
-      argumentHint: '[on | off | exclude <p> | include <p> | excludes | filters | trust | untrust | gain [project | daily | graph | history] | discover [days] [all] | learn [days] [write] | cost]',
+      argumentHint: '[help | on | off | exclude <p> | include <p> | filters | trust | untrust | gain | discover | learn | cost]',
       immediate: true,
     })
     await readSettings($, state)
