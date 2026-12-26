@@ -1,8 +1,8 @@
 /**
- * The 15 memory tools the model can call: the spec each is declared with, and the daemon route and
- * body each call becomes. The model reads every description and schema on each request, so each says
- * what the tool does, when to call it and the rule the daemon holds it to, and nothing more. Pure
- * code; `register.tsx` makes every call.
+ * The memory tools the model can call: the spec each is declared with, and the daemon route and body
+ * each call becomes. The model reads the text of a `listed` tool on each request and of any other once
+ * ToolSearch brought it, so each says what the tool does, when to call it and the rule the daemon holds
+ * it to, and nothing more. Pure code; `register.tsx` makes every call.
  */
 import { openingOf, scopeLabel, wordLine, type Line } from './link'
 import { cutAt } from './shared/text'
@@ -26,27 +26,41 @@ const yes = (description: string): Schema => ({ type: 'boolean', description })
 const ANCHORS: Schema = {
   type: 'array',
   description:
-    'The code the memory is about; it is verified and reminded through these, and a memory without one is never checked against the code. Name the narrowest: symbol for a function or class, file for one file, directory for a module, command for a CLI command, test for a test file, package for a dependency, git for a branch or commit, agent for a subagent type, glob for a rule on every file of a kind, which comes with each read or edit of a match, trigger for a rule that must come at every matching event (every prompt, tool result, failed tool, subagent start or session start), outside any budget.',
+    'What the memory is about: it is checked against these and comes back when they are used, and a memory without one is never checked. Name the narrowest. symbol: a function or class; file: one file; directory: a module; command: a CLI command; test: a test file; package: a dependency directory; git: a branch, tag or commit; agent: a subagent type; glob: a rule for every file of a kind, sent with each read or edit of a match; trigger: a rule sent at every matching event, with no limit.',
   items: object(
     {
       type: choice(ANCHOR_TYPES),
-      path: text('Project-relative path, for file, directory, package, test and git.'),
-      symbol: text('For symbol; for a tool trigger, a function an Edit or Write must name.'),
-      command: text('For command.'),
-      role: text('Subagent type, for agent.'),
-      pattern: text('For glob or a tool trigger, relative to the project root: **/*_test.go; without a / it matches a file name anywhere.'),
-      on: choice(TRIGGER_EVENTS, 'For trigger: the event it fires on. Only tool and tool_error take tools, pattern and symbol, all of which must hold.'),
-      tools: text('For a tool trigger: a regex the whole tool name matches, e.g. Write|Edit or Bash.'),
-      match: text('For a tool trigger: a regex on a Bash command or on each text an edit writes. A matching call is refused once with the memory, and no other call brings it.'),
+      path: text('For file, directory, symbol, package and test: the path from the project root. For git: a branch, tag or commit, or the path of a file.'),
+      symbol: text('For symbol, beside its path. For a tool trigger: a function the edited text must name.'),
+      command: text('For command, such as make test.'),
+      role: text('For agent: the subagent type.'),
+      pattern: text('For glob or a tool trigger: a glob from the project root, such as **/*_test.go; without a / it matches a file name anywhere.'),
+      on: choice(TRIGGER_EVENTS, 'For trigger: the event. tool and tool_error can be narrowed with tools, pattern and symbol; all given must hold.'),
+      tools: text('For a tool trigger: a regex for the whole tool name, such as Write|Edit.'),
+      match: text('Only with on: tool: a regex on a Bash command or on each text an edit writes. A matching call is refused once with the memory, and no other call brings it.'),
     },
     ['type'],
   ),
 }
 
+/** The anchors where remember's schema already says what each type and field means: the shape alone, so its text goes out once. */
+const anchorsAsInRemember = (description: string): Schema => ({
+  type: 'array',
+  description: `${description} The types and fields are those of remember.`,
+  items: object(
+    {
+      type: choice(ANCHOR_TYPES),
+      on: choice(TRIGGER_EVENTS),
+      ...Object.fromEntries(['path', 'symbol', 'command', 'role', 'pattern', 'tools', 'match'].map(field => [field, { type: 'string' }])),
+    },
+    ['type'],
+  ),
+})
+
 const AUDIENCE: Schema = {
   ...object({
-    roles: texts('Subagent types that get the memory when they start and again after a compaction, such as Explore for a rule only a search agent needs; it then stays out of search and reminders.'),
-    modes: texts('Permission modes the memory is for, such as plan for a rule that holds only while planning.'),
+    roles: texts('Subagent types, such as Explore. Each gets the memory at its start and after a compaction; search and reminders leave it out.'),
+    modes: texts('Permission modes, such as plan for a rule that holds only while planning.'),
   }),
   description: 'Who the memory is for; leave it out for every reader.',
 }
@@ -56,7 +70,7 @@ const PERSISTENCE = choice(
   'permanent: an invariant that never changes; long_lived (default): durable knowledge; short_lived: a state that holds now (a running version, a broken service, a workaround) and needs expiresAt.',
 )
 
-const EXPIRES_AT = text('ISO date the state a short_lived memory describes is expected to end; the daily cleanup deletes it then. Required with short_lived.')
+const EXPIRES_AT = text('Required with short_lived: the ISO date the state is expected to end. The daily cleanup deletes the memory then.')
 
 const KIND = choice(MODEL_KINDS, `The most specific kind. ${kindGuide()}.`)
 
@@ -72,11 +86,10 @@ const CONFIDENCE = number(0, 1, '1: verified in code or output; 0.8: default; 0.
 
 const REMEMBER_DESCRIPTION = [
   'Save one durable fact for later sessions: a convention, a decision with its reason, a warning, a bug root cause, a command, or a user preference.',
-  `Write it in English, in at most ${MAX_NOTE_CHARS} characters (spaces included; a longer text is refused), with the exact paths, symbols or commands, and anchor it to them; put every fact about one subject in one memory, and split a subject into several memories only when its facts do not fit one. file_note, symbol_note and command_note need an anchor.`,
-  'Not for task progress (WIP or TODO text is refused), one-off debugging, or what the code already shows. To change a memory, call update instead of saving a near-duplicate.',
-  'Leave out the day the fact was learned or decided: the record keeps when it was written and changed, and every reminder shows it. Keep a date that is part of the fact, such as a deadline, an expiry, or the day something started or was released.',
-  'Write the fact or rule itself, not who decided or said it: no person\'s name, no "the user wants", no "Decision:" or "Preference:" label. The source field records that the person stated it, and every reminder shows it. Write "UI uses solid colors, never gradients", not "the user dislikes gradients".',
-  'A fact a stored memory already states, in any words or language or as a case of its rule, is not saved again; new information joins the memory on its subject when both fit, and the answer says which happened.',
+  'Not for task progress (WIP or TODO text is refused), one-off debugging, or what the code already shows. To change a memory, call update.',
+  `Write in English, at most ${MAX_NOTE_CHARS} characters with spaces (a longer text is refused). Give the exact paths, symbols or commands and anchor the memory to them. Put every fact about one subject in one memory, and split a subject into several memories only when its facts do not fit one.`,
+  'Write the fact or rule itself: "UI uses solid colors, never gradients", not "the user dislikes gradients". Leave out who said or decided it (no name, no "the user wants", no "Decision:" label) and the day it was learned, because the record keeps both. Keep a date that is part of the fact, such as a deadline or a release day.',
+  'A fact a stored memory already states is not saved again, and new information joins the memory on its subject when both fit; the answer says which happened.',
 ].join(' ')
 
 export const TOOLS: readonly ToolDef[] = [
@@ -146,7 +159,7 @@ export const TOOLS: readonly ToolDef[] = [
   {
     name: 'close_pairs',
     listed: false,
-    description: 'List pairs of this project and global memories the embeddings find semantically close, each with its cosine, so a merge can be reviewed. It never merges, needs embeddings set up, and misses facets of one subject that sit below the relevance floor.',
+    description: 'List pairs of this project and global memories the embeddings find semantically close, each with its cosine, so a merge can be reviewed. It merges nothing, needs embeddings set up, and leaves out pairs that share a subject but are worded too differently.',
     inputSchema: object({}),
   },
   {
@@ -166,25 +179,25 @@ export const TOOLS: readonly ToolDef[] = [
     name: 'update',
     listed: true,
     description:
-      'Change one memory by id: its text, tags, kind, anchors, audience, scores, persistence, contextPolicy, status, links, or scope. When a memory states a value you confirmed is out of date, rewrite its text here; delete one that holds no correct value.',
+      'Change one memory by id; a field you leave out stays as it is. When a memory states a value you confirmed is out of date, rewrite its text here; when no correct value replaces it, call delete.',
     inputSchema: object(
       {
         id: text('The memory id.'),
         scope: choice(['project', 'global'], 'Move it to this scope; the id stays. A move to global drops path anchors, so a file_note or symbol_note left without one needs a new kind in the same call.'),
-        text: text(`Replacement text, at most ${MAX_NOTE_CHARS} characters.`),
-        tags: texts('Replacement tags, without #.'),
-        kind: KIND,
-        anchors: ANCHORS,
-        audience: AUDIENCE,
+        text: text(`Replacement text, by the rules of remember, at most ${MAX_NOTE_CHARS} characters.`),
+        tags: texts('The whole new list, without #; it replaces the old one.'),
+        kind: choice(MODEL_KINDS, 'The kinds are those of remember.'),
+        anchors: anchorsAsInRemember('The whole new list: it replaces the old one, so give the anchors to keep too.'),
+        audience: { ...object({ roles: { type: 'array', items: { type: 'string' } }, modes: { type: 'array', items: { type: 'string' } } }), description: 'Replaces the old one, as in remember; {} makes the memory for every reader.' },
         importance: IMPORTANCE,
         confidence: CONFIDENCE,
         freshness: number(0, 1, '1: just checked against its source; a lower value marks it as aging.'),
-        persistence: PERSISTENCE,
-        expiresAt: EXPIRES_AT,
+        persistence: choice(PERSISTENCES, 'The values are those of remember.'),
+        expiresAt: text('ISO date the state ends; required with short_lived.'),
         contextPolicy: choice(['never', 'auto'], 'never: no automatic reminder; auto: when relevant.'),
         status: choice(STATUSES, 'The new state, such as stale for a memory that needs a check against its source; deleted needs force.'),
-        supersedes: texts('Ids this replaces.'),
-        contradicts: texts('Ids this contradicts.'),
+        supersedes: texts('Ids this replaces, added to those it already replaces.'),
+        contradicts: texts('Ids this contradicts; the list replaces the old one.'),
         force: yes('Required for status deleted.'),
       },
       ['id'],
@@ -251,7 +264,7 @@ export const TOOLS: readonly ToolDef[] = [
       'Clean the store: check anchors, merge memories with the same text, mark contradictions, open reviews for stale and low-confidence memories, and remove expired session memories and expired states (short_lived, recoverable). It never deletes any other live project or global memory.',
     inputSchema: object({
       verify: yes('true by default.'),
-      verifyDepth: choice(VERIFY_DEPTHS, 'existence by default.'),
+      verifyDepth: choice(VERIFY_DEPTHS, 'existence (default): the anchored path exists; content: also its content, symbols, commands and agents; git: also the git blob.'),
       staleReviewDays: number(0, 3650, 'Open a review for a memory stale this many days, 90 by default.'),
       lowConfidenceReviewDays: number(0, 3650, 'Open a review for a low-confidence memory this old, 30 by default.'),
       sessionRetentionDays: number(0, 3650, 'Remove session memories older than this, 7 by default.'),
@@ -267,11 +280,11 @@ export const TOOLS: readonly ToolDef[] = [
       candidate_id: text('For accept, reject and resolve.'),
       reason: text('The rejection reason, the review reason (propose) or the resolution note (resolve).'),
       include_resolved: yes('List resolved reviews too.'),
-      text: text('For propose.'),
+      text: text('For propose, required: the text of the proposal.'),
       kind: choice(MODEL_KINDS, 'For propose; the kinds are those of remember.'),
       scope: choice(SCOPES, 'For propose; the scopes are those of remember.'),
       tags: texts('For propose.'),
-      anchors: ANCHORS,
+      anchors: anchorsAsInRemember('For propose.'),
       importance: IMPORTANCE,
       confidence: CONFIDENCE,
       suggested_action: choice(['delete', 'archive', 'investigate', 'update'], 'For propose.'),
