@@ -207,7 +207,7 @@ export const register: Register = on => {
     await $.command.register({
       name: 'desk-notify',
       description: 'Desktop notifications for a question, a plan, a permission prompt and a turn end: status, ask|plan|permission|stop on|off (desk-notify)',
-      argumentHint: '[ask | plan | permission | stop] [on | off]',
+      argumentHint: '[<ask | plan | permission | stop> <on | off>]',
       immediate: true,
     })
     state.desktop = undefined
