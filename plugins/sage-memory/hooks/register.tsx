@@ -2873,7 +2873,7 @@ export const register: Register = on => {
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
-    await $.command.register({ name: 'sage-memory', description: 'Project memory recalled when it is relevant: state, on, off, setup (sage-memory)', argumentHint: '[on | off | setup]' })
+    await $.command.register({ name: 'sage-memory', description: 'Project memory recalled when it is relevant: state, on, off, setup, webui, review, search, remember; help lists the rest (sage-memory)', argumentHint: '[help | on | off | setup | webui | review | search <query> | remember <text> | show <id>]' })
     state.guidance = await readEnabled($, state)
     await declareTools($, state)
     await scheduleDaily($, state)
