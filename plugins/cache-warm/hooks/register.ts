@@ -663,7 +663,7 @@ async function registerCommands($: EngineInterface): Promise<void> {
   await $.command.register({
     name: 'cache-warm',
     description: 'Keep the prompt cache warm: bare for 6h, a window such as 90m, always, stop, off, or status (cache-warm)',
-    argumentHint: '[6h | 90m | always | stop | off | status]',
+    argumentHint: '[6h | 90m [every 2m] | always | stop | off | status]',
     immediate: true,
   })
   await $.command.register({
