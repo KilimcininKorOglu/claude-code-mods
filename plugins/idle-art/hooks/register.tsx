@@ -339,7 +339,7 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const r = await next(e)
     await rereadOrStop($, state)
-    await $.command.register({ name: 'idle-art', description: 'ASCII animation above the prompt while the model works: on, off, a scene, random, delay, import a GIF (idle-art)', immediate: true })
+    await $.command.register({ name: 'idle-art', description: 'ASCII animation above the prompt while the model works: on, off, a scene, random, delay, import a GIF (idle-art)', argumentHint: '[on | off | <scene> | random | delay <n> | import <gif> <name> | list | remove <name> | help]', immediate: true })
     return r
   })
 
