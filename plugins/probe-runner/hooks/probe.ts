@@ -47,9 +47,9 @@ export function scriptArgv(script: string, probe: Probe, dirs: readonly string[]
 export const TOOL_NAME = 'probe'
 
 export const TOOL_DESCRIPTION = [
-  'Live-check plugins in a fresh Claude Code session: a temp git repository, tmux, only the given plugins loaded, and the steps typed one after another, each after the one before finished.',
-  'Answers with the final pane text, the transcript (with the context hooks added) and what it deleted afterwards. Stops after 9 minutes, and at a question or a menu that waits for an answer. The plugins start with no stored settings.',
-  'Leave out a step that saves a setting of Claude Code itself (/model, /effort, /config): it saves it in the settings of the person.',
+  'Live-check plugins in a fresh Claude Code session: it runs in tmux in a temporary git repository, loads only the given plugins, with no stored settings, and types each step after the one before finished.',
+  'Answers with the final pane text, the transcript (with the context hooks added) and what it deleted afterwards. Stops after 9 minutes, or at a question or menu that waits for an answer.',
+  'Never give a step that changes a setting of Claude Code itself (/model, /effort, /config), because it changes the settings of the person too.',
   'Call it after you change a mod, before you report the work done, when `claude plugin test` cannot show the behavior: what the pane draws, the order of hooks in a real session, or what a real model does with a note.',
 ].join(' ')
 
