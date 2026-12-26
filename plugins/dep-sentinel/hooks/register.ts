@@ -401,7 +401,7 @@ async function bashFailed($: EngineInterface, state: State, command: string, why
  */
 async function startSteps($: EngineInterface, state: State): Promise<void> {
   const settled = await Promise.allSettled([
-    $.command.register({ name: 'dep-sentinel', description: 'Package installs checked before they run: status, on, off, mode (dep-sentinel)', argumentHint: '[on | off | mode note | deny]' }),
+    $.command.register({ name: 'dep-sentinel', description: 'Package installs checked before they run: status, on, off, mode (dep-sentinel)', argumentHint: '[on | off | mode note | mode deny]' }),
     readSettings($, state),
   ])
   const failed = settled.filter((s): s is PromiseRejectedResult => s.status === 'rejected')
