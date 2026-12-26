@@ -316,7 +316,7 @@ async function setMode($: EngineInterface, state: State, word: string): Promise<
 async function startSteps($: EngineInterface, state: State): Promise<void> {
   let gitFailed: string | undefined
   const settled = await Promise.allSettled([
-    $.command.register({ name: 'action-pin', description: 'GitHub Actions steps an edit pins to a moving tag: status, on, off, mode (action-pin)', argumentHint: '[on | off | mode note | deny]' }),
+    $.command.register({ name: 'action-pin', description: 'GitHub Actions steps an edit pins to a moving tag: status, on, off, mode (action-pin)', argumentHint: '[on | off | mode note | mode deny]' }),
     readSettings($, state),
     // The directory the session started in: a reload runs the start again at the shell's directory, which a Bash
     // `cd` moved, in `e.cwd` and in `$.session.cwd()` alike.
