@@ -253,7 +253,7 @@ async function recheckNow($: EngineInterface, state: State): Promise<void> {
 async function startSteps($: EngineInterface, state: State): Promise<void> {
   let gitFailed: string | undefined
   const settled = await Promise.allSettled([
-    $.command.register({ name: 'sql-concat-watch', description: 'SQL an edit builds from strings: status, on, off, mode (sql-concat-watch)', argumentHint: '[on | off | mode note | deny]' }),
+    $.command.register({ name: 'sql-concat-watch', description: 'SQL an edit builds from strings: status, on, off, mode (sql-concat-watch)', argumentHint: '[on | off | mode note | mode deny]' }),
     readSettings($, state),
     shownRootOf($).then(shown => {
       state.root = shown.root
